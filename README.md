@@ -912,7 +912,6 @@ and [docs/STATUS.md](docs/STATUS.md) (problems found and fixed).
 - [RonyNjr](https://github.com/RonyNjr): Party Play — up to four controllers on macOS and Linux.
 - [cashcon57](https://github.com/cashcon57): recompiler — SADALP / UADALP 64-bit forms clear the destination's upper
   half.
-- [Norin](https://www.artstation.com/norinn): the Project Dodo name.
 
 ### Project references
 
