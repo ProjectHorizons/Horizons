@@ -162,7 +162,7 @@ static void nn_main(CPU& c) {
         case SaveLock::Result::Held: break;
         case SaveLock::Result::Busy:
             log("save_lock: the launcher still uses the saves after 30 s");
-            plat::show_fatal("The Project Dodo launcher is still changing the island in play. Wait for it to finish, or "
+            plat::show_fatal("The Project Horizons launcher is still changing the island in play. Wait for it to finish, or "
                              "close it, and start the game again. Nothing was changed.");
             plat::exit_process(1);
         case SaveLock::Result::Failed:

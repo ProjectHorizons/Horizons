@@ -433,7 +433,7 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     od.out.clear(), od.in_place = true;
     r = run_prep(od);
     CHECK(r.last.rc == 2 &&
-          r.last.error.find(s(fs::path("dev") / "gen") + " was not made by Project Dodo's preparation") != std::string::npos);
+          r.last.error.find(s(fs::path("dev") / "gen") + " was not made by Project Horizons's preparation") != std::string::npos);
     fs::remove_all(dev / "gen");
     r = run_prep(od);
     CHECK(r.last.rc == 2 && r.last.error.find(s(fs::path("dev") / "spirv") + " was not made") != std::string::npos);
@@ -1004,7 +1004,7 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     const auto lib_time = fs::last_write_time(lib);
     r = run_prep(o);
     CHECK(r.last.rc == 0 && !r.stages.count(prep::Stage::Compile));
-    CHECK(r.log.find("its library built from this main for this version of Project Dodo: kept") != std::string::npos);
+    CHECK(r.log.find("its library built from this main for this version of Project Horizons: kept") != std::string::npos);
     CHECK(fs::last_write_time(lib) == lib_time);
 
     std::puts("cancel while compiling: zig stops with every compiler it started; prepared again, it ends (in a folder "

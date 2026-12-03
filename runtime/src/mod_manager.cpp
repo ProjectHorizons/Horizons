@@ -229,7 +229,7 @@ bool write_game_mods_key(const std::string& data_root, const std::string& text, 
     fs::path tmp = u8_path(path_utf8(path) + ".tmp");
     std::ofstream o(tmp, std::ios::trunc);
     if (!o) return set_err(error, "cannot write config.ini"), false;
-    o << "# Project Dodo settings\n";
+    o << "# Project Horizons settings\n";
     for (const std::string& s : sections) {
         o << "\n[" << s << "]\n";
         for (const auto& [k, v] : entries)
@@ -893,7 +893,7 @@ bool import_mod(const std::string& data_root, const std::string& source_path, st
     if (!ok) return false;
     if (had_exefs && *had_exefs)
         std::ofstream(mods_root(data_root) / u8_path(id) / kExefsMark)
-            << "The pack this mod came from had ExeFS or Skyline code, which Project Dodo does not run: only its RomFS "
+            << "The pack this mod came from had ExeFS or Skyline code, which Project Horizons does not run: only its RomFS "
                "was imported.\n";
     // A script waits for the player to turn it on
     const bool script = !find_child(mods_root(data_root) / u8_path(id), is_main_luau).empty();

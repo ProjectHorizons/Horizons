@@ -514,7 +514,7 @@ void note_lost_file(const fs::path& p) {  // with g_fs held
     static std::set<std::string> told;
     if (!std::binary_search(files.begin(), files.end(), std::hash<std::string>{}(rel)) || !told.insert(rel).second) return;
     log("fs: %s was written when the game was prepared but is no longer in the game folder (an antivirus or an "
-        "unfinished copy may have removed it): prepare the game folder again in the Project Dodo launcher from the "
+        "unfinished copy may have removed it): prepare the game folder again in the Project Horizons launcher from the "
         "same extracted files (a RomFS prepared in place: extract it again), what is right is kept", rel.c_str());
 }
 

@@ -352,7 +352,7 @@ bool oauth_listen(const std::string& expect_state, std::string& code_out, int ti
     const char* ok =
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n"
         "<!doctype html><html><body><p>Signed in to Nextendo. You can close this window and return to "
-        "Project Dodo.</p></body></html>";
+        "Project Horizons.</p></body></html>";
     send(client, ok, int(std::strlen(ok)), MSG_NOSIGNAL);
     sock_close(client);
     std::string req(buf);
@@ -613,7 +613,7 @@ bool signed_in() {
 }
 
 // ACNHRecomp's registered public PKCE app on Nextendo Network.
-constexpr const char* kDefaultClientId = "nxc_t63scKVq2hF1";
+constexpr const char* kDefaultClientId = "nxc_VitBlLeTlp-C";
 
 std::string client_id() {
     if (const char* e = std::getenv("NEXTENDO_CLIENT_ID"); e && e[0]) return e;
