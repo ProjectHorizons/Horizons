@@ -1,9 +1,10 @@
 // Which shortcuts "Add to desktop" (desktop.cpp) may replace or remove: only those the launcher made itself, under its
-// name today (Project Dodo) or the one it had until 0.11.0 (ACNHRecomp), told by what they hold and never by their
+// name today (Project Horizons) or the ones it had before (Project Dodo; ACNHRecomp until 0.11.0), told by what they hold and never by their
 // file name. Anything else under those names is the player's: it stays, and the launcher says so.
 #pragma once
 
 #include <filesystem>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -31,7 +32,8 @@ struct ShortcutInfo {
 // with no arguments.
 inline bool is_our_shortcut(const ShortcutInfo& s) {
     if (!s.read || !s.arguments.empty()) return false;
-    if (s.description != L"" NX_PRODUCT_NAME && s.description != L"ACNHRecomp") return false;
+    if (s.description != L"" NX_PRODUCT_NAME && s.description != L"Project Dodo" && s.description != L"ACNHRecomp")
+        return false;
     const std::wstring file = s.target.substr(s.target.find_last_of(L"\\/") + 1), exe = L"acnhrecomp launcher.exe";
     if (file.size() != exe.size()) return false;
     for (size_t k = 0; k < exe.size(); k++)  // Windows names: the case does not matter
@@ -62,24 +64,27 @@ inline bool is_our_desktop_entry(const std::string& text) {
     const size_t at = text.find(key), end = at == std::string::npos ? at : text.find('\n', at + key.size());
     if (end == std::string::npos) return false;
     const std::string dir = text.substr(at + key.size(), end - at - key.size());
-    return text == desktop_entry(NX_PRODUCT_NAME, dir) || text == desktop_entry("ACNHRecomp", dir);
+    return text == desktop_entry(NX_PRODUCT_NAME, dir) || text == desktop_entry("Project Dodo", dir) ||
+           text == desktop_entry("ACNHRecomp", dir);
 }
 
 // Taken: something is there that cannot be told to be the launcher's (another's, changed, or not readable); it stays.
 // Failed: anything else, also when it cannot be told whether something is there.
 enum class Placed { Made, Taken, Failed };
 
-// Makes the shortcut `now`, then removes `old` (the one under the former name, "" for none) beside it. ours(path):
+// Makes the shortcut `now`, then removes `old` (those under the former names, {} for none) beside it. ours(path):
 // whether the launcher made what is there; make(path), a Placed: makes it, replacing one of ours. Unless it is Made nothing is
-// changed. `old` goes only once `now` is made, and only if ours.
+// changed. Each of `old` goes only once `now` is made, and only if ours.
 template <class Ours, class Make>
-Placed place_shortcut(const std::filesystem::path& now, const std::filesystem::path& old, Ours ours, Make make) {
+Placed place_shortcut(const std::filesystem::path& now, std::initializer_list<std::filesystem::path> old, Ours ours,
+                      Make make) {
     std::error_code ec;
     const std::filesystem::file_type there = std::filesystem::symlink_status(now, ec).type();
     if (there == std::filesystem::file_type::none) return Placed::Failed;  // an error: no access to the folder, ...
     if (there != std::filesystem::file_type::not_found && !ours(now)) return Placed::Taken;
     if (const Placed made = make(now); made != Placed::Made) return made;
-    if (!old.empty() && ours(old)) std::filesystem::remove(old, ec);
+    for (const std::filesystem::path& o : old)
+        if (ours(o)) std::filesystem::remove(o, ec);
     return Placed::Made;
 }
 
@@ -87,7 +92,7 @@ Placed place_shortcut(const std::filesystem::path& now, const std::filesystem::p
 inline Placed place_alias(const std::filesystem::path& desktop, const std::filesystem::path& installed,
                           const std::filesystem::path& home) {
     return place_shortcut(
-        desktop / NX_PRODUCT_NAME, desktop / "ACNHRecomp",
+        desktop / NX_PRODUCT_NAME, {desktop / "Project Dodo", desktop / "ACNHRecomp"},
         [&](const std::filesystem::path& p) { return is_our_alias(p, home); },
         [&](const std::filesystem::path& p) {
             std::error_code ec;

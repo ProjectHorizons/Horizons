@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""The Project Dodo emblem, drawn from the numbers below, and every icon made of it.
+"""The Project Horizons emblem, drawn from the numbers below, and every icon made of it.
 
 A dodo on a dark green tile, an original drawing from what the real bird looked like: a round body, a big hooked beak, a
 tiny wing, curly tail feathers and strong legs. No other picture is behind it. The menus draw the same shapes
 (theme_emblem, runtime/src/ui/theme.cpp), from runtime/src/ui/emblem.inc, which this writes.
+
+The icons come from artwork/roundedIcon.png and circularIcon.png (draw); the shapes below still make the
+logo SVGs and emblem.inc.
 
 Writes assets/acnhrecomp.png (Linux, Discord Rich Presence), .ico (Windows, assets/acnhrecomp.rc), .icns (macOS,
 ACNHRecomp.app), assets/logo.svg and logo-dark.svg (README.md), runtime/src/app_icon_rgba.inc (the windows' icon,
@@ -66,6 +69,12 @@ def points(path, steps):
 
 
 def draw(size, circle=False):
+    """The app icon, size px square: artwork/roundedIcon.png, or circularIcon.png for Android's round icon."""
+    return Image.open('artwork/circularIcon.png' if circle else 'artwork/roundedIcon.png').convert('RGBA').resize(
+        (size, size), Image.LANCZOS)
+
+
+def draw_dodo(size, circle=False):
     """The emblem, size px square: the tile with round corners, or a disc (Android's round icon). Drawn large and
     reduced by a box filter."""
     n = size * (16 if size < 256 else 8)
@@ -110,8 +119,8 @@ def logo(project, dodo):
     with open('tools/emblem_name.txt') as f:
         names = f.read().split('\n')
     words = ''.join('<path fill="#%02X%02X%02X" d="%s"/>' % (*c, d) for c, d in ((project, names[0]), (dodo, names[1])))
-    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1143 480" role="img" aria-label="Project Dodo">'
-            '<title>Project Dodo</title><g transform="translate(40 40) scale(.39)">'
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1143 480" role="img" aria-label="Project Horizons">'
+            '<title>Project Horizons</title><g transform="translate(40 40) scale(.39)">'
             '<rect width="1024" height="1024" rx="228" fill="#%02X%02X%02X"/>' % TILE + svg_shapes() + '</g>' + words +
             '</svg>\n')
 

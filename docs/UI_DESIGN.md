@@ -1,6 +1,6 @@
 # UI design: the island notice board
 
-Every menu Project Dodo draws follows one design: the launcher's main menu and setup pages, the in-game settings screen
+Every menu Project Horizons draws follows one design: the launcher's main menu and setup pages, the in-game settings screen
 (F1), their popups and overlays. A new menu, page, popup or control uses the parts below as they are, with the values
 given here, so it looks and behaves like the screens already there. When something new is truly needed, it is built
 from these parts and added to this document.
@@ -99,7 +99,7 @@ still and scrolls its content in an inner area that ends inside the stitch (a ch
 **Divider.** A row of dashes 7 px long, 7 px apart, 2.5 px tall, `kThemeSandDeep` (`theme_dashes`): under the header,
 between the rows of a list or a settings page, under a section heading. Never a solid line.
 
-**Header.** About 56 to 64 px: the Project Dodo emblem (`theme_emblem`, 42 to 48 px) at the left, the title in
+**Header.** About 56 to 64 px: the Project Horizons emblem (`theme_emblem`, 42 to 48 px) at the left, the title in
 Fredoka bark beside it, a soft-bark tagline under the title when it fits; actions (language, Back to the game, a notice) at the right; a
 divider under it.
 
@@ -226,7 +226,7 @@ While anything eases, the screen keeps drawing at full rate (the launcher's `pag
 | `theme_apply_style` | ImGui's colours and roundings for this design |
 | `theme_build_fonts`, `theme_set_embedded_fonts`, `theme_set_embedded_icons` | The fonts and the icon font |
 | `kTheme*`, `theme_shade`, `theme_mix`, `theme_ink_on` | Colours |
-| `theme_emblem` | The Project Dodo emblem (the icons': `tools/make_emblem.py`) |
+| `theme_emblem` | The Project Horizons emblem (the icons': `tools/make_emblem.py`) |
 | `theme_leaf`, `theme_stitch`, `theme_dashes`, `theme_lip` | Drawing the surfaces |
 | `theme_button`, `theme_hover`, `theme_nav_focused` | Buttons and states |
 | `theme_icon` | Icons |

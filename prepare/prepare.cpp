@@ -301,7 +301,7 @@ public:
         const bool built = !fs::exists(gen_ / "main" / "table.cpp") && chosen_libraries_built();
         bool variant = o_.variant_60fps;
         if (built) {
-            log("every platform chosen has its library built from this main for this version of Project Dodo: kept");
+            log("every platform chosen has its library built from this main for this version of Project Horizons: kept");
         } else if (skip_recompile_) {
             log("recompile skipped (NX_PREPARE_SKIP_RECOMP): " +
                 std::string(fs::exists(gen_ / "main" / "table.cpp") ? "the code in gen/ is built as it is"
@@ -485,7 +485,7 @@ private:
         // gen/ and spirv/ are rewritten and deleted by the stages: only those the preparation made (in place too)
         for (const char* d : {"gen", "spirv"})
             if (fs::exists(out_ / d, ec) && !made_here(out_ / d))
-                refuse(str(out_ / d) + " was not made by Project Dodo's preparation, which would overwrite and delete " +
+                refuse(str(out_ / d) + " was not made by Project Horizons's preparation, which would overwrite and delete " +
                        "it (a folder of tools/setup_acnh.py?): move it out of " + str(out_) +
                        ", or prepare the game folder somewhere else");
         fs::create_directories(out_, ec);

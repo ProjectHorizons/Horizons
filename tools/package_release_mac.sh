@@ -34,7 +34,7 @@ echo "== launcher and player"
 cmake --build "$BUILD" --target acnhrecomp_launcher acnh acnh_prepare
 
 R=$OUT/ACNHRecomp
-# ACNHRecomp.app (named Project Dodo in Info.plist; the file name stays, so a copy installed in Applications is
+# ACNHRecomp.app (named Project Horizons in Info.plist; the file name stays, so a copy installed in Applications is
 # replaced, not doubled): the launcher is the app (its icon, Applications, the Dock); the player, acnh_prepare, the libraries
 # and MoltenVK go beside it in Contents/MacOS, where the launcher (files.cpp own_dir) and the player
 # (platform_mac.cpp) look; MoltenVK's ICD file and the preparation's tools (zig's lib folder is thousands of headers
@@ -51,8 +51,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Project Dodo</string>
-    <key>CFBundleDisplayName</key><string>Project Dodo</string>
+    <key>CFBundleName</key><string>Project Horizons</string>
+    <key>CFBundleDisplayName</key><string>Project Horizons</string>
     <key>CFBundleIdentifier</key><string>io.github.acnhrecomp</string>
     <key>CFBundleExecutable</key><string>ACNHRecomp Launcher</string>
     <key>CFBundleIconFile</key><string>acnhrecomp</string>

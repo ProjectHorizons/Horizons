@@ -123,7 +123,7 @@ const Entry kEn[] = {
     {"online.fix_link.backup_title", "Backup"},
     {"online.fix_link.backup",
      "Before anything changes, the save is copied exactly as it is to backups/save-link-fix/<island name> <date and "
-     "time>, in your Project Dodo user folder. This copy is kept apart from the normal backups and is never deleted "
+     "time>, in your Project Horizons user folder. This copy is kept apart from the normal backups and is never deleted "
      "automatically."},
     {"online.fix_link.result_title", "Last fix"},
     {"online.fix_link.button", "Fix and restart"},
@@ -445,7 +445,7 @@ const Entry kEn[] = {
     {"saves.import", "Import save…"},
     {"saves.import.desc",
      "From a Switch backup (JKSV or Checkpoint), an emulator (Yuzu, Ryujinx and their forks) or another "
-     "Project Dodo."},
+     "Project Horizons."},
     {"saves.import.warning", "Importing replaces your current island. A backup is made first."},
     {"saves.import.ok", "Save imported. Restart the game to load it."},
     {"saves.import.fail", "That folder does not contain an Animal Crossing save ({})."},
@@ -748,7 +748,7 @@ const Entry kPtBr[] = {
     {"saves.import", "Importar dados salvos…"},
     {"saves.import.desc",
      "De um backup do Switch (JKSV ou Checkpoint), de um emulador (Yuzu, Ryujinx e seus forks) ou de outro "
-     "Project Dodo."},
+     "Project Horizons."},
     {"saves.import.warning", "A importação substitui a sua ilha atual. Antes, é feito um backup."},
     {"saves.import.ok", "Dados importados. Reinicie o jogo para carregá-los."},
     {"saves.import.fail", "Essa pasta não contém dados salvos de Animal Crossing ({})."},
@@ -1015,7 +1015,7 @@ const Entry kEs[] = {
     {"saves.import", "Importar partida…"},
     {"saves.import.desc",
      "Desde una copia de seguridad de Switch (JKSV o Checkpoint), un emulador (Yuzu, Ryujinx y sus "
-     "derivados) u otro Project Dodo."},
+     "derivados) u otro Project Horizons."},
     {"saves.import.warning", "Al importar se reemplaza tu isla actual. Antes se hace una copia de seguridad."},
     {"saves.import.ok", "Partida importada. Reinicia el juego para cargarla."},
     {"saves.import.fail", "Esa carpeta no contiene una partida de Animal Crossing ({})."},
@@ -1240,7 +1240,7 @@ const Entry kFr[] = {
     {"saves.import", "Importer une sauvegarde…"},
     {"saves.import.desc",
      "Depuis une sauvegarde Switch (JKSV ou Checkpoint), un émulateur (Yuzu, Ryujinx et leurs dérivés) ou "
-     "un autre Project Dodo."},
+     "un autre Project Horizons."},
     {"saves.import.warning", "L'importation remplace votre île actuelle. Une copie de secours est faite avant."},
     {"saves.import.ok", "Sauvegarde importée. Redémarrez le jeu pour la charger."},
     {"saves.import.fail", "Ce dossier ne contient pas de sauvegarde d'Animal Crossing ({})."},
@@ -1477,7 +1477,7 @@ const Entry kDe[] = {
     {"saves.import", "Spielstand importieren…"},
     {"saves.import.desc",
      "Aus einem Switch-Backup (JKSV oder Checkpoint), einem Emulator (Yuzu, Ryujinx und deren Forks) oder "
-     "einem anderen Project Dodo."},
+     "einem anderen Project Horizons."},
     {"saves.import.warning", "Beim Importieren wird deine aktuelle Insel ersetzt. Vorher wird ein Backup erstellt."},
     {"saves.import.ok", "Spielstand importiert. Starte das Spiel neu, um ihn zu laden."},
     {"saves.import.fail", "Dieser Ordner enthält keinen Animal-Crossing-Spielstand ({})."},
@@ -1683,7 +1683,7 @@ const Entry kIt[] = {
     {"saves.import", "Importa salvataggio…"},
     {"saves.import.desc",
      "Da un backup di Switch (JKSV o Checkpoint), da un emulatore (Yuzu, Ryujinx e i loro fork) o da un "
-     "altro Project Dodo."},
+     "altro Project Horizons."},
     {"saves.import.warning", "L'importazione sostituisce la tua isola attuale. Prima viene creato un backup."},
     {"saves.import.ok", "Salvataggio importato. Riavvia il gioco per caricarlo."},
     {"saves.import.fail", "Questa cartella non contiene un salvataggio di Animal Crossing ({})."},
@@ -1888,7 +1888,7 @@ const Entry kNl[] = {
     {"saves.import", "Opgeslagen data importeren…"},
     {"saves.import.desc",
      "Vanuit een Switch-back-up (JKSV of Checkpoint), een emulator (Yuzu, Ryujinx en hun forks) of een "
-     "andere Project Dodo."},
+     "andere Project Horizons."},
     {"saves.import.warning", "Importeren vervangt je huidige eiland. Er wordt eerst een back-up gemaakt."},
     {"saves.import.ok", "Opgeslagen data geïmporteerd. Start het spel opnieuw om ze te laden."},
     {"saves.import.fail", "Die map bevat geen opgeslagen data van Animal Crossing ({})."},
@@ -2093,7 +2093,7 @@ const Entry kRu[] = {
     {"saves.import", "Импортировать сохранение…"},
     {"saves.import.desc",
      "Из резервной копии Switch (JKSV или Checkpoint), эмулятора (Yuzu, Ryujinx и их форки) или другого "
-     "Project Dodo."},
+     "Project Horizons."},
     {"saves.import.warning", "Импорт заменит ваш текущий остров. Сначала будет создана резервная копия."},
     {"saves.import.ok", "Сохранение импортировано. Перезапустите игру, чтобы загрузить его."},
     {"saves.import.fail", "В этой папке нет сохранения Animal Crossing ({})."},
@@ -2295,7 +2295,7 @@ const Entry kJa[] = {
     {"saves.import", "セーブデータをインポート…"},
     {"saves.import.desc",
      "Switch のバックアップ（JKSV または Checkpoint）、エミュレーター（Yuzu、Ryujinx とその派生版）、または"
-     "別の Project Dodo から読み込みます。"},
+     "別の Project Horizons から読み込みます。"},
     {"saves.import.warning", "インポートすると現在の島が置き換わります。先にバックアップが作成されます。"},
     {"saves.import.ok", "セーブデータをインポートしました。読み込むにはゲームを再起動してください。"},
     {"saves.import.fail", "このフォルダーには「あつまれ どうぶつの森」のセーブデータがありません（{}）。"},
@@ -2494,7 +2494,7 @@ const Entry kKo[] = {
     {"saves.open_folder", "세이브 폴더 열기"},
     {"saves.import", "세이브 데이터 가져오기…"},
     {"saves.import.desc",
-     "Switch 백업(JKSV 또는 Checkpoint), 에뮬레이터(Yuzu, Ryujinx 및 그 파생 버전) 또는 다른 Project Dodo에서 "
+     "Switch 백업(JKSV 또는 Checkpoint), 에뮬레이터(Yuzu, Ryujinx 및 그 파생 버전) 또는 다른 Project Horizons에서 "
      "가져옵니다."},
     {"saves.import.warning", "가져오면 현재 섬이 대체됩니다. 먼저 백업이 만들어집니다."},
     {"saves.import.ok", "세이브 데이터를 가져왔습니다. 불러오려면 게임을 다시 시작하세요."},
@@ -2688,7 +2688,7 @@ const Entry kZhCn[] = {
     {"saves.open_folder", "打开存档文件夹"},
     {"saves.import", "导入存档…"},
     {"saves.import.desc",
-     "可从 Switch 备份（JKSV 或 Checkpoint）、模拟器（Yuzu、Ryujinx 及其分支）或另一个 Project Dodo 导入。"},
+     "可从 Switch 备份（JKSV 或 Checkpoint）、模拟器（Yuzu、Ryujinx 及其分支）或另一个 Project Horizons 导入。"},
     {"saves.import.warning", "导入会替换当前的岛屿。导入前会先进行备份。"},
     {"saves.import.ok", "存档已导入。请重新启动游戏以加载。"},
     {"saves.import.fail", "该文件夹中没有《集合啦！动物森友会》的存档（{}）。"},
@@ -2880,7 +2880,7 @@ const Entry kZhTw[] = {
     {"saves.open_folder", "開啟存檔資料夾"},
     {"saves.import", "匯入存檔…"},
     {"saves.import.desc",
-     "可從 Switch 備份（JKSV 或 Checkpoint）、模擬器（Yuzu、Ryujinx 及其分支）或另一個 Project Dodo 匯入。"},
+     "可從 Switch 備份（JKSV 或 Checkpoint）、模擬器（Yuzu、Ryujinx 及其分支）或另一個 Project Horizons 匯入。"},
     {"saves.import.warning", "匯入會取代目前的島嶼。匯入前會先建立備份。"},
     {"saves.import.ok", "存檔已匯入。請重新啟動遊戲以載入。"},
     {"saves.import.fail", "這個資料夾中沒有《集合啦！動物森友會》的存檔（{}）。"},

@@ -735,7 +735,7 @@ void scan_recomps(Scan& s) {
         for (const fs::path& d : subdirs(*sub ? h / sub : h)) {
             if (lower(utf8(d.filename())).find("acnh") == std::string::npos) continue;
             fs::path p = d / "private" / "acnh" / "user" / "device_save";
-            if (flat_save(p, nullptr)) s.add("Project Dodo (" + utf8(d.filename()) + ")", p);
+            if (flat_save(p, nullptr)) s.add("Project Horizons (" + utf8(d.filename()) + ")", p);
         }
 }
 

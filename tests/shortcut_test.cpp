@@ -35,16 +35,17 @@ static std::string read(const fs::path& p) {
 static void windows_links() {
     const std::wstring exe = L"C:\\Games\\ACNHRecomp\\ACNHRecomp Launcher.exe";
     CHECK(is_our_shortcut({true, exe, L"", L"ACNHRecomp"}));
-    CHECK(is_our_shortcut({true, exe, L"", L"Project Dodo"}));
+    CHECK(is_our_shortcut({true, exe, L"", L"Project Horizons"}));
+    CHECK(is_our_shortcut({true, exe, L"", L"Project Dodo"}));  // the name before
     CHECK(is_our_shortcut({true, L"D:\\old place\\ACNHRecomp Launcher.exe", L"", L"ACNHRecomp"}));  // moved since
-    CHECK(is_our_shortcut({true, L"c:\\games\\acnhrecomp launcher.EXE", L"", L"Project Dodo"}));
+    CHECK(is_our_shortcut({true, L"c:\\games\\acnhrecomp launcher.EXE", L"", L"Project Horizons"}));
     // the player's own
     CHECK(!is_our_shortcut({true, exe, L"", L""}));
     CHECK(!is_our_shortcut({true, exe, L"", L"My island"}));
     CHECK(!is_our_shortcut({true, exe, L"", L"ACNHRecomp "}));
     CHECK(!is_our_shortcut({true, exe, L"", L"project dodo"}));
     CHECK(!is_our_shortcut({true, exe, L"--mine", L"ACNHRecomp"}));
-    CHECK(!is_our_shortcut({true, exe, L" ", L"Project Dodo"}));
+    CHECK(!is_our_shortcut({true, exe, L" ", L"Project Horizons"}));
     CHECK(!is_our_shortcut({true, L"C:\\Games\\ACNH", L"", L"ACNHRecomp"}));
     CHECK(!is_our_shortcut({true, L"C:\\Games\\acnh.exe", L"", L"ACNHRecomp"}));
     CHECK(!is_our_shortcut({true, L"C:\\Games\\My ACNHRecomp Launcher.exe", L"", L"ACNHRecomp"}));
@@ -56,8 +57,9 @@ static void windows_links() {
 }
 
 static void desktop_entries() {
-    const std::string now = desktop_entry("Project Dodo", "/opt/dodo/"), old = desktop_entry("ACNHRecomp", "/home/a b/x/");
+    const std::string now = desktop_entry("Project Horizons", "/opt/dodo/"), old = desktop_entry("ACNHRecomp", "/home/a b/x/");
     CHECK(is_our_desktop_entry(now) && is_our_desktop_entry(old));
+    CHECK(is_our_desktop_entry(desktop_entry("Project Dodo", "/opt/dodo/")));  // the name before
     // 0.11.0's, as it wrote it
     CHECK(old == "[Desktop Entry]\nType=Application\nName=ACNHRecomp\nComment=Animal Crossing: New Horizons, recompiled\n"
                  "Exec=\"/home/a b/x/ACNHRecomp Launcher\"\nPath=/home/a b/x/\nIcon=io.github.acnhrecomp\nTerminal=false\n"
@@ -70,7 +72,7 @@ static void desktop_entries() {
     CHECK(!is_our_desktop_entry("[Desktop Entry]\nName=ACNHRecomp\nPath="));
     CHECK(!is_our_desktop_entry(with("Exec=", "Exec=env MANGOHUD=1 ")));
     CHECK(!is_our_desktop_entry(with("Launcher\"", "Launcher\" --mine")));
-    CHECK(!is_our_desktop_entry(with("Name=Project Dodo", "Name=My island")));
+    CHECK(!is_our_desktop_entry(with("Name=Project Horizons", "Name=My island")));
     CHECK(!is_our_desktop_entry(with("Exec=\"/opt/dodo/", "Exec=\"/elsewhere/")));
     CHECK(!is_our_desktop_entry(now + "Hidden=true\n"));
 }
@@ -81,16 +83,16 @@ static void placing(const fs::path& dir) {
     auto ours = [](const fs::path& p) { return read(p) == "ours"; };
     auto make = [](const fs::path& p) { return write(p, "ours"), Placed::Made; };
     auto fail = [](const fs::path&) { return Placed::Failed; };
-    CHECK(place_shortcut(now, old, ours, make) == Placed::Made && read(now) == "ours");
+    CHECK(place_shortcut(now, {old}, ours, make) == Placed::Made && read(now) == "ours");
     write(old, "ours");
-    CHECK(place_shortcut(now, old, ours, fail) == Placed::Failed && fs::exists(old));  // not made: the old one stays
-    CHECK(place_shortcut(now, old, ours, make) == Placed::Made && !fs::exists(old));
+    CHECK(place_shortcut(now, {old}, ours, fail) == Placed::Failed && fs::exists(old));  // not made: the old one stays
+    CHECK(place_shortcut(now, {old}, ours, make) == Placed::Made && !fs::exists(old));
     write(old, "the player's");
-    CHECK(place_shortcut(now, old, ours, make) == Placed::Made && read(old) == "the player's");
+    CHECK(place_shortcut(now, {old}, ours, make) == Placed::Made && read(old) == "the player's");
     write(old, "ours"), write(now, "the player's");
-    CHECK(place_shortcut(now, old, ours, make) == Placed::Taken && read(now) == "the player's" && read(old) == "ours");
+    CHECK(place_shortcut(now, {old}, ours, make) == Placed::Taken && read(now) == "the player's" && read(old) == "ours");
     fs::remove(now), fs::create_directory(now);
-    CHECK(place_shortcut(now, old, ours, make) == Placed::Taken && fs::is_directory(now) && fs::exists(old));
+    CHECK(place_shortcut(now, {old}, ours, make) == Placed::Taken && fs::is_directory(now) && fs::exists(old));
 }
 
 #ifndef _WIN32
@@ -104,7 +106,7 @@ static void no_access(const fs::path& dir) {
         fs::remove_all(shut), fs::create_directories(shut);
         if (holds) write(shut / "now", "the player's");
         fs::permissions(shut, fs::perms::none);
-        CHECK(place_shortcut(shut / "now", shut / "old", ours, make) == Placed::Failed);
+        CHECK(place_shortcut(shut / "now", {shut / "old"}, ours, make) == Placed::Failed);
         CHECK(place_alias(shut, "/Applications/ACNHRecomp.app", dir) == Placed::Failed);
         fs::permissions(shut, fs::perms::owner_all);
         CHECK(fs::exists(shut / "now") == holds && (!holds || read(shut / "now") == "the player's"));
@@ -118,7 +120,7 @@ static void no_access(const fs::path& dir) {
 
 #ifndef _WIN32  // symlinks need a privilege there, and only Macs have the alias
 static void mac_aliases(const fs::path& home) {
-    const fs::path desk = home / "Desktop", now = desk / "Project Dodo", old = desk / "ACNHRecomp";
+    const fs::path desk = home / "Desktop", now = desk / "Project Horizons", old = desk / "ACNHRecomp";
     const fs::path app = "/Applications/ACNHRecomp.app", own = home / "Applications" / "ACNHRecomp.app";
     auto clear = [&] { fs::remove_all(desk), fs::create_directories(desk); };
     fs::create_directories(home / "Games" / "ACNH");
@@ -131,6 +133,8 @@ static void mac_aliases(const fs::path& home) {
         CHECK(place_alias(desk, own, home) == Placed::Made && fs::read_symlink(now) == own && !fs::is_symlink(old));
     }
     CHECK(place_alias(desk, app, home) == Placed::Made && fs::read_symlink(now) == app);
+    clear(), fs::create_symlink(app, desk / "Project Dodo");  // the alias under the name before
+    CHECK(place_alias(desk, app, home) == Placed::Made && !fs::is_symlink(desk / "Project Dodo"));
     // the player's link under the old name
     clear(), fs::create_symlink(home / "Games" / "ACNH", old);
     CHECK(place_alias(desk, app, home) == Placed::Made && fs::read_symlink(old) == home / "Games" / "ACNH");
@@ -158,7 +162,7 @@ static void mac_aliases(const fs::path& home) {
 static void publishing(const fs::path& dir) {
     fs::create_directories(dir);
     const fs::path to = dir / "app.desktop";
-    const std::string now = desktop_entry("Project Dodo", "/opt/dodo/"), old = desktop_entry("ACNHRecomp", "/opt/old/");
+    const std::string now = desktop_entry("Project Horizons", "/opt/dodo/"), old = desktop_entry("ACNHRecomp", "/opt/old/");
     auto ours = [](const fs::path& p) { return fs::is_regular_file(fs::symlink_status(p)) && is_our_desktop_entry(read(p)); };
     auto make = [&](const fs::path& p) { return publish_file(p, now, ours); };
     auto files = [&] { return std::distance(fs::directory_iterator(dir), fs::directory_iterator()); };

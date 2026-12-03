@@ -1,11 +1,11 @@
 // The launcher on this computer's desktop, and new releases (launcher.h, "desktop.cpp").
 //
 // add_to_desktop(): a shortcut to the launcher, with the app's icon, where a player starts programs:
-//  - Windows: "Project Dodo.lnk" on the desktop and in the Start menu (the icon is the executable's,
-//    assets/acnhrecomp.rc), in place of the ACNHRecomp.lnk that 0.11.0 and before made;
+//  - Windows: "Project Horizons.lnk" on the desktop and in the Start menu (the icon is the executable's,
+//    assets/acnhrecomp.rc), in place of the Project Dodo.lnk and ACNHRecomp.lnk earlier releases made;
 //  - macOS: ACNHRecomp.app copied into Applications (/Applications, else ~/Applications), freed of the download
-//    quarantine, and an alias of it on the desktop ("Project Dodo"; the bundle keeps its file name, which
-//    installed copies and the release packages share; Info.plist names it Project Dodo);
+//    quarantine, and an alias of it on the desktop ("Project Horizons"; the bundle keeps its file name, which
+//    installed copies and the release packages share; Info.plist names it Project Horizons);
 //  - Linux: io.github.acnhrecomp.desktop in the applications menu and on the desktop, its icon in the user's theme
 //    (acnhrecomp.png from the package). The game and the launcher take that app id, so Wayland finds the icon.
 // Only what the launcher made is replaced or removed (shortcut.h); anything else under its name stays.
@@ -206,7 +206,7 @@ DesktopResult add_to_desktop() {
     for (const fs::path& place : {desktop, programs}) {
         if (place.empty()) continue;
         const fs::path lnk = place / L"" NX_PRODUCT_NAME ".lnk";
-        note(place_shortcut(lnk, place / L"ACNHRecomp.lnk",
+        note(place_shortcut(lnk, {place / L"Project Dodo.lnk", place / L"ACNHRecomp.lnk"},
                             [](const fs::path& p) { return is_our_shortcut(read_link(p)); },
                             [&](const fs::path& p) { return make_link(p, exe) ? Placed::Made : Placed::Failed; }), lnk);
     }

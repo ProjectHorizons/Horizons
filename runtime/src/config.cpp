@@ -397,7 +397,7 @@ bool config_save() {
         if (logged != errno) logged = errno, log("config: cannot write %s (%s): settings are not saved", tmp.c_str(), std::strerror(errno));
         return false;
     }
-    std::fprintf(f, "# Project Dodo settings (edited by the settings screen; F1 or Minus+Plus in game)\n");
+    std::fprintf(f, "# Project Horizons settings (edited by the settings screen; F1 or Minus+Plus in game)\n");
     for (const auto& s : sections) {
         std::fprintf(f, "\n[%s]\n", s.c_str());
         for (const auto& e : g_entries)

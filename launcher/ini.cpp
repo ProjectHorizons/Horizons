@@ -71,7 +71,7 @@ bool Ini::save() {
     }
     std::ofstream f(u8(path_ + ".tmp"), std::ios::trunc);
     if (!f) return false;
-    f << "# Project Dodo settings\n";
+    f << "# Project Horizons settings\n";
     for (const auto& s : sections) {
         f << "\n[" << s << "]\n";
         for (const auto& [k, v] : entries_)

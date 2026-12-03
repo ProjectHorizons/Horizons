@@ -37,9 +37,9 @@ constexpr size_t kMessageSize = 512;  // more than the texts below and the longe
 void message(bool compat_runs, char (&out)[kMessageSize]) {  // this player does not run here; acnh_compat would
     const char* parts[] = {
         "This processor lacks ", lacking(compat_runs ? NX_X86_LEVEL_BUILT : nx::x86::kV2),
-        compat_runs ? ", which this build of the game needs (" : ", which Project Dodo needs",
+        compat_runs ? ", which this build of the game needs (" : ", which Project Horizons needs",
         compat_runs ? nx::x86::name(NX_X86_LEVEL_BUILT) : "",
-        compat_runs ? "). Start the game from the Project Dodo launcher: it picks the player made for this computer "
+        compat_runs ? "). Start the game from the Project Horizons launcher: it picks the player made for this computer "
                       "(acnh_compat)."
                     : ": it runs on 64-bit processors with SSE4.2 (Intel Core 1st generation, AMD FX or newer).",
         "\n"};
@@ -78,7 +78,7 @@ int __cdecl guard() {
     message(compat_runs, m);
     DWORD written;
     WriteFile(GetStdHandle(STD_ERROR_HANDLE), m, DWORD(lstrlenA(m)), &written, nullptr);
-    MessageBoxA(nullptr, m, "Project Dodo", MB_OK | MB_ICONERROR);
+    MessageBoxA(nullptr, m, "Project Horizons", MB_OK | MB_ICONERROR);
     ExitProcess(1);
 }
 }  // namespace

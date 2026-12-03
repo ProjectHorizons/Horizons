@@ -31,7 +31,7 @@ case $OS in
            LIBS='SDL3 (zlib licence), the Vulkan loader and MoltenVK (Apache 2.0), libvpx, libvorbis and libogg (BSD).'
            EOL=$'\n' ;;
   linux)   START='run "./Start ACNHRecomp.sh" (or open it from your file manager).'
-           KEEP='"Add to desktop" on the launcher'"'"'s home page adds Project Dodo, with its icon, to the applications
+           KEEP='"Add to desktop" on the launcher'"'"'s home page adds Project Horizons, with its icon, to the applications
    menu and to the desktop (keep this folder where it is: the shortcut points into it).'
            NEEDS='a 64-bit x86 PC (a CPU with SSE4.2: Intel Core 1st generation / AMD FX or newer), glibc 2.35 or newer (Ubuntu 22.04,
    Fedora 36, Debian 12 and newer) and a Vulkan 1.3 driver (Mesa, or NVIDIA'"'"'s): sudo apt install mesa-vulkan-drivers'
@@ -43,7 +43,7 @@ VERSION=${3:-$(git describe --tags --always 2>/dev/null || echo dev)}
 
 text() {
 cat <<EOF
-Project Dodo $VERSION - New Horizons Recomp
+Project Horizons $VERSION - New Horizons Recomp
 $(printf '%*s' $((35 + ${#VERSION})) '' | tr ' ' '=')
 
 A native PC port of Animal Crossing: New Horizons made by static recompilation (formerly
@@ -56,10 +56,10 @@ your saves (the "user" folder inside your game folder) before playing.
 1. Extract your game files
    Install update 3.0.3 in your emulator, then extract the ExeFS and the RomFS of your own copy: Ryujinx,
    right-click the game > Extract Data > ExeFS, and again > RomFS; yuzu or Eden, right-click > Dump RomFS (Full),
-   with Dump ExeFS turned on in the debugging settings. Project Dodo never reads NSP, XCI or NCA files and never
+   with Dump ExeFS turned on in the debugging settings. Project Horizons never reads NSP, XCI or NCA files and never
    uses keys.
 
-2. Start Project Dodo
+2. Start Project Horizons
    Extract this package anywhere, whole (its tools prepare the game), then
    $START
 
@@ -67,7 +67,7 @@ your saves (the "user" folder inside your game folder) before playing.
    In the launcher, choose "Prepare the game from your extracted files", pick what you extracted and where the
    game folder goes (about 11 GB), and wait: it recompiles the game's code and compiles it for this computer, once.
    Then Play. Next time, the launcher remembers the folder (its home page: Play, Settings). A folder prepared
-   before, by Project Dodo or by ACNHRecomp-Importer, can be chosen as it is.
+   before, by Project Horizons or by ACNHRecomp-Importer, can be chosen as it is.
 
 4. Keep it handy
    $KEEP
@@ -109,7 +109,7 @@ if [ -n "$4" ]; then
   cp private/third_party/imgui/LICENSE.txt "$L/LICENSE-imgui.txt"  # where tools/package_release_*.sh fetch it
 fi
 {
-  echo "Project Dodo release packages carry these libraries, unmodified, under their own licences (the licence texts"
+  echo "Project Horizons release packages carry these libraries, unmodified, under their own licences (the licence texts"
   echo "named below are in the licenses folder):"
   echo
   echo "$LIBS"
