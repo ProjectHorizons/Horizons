@@ -11,17 +11,8 @@
 </div>
 
 <p align="center">
-  <a href="https://discord.gg/VJW9Dtdu7a">
+  <a href="https://discord.gg/BfkxwynZBM">
     <img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord Community">
-  </a>
-  <a href="https://github.com/sponsors/Nycolazs">
-    <img src="https://img.shields.io/badge/GitHub%20Sponsors-Support-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors">
-  </a>
-  <a href="https://ko-fi.com/nycolazs">
-    <img src="https://img.shields.io/badge/Ko--fi-Support-FF5E5B?style=for-the-badge&logo=kofi&logoColor=white" alt="Ko-fi">
-  </a>
-  <a href="https://buymeacoffee.com/nycolazs">
-    <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee">
   </a>
 </p>
 
@@ -43,11 +34,11 @@ natively, and the game's NVN graphics calls are translated to **Vulkan**. It is 
 
 ## Community
 
-[![Join our Discord](https://img.shields.io/badge/Discord-Join%20our%20Community%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VJW9Dtdu7a)
+[![Join our Discord](https://img.shields.io/badge/Discord-Join%20our%20Community%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/BfkxwynZBM)
 
 > [!TIP]
 > **Join our Discord Server!** Connect with fellow players, testers, and developers:
-> [**discord.gg/VJW9Dtdu7a**](https://discord.gg/VJW9Dtdu7a)
+> [**discord.gg/BfkxwynZBM**](https://discord.gg/BfkxwynZBM)
 
 Whether you're playing, helping test builds across different hardware, or following the project's progress, everyone is welcome!
 
@@ -56,26 +47,9 @@ Whether you're playing, helping test builds across different hardware, or follow
 - ⚙️ **Testing & Hardware**: Share logs, test results across different CPUs and GPUs, and report bugs.
 - 📢 **Development Updates**: Get real-time announcements, test builds, and sneak peeks at upcoming features.
 
-## Support the project
-
-Project Horizons and ACNHRecomp-Importer are free and open source, and they will stay that way. They are made in our free
-time, and every release, fix and answer on Discord takes many hours. If you enjoy the project and want to help it
-keep going, you can support it:
-
-- 💖 [GitHub Sponsors](https://github.com/sponsors/Nycolazs): monthly or one-time
-- ☕ [Ko-fi](https://ko-fi.com/nycolazs)
-- 🍵 [Buy Me a Coffee](https://buymeacoffee.com/nycolazs)
-
-Donations are completely optional and unlock nothing: every build, feature and fix stays free for everyone. They
-help pay for the time, the test devices and the hardware the project needs.
-
-Can't donate? Reporting bugs, sending pull requests, helping people on [Discord](https://discord.gg/VJW9Dtdu7a) and
-starring the repository help just as much. Thank you! 💚
-
 ## Contents
 
 - [Community](#community)
-- [Support the project](#support-the-project)
 - [Features](#features)
 - [Status](#status)
 - [Disclaimer](#disclaimer)
@@ -828,7 +802,7 @@ Yes. The island follows your computer's date, time and time zone.
 No. A build contains recompiled game code, so it has to be produced from your own dump.
 
 **Still need help or ran into an unexpected bug?**
-Join our [Discord Community](https://discord.gg/VJW9Dtdu7a) with your hardware details and log files (`private/acnh/nx_play.log`).
+Join our [Discord Community](https://discord.gg/BfkxwynZBM) with your hardware details and log files (`private/acnh/nx_play.log`).
 
 ## Repository layout
 

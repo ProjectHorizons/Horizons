@@ -69,7 +69,7 @@ const ImU32 kMint = rgb(78, 195, 179), kLagoonDeep = rgb(46, 156, 144);         
 const ImU32 kYellow = rgb(246, 211, 74), kSunDeep = rgb(217, 174, 34);                // sun
 const ImU32 kOrange = rgb(240, 164, 58), kRed = rgb(236, 122, 107), kBlue = rgb(92, 172, 222);
 // The project's Discord: help, news
-const char* const kDiscordUrl = "https://discord.gg/VJW9Dtdu7a";
+const char* const kDiscordUrl = "https://discord.gg/BfkxwynZBM";
 const ImU32 kPurple = rgb(166, 138, 214), kBrown = rgb(176, 140, 100), kGrey = rgb(218, 204, 168);
 const ImU32 kWhite = rgb(255, 255, 255);
 

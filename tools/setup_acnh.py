@@ -244,7 +244,7 @@ def msvc_env():
     return env
 
 
-DISCORD = "https://discord.gg/VJW9Dtdu7a"  # help
+DISCORD = "https://discord.gg/BfkxwynZBM"  # help
 
 
 def from_importer(game):
