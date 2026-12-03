@@ -865,7 +865,11 @@ endif()
 if(NOT NX_GIT_DESCRIBE)
     set(NX_GIT_DESCRIBE "dev")
 endif()
-target_compile_definitions(${NX_GAME} PRIVATE NX_VERSION_STRING="${NX_GIT_DESCRIBE}")
+# Only on the files that show it, so a new commit recompiles those alone (CI's compiler cache, build.yml); config.cpp
+# is config_test's too, which has its own.
+set_property(SOURCE runtime/src/config.cpp runtime/src/bug_report.cpp runtime/src/ui/settings.cpp
+             runtime/src/platform_sdl.cpp runtime/src/platform_linux.cpp runtime/src/platform_mac.cpp APPEND PROPERTY
+             COMPILE_DEFINITIONS $<$<STREQUAL:$<TARGET_PROPERTY:NAME>,${NX_GAME}>:NX_VERSION_STRING="${NX_GIT_DESCRIBE}">)
 
 if("subsdk0" IN_LIST NX_MODULES AND NOT NX_GAME_FROM_FOLDER)
     target_compile_definitions(${NX_GAME} PRIVATE NX_HAS_SUBSDK0)

@@ -1,0 +1,15 @@
+# Does nothing itself: each run of it starts Labeler (labeler.yml), which labels the pull request.
+name: Pull request
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: echo "Labeler labels pull request ${{ github.event.pull_request.number }}"

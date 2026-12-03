@@ -69,8 +69,10 @@ if(NOT NX_LAUNCHER_DESCRIBE)
     set(NX_LAUNCHER_DESCRIBE "dev")
 endif()
 # NX_LAUNCHER_SOURCE_DIR: where tools/setup_acnh.py is when the launcher runs from its build folder.
-target_compile_definitions(acnhrecomp_launcher PRIVATE NX_HAVE_SDL3 NX_LAUNCHER_UI NX_VERSION_STRING="${NX_LAUNCHER_DESCRIBE}"
-                           NX_LAUNCHER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_definitions(acnhrecomp_launcher PRIVATE NX_HAVE_SDL3 NX_LAUNCHER_UI NX_LAUNCHER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+# Only on the files that show it, so a new commit recompiles those alone (CI's compiler cache, build.yml).
+set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/prepare_job.cpp APPEND PROPERTY
+             COMPILE_DEFINITIONS NX_VERSION_STRING="${NX_LAUNCHER_DESCRIBE}")
 if(WIN32)
     # SDL3.dll next to the launcher, so it starts from a double click (as the game, CMakeLists.txt).
     add_custom_command(TARGET acnhrecomp_launcher POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different

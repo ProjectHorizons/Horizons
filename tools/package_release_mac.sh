@@ -71,12 +71,12 @@ PLIST
 notice() {  # <library>: the licence files of the Homebrew keg it is in (<...>/Cellar/<name>/<version>)
     local real rest name keg
     real=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1")
-    case $real in */Cellar/*/*/*) ;; *) tools/copy_notice.sh "$R" "$(basename "$1" .dylib)" optional; return ;; esac
+    case $real in */Cellar/*/*/*) ;; *) tools/copy_notice.sh "$R/licenses" "$(basename "$1" .dylib)" optional; return ;; esac
     rest=${real#*/Cellar/}
     name=${rest%%/*}
     rest=${rest#*/}
     keg=${real%%/Cellar/*}/Cellar/$name/${rest%%/*}
-    tools/copy_notice.sh "$R" "$name" optional "$keg"/LICEN[CS]E* "$keg"/COPYING* "$keg"/COPYRIGHT*
+    tools/copy_notice.sh "$R/licenses" "$name" optional "$keg"/LICEN[CS]E* "$keg"/COPYING* "$keg"/COPYRIGHT*
 }
 bundle() {  # <binary>: its Homebrew dependencies, recursively
     local dep base
