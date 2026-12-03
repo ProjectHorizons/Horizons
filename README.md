@@ -895,7 +895,7 @@ and [docs/STATUS.md](docs/STATUS.md) (problems found and fixed).
 
 ### Contributors
 
-- [Nycolazs](https://github.com/Nycolazs): project creator and maintainer — recompilation, runtime, launcher, and
+- [Nycolazs](https://github.com/Nycolazs): creator of the forked recomp, Project Dodo — recompilation, runtime, launcher, and
   releases.
 - [erickgodev](https://github.com/erickgodev): controller navigation in the launcher and in-game settings, controller
   vibration, launcher fullscreen, and related UI fixes.
