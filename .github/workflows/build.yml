@@ -3,7 +3,8 @@
 # ziglang.org checked against its SHA-256, and tools/shaders, the shader tool built here with .NET NativeAOT) with
 # acnh_prepare; nothing of the game. One per system, each built on the oldest one it should run on (about 100 MB
 # each, far under GitHub's 2 GB per release file). Run from the Actions tab (Build > Run workflow); each package is an
-# artifact of the run.
+# artifact of the run. Each pull request is built too, and pr-artifacts.yml comments the packages on it. A compiler
+# cache (ccache) and vcpkg's binary cache keep what the last run compiled.
 name: Build
 
 on:
@@ -13,9 +14,15 @@ on:
         description: "Version in the package names (empty: the commit's short hash)"
         required: false
         default: ""
+  pull_request:
+    paths-ignore: ["docs/**", "**.md", "android/**", "tests/**", ".github/labeler.yml"]
 
 permissions:
   contents: read
+
+concurrency:  # a pull request pushed again cancels the build of what it had
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   SDL3: "3.4.16"          # as tools/setup_acnh.py
@@ -33,8 +40,10 @@ jobs:
       - id: v
         env:
           INPUT: ${{ inputs.version }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}  # a pull request's run is of a merge commit
         run: |
-          v=${INPUT:-${GITHUB_SHA::7}}
+          v=${INPUT:-${PR:+pr$PR-}${SHA::7}}
           [[ $v =~ ^[A-Za-z0-9._-]+$ ]] || { echo "version: letters, digits and . _ - only"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
@@ -61,14 +70,40 @@ jobs:
           curl -fsSL -o "$T/sdl.zip" "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3/SDL3-devel-$SDL3-VC.zip"
           7z x -bso0 -o"$RUNNER_TEMP" "$RUNNER_TEMP/sdl.zip"
           curl -fsSL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v$VK_HEADERS.tar.gz" | tar -xz -C "$T"
+      - id: image
+        run: echo "version=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6  # vcpkg's binary cache: its builds of the libraries
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ steps.image.outputs.version }}-${{ github.run_id }}  # saved each run (a few MB): new ports too
+          restore-keys: vcpkg-${{ steps.image.outputs.version }}-
       - name: libvpx, libvorbis (vcpkg)
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ runner.temp }}/vcpkg-cache,readwrite
         run: |
+          mkdir -p "$(cygpath -u "$RUNNER_TEMP")/vcpkg-cache"
           "$(cygpath -u "$VCPKG_INSTALLATION_ROOT")/vcpkg.exe" install libvpx:x64-windows-static-md-release \
               libvorbis:x64-windows-static-md-release zlib:x64-windows-static-md-release --disable-metrics
       - uses: actions/setup-dotnet@v5  # the shader tool; NativeAOT links with the Visual Studio C++ tools above
         with:
           dotnet-version: ${{ env.DOTNET }}
+      - uses: actions/cache@v6  # zig as tools/fetch_zig.py fetches (checked against its SHA-256) and trims it
+        with:
+          path: private/release/zig-*
+          key: zig-${{ runner.os }}-${{ hashFiles('tools/fetch_zig.py') }}
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 1G
+          evict-old-files: job  # keeps what this build used
       - name: Package
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          # The player's precompiled header (Windows only): clang refuses one ccache hands back with another time of
+          # cmake_pch.cxx in it, and ccache caches the files that use one only with this sloppiness.
+          CXXFLAGS: -Xclang -fno-pch-timestamp
+          CCACHE_SLOPPINESS: pch_defines,time_macros
         run: |
           export PATH="/c/Program Files/LLVM/bin:$PATH"
           T=$(cygpath -m "$RUNNER_TEMP")
@@ -98,7 +133,19 @@ jobs:
       - uses: actions/setup-dotnet@v5  # the shader tool (NativeAOT, with Xcode's command line tools)
         with:
           dotnet-version: ${{ env.DOTNET }}
+      - uses: actions/cache@v6  # zig as tools/fetch_zig.py fetches (checked against its SHA-256) and trims it
+        with:
+          path: private/release/zig-*
+          key: zig-${{ runner.os }}-${{ hashFiles('tools/fetch_zig.py') }}
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 1G
+          evict-old-files: job  # keeps what this build used
       - name: Package
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: tools/package_release_mac.sh "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
@@ -133,21 +180,40 @@ jobs:
       - uses: actions/setup-dotnet@v5  # the shader tool
         with:
           dotnet-version: ${{ env.DOTNET }}
-      - name: SDL3, Vulkan headers
+      - name: Vulkan headers
         run: |
           # Ubuntu 22.04's Vulkan headers (1.3.204) are older than the runtime's
           curl -fsSL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v$VK_HEADERS.tar.gz" |
             tar -xz -C "$RUNNER_TEMP"
+      - uses: actions/cache@v6
+        id: sdl3
+        with:
+          path: ${{ runner.temp }}/sdl3
+          key: sdl3-${{ env.SDL3 }}-ubuntu-22.04
+      - name: SDL3
+        if: steps.sdl3.outputs.cache-hit != 'true'
+        run: |
           curl -fsSL "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3/SDL3-$SDL3.tar.gz" |
             tar -xz -C "$RUNNER_TEMP"
           cmake -S "$RUNNER_TEMP/SDL3-$SDL3" -B "$RUNNER_TEMP/sdl3-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
                 -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3"
           cmake --build "$RUNNER_TEMP/sdl3-build"
           cmake --install "$RUNNER_TEMP/sdl3-build"
+      - uses: actions/cache@v6  # zig as tools/fetch_zig.py fetches (checked against its SHA-256) and trims it
+        with:
+          path: private/release/zig-*
+          key: zig-${{ runner.os }}-${{ hashFiles('tools/fetch_zig.py') }}
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 1G
+          evict-old-files: job  # keeps what this build used
       - name: Package
         env:
           CC: clang-18
           CXX: clang++-18
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: tools/package_release_linux.sh "$VERSION" "$RUNNER_TEMP/sdl3" "$RUNNER_TEMP/Vulkan-Headers-$VK_HEADERS/include"
       - uses: actions/upload-artifact@v7
         with:

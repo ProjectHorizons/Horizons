@@ -1,0 +1,44 @@
+# Comments on a pull request with the packages Build made of it (build.yml), so it can be tried without building it.
+# A workflow of its own: a fork's pull request builds with a read-only token, and this one, run from the default
+# branch with a token that can comment, only reads that run's list of artifacts; nothing of the pull request is
+# checked out or run.
+name: PR artifacts
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const run = context.payload.workflow_run;
+            // run.pull_requests is empty for a fork's pull request: found by its head commit instead
+            const pulls = await github.paginate(github.rest.pulls.list, {owner, repo, state: 'open', per_page: 100});
+            const pr = pulls.find(p => p.head.sha === run.head_sha);
+            if (!pr) return core.notice(`no open pull request at ${run.head_sha} (pushed again since?)`);
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts,
+                                                    {owner, repo, run_id: run.id, per_page: 100});
+            // the names come from the pull request's own build.yml: plain file names only
+            const links = artifacts.filter(a => /^[\w.+-]+$/.test(a.name))
+              .map(a => `- [${a.name}](https://github.com/${owner}/${repo}/actions/runs/${run.id}/artifacts/${a.id})`);
+            if (!links.length) return core.notice('no artifacts');
+            const marker = '<!-- pr-artifacts -->';
+            const body = `${marker}\nPackages of ${run.head_sha.slice(0, 7)} to try ([build](${run.html_url})):\n\n` +
+                         `${links.join('\n')}\n\nDownloading them needs a GitHub login.`;
+            const comments = await github.paginate(github.rest.issues.listComments,
+                                                   {owner, repo, issue_number: pr.number, per_page: 100});
+            const old = comments.find(c => c.user.type === 'Bot' && c.body.startsWith(marker));
+            if (old) await github.rest.issues.updateComment({owner, repo, comment_id: old.id, body});
+            else await github.rest.issues.createComment({owner, repo, issue_number: pr.number, body});
