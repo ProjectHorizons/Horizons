@@ -895,18 +895,20 @@ and [docs/STATUS.md](docs/STATUS.md) (problems found and fixed).
 
 ### Contributors
 
-- [Nycolazs](https://github.com/Nycolazs): creator of the forked recomp, Project Dodo — recompilation, runtime, launcher, and
-  releases.
+- [SirOMGitsYOU](https://github.com/SirOMGitsYOU): creator and maintainer of Project Horizons — Amiibo / NFC support,
+  Time Travel, Auto-start overhaul, Mod Manager, NookKit JSON patch mod support, Multi Save system, Discord Rich
+  Presence integration, Camera App functionality, Nextendo + Online support, Ultrawide flicker fix, and FidelityFX /
+  DLSS in the Windows release.
+- [Rafacasari](https://github.com/Rafacasari): creator and maintainer of Project Horizons — GitHub Actions release
+  workflow.
+- [Nycolazs](https://github.com/Nycolazs): creator of the forked recomp, Project Dodo — recompilation, runtime,
+  launcher, and releases.
 - [erickgodev](https://github.com/erickgodev): controller navigation in the launcher and in-game settings, controller
   vibration, launcher fullscreen, and related UI fixes.
-- [SirOMGitsYOU](https://github.com/SirOMGitsYOU): Amiibo / NFC support, Time Travel, Auto-start overhaul, Mod Manager,
-  NookKit JSON patch mod support, Multi Save system, Discord Rich Presence integration, Camera App functionality,
-  Nextendo + Online support, Ultrawide flicker fix, and FidelityFX / DLSS in the Windows release.
 - [vzeol](https://github.com/vzeol): online / local play between computers, Discord Rich Presence, Windows packaging
   fixes, present pacing, and SpeedFix for 3.0.3.
 - [YaBoi69er](https://github.com/YaBoi69er): HDR output (scRGB / HDR10) and temporal AA / upscaling — NVIDIA DLSS,
   AMD FSR 3.1–4, and FSR 3 frame generation.
-- [Rafacasari](https://github.com/Rafacasari): GitHub Actions release workflow.
 - [RonyNjr](https://github.com/RonyNjr): Party Play — up to four controllers on macOS and Linux.
 - [cashcon57](https://github.com/cashcon57): recompiler — SADALP / UADALP 64-bit forms clear the destination's upper
   half.

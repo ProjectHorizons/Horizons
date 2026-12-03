@@ -4050,12 +4050,12 @@ void page_credits() {
     ImGui::Dummy(ImVec2(0, S(4)));
     text_small(tr("launcher.credits.contributors.desc"));
     ImGui::Dummy(ImVec2(0, S(6)));
+    credit_entry("SirOMGitsYOU", tr("launcher.credits.contrib.siromgitsyou"), "https://github.com/SirOMGitsYOU");
+    credit_entry("Rafacasari", tr("launcher.credits.contrib.rafacasari"), "https://github.com/Rafacasari");
     credit_entry("Nycolazs", tr("launcher.credits.contrib.nycolazs"), "https://github.com/Nycolazs");
     credit_entry("erickgodev", tr("launcher.credits.contrib.erickgodev"), "https://github.com/erickgodev");
-    credit_entry("SirOMGitsYOU", tr("launcher.credits.contrib.siromgitsyou"), "https://github.com/SirOMGitsYOU");
     credit_entry("vzeol", tr("launcher.credits.contrib.vzeol"), "https://github.com/vzeol");
     credit_entry("YaBoi69er", tr("launcher.credits.contrib.yaboi69er"), "https://github.com/YaBoi69er");
-    credit_entry("Rafacasari", tr("launcher.credits.contrib.rafacasari"), "https://github.com/Rafacasari");
     credit_entry("RonyNjr", tr("launcher.credits.contrib.ronynjr"), "https://github.com/RonyNjr");
     credit_entry("cashcon57", tr("launcher.credits.contrib.cashcon57"), "https://github.com/cashcon57");
     credit_entry("Norin", tr("launcher.credits.contrib.norin"), "https://www.artstation.com/norinn");
