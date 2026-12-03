@@ -85,7 +85,7 @@ Needs: $NEEDS
 Settings: in the launcher (Settings), or in the game with F1 (on a controller: Minus + Plus). Version 3.0.2 or
 3.0.3 of the game gets every fix of the port.
 
-Problems, questions, saves: our Discord (https://discord.gg/VJW9Dtdu7a) or the issues of
+Problems, questions, saves: our Discord (https://discord.gg/BfkxwynZBM) or the issues of
 https://github.com/Nycolazs/ACNHRecomp. A report made in the game's settings (About > Report a problem) helps a lot.
 
 Not affiliated with or endorsed by Nintendo. Animal Crossing is a trademark of Nintendo. Only play a copy you own.

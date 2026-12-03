@@ -156,7 +156,7 @@ bool load_game_or_explain() {
                                                 {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Close"}};
     const SDL_MessageBoxData box = {SDL_MESSAGEBOX_ERROR, nullptr, NX_PRODUCT_NAME, msg.c_str(), 2, buttons, nullptr};
     int pressed = 0;
-    if (SDL_ShowMessageBox(&box, &pressed) && pressed == 1) SDL_OpenURL("https://discord.gg/VJW9Dtdu7a");
+    if (SDL_ShowMessageBox(&box, &pressed) && pressed == 1) SDL_OpenURL("https://discord.gg/BfkxwynZBM");
     return false;
 }
 

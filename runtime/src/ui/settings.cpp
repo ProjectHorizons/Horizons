@@ -1647,7 +1647,7 @@ void report_section() {
 }
 
 // The project's Discord server (also launcher/pages.cpp)
-const char* const kDiscordUrl = "https://discord.gg/VJW9Dtdu7a";
+const char* const kDiscordUrl = "https://discord.gg/BfkxwynZBM";
 
 void page_discord() {
 #if !defined(__ANDROID__)  // Rich Presence talks to the Discord desktop app (discord_presence.cpp)
