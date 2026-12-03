@@ -1,7 +1,7 @@
 #!/bin/bash
 # The text files of a release package (tools/package_release_*.sh), in <folder>: README.txt (how to play, for that
-# system), LICENSE (this project's), THIRD-PARTY.txt (the libraries beside the executables and built in),
-# LICENSE-capstone*.txt (Capstone is built into the launcher and acnh_prepare; BSD 3-clause and LLVM's licence ask for
+# system), LICENSE (this project's), THIRD-PARTY.txt (the libraries beside the executables and built in), and in
+# licenses/ the texts of the others: LICENSE-capstone*.txt (Capstone is built into the launcher and acnh_prepare; BSD 3-clause and LLVM's licence ask for
 # their notice in a binary distribution), SPEEDFIX.txt (tmouh's SpeedFix, built in with them: CC BY-NC 4.0 asks for its
 # attribution), OFL-*.txt, LICENSE-Lucide.txt and LICENSE-ProggyClean.txt (the fonts built into the launcher and acnh:
 # their licences ask for their text in the package), LICENSE-Ryubing.txt and LICENSE-Spv.Generator.txt (the shader
@@ -95,19 +95,22 @@ EOF
 }
 text | sed "s/\$/${EOL%$'\n'}/" > "$DIR/README.txt"
 cp LICENSE "$DIR/LICENSE.txt"
-cp third_party/capstone/LICENSE.TXT "$DIR/LICENSE-capstone.txt"
-cp third_party/capstone/LICENSE_LLVM.TXT "$DIR/LICENSE-capstone-llvm.txt"
-cp prepare/recomp/acnh/SPEEDFIX.md "$DIR/SPEEDFIX.txt"
-cp assets/fonts/*.txt third_party/licenses/*.txt "$DIR/"
+L=$DIR/licenses  # the others' texts, out of the way of README.txt and the executables
+mkdir -p "$L"
+cp third_party/capstone/LICENSE.TXT "$L/LICENSE-capstone.txt"
+cp third_party/capstone/LICENSE_LLVM.TXT "$L/LICENSE-capstone-llvm.txt"
+cp prepare/recomp/acnh/SPEEDFIX.md "$L/SPEEDFIX.txt"
+cp assets/fonts/*.txt third_party/licenses/*.txt "$L/"
 if [ -n "$4" ]; then
-  cp "$4/_deps/mbedtls-src/LICENSE" "$DIR/LICENSE-mbedtls.txt"
-  cp "$4/_deps/zstd-src/LICENSE" "$DIR/LICENSE-zstd.txt"
-  cp "$4/_deps/luau-src/LICENSE.txt" "$DIR/LICENSE-luau.txt"
-  cp "$4/_deps/luau-src/lua_LICENSE.txt" "$DIR/LICENSE-lua.txt"
-  cp private/third_party/imgui/LICENSE.txt "$DIR/LICENSE-imgui.txt"  # where tools/package_release_*.sh fetch it
+  cp "$4/_deps/mbedtls-src/LICENSE" "$L/LICENSE-mbedtls.txt"
+  cp "$4/_deps/zstd-src/LICENSE" "$L/LICENSE-zstd.txt"
+  cp "$4/_deps/luau-src/LICENSE.txt" "$L/LICENSE-luau.txt"
+  cp "$4/_deps/luau-src/lua_LICENSE.txt" "$L/LICENSE-lua.txt"
+  cp private/third_party/imgui/LICENSE.txt "$L/LICENSE-imgui.txt"  # where tools/package_release_*.sh fetch it
 fi
 {
-  echo "Project Dodo release packages carry these libraries, unmodified, under their own licences:"
+  echo "Project Dodo release packages carry these libraries, unmodified, under their own licences (the licence texts"
+  echo "named below are in the licenses folder):"
   echo
   echo "$LIBS"
   echo
@@ -119,7 +122,7 @@ fi
   echo "into acnh, for NookKit patches): https://github.com/facebook/zstd (BSD 3-clause, LICENSE-zstd.txt). Luau (linked into"
   echo "acnh, for script mods): https://github.com/luau-lang/luau (MIT, with parts of Lua, MIT: LICENSE-luau.txt, LICENSE-lua.txt)."
   echo
-  texts=$(cd "$DIR" && ls LICENSE-lib*.txt LICENSE-vulkan-loader*.txt LICENSE-molten-vk*.txt 2>/dev/null | tr '\n' ' ')
+  texts=$(cd "$L" && ls LICENSE-lib*.txt LICENSE-vulkan-loader*.txt LICENSE-molten-vk*.txt 2>/dev/null | tr '\n' ' ')
   [ -z "$texts" ] || { echo "The licence texts that came with the libraries above: $texts"; echo; }
   echo "Built into the launcher and acnh_prepare (the preparation of the game folder): Capstone 5.0.7, which the"
   echo "recompiler disassembles the game's code with (https://www.capstone-engine.org, BSD 3-clause, with LLVM's licence"

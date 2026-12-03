@@ -61,8 +61,8 @@ for lib in libSDL3.so.0 libvpx.so libvorbis.so.0 libogg.so.0; do
     # file. A library no dpkg package owns (another system, one built here) only warns.
     [ "$lib" = libSDL3.so.0 ] && continue
     pkg=$(dpkg -S "$(readlink -f "$path")" 2>/dev/null | head -1 | cut -d: -f1)
-    if [ -n "$pkg" ]; then tools/copy_notice.sh "$R" "${lib%%.so*}" required "/usr/share/doc/$pkg/copyright"
-    else tools/copy_notice.sh "$R" "${lib%%.so*}" optional; fi
+    if [ -n "$pkg" ]; then tools/copy_notice.sh "$R/licenses" "${lib%%.so*}" required "/usr/share/doc/$pkg/copyright"
+    else tools/copy_notice.sh "$R/licenses" "${lib%%.so*}" optional; fi
 done
 for f in "$R/acnh" "$R/acnh_compat" "$R/ACNHRecomp Launcher" "$R"/lib*.so*; do patchelf --set-rpath '$ORIGIN' "$f"; done
 echo "needs: $(objdump -T "$R/acnh" "$R/acnh_compat" "$R/ACNHRecomp Launcher" "$R/acnh_prepare" "$R"/lib*.so* | grep -o 'GLIBC_[0-9.]*\|GLIBCXX_[0-9.]*' |
