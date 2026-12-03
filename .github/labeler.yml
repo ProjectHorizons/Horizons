@@ -1,0 +1,67 @@
+# The labels .github/workflows/labeler.yml gives a pull request, by the files it changes (actions/labeler).
+runtime:
+- changed-files:
+  - any-glob-to-any-file: 'runtime/**'
+
+renderer:
+- changed-files:
+  - any-glob-to-any-file: ['runtime/src/nvn/**', 'runtime/src/mtl/**', 'runtime/shaders/**', 'runtime/src/vk_*',
+                           'runtime/src/shaders_spv.h', 'tools/maxwell/**', 'tools/shaders/**']
+
+ui:
+- changed-files:
+  - any-glob-to-any-file: ['runtime/src/ui/**', 'runtime/src/glyphs.cpp', 'tools/fonts/**']
+
+hle:
+- changed-files:
+  - any-glob-to-any-file: ['runtime/src/hle_*', 'runtime/src/svc_*', 'runtime/src/kernel_*']
+
+audio:
+- changed-files:
+  - any-glob-to-any-file: ['runtime/src/*audio*']
+
+input:
+- changed-files:
+  - any-glob-to-any-file: ['runtime/src/*hid*', 'runtime/src/pad_*', 'runtime/src/touch_layout*', 'runtime/src/finger_queue.h',
+                           'runtime/src/*input*', 'runtime/src/*nfp*', 'runtime/src/amiibo_*']
+
+network:
+- changed-files:
+  - any-glob-to-any-file: ['runtime/src/*ldn*', 'runtime/src/hle_net.cpp', 'runtime/src/hle_hostnet*', 'runtime/src/hle_ssl.cpp',
+                           'runtime/src/nextendo*', 'runtime/src/mbedtls/**']
+
+launcher:
+- changed-files:
+  - any-glob-to-any-file: 'launcher/**'
+
+recompiler:
+- changed-files:
+  - any-glob-to-any-file: ['recomp/**', 'prepare/**']
+
+acnh:
+- changed-files:
+  - any-glob-to-any-file: 'games/acnh/**'
+
+modkit:
+- changed-files:
+  - any-glob-to-any-file: 'modkit/**'
+
+android:
+- changed-files:
+  - any-glob-to-any-file: ['android/**', 'runtime/src/*android*', 'tools/*android*', 'tools/build_turnip.sh']
+
+tools:
+- changed-files:
+  - any-glob-to-any-file: 'tools/**'
+
+tests:
+- changed-files:
+  - any-glob-to-any-file: ['tests/**', 'modkit/tests/**', '**/*_test.cpp']
+
+documentation:
+- changed-files:
+  - any-glob-to-any-file: ['docs/**', '**/*.md']
+
+infra:
+- changed-files:
+  - any-glob-to-any-file: ['.github/**', 'CMakeLists.txt', '**/*.cmake', 'tools/package_release_*.sh']

@@ -1,0 +1,36 @@
+# Labels each pull request by the parts of the code it changes (.github/labeler.yml). Started by "Pull request"
+# (pull-request.yml), whose token is read-only for a fork's pull request; this run, from the default branch with a
+# token that can label, reads only the pull request's list of changed files: nothing of it is checked out or run.
+# Not pull_request_target: GitHub blocks it in public repositories by default (December 2026).
+name: Labeler
+
+on:
+  workflow_run:
+    workflows: [Pull request]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write  # creates a label the first time it is given
+
+jobs:
+  label:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - id: pr
+        uses: actions/github-script@v9
+        with:
+          script: |
+            // run.pull_requests is empty for a fork's pull request: found by its head commit instead
+            const run = context.payload.workflow_run;
+            const pulls = await github.paginate(github.rest.pulls.list, {...context.repo, state: 'open', per_page: 100});
+            const pr = pulls.find(p => p.head.sha === run.head_sha);
+            if (pr) core.setOutput('number', pr.number);
+            else core.notice(`no open pull request at ${run.head_sha} (pushed again since?)`);
+      - if: steps.pr.outputs.number
+        uses: actions/labeler@v7
+        with:
+          pr-number: ${{ steps.pr.outputs.number }}
+          sync-labels: true  # a label whose files the pull request no longer changes is taken off
