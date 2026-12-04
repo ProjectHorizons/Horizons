@@ -1,8 +1,7 @@
-// Clip-space depth -1..1 in the vertex shader (docs/nvn/DEBUG-2.md #67). NVN depth mode 0 (what Wonder uses) puts
-// clip z in -w..w, Vulkan in 0..w. VK_EXT_depth_clip_control is meant to take the difference, but on MoltenVK the world
-// map's depth linearization read half the distance (the stored depth was clip z as is): the player composite then took
-// the player for hidden behind the scenery (a flat silhouette, issue #50). What Ryujinx does without the extension is
-// done here instead: before each return of the vertex entry point, gl_Position.z = (z + w) / 2.
+// Clip-space depth -1..1 in the vertex shader. NVN depth mode 0 puts clip z in -w..w, Vulkan in 0..w.
+// VK_EXT_depth_clip_control is meant to take the difference, but on MoltenVK a depth linearization read half the
+// distance (the stored depth was clip z as is). What Ryujinx does without the extension is done here instead: before
+// each return of the vertex entry point, gl_Position.z = (z + w) / 2.
 #include <cstdlib>
 #include <map>
 
@@ -112,10 +111,9 @@ bool patch_clip_z(const std::vector<uint32_t>& in, std::vector<uint32_t>& out) {
     return true;
 }
 
-// NVN depth mode 0 puts clip-space z in -w..w. MoltenVK offers VK_EXT_depth_clip_control, but the world map's depth
-// linearization read half the distance (issue #50, DEBUG-2.md #67). NX_CLIP_Z_PATCH=1: the extension is not used and
-// the vertex shaders map z themselves (nvn_spirv_clip.cpp). (Doing it with the viewport depth range instead clipped
-// every 2D pass with z below 0: black frames.)
+// NVN depth mode 0 puts clip-space z in -w..w. MoltenVK offers VK_EXT_depth_clip_control, but a depth linearization
+// read half the distance with it. NX_CLIP_Z_PATCH=1: the extension is not used and the vertex shaders map z themselves
+// (nvn_spirv_clip.cpp). (The viewport depth range cannot do it: it clips every 2D pass with z below 0.)
 // Without the extension (Arm Mali) Vulkan clips z below 0 and the 2D passes vanish: the shaders map z themselves
 // unless NX_CLIP_Z_PATCH=0.
 bool depth_remap() {

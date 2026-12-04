@@ -2,13 +2,13 @@
 // past the limit the process ends at once, before the low-memory killer takes it (or the phone thrashes). The limit is
 // NX_MEM_LIMIT_GB (config.txt), else 60% of the phone's RAM.
 //
-// What it reads (NX_MEMGUARD, docs/nvn/android-perf/PHASE4.md H0/H1):
+// What it reads (NX_MEMGUARD):
 //   statm (default)  resident pages from /proc/self/statm: the kernel's counters, no page-table walk. Resident >= Pss,
 //                    so the guard stays on the safe side.
-//   smaps            Pss from /proc/self/smaps_rollup, as before. That read walks every page-table entry of the
-//                    multi-GB guest heap under the mm lock: 38-63 ms on a Galaxy S23, and every mprotect, mmap,
-//                    munmap and page fault of the game waits behind it. It was the course's 45-60 ms main-thread
-//                    hitch every ~300 ms. Never read it periodically on Android; this mode is for memory studies.
+//   smaps            Pss from /proc/self/smaps_rollup. That read walks every page-table entry of the multi-GB guest
+//                    heap under the mm lock, and every mprotect, mmap, munmap and page fault of the game waits behind
+//                    it: a main-thread hitch at each read. Never read it periodically on Android; this mode is for
+//                    memory studies.
 //   ab               alternates smaps and statm every 160 reads (~40 s), for an A/B inside one run.
 //   off              no guard.
 // Each read is timed; memguard_overlap_ns tells how much of a time window a read covered (the hitch lines).
@@ -55,7 +55,7 @@ uint64_t statm_resident_bytes() {
 }
 
 // Cheap counters (no page-table walk): VmSwap/RssAnon/RssFile from /proc/self/status, MemAvailable/SwapFree from
-// /proc/meminfo. Logged every 30 s next to the resident figure (MEMORY.md item 11).
+// /proc/meminfo. Logged every 30 s next to the resident figure.
 uint64_t kb_field(const char* path, const char* key) {
     FILE* f = std::fopen(path, "r");
     if (!f) return 0;

@@ -28,7 +28,7 @@ void expect(const std::vector<GpuCandidate>& gpus, const char* want, size_t inde
 #define EXPECT(gpus, want, index, matched) expect(gpus, want, index, matched, __LINE__)
 
 int main() {
-    // The laptop this was written on: Intel first, NVIDIA second, Intel again through a second driver entry.
+    // A laptop: Intel first, NVIDIA second, Intel again through a second driver entry.
     const std::vector<GpuCandidate> laptop = {
         {"Intel(R) UHD Graphics 770", 1}, {"NVIDIA GeForce RTX 3050 6GB Laptop GPU", 2}, {"Intel(R) UHD Graphics 770", 1}};
     EXPECT(laptop, nullptr, 1, true);  // default: discrete

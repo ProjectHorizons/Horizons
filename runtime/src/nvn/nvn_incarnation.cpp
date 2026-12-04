@@ -1,8 +1,8 @@
-// Texture incarnations (nvn.h, docs/nvn/DEBUG.md #55). A submit is replayed on the thread that submits it (or the
-// replay thread) while the game's other threads keep calling nvnTextureInitialize / nvnTextureFinalize: Wonder
-// re-initializes the structs of its dynamic-resolution targets every frame with new sizes and memory. Looked up by
-// guest address, one texture could then change in the middle of a replay: a pass rendered into the old image and a
-// later draw sampled the new one (fresh, stale), or sizes no longer matched (the intermittent horizon band).
+// Texture incarnations (nvn.h). A submit is replayed on the thread that submits it (or the replay thread) while the
+// game's other threads keep calling nvnTextureInitialize / nvnTextureFinalize: a game may re-initialize the structs of
+// its dynamic-resolution targets every frame with new sizes and memory. Looked up by guest address, one texture could
+// then change in the middle of a replay: a pass would render into the old image and a later draw sample the new one,
+// or sizes no longer match.
 //
 // Every change of a texture's registry entry records the object it retires, with an epoch, under objects_lock. A
 // replay takes a mark (the epoch) when it begins, and its lookups return the object that was current at the mark: the
@@ -60,7 +60,7 @@ Object* find_object(uint64_t guest, uint64_t mark) {
     if (h == g_retired.end()) return current;
     for (auto& [epoch, object] : h->second)
         if (epoch > mark) {  // the first change after the mark retired what the replay must see
-            // Created after the mark (null then) and before the replay: the object the lists mean (DEBUG.md #64).
+            // Created after the mark (null then) and before the replay: the object the lists mean.
             if (!object && !mark_empty_old()) return current;
             if (object != current) {
                 uint64_t n = g_resolved_old.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -136,8 +136,8 @@ uint64_t replay_floor() { return g_floor.load(std::memory_order_acquire); }
 
 // The mark is the epoch at which the submit's command lists ended recording, not the submit's start: the game's
 // recording thread runs ahead of the submit thread (by more than a frame when our replay is slower than 60 fps), so by
-// the time a submit starts, the next frames' textures and pool slots are already there (DEBUG.md #57).
-// NX_MARK_AT_SUBMIT=1: the mark at the submit's start (#55's).
+// the time a submit starts, the next frames' textures and pool slots are already there.
+// NX_MARK_AT_SUBMIT=1: the mark at the submit's start.
 ReplayScope::ReplayScope(uint64_t lists_epoch) {
     if (texture_race_old()) {
         g_floor = UINT64_MAX;

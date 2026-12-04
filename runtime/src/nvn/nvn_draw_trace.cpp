@@ -1,6 +1,6 @@
-// Draw traces (docs/nvn/DEBUG.md): NX_TRACE_DRAWS=<first draw> logs draws with their shaders, targets, textures and
-// state; NX_TRACE_TARGET, NX_TRACE_FS_HASH, NX_TRACE_COUNT select them; NX_TRACE_VS_BLOCKS and NX_TRACE_GLYPHS add
-// uniform blocks and glyph records. Moved out of nvn_draw.cpp, which calls trace_draw() after every draw.
+// Draw traces: NX_TRACE_DRAWS=<first draw> logs draws with their shaders, targets, textures and state;
+// NX_TRACE_TARGET, NX_TRACE_FS_HASH, NX_TRACE_COUNT select them; NX_TRACE_VS_BLOCKS and NX_TRACE_GLYPHS add uniform
+// blocks and glyph records. nvn_draw.cpp calls trace_draw() after every draw.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -213,9 +213,9 @@ bool snap_follow(const Targets& t, const ShaderInfo* vs, const ShaderInfo* fs, c
     return !nosnap;
 }
 
-// NX_FRAME_SIG=1 (DEBUG-2 #92): per presented frame, the number of draws, a hash of their fragment shaders in order,
-// and every small non-indexed draw (fullscreen passes): fragment shader, colour target, a hash of its fragment
-// uniform blocks. Frames that render differently from their neighbours stand out in the log.
+// NX_FRAME_SIG=1: per presented frame, the number of draws, a hash of their fragment shaders in order, and every small
+// non-indexed draw (fullscreen passes): fragment shader, colour target, a hash of its fragment uniform blocks. Frames
+// that render differently from their neighbours stand out in the log.
 struct FrameSig {
     uint32_t draws = 0;
     uint32_t order = 2166136261u;
@@ -350,8 +350,8 @@ void trace_draw(const Targets& t, uint32_t mode, bool indexed, const Cmd& c, con
     if ((count > (1u << 18) || instances > 1024 || uint64_t(count) * instances > (1u << 20)) && big++ < 40)
         log("nvn: huge draw %llu: vs %s fs %s %s count %u x%u", (unsigned long long)(*g_stats).done, vs->hash.c_str(),
             fs ? fs->hash.c_str() : "-", indexed ? "indexed" : "arrays", count, instances);
-    // The traces below, each behind an env check of its own, were ~3% of a draw's replay with none of them set.
-    // NX_FRAME_SIG and the live trace_draws file (NX_DEBUG_FILES=1) are below too: they were left out, and did nothing.
+    // The traces below, each behind an env check of its own, cost every draw even with none of them set: skipped
+    // unless one is (NX_FRAME_SIG and the live trace_draws file, NX_DEBUG_FILES=1, included).
     static const bool any = [] {
         for (const char* e : {"NX_TRACE_CUBE_DRAWS", "NX_TRACE_TARGET_SIZE", "NX_TRACE_3D", "NX_TRACE_COUNT",
                               "NX_TRACE_DRAWS", "NX_TRACE_FRAME", "NX_TRACE_FS_HASH", "NX_TRACE_GLYPHS", "NX_TRACE_SAMPLERS",

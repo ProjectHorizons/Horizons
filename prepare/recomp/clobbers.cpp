@@ -1,4 +1,4 @@
-// recomp/clobbers.py, ported: which callee-saved registers each function may leave changed.
+// ACNHRecomp's recomp/clobbers.py, ported: which callee-saved registers each function may leave changed.
 #include "clobbers.h"
 
 #include <algorithm>

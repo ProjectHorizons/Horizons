@@ -1,6 +1,4 @@
-// nn::ro (runtime-loaded NROs). The only NRO Hades ships is the Epic Online Services SDK (romfs:/nro/
-// EOSSDK-Switch-Shipping.nro), used for online features. It is not recompiled: loading reports failure and the
-// game carries on offline.
+// nn::ro (runtime-loaded NROs). NROs are not recompiled: loading reports failure and the game carries on without them.
 #include <nx/runtime.h>
 
 namespace nx {

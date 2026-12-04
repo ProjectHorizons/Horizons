@@ -1,16 +1,15 @@
-// NVN copies between textures (docs/NVN.md, N6). nvnCommandBufferCopyTextureToTexture(cmd, const NVNtexture* src,
+// NVN copies between textures. nvnCommandBufferCopyTextureToTexture(cmd, const NVNtexture* src,
 // const NVNtextureView* srcView, const NVNcopyRegion* srcRegion, const NVNtexture* dst, const NVNtextureView* dstView,
-// const NVNcopyRegion* dstRegion, int copyFlags) (Wonder's call sites). NVNcopyRegion {int x, y, z, width, height,
-// depth}; for array textures z/depth are layers. Flags: 1 linear filter, 4/8/16 mirror x/y/z (2 selects the 2D
-// engine: no difference here). Replayed as a vkCmdCopyImage when formats and sizes match, else a vkCmdBlitImage.
-// Wonder copies its frame into a texture for screen transitions (the opening's cloud wipe).
+// const NVNcopyRegion* dstRegion, int copyFlags). NVNcopyRegion {int x, y, z, width, height, depth}; for array
+// textures z/depth are layers. Flags: 1 linear filter, 4/8/16 mirror x/y/z (2 selects the 2D engine: no difference
+// here). Replayed as a vkCmdCopyImage when formats and sizes match, else a vkCmdBlitImage.
 // nvnCommandBufferCopyBufferToTexture(cmd, NVNbufferAddress src, const NVNtexture* dst, const NVNtextureView* dstView,
 // const NVNcopyRegion* dstRegion, int flags): texels packed row after row at the source (no copy row stride set;
 // ACNH's opening movie copies its decoded NV12 planes into an R8 and an RG8 texture every frame). Replayed from the
 // guest bytes as they are when the replay reaches it, through the upload ring, as a vkCmdCopyBufferToImage.
 // Copies within one image (another level or layer, or another rectangle of the same one: blur chains, mips, atlases;
-// textures over one storage share an image since #36) are replayed with the image in GENERAL, as Vulkan allows when
-// the regions do not overlap; overlapping ones are dropped (G10). NX_COPY_NO_SAME_IMAGE=1: all dropped, the old way.
+// textures over one storage share an image) are replayed with the image in GENERAL, as Vulkan allows when the regions
+// do not overlap; overlapping ones are dropped. NX_COPY_NO_SAME_IMAGE=1: all dropped.
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -141,8 +140,8 @@ void replay_buffer_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     if (size > (256ull << 20)) return skip("implausible size");
     Upload u = to_buffer ? upload_alloc(size, 256) : upload(src, size, 16);
     uint32_t level = std::min(info.view.base_level, dst->levels - 1);
-    // The region inside the image: on a resized screen target smaller than the game's (900 rows for its 1080) the
-    // game's region went past the image's edge, which is undefined and hung the GPU on an Adreno 650.
+    // The region inside the image: on a resized screen target smaller than the game's, the game's region can go past
+    // the image's edge, which is undefined (it can hang the GPU).
     if (x < 0 || y < 0 || uint64_t(x) + uint64_t(w) > std::max(1u, dst->width >> level) ||
         uint64_t(y) + uint64_t(h) > std::max(1u, dst->height >> level) ||
         (is3d && uint64_t(std::max(info.region.z, 0)) + uint64_t(depth) > std::max(1u, dst->depth >> level)))
@@ -190,7 +189,7 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     GpuImage* dst = ensure_contents(cb, c.a[1]);
     if (!src || !dst) return;
     bool same = src == dst;
-    static const bool no_same = std::getenv("NX_COPY_NO_SAME_IMAGE") != nullptr;  // bisecting: the old way
+    static const bool no_same = std::getenv("NX_COPY_NO_SAME_IMAGE") != nullptr;  // bisecting
     if (same && no_same) return;
     uint32_t sl = std::min(info.src_view.base_level, src->levels - 1), dl = std::min(info.dst_view.base_level, dst->levels - 1);
     bool s3d = src->view_type == VK_IMAGE_VIEW_TYPE_3D, d3d = dst->view_type == VK_IMAGE_VIEW_TYPE_3D;
@@ -214,9 +213,9 @@ void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list) {
     };
     scale(*src, sl, info.src.x, info.src.y, sw, sh);
     scale(*dst, dl, info.dst.x, info.dst.y, dw, dh);
-    // Both rectangles inside their images: scaled, a region at the edge of a resized target came out as one texel
-    // past it (uw_span gives width 0 there, made 1 above), and a copy or blit outside an image is undefined: on an
-    // Adreno 650 it can hang the GPU. Clamped; nothing left: dropped.
+    // Both rectangles inside their images: scaled, a region at the edge of a resized target can come out one texel
+    // past it (uw_span gives width 0 there, made 1 above), and a copy or blit outside an image is undefined (it can
+    // hang the GPU). Clamped; nothing left: dropped.
     auto inside = [](const GpuImage& img, uint32_t level, int32_t& x, int32_t& y, int32_t& w, int32_t& h) {
         const int32_t ew = int32_t(std::max(1u, img.width >> level)), eh = int32_t(std::max(1u, img.height >> level));
         if (x < 0) w += x, x = 0;

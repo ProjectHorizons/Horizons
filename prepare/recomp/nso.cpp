@@ -1,5 +1,5 @@
-// recomp/nso.py and recomp/ehframe.py: the NSO's segments, MOD0, .dynamic, symbols, relocations (RELA, JMPREL,
-// packed RELR), init/fini arrays; the function bounds of .eh_frame_hdr / .eh_frame.
+// ACNHRecomp's recomp/nso.py and recomp/ehframe.py: the NSO's segments, MOD0, .dynamic, symbols, relocations (RELA,
+// JMPREL, packed RELR), init/fini arrays; the function bounds of .eh_frame_hdr / .eh_frame.
 #include <algorithm>
 #include <cstring>
 #include <fstream>

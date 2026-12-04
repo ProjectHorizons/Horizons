@@ -1,5 +1,5 @@
-// recomp/clobbers.py: which callee-saved registers each function may leave changed, decided on its code. regcache
-// reloads such a register after a call only when the callee is one of them.
+// ACNHRecomp's recomp/clobbers.py: which callee-saved registers each function may leave changed, decided on its code.
+// regcache reloads such a register after a call only when the callee is one of them.
 #pragma once
 #include <cstdint>
 #include <unordered_map>

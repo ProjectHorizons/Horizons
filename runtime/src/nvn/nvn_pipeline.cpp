@@ -40,8 +40,8 @@ std::recursive_mutex& cache_mutex() {
 using namespace nx::vk;
 
 // NVN views carry a format: the game renders into RGBA8 textures through sRGB views (the GPU encodes on write and
-// blends in linear) and samples them the same way. Ignoring it lost one conversion per draw: far too much contrast
-// and saturation (docs/nvn/DEBUG.md #29).
+// blends in linear) and samples them the same way. Ignoring it loses one conversion per draw: far too much contrast
+// and saturation.
 VkFormat view_format(const GpuImage& img, uint32_t nvn) {
     if (VkFormat f; bc_view_format(img, nvn, f)) return f;  // decoded BC (nvn_bc.cpp)
     if (!nvn || nvn == img.nvn_format || img.alpha_from_r || img.aspect != VK_IMAGE_ASPECT_COLOR_BIT) return img.format;
@@ -50,7 +50,7 @@ VkFormat view_format(const GpuImage& img, uint32_t nvn) {
     format_block(nvn, bw, bh, bytes);
     format_block(img.nvn_format, iw, ih, ibytes);
     // The sizes of the host formats: R11G11B10F is 4 bytes in NVN but RGBA16F here, and a 4-byte view (RGBA8, R32F)
-    // of an 8-byte image is no valid view (G4, docs/nvn/DEBUG.md #50). NX_VIEW_NVN_SIZES=1: the NVN sizes (bisecting).
+    // of an 8-byte image is no valid view. NX_VIEW_NVN_SIZES=1: the NVN sizes (bisecting).
     static const bool nvn_sizes = std::getenv("NX_VIEW_NVN_SIZES") != nullptr;
     if (!nvn_sizes && vk_block_bytes(f) && vk_block_bytes(img.format))
         bytes = vk_block_bytes(f), ibytes = vk_block_bytes(img.format);
@@ -97,8 +97,8 @@ VkShaderStageFlags stage_bit(ShaderStage s) {
 // `unwritten`: fragment input locations the vertex stage does not write (default_unwritten_inputs).
 // `scaled`: the vertex module with the screen scale's specialization constants (gl_Position.xy).
 // Thread-safe: graphics modules are made inside compile(), on the pipeline workers when the compile is asynchronous
-// (the SPIR-V patches and vkCreateShaderModule were 1 ms a module on the replay thread: 5-10 ms when a scene showed
-// new shaders, every session, the disk cache keeping pipelines but not modules).
+// (the SPIR-V patches and vkCreateShaderModule are too slow for the replay thread, and the disk cache keeps pipelines
+// but not modules).
 std::recursive_mutex g_module_lock;
 // Devices without vertexPipelineStoresAndAtomics (Arm Mali) or fragmentShaderPixelInterlock: their drivers refuse the
 // pipeline (VK_ERROR_INITIALIZATION_FAILED) when a vertex-stage storage buffer lacks NonWritable or a fragment module
@@ -225,7 +225,7 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
     std::lock_guard module_lock(g_module_lock);
     static std::map<std::tuple<const ShaderInfo*, std::string, uint32_t, bool, uint32_t, float, uint64_t, bool, bool>, VkShaderModule> cache;
     // The integer-vertex-input patch (skinned models' bone indices; without it Metal refuses every character's
-    // pipeline, DEBUG.md #25/#26). NX_INT_ATTRIBS=0 turns it off.
+    // pipeline). NX_INT_ATTRIBS=0 turns it off.
     static const char* int_env = std::getenv("NX_INT_ATTRIBS");
     static const bool off = int_env && int_env[0] == '0';
     std::string k = kinds && !off ? std::string(reinterpret_cast<const char*>(kinds), 16) : std::string(16, '\0');
@@ -357,7 +357,7 @@ bool identity(const VkComponentMapping& m) {
 
 // Views Metal accepts of an image: cubes only of cube images with 6 layers per cube, 3D only of 3D images (a 2D
 // view of a 3D image is for rendering a slice), 1D of 1D (only with NX_1D_IMAGES: NVN 1D textures are 2D images of
-// height 1, since the translator samples them as 2D, G8). A shader declaring another shape than the texture it gets
+// height 1, since the translator samples them as 2D). A shader declaring another shape than the texture it gets
 // (a samplerCube given a 2D texture) reads the dummy instead: Metal aborts on the view.
 bool view_compatible(const GpuImage& img, VkImageViewType type, uint32_t layers) {
     bool cube_img = img.view_type == VK_IMAGE_VIEW_TYPE_CUBE || img.view_type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
@@ -425,7 +425,7 @@ VkImageView view_of(GpuImage& img, VkImageViewType type, const ViewInfo& view) {
 }
 
 // R11G11B10F (0x3f) has no alpha, stored here as RGBA16F: sampling reads alpha 1 and blending takes destination
-// alpha as 1, as Maxwell does (G4, docs/nvn/DEBUG.md #50). NX_R11G11B10_RAW=1: the stored alpha (bisecting).
+// alpha as 1, as Maxwell does. NX_R11G11B10_RAW=1: the stored alpha (bisecting).
 bool ufloat_raw() {
     static const bool raw = std::getenv("NX_R11G11B10_RAW") != nullptr;
     return raw;
@@ -459,11 +459,9 @@ static const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>& sha
             vb.stageFlags |= stage_bit(s->stage);
         }
     ProgramLayout pl;
-    // On by default on Android, macOS and Windows (NX_DYNAMIC_UBO=0/1 overrides; RTX 4060 Ti, island: the replay
-    // 15.5 -> 13.0 ms a frame, the sets per submit 4,560 -> 295). On the Mac every frame once came out black
-    // and the GPU hung a few thousand frames in (2026-10-01), with MoltenVK's Metal argument buffers on; with them off
-    // (platform_mac.cpp) the island, menus, day and night drew right over ~40,000 frames (2026-10-26), and the sets
-    // made per submit fell from ~27,000 to ~1,100 in a heavy island scene (replay -1 ms a frame).
+    // On by default on Android, macOS and Windows (NX_DYNAMIC_UBO=0/1 overrides): far fewer sets per submit and a
+    // faster replay. On the Mac it needs MoltenVK's Metal argument buffers off (platform_mac.cpp): with them on,
+    // frames came out black and the GPU hung.
     static const uint32_t max_dynamic = [] {
         const char* e = std::getenv("NX_DYNAMIC_UBO");
 #if defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32)
@@ -727,12 +725,10 @@ void enqueue(const std::shared_ptr<PipeTask>& t, bool front = false) {
 }
 
 // ---- pipelines linked from libraries (vk_pipeline_libraries) ---------------------------------------------------------
-// Nearly all of a build is the shaders' compile (ACNH's effects: vertex 25-50 ms, fragment 5-20 ms, RTX 4060 Ti), and
-// it depends on no other state: digging a hole built 6 + 6 + 9 pipelines one after the other, 385 + 317 + 414 ms. So the
-// stages are built as libraries, side by side on the workers, from the first time the game binds the program
-// (pipeline_program_bound), and the draw links them (0.03 ms). A library of the same shader with other state costs the
-// driver 0.01 ms. The GPU's time is the same, but the island's replay took 7.6 ms with every pipeline linked, 7.1 with
-// none: the whole pipeline is built on a worker meanwhile and takes the linked one's place (adopt_finished).
+// Nearly all of a build is the shaders' compile, and it depends on no other state. So the stages are built as
+// libraries, side by side on the workers, from the first time the game binds the program (pipeline_program_bound), and
+// the draw links them, which is cheap. Linked pipelines slow the replay down, so the whole pipeline is built on a
+// worker meanwhile and takes the linked one's place (adopt_finished).
 
 // One of b's libraries (a VkGraphicsPipelineLibraryFlagBitsEXT).
 VkPipeline library(const PipeBuild& b, VkGraphicsPipelineLibraryFlagsEXT part) {
@@ -913,20 +909,18 @@ PKey bytes_of(const PipelineKey& k) {
 }
 
 // NX_ASYNC_PIPELINES=1 (video.async_shaders, off by default): a draw whose pipeline is not built yet is skipped (the
-// pipeline compiles on a worker thread and the next frames draw it) instead of stalling the replay: arriving on the
-// island went from a 755 ms freeze to 98 ms on the M1. Off by default: a draw the game makes once (a scene's
-// precomputed lighting) stays missing, and the Nook Inc. counter scene drew only its UI over black.
+// pipeline compiles on a worker thread and the next frames draw it) instead of stalling the replay. Off by default: a
+// draw the game makes once (a scene's precomputed lighting) stays missing.
 // Only draws into screen targets are skipped (pipeline_skip_allowed): what the game draws once into a texture of
-// its own (the colour-grading LUT of a room, rendered slice by slice when it loads) was lost for good, and the tent's
-// picture came out black, or white over stale memory.
+// its own (the colour-grading LUT of a room, rendered slice by slice when it loads) would be lost for good.
 PerThread<bool> g_skip_allowed{true}, g_skip_always{false};
 
 bool async_skip() {
     static const bool on = [] {
         const char* e = std::getenv("NX_ASYNC_PIPELINES");
 #if defined(__ANDROID__)
-        // On by default on Android: Turnip takes 50-300 ms per new pipeline on a Snapdragon 865, and a walk over the
-        // island from an empty cache froze 27 times (13 with it on; objects show a few frames late instead).
+        // On by default on Android: Turnip's slow pipeline compiles freeze a walk over the island from an empty cache
+        // (with it, objects show a few frames late instead).
         if (!e) return pool().threads > 0;
 #endif
         return e && e[0] == '1' && pool().threads > 0;
@@ -945,10 +939,9 @@ VkPipeline pipeline_for(const PipelineKey& canon, const ProgramLayout& layout, b
         std::shared_ptr<PipeTask> t = it->second;
         if (t->state.load() != 2) {
             // Skipped while a worker builds it, but never for long: behind hundreds of prewarmed pipelines a draw's
-            // own waited for seconds and the 3D scene stayed black (only the UI drawn). It is moved to the front of
-            // the queue, and after 150 ms the replay builds it itself if no worker took it yet. One a worker is
-            // building is skipped for up to a second: a single pipeline took ~450-600 ms on the M1 (Metal compiling a
-            // large shader), and waiting for it froze the island that long when leaving the house.
+            // own would wait for seconds. It is moved to the front of the queue, and after 150 ms the replay builds it
+            // itself if no worker took it yet. One a worker is building is skipped for up to a second: a large shader
+            // can take that long to compile, and waiting for it freezes the replay.
             if (async_skip()) {
                 const uint64_t now = plat::monotonic_ns();
                 if (!t->wanted_ns) {
@@ -1101,8 +1094,8 @@ bool instance_patchable(const ShaderInfo* vs, uint32_t binding) {
 }
 
 VkPipeline graphics_pipeline(const PipelineKey& key, const ProgramLayout& layout) {
-    // By the key's bytes, as before, but hashed (nvn_pipeline.h) instead of a ~700-byte std::string built and
-    // compared down a tree per draw; and the last entry first: consecutive draws mostly share their state.
+    // By the key's bytes, hashed (nvn_pipeline.h); and the last entry first: consecutive draws mostly share their
+    // state.
     auto& cache = g_raw;
     static PerThread<const std::pair<const PKey, VkPipeline>*> last_pt;  // entries are never erased
     auto& last = *last_pt;
@@ -1192,7 +1185,7 @@ void pipeline_warm_step() {
     constexpr uint64_t kBudgetNs = 1000000;  // replay-thread time per submit spent preparing builds
     for (; !again.empty() && g_prewarm_inflight < 32 && plat::monotonic_ns() - t0 <= kBudgetNs; again.pop_back())
         prewarm(again.back());
-    for (size_t scanned = 0; scanned < std::min<size_t>(recs.size(), 64) && g_prewarm_inflight < 32; scanned++) {  // 64 lookups per submit: the shaders of other courses never load
+    for (size_t scanned = 0; scanned < std::min<size_t>(recs.size(), 64) && g_prewarm_inflight < 32; scanned++) {  // 64 lookups per submit: some recorded shaders never load
         if (plat::monotonic_ns() - t0 > kBudgetNs) break;
         size_t i = cursor++ % recs.size();
         if (done[i]) continue;
@@ -1305,7 +1298,7 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
     uint32_t unwritten = unwritten_inputs(key.vs, key.fs);
     // Temporal AA's object motion: every pipeline while it is on (any draw that moves may use it; what a draw does not
     // use is branched over in the shaders, nvn_spirv_motion.cpp). None while it is off: the fragment shaders' writes,
-    // branched over or not, cost 42% of the GPU's time (island, RTX 4060 Ti; its main pass took 3 times as long).
+    // branched over or not, cost a large share of the GPU's time.
     const bool motion = key.vs && key.motion;
     for (const ShaderInfo* s : {key.vs, key.fs}) {
         if (!s) continue;
@@ -1374,7 +1367,7 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
 
     VkPipelineViewportDepthClipControlCreateInfoEXT& clip = B.clip;
     clip = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT};
-    clip.negativeOneToOne = VK_TRUE;  // NVN depth mode 0 (Wonder): clip-space z in -1..1
+    clip.negativeOneToOne = VK_TRUE;  // NVN depth mode 0: clip-space z in -1..1
     VkPipelineViewportStateCreateInfo& vp = B.vp;
     vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     vp.viewportCount = vp.scissorCount = 1;
@@ -1400,8 +1393,8 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
     VkPipelineMultisampleStateCreateInfo& ms = B.ms;
     ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    // BindMultisampleState's alpha to coverage (G7; single-sampled targets: alpha under 0.5 drops the fragment),
-    // logged once per pipeline that has it. NX_NO_ALPHA_TO_COVERAGE=1: off, as when it was a stub.
+    // BindMultisampleState's alpha to coverage (single-sampled targets: alpha under 0.5 drops the fragment), logged
+    // once per pipeline that has it. NX_NO_ALPHA_TO_COVERAGE=1: off.
     static const bool no_a2c = std::getenv("NX_NO_ALPHA_TO_COVERAGE") != nullptr;
     ms.alphaToCoverageEnable = key.alpha_to_coverage && !no_a2c ? VK_TRUE : VK_FALSE;
     if (key.alpha_to_coverage)
@@ -1416,8 +1409,8 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
     ds.depthWriteEnable = has_depth && key.depth.depth_write && !(key.fs && key.fs->depth_pass);
     ds.depthCompareOp = vk_compare(key.depth.depth_func);
     // EQUAL after a depth pre-pass (the colour pass does not write depth) needs both passes to compute bit-identical
-    // depth; two translated shaders compiled separately by Metal do not, and Wonder's whole course colour pass was
-    // discarded (only the sky showed). LESS_OR_EQUAL keeps what EQUAL keeps for opaque geometry after a pre-pass.
+    // depth; two translated shaders compiled separately by Metal do not, and the colour pass gets discarded.
+    // LESS_OR_EQUAL keeps what EQUAL keeps for opaque geometry after a pre-pass.
     if (key.depth.depth_func == 3 && !key.depth.depth_write) {
         ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
         static const bool always = std::getenv("NX_EQUAL_ALWAYS") != nullptr;  // diagnostic: EQUAL passes test nothing
@@ -1503,7 +1496,7 @@ std::unique_ptr<PipeBuild> prepare_graphics_pipeline(const PipelineKey& key, con
 // Pending nvnTextureWriteTexels regions go to the image (a transfer: outside render passes).
 void apply_texel_writes(VkCommandBuffer cb, Texture& t, GpuImage& img) {
     // Nothing queued (nearly always): no lock. Every sampled texture of every draw comes here, and taking the
-    // registry lock alone also invalidated every thread's get<T> cache each time (docs/nvn/PERF-PLAN.md).
+    // registry lock alone also invalidates every thread's get<T> cache each time.
     if (!t.has_writes.load(std::memory_order_acquire)) return;
     std::vector<Texture::TexelWrite> writes;
     {
@@ -1620,11 +1613,11 @@ GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture) {
     bool dirty = t->dirty.exchange(false);
     uint64_t dirty_lo = t->dirty_lo.exchange(UINT64_MAX), dirty_hi = t->dirty_hi.exchange(0);
     if (dirty_hi <= dirty_lo) dirty_lo = 0, dirty_hi = UINT64_MAX;  // marked without a range: all of it
-    static const bool reupload = std::getenv("NX_TEXELS_REUPLOAD") != nullptr;  // bisecting: the old way
+    static const bool reupload = std::getenv("NX_TEXELS_REUPLOAD") != nullptr;  // bisecting: uploaded whole
     bool upload = !img->rendered && (!img->uploaded || (dirty && (!img->texels || reupload)));
     // A render target (COMPRESSIBLE, flag 0x8) the GPU never wrote through this image: its guest memory never holds
-    // GPU output here (another target over the same memory left only stale data), so it starts cleared, not uploaded
-    // (G3 cause 2, docs/nvn/DEBUG.md #50). NX_RT_UPLOAD=1: uploaded as before; NX_ALIAS_MAGENTA=1: cleared magenta.
+    // GPU output here (another target over the same memory left only stale data), so it starts cleared, not uploaded.
+    // NX_RT_UPLOAD=1: uploaded anyway; NX_ALIAS_MAGENTA=1: cleared magenta.
     static const bool rt_upload = std::getenv("NX_RT_UPLOAD") != nullptr;
     static const bool magenta = std::getenv("NX_ALIAS_MAGENTA") != nullptr;
     if (upload && !rt_upload && (t->flags & 0x8) && !img->uploaded && !img->texels && !dirty) {
@@ -1676,10 +1669,9 @@ VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape&
     if (img->layout != *layout && worker_bail("sampled layout")) return img->view;  // a layout change: the replay thread's
     transition(cb, *img, *layout);
     // The swizzle belongs to the texture (its builder, or its pool view), not to the image: an image may be shared
-    // with or inherited from another texture over the same memory (#36, #42), whose swizzle differs. With the
-    // image's, the UI's single-channel masks lost their alpha and drew as rectangles (docs/nvn/DEBUG.md #44).
-    // The slot's own view decides: pool_swizzle is whichever slot registered the texture last (the world map's player
-    // mask read as G G G G: a flat silhouette, DEBUG-2.md #67). NX_POOL_SWIZZLE_ANY=1: as before.
+    // with or inherited from another texture over the same memory, whose swizzle differs (the UI's single-channel
+    // masks would lose their alpha). The slot's own view decides: pool_swizzle is whichever slot registered the texture
+    // last. NX_POOL_SWIZZLE_ANY=1: pool_swizzle even with a view.
     static const bool pool_any = std::getenv("NX_POOL_SWIZZLE_ANY") != nullptr;
     ViewInfo vi = view ? *view : ViewInfo{};
     if (!vi.swizzle && !img->alpha_from_r)
@@ -1689,7 +1681,7 @@ VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape&
                 for (int k = 0; k < 4; k++) s |= uint32_t(std::min<uint8_t>(t->swizzle[k], 5)) << (8 * k);
             vi.swizzle = s;
         }
-    // R11G11B10F: a channel reading A (NVNtextureSwizzle 5) reads ONE (1), after the texture's swizzle (G4).
+    // R11G11B10F: a channel reading A (NVNtextureSwizzle 5) reads ONE (1), after the texture's swizzle.
     if (!ufloat_raw() && !img->alpha_from_r && (img->nvn_format == 0x3f || vi.format == 0x3f)) {
         uint32_t s = vi.swizzle ? vi.swizzle : 0x05040302u;  // 0: identity (R G B A)
         for (int k = 0; k < 4; k++)
@@ -1797,8 +1789,7 @@ VkImageView storage_view(VkCommandBuffer cb, uint64_t texture, const ImageShape&
 
 void forget_image_views(const GpuImage& img) {
     std::lock_guard lk(cache_mutex());
-    // The caches are ordered by image first: its views are one run from the smallest key with that image (this was
-    // a scan of every cached view per destroyed texture, a visible share of the replay time).
+    // The caches are ordered by image first: its views are one run from the smallest key with that image.
     auto drop = [&](auto& cache, auto lowest) {
         for (auto it = cache.lower_bound(lowest); it != cache.end() && std::get<0>(it->first) == img.image;) {
             forget_framebuffers(it->second);

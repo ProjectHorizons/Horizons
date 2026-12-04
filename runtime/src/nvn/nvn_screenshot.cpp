@@ -1,9 +1,8 @@
 // F12: the presented frame (before the settings screen is drawn over it) to <data root>/screenshots/acnh_<time>.png.
 // The phone camera (hle_album.cpp): the texture the game drew the photo into, read back the same way, to <stem>.png.
-// With an HDR swapchain the PNG is HDR: 16 bits a channel, BT.2020 primaries, PQ, and the cICP chunk saying so (9, 16,
-// 0, 1), which Chrome and Discord show in HDR. scRGB (RGBA16F, linear BT.709, 1 = 80 nits) is converted; HDR10
-// (A2B10G10R10, already BT.2020 PQ) is widened. An SDR swapchain gives an 8-bit sRGB PNG. Compressed with zlib when
-// the build has it (NX_HAVE_ZLIB), else stored (~22 MB at 2560x1440 HDR).
+// With an HDR swapchain the PNG is HDR: 16 bits a channel, BT.2020 primaries, PQ, signalled as such (see write_png).
+// scRGB (RGBA16F, linear BT.709, 1 = 80 nits) is converted; HDR10 (A2B10G10R10, already BT.2020 PQ) is widened. An SDR
+// swapchain gives an 8-bit sRGB PNG. Compressed with zlib when the build has it (NX_HAVE_ZLIB), else stored.
 //
 // The copy is recorded into the present's command buffer; the image is written on a thread once the frames in flight
 // are past it (the readback is 16 presents old: more than the slots nvn_frames.cpp keeps).
@@ -212,7 +211,7 @@ void write_png(Pending p, const uint8_t* px) {
                                     0.0690970f * r + 0.9195400f * g + 0.0113612f * b,
                                     0.0163916f * r + 0.0880132f * g + 0.8955950f * b};
                 // 10 bits of PQ, as HDR10 has, widened by repeating the top bits: the half floats' noise in the low
-                // bits deflated poorly (16.5 MB at 2560x1440), and a display shows no more than 10 bits.
+                // bits deflates poorly, and a display shows no more than 10 bits.
                 for (int k = 0; k < 3; k++) {
                     const uint32_t v = uint32_t(std::lround(pq(c[k]) * 1023.0f));
                     out[k] = uint16_t((v << 6) | (v >> 4));

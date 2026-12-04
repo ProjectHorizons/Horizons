@@ -58,7 +58,7 @@ if(WIN32)
     target_link_libraries(acnhrecomp_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt)  # desktop + Nextendo PKCE
 endif()
 # A release build (.github/workflows/build.yml) names its version: git describe would give the previous tag when the
-# packages are built before the release's tag exists, and 0.8.0 then called itself 0.7.0 (issue #76).
+# packages are built before the release's tag exists.
 if("$ENV{NX_RELEASE_VERSION}" MATCHES "^v?[0-9]+\\.[0-9]+")
     set(NX_LAUNCHER_DESCRIBE "$ENV{NX_RELEASE_VERSION}")
 else()

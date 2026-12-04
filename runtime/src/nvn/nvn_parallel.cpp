@@ -275,8 +275,8 @@ void worker_main(int w) {
     plat::set_thread_name("nvn replay w");
 #if defined(__aarch64__) && defined(__ANDROID__)
     g_replay_tp[w + 1] = thread_pointer();  // its own slot of the per-thread state (nvn_per_thread.h)
-    // Ahead of the game's other threads on the big cores: at the default priority the workers spent ~40% of their
-    // chunks' time preempted (S20 FE). NX_PARALLEL_NICE: the nice value (Android lets an app go down to -19).
+    // Ahead of the game's other threads on the big cores: at the default priority the workers are often preempted.
+    // NX_PARALLEL_NICE: the nice value (Android lets an app go down to -19).
     {
         const char* e = std::getenv("NX_PARALLEL_NICE");
         int nice = e ? std::atoi(e) : -19;
@@ -328,7 +328,7 @@ void walk_state(Targets& st, size_t k) {
             break;
         case Cmd::SetRenderTargets:
             replay_cmd(none, st, c, *g_flat[k].list);
-            // Their images made now, in order (a worker may not make one; a target remade every frame bailed a chunk).
+            // Their images made now, in order: a worker may not make one.
             for (uint32_t t = 0; t < st.color_count; t++)
                 if (st.colors[t]) image_of(st.colors[t]);
             if (st.depth) image_of(st.depth);

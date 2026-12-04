@@ -1,11 +1,5 @@
 #include <cstdlib>
-// Android host (NativeActivity): memory (mmap at fixed addresses), pthreads, the app's window (ANativeWindow),
-// game controllers + touch, AAudio, the Vulkan loader and android surface, a signal crash handler and
-// android_main. Game data lives in the app's external files dir (see docs/ANDROID.md):
-//   <files>/analysis/{main,sdk}.bin   module images (tools/nso2bin.py)
-//   <files>/extract/romfs/...         the RomFS
-//   <files>/user/...                  saves
-//   <files>/config.txt                optional: resolution=WxH
+// Android input: game controllers and touch.
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <android/native_window.h>
@@ -48,14 +42,13 @@
 #include "touch_layout.h"
 #include "ui/ui.h"
 
-// Android input: game controllers and touch (split from platform_android.cpp).
 namespace nx::plat {
 
 // ---- input: game controllers + touch --------------------------------------------------------------------------
 // Touch, a drawn layout (touch_layout.cpp): its buttons and right stick first; then the left half is the virtual stick
 // (relative to where the finger went down), and the rest the game's own touch screen (ACNH), which a tap on the stick's
 // half reaches too. Without a drawn layout: left half = virtual stick; right half = four buttons in a diamond around
-// the thumb (Y attack up-left, X special up-right, B dash down-left, A interact down-right), top corners L / R, top
+// the thumb (Y up-left, X up-right, B down-left, A down-right), top corners L / R, top
 // centre +.
 
 namespace {
@@ -81,7 +74,7 @@ std::string g_pad_name, g_pad_kind;  // the first one's (controller_name, contro
 std::atomic<uint64_t> g_ui_taps{0};     // ui_taps
 std::atomic<bool> g_ui_finger{false};  // ui_finger_down
 
-// The button the on-screen stick holds to run (read_pad): Wonder's Y (dash), ACNH's B.
+// The button the on-screen stick holds to run (read_pad): ACNH's B, else Y.
 uint64_t run_button() {
     static const uint64_t run = std::strcmp(nx::game::kInfo.id, "acnh") == 0 ? kB : kY;
     return run;
@@ -103,9 +96,9 @@ bool xbox_layout() {
 // BUTTON_X the left one and BUTTON_Y the top one, but that holds only where the system has a key layout for the
 // controller or its driver reports them the Xbox way. Linux's own codes call the top button BTN_X (BTN_NORTH) and the
 // left one BTN_Y (BTN_WEST), and Android's generic key layout turns those into BUTTON_X and BUTTON_Y: on a controller
-// whose driver follows them and that Android has no layout for, X and Y arrive swapped while A and B are right
-// (Discord, 0.10.0). Which controllers do differs between phones and Android versions, so the player chooses; the
-// desktop hosts have SDL's controller database for this.
+// whose driver follows them and that Android has no layout for, X and Y arrive swapped while A and B are right. Which
+// controllers do differs between phones and Android versions, so the player chooses; the desktop hosts have SDL's
+// controller database for this.
 bool swap_xy() {
     static uint64_t gen = ~0ull;
     static bool swap = false;
@@ -340,14 +333,13 @@ void read_pad(PadState& p) {
     float radius = std::max(1.f, g_h * 0.12f);
     size_t drawn = 0;
     touch_buttons(drawn, g_w / g_h);
-    // A drawn layout's stick pushed past its ring also holds the run button (Wonder: Y, dash; ACNH: B, run), so running
-    // needs no second thumb on the right side. In ACNH's menus B is also Cancel, and in its software keyboard Delete:
-    // the stick pushed to its edge there (0.9 of the ring before, which any full push reached) backed out of menus and
-    // deleted the name being typed, a letter each time the thumb crossed that line (Discord, 0.8 and 0.9). So it runs
-    // only past the ring (kRunOn) and after a moment there (kRunDelayNs): a push across a menu or the keyboard is
-    // over before that. It stops back inside the ring (kRunOff), not at the same line, so a thumb resting near it does
-    // not press B again and again. Never while the game says its text entry is open (2.0.7: games/acnh/v2_0_7.cpp);
-    // input.touch_run = 0 (Settings > Controls) turns it off.
+    // A drawn layout's stick pushed past its ring also holds the run button (ACNH: B, run), so running needs no second
+    // thumb on the right side. In ACNH's menus B is also Cancel, and in its software keyboard Delete: a full push there
+    // must not back out of menus or delete the name being typed. So it runs only past the ring (kRunOn) and after a
+    // moment there (kRunDelayNs): a push across a menu or the keyboard is over before that. It stops back inside the
+    // ring (kRunOff), not at the same line, so a thumb resting near it does not press B again and again. Never while
+    // the game says its text entry is open (plat::keyboard_text_entry); input.touch_run = 0 (Settings > Controls) turns
+    // it off.
     constexpr float kRunOn = 1.3f, kRunOff = 1.1f;
     constexpr uint64_t kRunDelayNs = 250'000'000;
     const uint64_t run = run_button();

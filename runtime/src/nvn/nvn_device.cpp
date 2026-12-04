@@ -1,4 +1,4 @@
-// NVN device (docs/NVN.md, phases N2-N3). Values come from what the game checks and from the SDK's own NVN driver
+// NVN device. Values come from what the game checks and from the SDK's own NVN driver
 // (recompiled in sdk; NX_NVN_REAL=1 records where each of its procs lives, see nvn_trace.cpp).
 #include <map>
 #include <mutex>
@@ -13,9 +13,9 @@ namespace {
 
 // nvnDeviceGetInteger(const NVNdevice*, NVNdeviceInfo pname, int* value).
 // Read out of the SDK 16.2 driver (sdk+451090: a jump table over pname 0..0x62, constants inline or from a second
-// table at sdk+440c80; see docs/nvn/API.md). 0, 1 are the API version: Wonder requires major == 55 and
-// minor >= 15 (main+5a7b48). The "provisional" ones are fields the real nvnDeviceInitialize fills in its device
-// struct; their values are placeholders until that init is read.
+// table at sdk+440c80). 0, 1 are the API version (driver_api_version asks the game's own driver first). The
+// "provisional" ones are fields the real nvnDeviceInitialize fills in its device struct; their values are placeholders
+// until that init is read.
 const std::map<uint32_t, int32_t> kDeviceInfo = {
     {0, 0x37},
     {1, 0xf},
@@ -119,9 +119,8 @@ const std::map<uint32_t, int32_t> kDeviceInfo = {
 };
 
 // The API version (pnames 0 and 1) is the game's own driver's: each SDK has its own and the game checks it (ACNH 2.0.7
-// wants major == 53 and minor >= 313 at main+26ef284, 3.0.2 and Wonder major 55). The driver's nvnDeviceGetInteger
-// (recompiled in sdk) answers it from constants, so it is asked once with a blank device; the table above stays the
-// fallback.
+// wants major == 53 and minor >= 313 at main+26ef284, 3.0.2 major 55). The driver's nvnDeviceGetInteger (recompiled in
+// sdk) answers it from constants, so it is asked once with a blank device; the table above stays the fallback.
 bool driver_api_version(CPU& c, int32_t& major, int32_t& minor) {
     static std::once_flag once;
     static bool ok = false;

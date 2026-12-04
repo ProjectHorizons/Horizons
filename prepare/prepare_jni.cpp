@@ -2,7 +2,7 @@
 // and PrepareService (android/java/io/github/acnhrecomp/). A library of its own beside the player's libacnh.so, so
 // preparing loads neither the runtime nor a game. The tools are the APK's: libzig.so and libspirv_harness.so in the
 // app's native library folder (the only files Android lets an app run), zig's lib folder unpacked from the APK
-// (tools/build_android.sh).
+// (tools/android/build_android.sh).
 //
 // The calls (PrepareNative.java's native*), text in and out as UTF-8 bytes (JNI's own strings are
 // "modified UTF-8", wrong for a file name with an emoji):

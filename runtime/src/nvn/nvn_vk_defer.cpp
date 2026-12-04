@@ -1,7 +1,7 @@
 // The replay's Vulkan recording on a thread of its own (NX_VK_DEFER=1; off by default, see enabled()). The replay
-// thread decides every draw (state, uploads, sets, pipelines) and used to also make the vkCmd* and
-// vkUpdateDescriptorSets calls, which on MoltenVK build its command objects and argument buffers: ~4-5 ms of a 60 fps frame's ~14 ms on a hot M1 Air
-// (NX_DRAW_TIMING). While a submit is replayed (VkDeferScope), those calls made on the replay thread are copied, with
+// thread decides every draw (state, uploads, sets, pipelines); the vkCmd* and vkUpdateDescriptorSets calls, which on
+// MoltenVK build its command objects and argument buffers, are costly enough to move off it (NX_DRAW_TIMING shows
+// them). While a submit is replayed (VkDeferScope), those calls made on the replay thread are copied, with
 // what their pointers point to, into a single-producer ring that the "vk recorder" thread executes in order; the
 // replay goes on to the next draw. Calls that end, submit or reset command buffers, wait for the device or destroy
 // objects first wait for the ring to empty (vk_defer_drain), so Vulkan sees the same calls in the same order from one
@@ -35,9 +35,9 @@ using namespace nx::vk;
 
 namespace {
 
-// Small enough to stay in the CPU's caches (the SoC's 4 MB L3 on a Snapdragon 865): with 64 MB every call's bytes
-// were written to and read back from DRAM, and the copies cost the replay as much as the Vulkan calls they replaced.
-// The replay waits when it is a whole ring ahead. NX_VK_DEFER_RING_KB overrides.
+// Small enough to stay in the CPU's caches: a ring much larger sends every call's bytes through DRAM, and the copies
+// then cost the replay as much as the Vulkan calls they replace. The replay waits when it is a whole ring ahead.
+// NX_VK_DEFER_RING_KB overrides.
 uint64_t ring_bytes() {
     static const uint64_t n = [] {
         const char* e = std::getenv("NX_VK_DEFER_RING_KB");
@@ -295,9 +295,9 @@ VKAPI_ATTR void VKAPI_CALL W_CmdBindVertexBuffers(VkCommandBuffer cb, uint32_t f
 }
 
 // The parts of a submit (nvn_frames.cpp: one every NX_SUBMIT_CHUNK_DRAWS draws) are begun, ended and queued in the
-// ring too, in order with the calls recorded into them: draining there made the replay wait for the recorder every
-// 150 draws, so the two threads took turns instead of overlapping. The results are taken to be VK_SUCCESS (a failed
-// call is logged by the recorder). The recorder takes the queue's lock for the submit, as the replay did.
+// ring too, in order with the calls recorded into them: draining there would make the replay wait for the recorder
+// at every part, so the two threads would take turns instead of overlapping. The results are taken to be VK_SUCCESS (a
+// failed call is logged by the recorder). The recorder takes the queue's lock for the submit.
 std::atomic<uint64_t> g_async_failures{0};
 VKAPI_ATTR VkResult VKAPI_CALL W_BeginCommandBuffer(VkCommandBuffer cb, const VkCommandBufferBeginInfo* i) {
     if (!deferring() || i->pNext || i->pInheritanceInfo) {
@@ -569,11 +569,9 @@ VKAPI_ATTR void VKAPI_CALL W_UpdateDescriptorSets(VkDevice d, uint32_t nw, const
 
 bool enabled() {
     static const bool on = [] {
-        // Off by default until it is measured to help: the replay got faster (14 -> 8 ms on a hot M1 Air at 60 fps),
-        // but frames then waited ~8 ms on fences and the frame rate did not rise. NX_VK_DEFER=1: on.
-        // Android too: it once helped there (S20 FE, replay 29 -> 25.8 ms), but once the game frame's present left
-        // the replay thread (nvn_vk.cpp, the presenter) the replay waited for the recording thread at every submit
-        // instead: off, the island went from 28.6 fps with frames 36-50 ms apart to a flat 30.0.
+        // Off by default: the replay gets faster, but frames then wait on fences instead and the frame rate does not
+        // rise; on Android, with the present off the replay thread (nvn_vk.cpp, the presenter), the replay waits for
+        // the recording thread at every submit and frame pacing gets worse. NX_VK_DEFER=1: on.
         const char* e = std::getenv("NX_VK_DEFER");
         return e && e[0] == '1';
     }();

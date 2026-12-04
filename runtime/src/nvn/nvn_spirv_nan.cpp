@@ -1,8 +1,7 @@
-// NaN texture coordinates read texel 0. Maxwell's texture unit turns a NaN coordinate into
-// 0 when it converts it to fixed point; Apple's GPU does not (MoltenVK passes the NaN on). ACNH's tone mapping divides
-// by the luminance, so a black pixel looks up its colour-grading LUT at NaN: on the Switch the LUT's first texel
-// (black), on the Mac its last (white) - the tent's dark surroundings came out white. Before each sample a float
-// coordinate is replaced by select(isnan(c), 0, c). NX_NAN_COORDS=0: off.
+// NaN texture coordinates read texel 0. Maxwell's texture unit turns a NaN coordinate into 0 when it converts it to
+// fixed point; Apple's GPU does not (MoltenVK passes the NaN on). ACNH's tone mapping divides by the luminance, so a
+// black pixel looks up its colour-grading LUT at NaN: on the Switch the LUT's first texel (black), on the Mac its last
+// (white). Before each sample a float coordinate is replaced by select(isnan(c), 0, c). NX_NAN_COORDS=0: off.
 #include <cstdlib>
 #include <map>
 

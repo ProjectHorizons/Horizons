@@ -58,15 +58,15 @@ std::string log_file_path() {
     return g_log_path;
 }
 
-// Lines go to the file and the system log on a writer thread of their own: written and flushed from the calling thread,
-// a line on the phone's SD card (FUSE) now and then took 20-35 ms, and the replay thread's periodic counters made a
-// frame late (a 50 ms hitch every minute or so on the S20 FE). A crash, a fatal error or a GPU hang switches to
-// writing at once (everything queued first), so that the lines before the process ends are on disk; log_flush() too.
+// Android: lines go to the file and the system log on a writer thread of their own: written and flushed from the
+// calling thread, a line on the phone's SD card (FUSE) can take tens of ms and make a frame late. A crash, a fatal
+// error or a GPU hang switches to writing at once (everything queued first), so that the lines before the process
+// ends are on disk; log_flush() too.
 namespace {
 std::mutex g_write_lock;  // taken before g_log_lock: the order of the lines on disk
 std::condition_variable g_log_cv;
 std::string g_pending;
-// Elsewhere every line is written at once, as before (a local disk; exit_process does not flush there).
+// Elsewhere every line is written at once (a local disk; exit_process does not flush there).
 #if defined(__ANDROID__)
 bool g_log_sync = false;
 #else
@@ -244,7 +244,7 @@ HookRegistrar::HookRegistrar(uint64_t offset, HleFn fn) { hooks()[offset] = fn; 
 
 }  // namespace nx
 
-// Called by the generated code (declared there: recomp/emit.py).
+// Called by the generated code (declared there: prepare/recomp/emit.cpp).
 NX_GAME_API void nx_hook(nx::CPU& c, uint64_t pc) {
     auto it = nx::hooks().find(pc - nx::kModuleBase);
     if (it != nx::hooks().end()) [[likely]]
@@ -378,8 +378,8 @@ Fn fast_lookup(const FastModule& m, uint64_t off) {
 // An entry is one 64-bit word, so threads read and write it without a lock and never see half of one: the high half
 // is the target's key ((target - g_cache_base) / 4 + 1, 0 = empty), the low half the host function's offset from
 // kCallAnchor (all generated code is in one binary). NX_CALL_CACHE=0: off.
-// 65536 entries, 512 KB: with 8192 a scene load (the game's loader threads walk thousands of functions) missed often
-// enough that call_slow took 11% of a loader thread on the S20 FE; in play the hot entries are as few lines either way.
+// 65536 entries, 512 KB: far fewer miss often during a scene load (the game's loader threads walk thousands of
+// functions); in play the hot entries are as few lines either way.
 constexpr unsigned kCallCacheBits = 16;
 std::atomic<uint64_t> g_call_cache[1u << kCallCacheBits];
 uint64_t g_cache_base = 0, g_cache_span = 0;  // modules within [base, base + span); span 0: the cache is off

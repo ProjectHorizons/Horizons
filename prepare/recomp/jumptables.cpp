@@ -1,4 +1,5 @@
-// recomp/jumptables.py, ported: jump tables by reaching definitions. See there for what it looks for and why.
+// ACNHRecomp's recomp/jumptables.py, ported: jump tables by reaching definitions. See there for what it looks for and
+// why.
 #include "jumptables.h"
 
 #include <algorithm>

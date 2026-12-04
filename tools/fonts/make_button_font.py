@@ -11,8 +11,7 @@ where runtime/src/hle_pl.cpp looks first for type 5 (<data root>/fonts/shared_<t
 font, so it is for local use only and must never be committed.
 
 Only the letters inside the icons (A, B, X, Y, L, R, Z, S) come from the host font; everything else is drawn here.
-The codepoints are the ones Super Mario Bros. Wonder's messages (Mals/*/Key.msbt, ControlGuide*.msbt) and layouts
-use; the tags in its messages (e.g. the title's "Press [L] + [R] to Start") resolve to Key.msbt's entries.
+The codepoints are the extension font's own, which the game's messages and layouts use.
 
 Requires fontTools (and Pillow for --preview).
 """
@@ -36,7 +35,7 @@ K = 0.5522847498  # cubic Bezier circle constant
 
 # codepoint -> (glyph name, kind, argument)
 ICONS = {
-    # face buttons (the E0Ex set is what Wonder uses; E0Ax is the older set with the same meaning)
+    # face buttons (E0Ex, and the older E0Ax set with the same meaning)
     0xE0E0: ("btn_A", "circle_letter", "A"),
     0xE0E1: ("btn_B", "circle_letter", "B"),
     0xE0E2: ("btn_X", "circle_letter", "X"),
@@ -68,7 +67,7 @@ ICONS = {
     # sticks
     0xE100: ("stick", "stick", ""),
     0xE101: ("stick_L", "stick", "L"),
-    # tilt directions (follow a stick icon: "[stick][down] to crouch")
+    # tilt directions (follow a stick icon)
     0xE090: ("arrow_right", "arrow", 0),
     0xE091: ("arrow_left", "arrow", 180),
     0xE092: ("arrow_up", "arrow", 90),

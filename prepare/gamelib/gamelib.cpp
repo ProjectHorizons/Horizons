@@ -69,10 +69,9 @@ const Embedded kRuntime[] = {
 #include "gamelib_data.inc"
 };
 
-// The functions the game spends its time in, per game (main's build id): "<module> <offset in hex>" lines, from
-// ACNHRecomp's CPU profiles of the game played (the Importer's tools/make_hot_list.py; prepare/gamelib/hot/<build
-// id>.txt, built in as gamelib_hot.inc by CMake; none so far). Only how fast the code is depends on it, never what it
-// does.
+// The functions the game spends its time in, per game (main's build id): "<module> <offset in hex>" lines, from CPU
+// profiles of the game played (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; none so far).
+// Only how fast the code is depends on it, never what it does.
 struct HotList {
     const char* build_id;
     const char* text;
@@ -411,8 +410,8 @@ std::string read_log(const std::string& log) {
     return text;
 }
 
-// The toolchain's own header or source "not found" (Windows: an antivirus scanning or holding the files the Importer
-// had just unpacked; players saw corecrt.h, vadefs.h, crtdll.c missing at 55% and 99% though the package has them).
+// The toolchain's own header or source "not found" (Windows: an antivirus scanning or holding the files just
+// unpacked).
 bool toolchain_file_missing(const std::string& log) {
     std::string text = read_log(log);
     auto has = [&](const char* a) { return text.find(a) != std::string::npos; };
@@ -432,8 +431,7 @@ std::string toolchain_lib_dir(const std::string& zig, const std::string& zig_lib
 // A step that failed in the toolchain's own files: one of them not found, or an error reported in one. Those headers
 // compile for every target (CI builds the game's code with them on each system), so an error located in one means the
 // file is not what the package holds: an antivirus or a cleaner that emptied or removed a libc header gives errors
-// rather than "not found" (players: "zig/lib/libcxx/include/math.h:393:31: error: use of undeclared identifier
-// 'FP_NAN'", "reference to unresolved using declaration" for mbstate_t in <cwchar>, errors in crtdefs.h).
+// rather than "not found" (e.g. "use of undeclared identifier 'FP_NAN'" in libcxx's math.h).
 // A diagnostic line names the file it is in, so "In file included from" and note lines do not count, and an error in
 // the game's code that only mentions a toolchain header in a note is not taken for one.
 bool toolchain_broken(const std::string& log, const std::string& lib_dir) {
@@ -520,7 +518,7 @@ unsigned default_jobs() {
 #ifdef _WIN32
     MEMORYSTATUSEX ms{sizeof ms};
     // at least half the memory: Windows counts little of it as available once the game's 10 GB went through its file
-    // cache and other programs are open (a player's 8-core PC got 1 job), and the biggest files are few
+    // cache, and the biggest files are few
     if (GlobalMemoryStatusEx(&ms)) avail_mb = std::max(ms.ullAvailPhys, ms.ullTotalPhys / 2) >> 20;
 #elif defined(__APPLE__)
     long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
@@ -560,17 +558,11 @@ const char* abi() { return GL_GAME_ABI; }
 
 const char* const kToolchainFault = "the toolchain files the preparation carries";
 
-// The revision written beside each library (rev.txt), and the first one that made each platform's right (the
-// Importer's numbering, kept up to 4):
-//   2: Android's library lists the libraries it needs (before, the player could not load it: "cannot locate symbol")
-//   3: main with the native 60 FPS variant (3.0.2, 3.0.3) and ACNHRecomp 0.7's hooks (amiibo camp gate, the camera
-//      temporal AA reprojects with on 3.0.3): every platform's library is built again
-//   4: the recompiler keeps every jump table target when functions overlap a br (ACNHRecomp 8d0f374; the probable
-//      crash shooting a balloon at 60 FPS, ACNHRecomp #58): every platform's library is built again
-//   5: the recompiler finds jump tables it missed or cut short (perhaps the crash when K.K. plays, ACNHRecomp #107;
-//      not confirmed against the game's binary): every platform's library is built again, the Importer's too
-constexpr int kRevision = 5;
-static int first_good_revision(const std::string&) { return 5; }
+// The revision written beside each library (rev.txt), the Importer's numbering continued. A library below
+// first_good_revision is built again: raise both when the recompiler or the hooks change the generated code (6: main
+// 3.0.3's amiibo camp gate hooks, games/acnh/hooks.txt).
+constexpr int kRevision = 6;
+static int first_good_revision(const std::string&) { return 6; }
 
 static bool x86_target(const Target& t) { return std::string(t.triple).rfind("x86_64", 0) == 0; }
 
@@ -668,8 +660,8 @@ const std::vector<Target>& targets() {
          {}},
         {"android-arm64", "aarch64-linux-musl", "libacnh_game.so",
          {"-mcpu=cortex_a76", "-fPIC", "-fvisibility=hidden", "-fno-semantic-interposition"},
-         // --no-as-needed: the stubs define nothing, so the default --as-needed dropped every DT_NEEDED entry and
-         // Android's linker found neither libc++_shared.so's symbols nor the runtime's ("cannot locate symbol")
+         // --no-as-needed: the stubs define nothing, so --as-needed would drop every DT_NEEDED entry and Android's
+         // linker would find neither libc++_shared.so's symbols nor the runtime's ("cannot locate symbol")
          {"-shared", "-nostdlib", "-Wl,--allow-shlib-undefined", "-Wl,-z,max-page-size=16384", "-Wl,--no-as-needed"},
          {"libacnh.so", "libc++_shared.so", "libm.so", "libc.so", "libdl.so"}},
         // Windows: a DLL cannot leave the runtime's calls to the loader; game_abi.cpp defines them through the table
@@ -802,8 +794,7 @@ int build(const Options& o, std::string& error) {
         std::vector<std::string> a = base, lv = opt_flags(opt);
         a.insert(a.end(), lv.begin(), lv.end());
         // -fno-pch-timestamp: zig's cache hands back a PCH made by an earlier run when the headers' contents match,
-        // but clang then refused it for the headers' times, rewritten since ("has been modified since the precompiled
-        // header was built"), as soon as one file had to be compiled again
+        // which clang would refuse for the headers' newer times
         a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp", "-I" + u8s(gen / m), "-x", "c++-header",
                            u8s(gen / m / "funcs.h"), "-o", pch_of(m, opt)});
         std::string lg = u8s(work / m / "pch.log");

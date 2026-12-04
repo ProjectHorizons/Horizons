@@ -4,7 +4,7 @@
 // runs PrepareNative; the Prepare screen polls the same native status. Done, it saves the game folder in
 // <files>/data_root.txt, so the app opens into the game (Home.java).
 //
-// The tools are the APK's native libraries, the only files Android lets an app run (tools/build_android.sh):
+// The tools are the APK's native libraries, the only files Android lets an app run (tools/android/build_android.sh):
 // libzig.so (zig for aarch64-linux) and libspirv_harness.so (the shader tool, NativeAOT for linux-bionic-arm64), in
 // the app's native library folder; zig's lib folder, assets/zig-lib.zip with its sizes.txt, goes to <files>/zig-lib
 // and zig's cache to <cache>/zig-cache (the app's own storage, off the FUSE of the shared one), removed once done.

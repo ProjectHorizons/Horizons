@@ -16,7 +16,7 @@
 #include <mutex>
 #include <thread>
 #include <vector>
-// The design follows MHGURecomp (morerokk, MIT): runtime/net/ldn.c and vsock.c, docs/STATUS.md "Local Play over IP".
+// The design follows MHGURecomp (morerokk, MIT): runtime/net/ldn.c and vsock.c (docs/LOCAL_PLAY.md).
 
 #include <nx/guest.h>
 #include <nx/runtime.h>

@@ -1,4 +1,4 @@
-// NVN sampler states as Vulkan samplers (split from nvn_pipeline.cpp).
+// NVN sampler states as Vulkan samplers.
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -42,8 +42,8 @@ float forced_anisotropy() {
 }
 
 VkSampler sampler_for(const SamplerInfo& s, bool shadow) {
-    // Asked per texture binding of every draw: the key is the state's bytes and the flag (what the std::string key
-    // of before held, compared the same way), hashed; no allocation on a hit.
+    // Asked per texture binding of every draw: the key is the state's bytes and the flag, hashed; no allocation on a
+    // hit.
     using Key = ByteKey<sizeof(SamplerInfo) + 1>;
     static std::unordered_map<Key, VkSampler, ByteKeyHash> cache;
     Key key;
@@ -68,7 +68,7 @@ VkSampler sampler_for(const SamplerInfo& s, bool shadow) {
     ci.addressModeV = vk_wrap(s.wrap[1]);
     ci.addressModeW = vk_wrap(s.wrap[2]);
     ci.mipLodBias = s.lod_bias;
-    // Games pass lod_min -1000 ("no limit"); Metal wants lodMinClamp >= 0, and a negative one made the glyph
+    // Games pass lod_min -1000 ("no limit"); Metal wants lodMinClamp >= 0, and a negative one makes the glyph
     // sampler return 0 (all text invisible).
     ci.minLod = m <= 1 ? 0.0f : std::max(0.0f, s.lod_min);
     ci.maxLod = m <= 1 ? 0.25f : std::max(ci.minLod, s.lod_max);  // no mipmapping: level 0 only
@@ -86,9 +86,9 @@ VkSampler sampler_for(const SamplerInfo& s, bool shadow) {
     return v;
 }
 
-// ---- pitch-linear texture contents (moved from nvn_pipeline.cpp) ------------------------------------------------
+// ---- pitch-linear texture contents --------------------------------------------------------------------------------
 
-// Four independent lanes: one multiply chain ran at ~1 byte per cycle (Wonder's 16 MB glyph cache: ~5 ms).
+// Four independent lanes: one multiply chain is too slow for a texture as large as the glyph cache.
 uint64_t hash_memory(const uint8_t* p, uint64_t size) {
     uint64_t h[4] = {0x9E3779B97F4A7C15ull, 1, 2, 3}, n = size / 32;
     const uint64_t* w = reinterpret_cast<const uint64_t*>(p);
@@ -101,7 +101,7 @@ uint64_t hash_memory(const uint8_t* p, uint64_t size) {
 
 // A pitch-linear texture the GPU does not write: did the CPU change it since the last upload?
 void check_linear_content(Texture& t) {
-    // Every 4th presented frame at most (every 4th submit was about every frame, ~1 ms); a new glyph shows 3 frames late.
+    // Every 4th presented frame at most (hashing costs); a new glyph shows 3 frames late.
     uint64_t frame = g_frame.load(std::memory_order_relaxed) + 1;
     static const uint64_t hash_small = [] {
         const char* e = std::getenv("NX_HASH_SMALL");

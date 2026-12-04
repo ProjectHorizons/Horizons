@@ -1,15 +1,13 @@
-// Render pass and framebuffer objects instead of dynamic rendering (docs/nvn/android-perf/PHASE3.md C1). On Adreno,
-// vkCmdBeginRendering makes a render pass and a framebuffer of its own on every call (an allocation, a memset, and
-// their release in the command buffer's reset): ~57 us per pass, ~3.6 ms of the replay per course frame at ~64
-// passes. Here both are made once and kept: a render pass per (formats, load operations), a framebuffer per (views,
-// extent), made against the LOAD/STORE variant, which every variant is compatible with (compatibility ignores load and
-// store operations), as are the pipelines (graphics_pipeline, the masked clear). Every attachment is stored and stays
-// in GENERAL, as with dynamic rendering; there are no subpass dependencies, the replay's own barriers order passes.
-// A colour slot with no image is VK_ATTACHMENT_UNUSED, so its pipeline format is UNDEFINED (unused_slot_format).
-// NX_RENDER_PASS_OBJECTS=1: on; =0: off where the device has dynamic rendering. Default: off, but on with Intel's
-// legacy Windows driver (101.2xxx, Gen9: Skylake to Comet Lake): on an HD 530 (101.2115) the game crashed in
-// igvk64.dll (a read at 0x298, a null object's field) at its first 3D frame with dynamic rendering, and ran with
-// these (issue #49).
+// Render pass and framebuffer objects instead of dynamic rendering. On Adreno, vkCmdBeginRendering makes a render pass
+// and a framebuffer of its own on every call (an allocation, a memset, and their release in the command buffer's
+// reset), a large share of the replay. Here both are made once and kept: a render pass per (formats, load operations),
+// a framebuffer per (views, extent), made against the LOAD/STORE variant, which every variant is compatible with
+// (compatibility ignores load and store operations), as are the pipelines (graphics_pipeline, the masked clear). Every
+// attachment is stored and stays in GENERAL, as with dynamic rendering; there are no subpass dependencies, the replay's
+// own barriers order passes. A colour slot with no image is VK_ATTACHMENT_UNUSED, so its pipeline format is UNDEFINED
+// (unused_slot_format). NX_RENDER_PASS_OBJECTS=1: on; =0: off where the device has dynamic rendering. Default: off, but
+// on with Intel's legacy Windows driver (101.2xxx, Gen9: Skylake to Comet Lake), which crashes in igvk64.dll at the
+// first 3D frame with dynamic rendering.
 #include <array>
 #include <cstdlib>
 #include <cstring>

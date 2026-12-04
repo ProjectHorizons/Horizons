@@ -1,7 +1,6 @@
 // nn::bcat (data delivered by the console's servers: events, news) at the API level: the delivery cache storage mounts but
 // is empty, like on a console that has never been online. Every directory and file is "not found" and a sync request
-// is refused. First needed by Animal Crossing: New Horizons (the stubbed bcat:u answered Mount with success and the
-// SDK's shim then aborted, finding nothing mounted).
+// is refused. Needed by ACNH: a Mount that only reports success makes the SDK's shim abort, finding nothing mounted.
 #include <cstring>
 
 #include <nx/runtime.h>

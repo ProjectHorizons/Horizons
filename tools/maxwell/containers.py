@@ -5,7 +5,7 @@ Usage:
   python tools/maxwell/containers.py <file> [--extract <outdir> [--unique]] [--list] [--reflect]
   python tools/maxwell/containers.py --inventory <file|dir>...
 
-Understood formats (docs/nvn/SHADERS.md has the layouts and what is verified vs. inferred):
+Understood formats:
   SARC   archive; every member is opened again (nesting is followed)
   FSHA   NW G3d2 shader archive (.bfsha): shading models, programs, their BNSH
   BNSH   nn::gfx shader file: variations -> program -> per-stage code + NVN control section
@@ -120,9 +120,9 @@ class Stage:
         code = bytes(data[code_off:code_off + code_size])
         self.hash = hashlib.sha1(code).hexdigest()[:16]
         ctrl = data[ctrl_off:ctrl_off + ctrl_size]
-        # Control section words matched against the code (docs/nvn/SHADERS.md): where the program starts inside
-        # the code block (0x30 for graphics, where the SPH is; 0x100 for compute), how many bytes it has from
-        # there, and where the compiler's constant data (appended after the program) is and how big.
+        # Control section words matched against the code: where the program starts inside the code block (0x30 for
+        # graphics, where the SPH is; 0x100 for compute), how many bytes it has from there, and where the compiler's
+        # constant data (appended after the program) is and how big.
         full = ctrl_size >= 0x710
         self.start = u32(ctrl, 0x708) if full else 0
         self.length = u32(ctrl, 0x6F8) if full else 0
@@ -419,7 +419,7 @@ def parse_bahs(d, base, path, reflect=False):
                 kind = BAHS_STAGES.get(stage, f"stage{stage}")
                 if stage != b:
                     c.info.append(f"  !! record {k}: stage {stage}, program mask says {b}")
-                csize = u32(d, ctrl + 0x704)                # code block size, from the control section (see docs)
+                csize = u32(d, ctrl + 0x704)                # code block size, from the control section
                 stages.append(Stage(f"{path}/{name}/v{v:03d}/{kind}", kind, code, csize, ctrl, ctrl_size, d))
             c.programs.append((f"{name}/v{v:03d}", stages))
             c.variations += 1
@@ -561,7 +561,7 @@ def extract(c, outdir, data, unique=False):
     """Write every stage's code block and control section, and manifest.tsv (one line per stage).
 
     Default: <id>.code.bin / <id>.ctrl.bin per stage. --unique: code_<hash>.bin / ctrl_<hash>.bin, each written
-    once (variations share code heavily: the uber shader has 17,160 stages but 4,857 distinct code blocks).
+    once (variations share code heavily).
     """
     real = os.path.realpath(outdir)
     if not output_allowed(outdir):

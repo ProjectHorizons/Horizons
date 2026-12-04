@@ -52,7 +52,6 @@ void log(const char* fmt, ...);
 
 namespace nx::nextendo {
 
-// Defined below; used from sign_in_start.
 bool fetch_nex_token();
 bool ensure_online_identity();
 
@@ -283,8 +282,7 @@ std::string percent_encode(const std::string& s) {
 bool open_browser(const std::string& url) {
 #if defined(__ANDROID__)
     // The app's own sign-in screen (android/java SignIn, a WebView), not the phone's browser: with the browser in
-    // front, Android froze the game in the background or ended it for memory, and the return to 127.0.0.1 found no
-    // listener (Discord, 0.9.0).
+    // front, Android can freeze or kill the game in the background, and the return to 127.0.0.1 finds no listener.
     return plat::open_sign_in(url);
 #elif defined(NX_HAVE_SDL3)
     return SDL_OpenURL(url.c_str());

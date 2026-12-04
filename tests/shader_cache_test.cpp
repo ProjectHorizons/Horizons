@@ -1,4 +1,4 @@
-// Checks runtime/src/nvn/nvn_shaders.cpp against the offline translation (docs/nvn/TRANSLATOR.md, "Runtime side"):
+// Checks runtime/src/nvn/nvn_shaders.cpp against the offline translation:
 //   1. SHA-1 against the FIPS 180 test vectors.
 //   2. Every stage of private/wonder/shaders_extracted/*/manifest.tsv: the code block size from control +0x704, the
 //      constant data at +0x700/+0x6fc and the hash of the block agree with the manifest, and each distinct block goes
@@ -261,7 +261,7 @@ int main(int argc, char** argv) {
             by_type[type_name(b.type)]++;
             by_source[source_name(b.nvn.source)]++;
             if (b.nvn.source == NvnSource::Unknown) fail("%s: binding %s has no NVN meaning", hash, b.name);
-            // Binding numbers follow the scheme of TRANSLATOR.md.
+            // Binding numbers follow the translator's scheme.
             int slot = r.stage == ShaderStage::Fragment ? 1 : 0;
             if (b.type == DescriptorType::UniformBuffer && b.nvn.source != NvnSource::SupportBuffer &&
                 (b.set != 0 || b.binding != uint32_t(slot * 18 + 1 + b.nvn.bank)))

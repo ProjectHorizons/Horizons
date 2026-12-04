@@ -6,7 +6,7 @@
 // what happened and this file feeds ImGui on the presenter's thread.
 //
 // Size: everything is laid out in "design pixels" for a 1280x720 window and scaled by the window's size, so the
-// same screen reads the same on a 13" laptop, a 4K monitor or (later) a phone; below an aspect of 1.2 the pages
+// same screen reads the same on a 13" laptop, a 4K monitor or a phone; below an aspect of 1.2 the pages
 // stack vertically (settings.cpp).
 #include "ui/ui.h"
 
@@ -210,8 +210,8 @@ PFN_vkVoidFunction load_raw(const char* name) {
 
 // The queue is the game's: the replay thread submits and the presenter thread presents on it, both under
 // nvn::vk_queue_mutex(). ImGui's backend submits its font upload and waits for the queue (or the device) to idle on
-// its own: without the lock that raced the presenter's vkQueuePresentKHR (Vulkan wants a queue externally
-// synchronized) and lost the device when the settings screen opened (#36).
+// its own: without the lock that races the presenter's vkQueuePresentKHR (Vulkan wants a queue externally
+// synchronized) and loses the device.
 PFN_vkQueueSubmit g_raw_submit = nullptr;
 PFN_vkQueueWaitIdle g_raw_queue_idle = nullptr;
 PFN_vkDeviceWaitIdle g_raw_device_idle = nullptr;
@@ -397,7 +397,7 @@ bool init_imgui(VkFormat format) {
     ii.MinImageCount = 2;
     // ImGui rotates this many vertex/index buffer sets and destroys a set's buffers at once when it outgrows them:
     // more sets than frames the runtime keeps in flight (up to 8 slots, nvn_frames.cpp kMaxSlots), or a growing
-    // settings screen frees a buffer the GPU is still reading (a GPU hang opening it over a dialogue, HDR scRGB).
+    // settings screen frees a buffer the GPU is still reading (a GPU hang).
     ii.ImageCount = 10;
     ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     static VkFormat fmt;
@@ -471,7 +471,7 @@ void typing_preview(float scale) {
 
 void draw_fps_overlay(float scale) {
     // The game's own frames a second (plat::game_frames: not the 30 fps repeats on a 60 Hz screen nor the generated
-    // frames, which made it read 60 while the game ran at 30), and the pictures shown when frame generation adds some.
+    // frames), and the pictures shown when frame generation adds some.
     using clock = std::chrono::steady_clock;
     static auto last = clock::now();
     static uint64_t frames0 = plat::game_frames(), shown = 0, amd0 = nx::nvn::ffx_fg_presents();
@@ -479,7 +479,7 @@ void draw_fps_overlay(float scale) {
     shown++;
     const auto now = clock::now();
     const float dt = std::chrono::duration<float>(now - last).count();
-    if (dt >= 1.0f) {  // a second: steadier than the 0.25 s it was
+    if (dt >= 1.0f) {  // a whole second, for a steady reading
         const uint64_t frames = plat::game_frames();
         // AMD's frame generation presents through its own swapchain: its count (this overlay is drawn once a game
         // frame there, its UI layer laid over the generated ones too); the built-in one presents through ours.
@@ -535,7 +535,7 @@ void ui_vulkan_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkPhys
 
 // The swapchain's preTransform as quarter turns (Android: 1, the landscape picture in a portrait image). The screen is
 // laid out upright and its vertices turned into the image as the present pass does (nvn_present.cpp kRot): drawn
-// straight into the portrait image, it came out sideways in a corner.
+// straight into the portrait image, it would come out sideways in a corner.
 std::atomic<int> g_quarter{0};
 void ui_set_rotation(int quarter_turns) { g_quarter = quarter_turns & 3; }
 

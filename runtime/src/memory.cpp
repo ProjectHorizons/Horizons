@@ -30,8 +30,7 @@ void memory_init() {
     reserve(kStackBase, kStackSize, "stack");
     reserve(kKernelBase, kKernelSize, "kernel");
     // The thunk range only names HLE functions: calls to it are dispatched by address (loader.cpp) and nothing is ever
-    // mapped, read or run there, so a host mapping already in it is harmless. On a POCO F6 (Android 15, Adreno 735,
-    // Xiaomi 24069PC21G) something sat at 0x6F00000000 and this was fatal: the app closed as soon as the game started.
+    // mapped, read or run there, so a host mapping already in it (some phones have one) is harmless, not fatal.
     if (!plat::reserve(kThunkBase, kThunkSize))
         log("memory: thunk range %llx (+%llx) already in use on this device: not reserved (only an address range for "
             "HLE calls, never mapped)", (unsigned long long)kThunkBase, (unsigned long long)kThunkSize);

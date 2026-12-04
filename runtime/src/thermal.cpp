@@ -1,6 +1,6 @@
-// Thermal governor (Android; docs/ANDROID.md, "Thermal mode"). At the game's 30 fps a Galaxy S20 FE reached 78-84 °C
-// within 2-3 minutes of daylight play: the GPU held at its top clock and the big cores at Samsung's cap whether a
-// frame needed them or not. One setting, video.thermal (NX_THERMAL=performance|balanced|cool overrides it):
+// Thermal governor (Android; docs/ANDROID.md, "Thermal mode"). Left alone, phones hold the GPU at its top clock and
+// the big cores at the vendor's cap whether a frame needs them or not, and heat up within minutes. One setting,
+// video.thermal (NX_THERMAL=performance|balanced|cool overrides it):
 //  - Every phone: the ADPF session (perf_hint.cpp) gets the game's real frame period as its target, with a margin per
 //    mode, and the longer of the game's and the replay's work per frame; cool also asks for power efficiency.
 //  - Rooted (video.root_clocks, NX_ROOT_CLOCKS=1): every second the GPU's busy share and clock, the CPU temperature and
@@ -8,7 +8,7 @@
 //    still hold the frame period with the mode's margin. A step down needs 6 s of evidence, a step up happens at once
 //    (to the step the GPU's load needs, not one at a time). Hot (AThermal headroom or the CPU temperature over the
 //    mode's limit) lowers the ceilings by a step or two, before Samsung's own throttling takes several at once.
-//  - performance: as before this file: with root the GPU's top clock kept, the CPU caps left alone.
+//  - performance: with root the GPU's top clock kept, the CPU caps left alone.
 // Every value written is put back when the app goes to the background and when the process ends, however it ends:
 // the root shell reads its commands from a socket and runs the restore ($R) when that socket closes.
 #include "platform.h"
@@ -60,7 +60,7 @@ struct Mode {
     int temp_hot, max_drop;
     double adpf;
     // The battery's temperature (C) over which the ceilings come down, and under which the system's own GPU limit
-    // (SSRM: 400 MHz with the battery at ~37 C on the S20 FE) is not kept: the body stays under ~43 C either way.
+    // (SSRM) is not kept: the body stays under ~43 C either way.
     int battery_hot, battery_ssrm;
 };
 const Mode kModes[3] = {
@@ -69,10 +69,9 @@ const Mode kModes[3] = {
     // Cool trades a little: the GPU nearly full, a few late frames, and the ceilings two steps down when hot.
     {"cool", 0.96, 0.88, 0.08, 305, 1000, 0.75f, 68, 2, 0.95, 39, 0},
 };
-// The big cores' caps, MHz (the S20 FE's SSRM keeps them at 1747 even cold; the replay is memory-bound: at 1.5 GHz it
-// took only a little longer than at 1.75, and 2.5 GHz made it ~10% faster). The steps over 1600 are there so that a
-// busy frame takes the cores up one step, not straight to the system's own cap (2841 MHz on the S20 FE, where they
-// stayed for whole sessions: 76-80 C, the battery at 41 C, and Samsung then held the GPU at 400 MHz).
+// The big cores' caps, MHz. The replay is memory-bound, so a lower cap costs it little. The steps over 1600 are there
+// so that a busy frame takes the cores up one step, not straight to the system's own cap (where they would stay, and
+// the heat then brings the system's GPU limit).
 const int kCpuCaps[] = {2400, 2100, 1800, 1600, 1500, 1400, 1300, 1200, 1100, 1000};
 constexpr int kCpuStartLevel = 3;  // 1800: about Samsung's own cap, where the island's replay keeps its frame
 constexpr int kCpuLevels = int(sizeof kCpuCaps / sizeof kCpuCaps[0]);
@@ -193,7 +192,7 @@ struct Governor {
     std::string gpu_path;
     bool gpu_in_mhz = false;
     std::vector<long> steps;   // MHz, ascending
-    long gpu_usual = 0;        // MHz: the system's value at start (441 on the S20 FE, even cold)
+    long gpu_usual = 0;        // MHz: the system's value at start
     bool gpu_sys_seen = false;  // the system wrote its GPU cap since
     long gpu_restore = 0;      // MHz: the system's latest own value
     long gpu_written = 0, gpu_read = 0;
@@ -320,8 +319,8 @@ struct Governor {
             for (auto& [n, type] : zone_types)
                 if (zones.size() < 8 && type.rfind(pass == 0 ? "cpu-1" : "cpu", 0) == 0)
                     zones.push_back("/sys/class/thermal/thermal_zone" + std::to_string(n) + "/temp");
-        // Every second: the shell's own `read` (a `cat` per file was a process each, ~10 a second).
-        // (not "r": Android's mksh has that as an alias of fc, and every read failed)
+        // Every second: the shell's own `read`, not a `cat` process per file. Not named "r": Android's mksh has that as
+        // an alias of fc.
         if (!sh.run("nxrd() { v=; read -r v < $2; echo \"$1 $v\"; }", nullptr, 3000)) return false;
         reads = "K=/sys/class/kgsl/kgsl-3d0; nxrd b $K/gpubusy; nxrd bp $K/gpu_busy_percentage; nxrd c $K/gpuclk";
         if (!gpu_path.empty()) reads += "; nxrd g " + gpu_path;
@@ -389,8 +388,7 @@ struct Governor {
         // thermal limit, which balanced and cool keep to.
         if (gpu_written && gpu_read > 0 && gpu_read != gpu_written) {
             // The first value the system writes while the phone is cool is its usual one: the value at start can be
-            // what an earlier session (or a test script) left, 587 on the S20 FE, and SSRM's everyday 441 then
-            // looked like a thermal limit, kept for the whole session (GPU at 400 MHz, a quarter of the frames late).
+            // what an earlier session left, and the system's everyday value would then look like a thermal limit.
             if (!gpu_sys_seen && temp > 0 && temp < 65) gpu_usual = gpu_restore = gpu_read;
             gpu_sys_seen = true;
             if (gpu_read >= gpu_usual) gpu_restore = gpu_read;
@@ -453,8 +451,8 @@ struct Governor {
         frames = g_frames.exchange(0, std::memory_order_relaxed);
         late_n = g_late.exchange(0, std::memory_order_relaxed);
         // Frames missing against the time passed count as late too: a frame shown for three refreshes instead of two
-        // (50 ms at 30 fps) is under the 1.25-period mark when the next one comes early, and at 28 fps the governor
-        // saw "0 of 59 late" and took the GPU cap further down. Only while the game ran most of the window.
+        // is under the 1.25-period mark when the next one comes early, so a steady 28 fps would show no late frames.
+        // Only while the game ran most of the window.
         {
             const uint64_t now = monotonic_ns();
             const int64_t p = g_period.load(std::memory_order_relaxed);
@@ -481,8 +479,8 @@ struct Governor {
             return;
         }
         // Hot: the ceilings a step lower every 10 s (to the mode's limit); cooled down: a step back every 20 s.
-        // The CPU sensors when they read; AThermal's headroom only without them: the S20 FE's ROM reports over 1.0 even
-        // cold, which kept the ceilings down for good (the big cores never back at the system's 1.75 GHz).
+        // The CPU sensors when they read; AThermal's headroom only without them: some ROMs report over 1.0 even cold,
+        // which would keep the ceilings down for good.
         const bool have_temp = temp > 0;
         bool hot = have_temp ? temp >= m.temp_hot : headroom >= m.headroom_hot;
         bool cooled = have_temp ? temp < m.temp_hot - 4 : headroom < m.headroom_hot - 0.1f;
@@ -519,8 +517,7 @@ struct Governor {
             // The big cores already at their top: only the GPU can help (frame generation off, the GPU's busy share
             // stays under 90% while frames are late: the replay and the GPU's work in turn make the frame).
             const bool cpu_top = cpu_level <= min_l;
-            // The CPU only when its work fills it: with it at half the frame, faster cores change nothing but the heat
-            // (the airport: late frames at 40% CPU took the cores back to 2.84 GHz every few seconds).
+            // The CPU only when its work fills it: with it at half the frame, faster cores change nothing but the heat.
             bool raise_gpu = gpu && (gpu_full || cpu_top || !cpu_full),
                  raise_cpu = !cpu_top && (cpu_full || (!gpu && cpu_p90 > m.cpu_target * 0.75));
             if (raise_gpu) gpu_idx++, gpu_hold = 5;

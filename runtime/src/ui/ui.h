@@ -29,7 +29,7 @@ void ui_event(const SDL_Event& e);               // every SDL event (keys, mouse
 // The pad as the game would see it this tick (NpadButton bits, sticks): the menu's toggle combo and navigation.
 // Returns true when the menu has the input: the game must then see a neutral pad.
 // own_keys: the buttons only held with keys it acts on by itself (ui_key_buttons). They count for the toggle combo
-// but not for the navigation: one tap of Space activated an item as a key and, later, again as A.
+// but not for the navigation, or one tap of Space would activate an item as a key and again as A.
 bool ui_pad(uint64_t buttons, int32_t lx, int32_t ly, uint64_t own_keys = 0);
 // The buttons (NpadButton bits) that do in the settings screen what this key (SDL_Scancode) already does there: the
 // screen must not get both. Any other button does its own thing there, whichever key it is set to (Tab as A). The

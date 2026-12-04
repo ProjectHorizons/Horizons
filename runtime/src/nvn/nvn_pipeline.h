@@ -1,6 +1,6 @@
-// Pipelines and the resources draws read (docs/NVN.md, N4-N6): shader modules, descriptor-set and pipeline
-// layouts, graphics pipelines keyed by their state, samplers, and sampled textures (untiled and uploaded on first
-// use). Used by nvn_draw.cpp, under the GPU lock.
+// Pipelines and the resources draws read: shader modules, descriptor-set and pipeline layouts, graphics pipelines keyed
+// by their state, samplers, and sampled textures (untiled and uploaded on first use). Used by nvn_draw.cpp, under the
+// GPU lock.
 #pragma once
 
 #include <cstddef>
@@ -75,7 +75,7 @@ struct PipelineKey {
     VkFormat depth_format = VK_FORMAT_UNDEFINED;
     uint32_t depth_clamp = 0;  // SetDepthClamp (applied only where the device has the depthClamp feature)
     uint32_t ufloat_colors = 0;  // bit k: colour target k is R11G11B10F (no alpha: destination alpha reads 1)
-    uint32_t alpha_to_coverage = 0;  // BindMultisampleState (G7)
+    uint32_t alpha_to_coverage = 0;  // BindMultisampleState
     // Screen scale (nvn_ultrawide.cpp): the UI squeeze of the vertex stage, gl_Position.x * uw_x when positive,
     // gl_Position.y * -uw_x when negative (0: none, the unpatched module).
     float uw_x = 0;
@@ -113,7 +113,7 @@ void warm_record(const PipelineKey& canonical);  // a pipeline this session buil
 void pipeline_warm_step();
 bool depth_remap();  // NX_CLIP_Z_PATCH: clip z -w..w mapped in the vertex shaders, not by VK_EXT_depth_clip_control
 bool patch_clip_z(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);  // nvn_spirv_clip.cpp
-void clip_z_module(const ShaderInfo* s, std::vector<uint32_t>& code);
+void clip_z_module(const ShaderInfo* s, std::vector<uint32_t>& code);  // patch_clip_z if depth_remap
 // nvn_spirv_motion.cpp: temporal AA's object motion vectors (skinned models' history and per-pixel motion).
 bool patch_motion_vertex(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
 bool patch_motion_fragment(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);
@@ -121,14 +121,14 @@ bool patch_mip_bias(const std::vector<uint32_t>& in, std::vector<uint32_t>& out,
 bool patch_mip_bias_push(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);  // the same, the bias pushed per draw
 bool patch_fragcoord_scale(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);  // nvn_spirv_fragcoord.cpp
 bool patch_clamp_outputs(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);   // nvn_spirv_clamp.cpp
-bool fs_reads_fragcoord(const ShaderInfo* fs);
+bool fs_reads_fragcoord(const ShaderInfo* fs);  // its SPIR-V has gl_FragCoord (memoized)
 bool patch_instance_block(const std::vector<uint32_t>& in, uint32_t binding, uint32_t step_vec4, std::vector<uint32_t>& out);
 bool patch_instance_blocks(const std::vector<uint32_t>& in, const uint32_t* bindings, const uint32_t* steps, uint32_t nb,
                            std::vector<uint32_t>& out);
-bool instance_patchable(const ShaderInfo* vs, uint32_t binding);  // memoized (nvn_pipeline.cpp)  // its SPIR-V has gl_FragCoord (nvn_pipeline.cpp, memoized)
+bool instance_patchable(const ShaderInfo* vs, uint32_t binding);  // memoized (nvn_pipeline.cpp)
 bool patch_alpha_test(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, uint32_t func, float ref);  // nvn_spirv_alpha.cpp
 bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& out);  // nvn_spirv_nan.cpp
-void nan_coords_module(std::vector<uint32_t>& code);  // NaN texture coordinates read texel 0, as on Maxwell             // patch_clip_z if depth_remap
+void nan_coords_module(std::vector<uint32_t>& code);  // NaN texture coordinates read texel 0, as on Maxwell
 
 // Integer vertex inputs (nvn_spirv_patch.cpp): the kind of an NVN attribute format (0 float, 1 unsigned bits,
 // 2 signed bits), and a copy of a module with those locations declared as integers and bitcast to float on load.
@@ -177,9 +177,9 @@ void apply_texel_writes(VkCommandBuffer cb, Texture& t, GpuImage& img);
 void upload_texture(VkCommandBuffer cb, const Texture& t, GpuImage& img, uint64_t lo = 0, uint64_t hi = UINT64_MAX);
 // Every level and layer to zero (colour; magenta with `magenta`), depth and stencil to 0. Leaves TRANSFER_DST.
 void clear_image(VkCommandBuffer cb, GpuImage& img, bool magenta = false);
-// A single level and layer of an image, for rendering to.
 void sampled_ready_log();
 void check_linear_content(Texture& t);  // nvn_sampler.cpp
+// A single level and layer of an image, for rendering to.
 VkImageView attachment_view(GpuImage& img, uint32_t level, uint32_t layer, VkFormat format = VK_FORMAT_UNDEFINED);
 // The Vulkan format of a view with NVN format `nvn` (0: the image's own) of `img`: the image's when the view's is not
 // a same-size colour format it can be viewed as.

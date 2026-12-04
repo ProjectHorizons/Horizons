@@ -1,6 +1,6 @@
 // Host test of the recompiler's analysis (recomp/analysis.cpp) on tiny hand-made modules (no game code): a function
 // whose FDE covers a jump table, with a second entry in its middle, before the table's br; the jump tables of
-// tests/jump_tables.txt (jumptables.cpp; tests/jump_tables.py checks the Python's); and which functions change
+// tests/jump_tables.txt (jumptables.cpp); and which functions change
 // callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp).
 //   recomp_test <jump_tables.txt>
 #include <algorithm>
@@ -45,7 +45,7 @@ std::string list(const std::vector<uint64_t>& v) {
 
 // The function f (0x00-0x44, one FDE) and "mid", a symbol inside it (0x0c): the functions [0x00, 0x44) and
 // [0x0c, 0x44) both hold the br at 0x28, whose table's case 0 (0x04) lies before mid. Cut to mid's bounds, that
-// case is lost; ACNHRecomp issue #58: it fell to the switch's default, a call into the middle of f.
+// case would be lost and fall to the switch's default, a call into the middle of f.
 rc::Module overlapping_jump_table() {
     static const uint32_t code[] = {
         0x14000004,  // 0x00 f:      b    disp

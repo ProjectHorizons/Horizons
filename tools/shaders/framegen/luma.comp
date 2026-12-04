@@ -43,8 +43,7 @@ void main() {
         if (all(lessThan(q, imageSize(l3)))) imageStore(l3, q, vec4(v));
     }
     barrier();
-    // Past the right or bottom edge the level-3 texels are of clamped samples (the edge repeated), as the old
-    // down pass's clamped reads were.
+    // Past the right or bottom edge the level-3 texels are of clamped samples (the edge repeated).
     if (t.x == 0 && t.y == 0 && all(lessThan(g, imageSize(l4))))
         imageStore(l4, g, vec4(0.25 * (s3[0][0] + s3[0][1] + s3[1][0] + s3[1][1])));
 }

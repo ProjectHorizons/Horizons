@@ -13,7 +13,7 @@ usage: fetch_zig.py <host> <dest> [--android]   host: x86_64-linux, aarch64-linu
        fetch_zig.py --trim <zig folder> [--android]   (an unpacked zig, trimmed in place, sizes.txt written)
        fetch_zig.py --sizes <zig folder>              (sizes.txt written again: its executable was signed)
   --android: only what the android-arm64 target uses (musl's headers, libc++, compiler-rt, the standard library):
-             the Android app's zig (tools/build_android.sh), which builds the phone's own library and no other
+             the Android app's zig (tools/android/build_android.sh), which builds the phone's own library and no other
              platform's. About 75 MB instead of 175 MB, unpacked on the phone from the APK.
 """
 import hashlib

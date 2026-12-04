@@ -3,8 +3,8 @@
 // it (the field interpolated, the four nearest cells' own when they differ, and zero), the one whose two ends agree
 // best, and shows the average of those ends. A pixel that did not change at all (HUD, still scenery) is copied as is,
 // so it stays sharp. Where no vector fits (a motion edge: the running player over the scrolling ground, something
-// uncovered), the pixel is the newer real frame's: that spot moves at 30 fps there but stays whole. The cross-fade it
-// took before showed both positions half transparent, a ghost every other refresh that read as the player flickering.
+// uncovered), the pixel is the newer real frame's: that spot moves at 30 fps there but stays whole (a cross-fade would
+// show both positions half transparent, a ghost that reads as flicker).
 // After a scene cut (most cells unmatched) the whole frame is the newer real one.
 // Colours and errors are mediump (8-bit colours; Adreno: half registers, so more waves to hide the fetches, and
 // double-rate ALU); pixel positions stay highp.
@@ -59,13 +59,13 @@ void pixel(ivec2 q, ivec2 base) {
     vec3 cb = mix(mix(c00, c10, w.x), mix(c01, c11, w.x), w.y);
     vec2 vb = cb.xy;
     dm = cb.z;
-    // How much of the newer real frame the pixel takes, eased in rather than switched: a hard switch drew seams (the
-    // "cuts" of a moving object split between its interpolated and its newer position) along the cells' edges.
+    // How much of the newer real frame the pixel takes, eased in rather than switched: a hard switch draws seams (a
+    // moving object split between its interpolated and its newer position) along the cells' edges.
     // A change of brightness too large for a fade between two frames: a cut.
     mediump float newer = smoothstep(0.08, 0.16, abs(dm));
     // A motion edge: the cells around disagree (the player, whom the camera follows, over the scrolling ground). A
-    // vector of the ground also makes its two ends agree there (ground on both sides of the player) and painted
-    // ground over the player's legs and back: nothing is moved there, the pixel is the newer real frame's.
+    // vector of the ground also makes its two ends agree there (ground on both sides of the player) and would paint
+    // ground over the player: nothing is moved there, the pixel is the newer real frame's.
     float spread = max(max(length(c00.xy - vb), length(c10.xy - vb)), max(length(c01.xy - vb), length(c11.xy - vb)));
     newer = max(newer, smoothstep(1.0, 2.5, spread));
     if (newer >= 1.0) {
@@ -77,7 +77,7 @@ void pixel(ivec2 q, ivec2 base) {
     best_col = 0.5 * (a0 + b0);
     if (best_e > 0.015) try_v(vb, 0.01);
     // No vector makes the two ends agree well (a motion edge, something uncovered, effects that do not move): the
-    // newer real frame, whole, from a smaller mismatch on than the old cross-fade took over.
+    // newer real frame, whole.
     newer = max(newer, smoothstep(0.05, 0.12, best_e));
     imageStore(dst, q, vec4(mix(best_col, b0, newer), 1.0));
 }

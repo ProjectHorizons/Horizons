@@ -1,7 +1,7 @@
 // The replay's per-thread state (docs/PARALLEL_REPLAY.md): a copy per replaying thread, the replay thread's in slot 0
-// (also every other thread's: what one global was) and the parallel replay's workers' in 1-3. The slot comes from the
-// thread pointer register: thread_local in a shared library goes through the dynamic TLS resolver on each access,
-// which made the replay 15% slower on a Snapdragon 865, and Android refuses the initial-exec model in an app's library.
+// (also every other thread's) and the parallel replay's workers' in 1-3. The slot comes from the thread pointer
+// register: thread_local in a shared library goes through the slow dynamic TLS resolver on each access, and Android
+// refuses the initial-exec model in an app's library.
 #pragma once
 
 #include <cstdint>

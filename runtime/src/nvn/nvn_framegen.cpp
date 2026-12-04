@@ -16,8 +16,7 @@
 //   3. smooth.comp: a 3x3 vector median; cells without a good match are counted.
 //   4. synth.comp: per pixel, the best-agreeing of a few nearby vectors; unchanged pixels (HUD, still scenery) are
 //      copied as they are; no good vector: the plain cross-fade; most cells unmatched (a scene cut): all of it.
-// GPU time per generated frame is measured with timestamps and logged ("nvn/fg:"): ~1.2-1.8 ms at 1080p on an Intel
-// Iris Xe.
+// GPU time per generated frame is measured with timestamps and logged ("nvn/fg:").
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -298,8 +297,8 @@ void framegen_update() {
     if (now == gen) return;
     gen = now;
     // Off by default everywhere: block matching without the game's motion vectors smears what moves against what
-    // moves behind it (the player running past flowers and bushes, every other refresh: it looked like flicker),
-    // and on a Snapdragon 865 it costs ~4 ms of GPU a frame and ~6 C. video.frame_gen = builtin turns it on.
+    // moves behind it (every other refresh: it looks like flicker), and on a phone it costs GPU time and heat.
+    // video.frame_gen = builtin turns it on.
     bool on;
     if (const char* e = config_env_override("NX_FRAMEGEN")) on = e[0] == '1';
     else on = config_get("video.frame_gen", "off") == "builtin";

@@ -3,7 +3,7 @@
 // the picture sits in the upright target (uv, fit with bars), `crop` the part of the texture shown. Alpha is 1.
 // Over it, the touch controls: `n` circles (x, y, radius in target heights, opacity) in upright uv. `cell` is a coarse
 // 8x4 grid over the upright target, a bit per circle that reaches the cell: a pixel tests only those (every pixel
-// testing every circle was ~8 ms a frame on an Adreno 650 at 2400x1080).
+// testing every circle is too slow on phone GPUs).
 layout(set = 0, binding = 0) uniform sampler2D src;
 layout(set = 0, binding = 1) uniform Overlay {
     vec4 shape[32];
@@ -16,7 +16,7 @@ layout(push_constant) uniform P {
     vec4 box;   // x0 y0 w h
     vec4 crop;  // u0 v0 du dv
 } p;
-// The button's letters (#86): at most two, 5x7 pixels each, centred in its circle. `code` is (first + 1) | (second + 1)
+// The button's letters: at most two, 5x7 pixels each, centred in its circle. `code` is (first + 1) | (second + 1)
 // << 8 into "ABXYRLZ+-" (platform_android_input.cpp), 0: none; `l` the position from the circle's centre in radii (y down).
 const uint kGlyphLo[9] = uint[9](0x231fc62eu, 0x231f463eu, 0x22a22a31u, 0x08422a31u, 0x254f463eu, 0x21084210u, 0x2082083fu, 0x084f9080u, 0x000f8000u);  // rows 0-5, 5 bits each
 const uint kGlyphHi[9] = uint[9](0x11u, 0x1eu, 0x11u, 0x04u, 0x11u, 0x1fu, 0x1fu, 0x00u, 0x00u);  // row 6

@@ -1,6 +1,6 @@
 // The phone's keyboard for the settings screen's text fields while the game runs (the Online page: a friend's address,
-// a friend code). NativeActivity's own view is not a text editor and never has the focus, so the system keyboard did
-// not show for it (Discord, One UI). platform_android.cpp adds this 1 x 1 view over it (it draws nothing), shows the
+// a friend code). NativeActivity's own view is not a text editor and never has the focus, so the system keyboard does
+// not show for it. platform_android.cpp adds this 1 x 1 view over it (it draws nothing), shows the
 // keyboard on it while a field is edited and hides it after; what is typed goes to the field through nativeText and
 // nativeKey, which platform_android.cpp registers.
 package io.github.acnhrecomp;

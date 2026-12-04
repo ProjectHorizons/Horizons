@@ -4,8 +4,7 @@
 //       void-extent blocks (LDR colour, HDR -> error colour), reserved block modes -> error colour, and a sweep of
 //       random blocks through every block size (no crash, every texel written).
 //   astc_test <blocks.bin> <width> <height> <bw> <bh> <srgb 0|1> <out.rgba>
-//       decodes a linear run of blocks (tiling_test output) to RGBA8; tests/astc_check.py compares it with an
-//       independent decoder on the game's own textures.
+//       decodes a linear run of blocks (tiling_test output) to RGBA8.
 #define _CRT_SECURE_NO_WARNINGS  // fopen: the same code builds on every host
 #include <cstdio>
 #include <cstdlib>

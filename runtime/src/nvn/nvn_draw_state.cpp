@@ -114,7 +114,7 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
         case Cmd::SetBlendColor: std::memcpy(s.blend_color, c.f, sizeof s.blend_color); break;
         case Cmd::UpdateUniformBuffer: {  // (buffer address, size, offset, data): written in order, like the GPU
             uint64_t off = c.a[2];
-            // NX_TRACE_UUB=<first draw>: logs 40 updates from that draw on.
+            // NX_TRACE_UUB=<first draw>: logs up to 1500 updates from that draw on.
             static const char* uub = std::getenv("NX_TRACE_UUB");
             static const uint64_t uub_from = uub ? std::strtoull(uub, nullptr, 10) : 0;
             static int uub_n = 0;

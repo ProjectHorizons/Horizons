@@ -44,14 +44,14 @@ struct GpuImage {
     bool rendered = false;  // written by the GPU: never re-uploaded from guest memory
     bool uploaded = false;  // filled from the texture's pool memory
     // Given texels by nvnTextureWriteTexels: those never reach guest memory here, so it is not uploaded from there
-    // again (a pool flush over it wiped the light probes' direction map, docs/nvn/DEBUG.md #49).
+    // again (a pool flush over it would wipe them).
     bool texels = false;
     VkComponentMapping swizzle{};  // for sampling (attachment views stay identity)
     bool storage = false;          // created with VK_IMAGE_USAGE_STORAGE_BIT (compute shaders write it)
-    bool mutable_format = true;
-    uint64_t rendered_at = 0;      // the pass-end serial of the last pass that rendered into it (nvn_draw.cpp, G4)    // views may use another format (MUTABLE_FORMAT; nvn_image.cpp, ubwc_flags)
+    bool mutable_format = true;    // views may use another format (MUTABLE_FORMAT; nvn_image.cpp, ubwc_flags)
+    uint64_t rendered_at = 0;      // the pass-end serial of the last pass that rendered into it (nvn_draw.cpp)
     // An R8 texture always read as (1, 1, 1, R) (a glyph cache): stored as RGBA8 (255, 255, 255, R) and sampled
-    // without swizzle. MoltenVK returned alpha 0 for that view swizzle on a 2D-array view, so all text was invisible.
+    // without swizzle: MoltenVK returns alpha 0 for that view swizzle on a 2D-array view.
     bool alpha_from_r = false;
     uint32_t nvn_format = 0;  // the texture's NVN format
     // An RGB10A2 target made RGBA16F for HDR (nvn_image.cpp): draws into it other than the tonemap get their colours
@@ -89,8 +89,8 @@ uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want);
 GpuImage* image_of(uint64_t texture);
 // Presents replayed so far (the replay thread's frames, in queue order with the submits).
 extern uint64_t g_replay_presents;
-// NX_1D_IMAGES=1 (bisecting, nvn_pipeline.cpp): NVN 1D and 1D-array textures as Vulkan 1D images, the old way. By
-// default they are 2D / 2D-array images of height 1, which the translated shaders (1D sampled as 2D) can view (G8).
+// NX_1D_IMAGES=1 (bisecting, nvn_pipeline.cpp): NVN 1D and 1D-array textures as Vulkan 1D images. By default they
+// are 2D / 2D-array images of height 1, which the translated shaders (1D sampled as 2D) can view.
 bool vk_1d_images();
 void transition(VkCommandBuffer cb, GpuImage& img, VkImageLayout to);
 // HDR output (video.hdr / NX_HDR = scrgb or hdr10): values as RenoDX's SWAP_CHAIN_OUTPUT_PRESET_* (HDR10 1, scRGB 2).
@@ -227,7 +227,7 @@ VkDescriptorSet descriptor_set(VkDescriptorSetLayout layout);
 VkDescriptorPool make_descriptor_pool(uint32_t scale = 1);  // 4096 sets times that
 bool descriptor_layout_counts(VkDescriptorSetLayout layout, uint32_t (&by_type)[16]);  // descriptors of a layout, by VkDescriptorType (nvn_pipeline.cpp)
 
-// A lost device or a submit running past 2 s: the process ends at once (docs/nvn/DEBUG.md #22).
+// A lost device or a submit running past 2 s: the process ends at once.
 [[noreturn]] void gpu_hung(const char* why);
 
 // A compute shader's storage buffer, copied back to guest memory once the submit completed: (upload copy, guest
@@ -253,11 +253,11 @@ void debug_dump_add(uint64_t texture);  // nvn_debug.cpp: read back at the end o
 // full, or when something waits for them.
 bool async_gpu();  // the slots are in use (either mode)
 bool pipelined();  // NX_PIPELINED: fences not waited for, write-backs copied before gpu_submit returns
-// The extensions and memory types that the Android performance plan depends on, logged once (nvn_caps.cpp).
+// The extensions and memory types that the Android path depends on, logged once (nvn_caps.cpp).
 void log_device_caps(VkPhysicalDevice physical, const std::vector<VkExtensionProperties>& extensions);
-uint32_t upload_memory_type(uint32_t bits);
-bool native_r11g11b10();
-bool ubwc_flags();  // MUTABLE_FORMAT only with a format list (nvn_caps.cpp; Android)  // NVN 0x3f as B10G11R11_UFLOAT (nvn_caps.cpp; Android)  // the upload ring's memory type (nvn_caps.cpp)
+uint32_t upload_memory_type(uint32_t bits);  // the upload ring's memory type (nvn_caps.cpp)
+bool native_r11g11b10();  // NVN 0x3f as B10G11R11_UFLOAT (nvn_caps.cpp; Android)
+bool ubwc_flags();  // MUTABLE_FORMAT only with a format list (nvn_caps.cpp; Android)
 void frame_init(VkCommandPool pool, uint32_t family, VkBuffer ring, uint8_t* ring_ptr, uint64_t ring_size);
 VkCommandBuffer frame_begin(bool replay);  // NX_ASYNC_GPU, replay: submits with write-backs retired first
 VkSemaphore frame_acquire_semaphore();

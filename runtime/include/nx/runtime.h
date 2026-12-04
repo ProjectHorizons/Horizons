@@ -36,9 +36,9 @@ constexpr uint64_t kThunkSize = 0x100000ull;
 constexpr uint64_t kHeapBase = kGuestShift + 0x5000000000ull;
 #if defined(__ANDROID__)
 // Android maps the zygote's executable (app_process64, position independent) at a random address from about
-// 0x55_5555_0000 to 0x65_5555_0000 at every boot, inside 0x58..0x68: a Galaxy S23 refused the alias reservation
-// ("the range is in use", app_process64 at 0x5f_0972_b000). Below the modules nothing is mapped (ART keeps to the
-// low 4 GiB), so the alias region goes there. The guest learns it from svcGetInfo, like every region but the modules.
+// 0x55_5555_0000 to 0x65_5555_0000 at every boot, which can overlap 0x58..0x68. Below the modules nothing is mapped
+// (ART keeps to the low 4 GiB), so the alias region goes there. The guest learns it from svcGetInfo, like every region
+// but the modules.
 constexpr uint64_t kAliasBase = 0x2000000000ull;
 #else
 constexpr uint64_t kAliasBase = kGuestShift + 0x5800000000ull;
@@ -89,7 +89,7 @@ std::string describe(uint64_t addr);  // "sdk+0x1234 (symbol+0x10)"
 // ---- HLE ------------------------------------------------------------------------------------------------------
 
 using HleFn = void (*)(CPU&);
-// A module recompiled with --variant (recomp/__main__.py): the words its patch changes, (offset, word) pairs. When
+// A module recompiled with --variant (prepare/recomp/recomp.cpp): the words its patch changes, (offset, word) pairs. When
 // nx_variant_on (NX_SPEEDFIX) the loader writes them into the module's image and the changed functions run their
 // patched bodies.
 struct VariantRegistrar {
@@ -144,8 +144,8 @@ void kernel_init();
 uint32_t create_main_thread(uint64_t stack_size);  // the calling host thread becomes it
 CPU& current_cpu();
 uint64_t system_tick();
-// A file the game can open under a mount (e.g. "Content/Mods/X/a.lua" for Content:/Mods/X/a.lua), served from
-// memory; it takes precedence over a real file of the same path (hle_fs.cpp).
+// A file the game can open under a mount, served from memory; it takes precedence over a real file of the same path
+// (hle_fs.cpp).
 void add_virtual_file(const std::string& path, std::string data);
 // The contents of a real game file under the data folder ("" if missing).
 std::string read_game_file(const std::string& relative_to_romfs);

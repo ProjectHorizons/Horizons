@@ -1,4 +1,4 @@
-// NVN entry points (docs/NVN.md, phases N2-N3).
+// NVN entry points.
 //
 // The game links one NVN symbol, nvnBootstrapLoader, and asks it for nvnDeviceGetProcAddress; every other NVN
 // function is then fetched by name, the same shape as vkGetInstanceProcAddr. Both are HLE here. For each name:
@@ -156,9 +156,8 @@ uint64_t real_proc(CPU& c, const char* name) {
     // The hot callers (driver(), state-object getters, one per bound state) pass string literals, whose addresses are
     // fixed: a global table by the literal's address, read without a lock (a name's procedure never changes once
     // found). A slot is written once, under a mutex, proc before name, and never overwritten: a reader that sees the
-    // name sees its proc (overwriting on a collision let a reader pair one name with another's proc: a crash).
-    // It replaced a per-thread unordered_map compared by content: its hashing, the string compare and the thread_local
-    // access (TLSDESC in the app .so) were ~3% of the game's render thread. Names built at run time take real_proc_slow.
+    // name sees its proc (overwriting on a collision could pair one name with another's proc). Cheaper than hashing
+    // and comparing the strings on every call. Names built at run time take real_proc_slow.
     struct Slot {
         std::atomic<const char*> name{nullptr};
         uint64_t proc = 0;

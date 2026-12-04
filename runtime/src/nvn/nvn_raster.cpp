@@ -1,15 +1,13 @@
-// NVN rasterizer state the game sets on the command buffer rather than in a state object (docs/NVN.md, N6): stencil
-// reference and masks, polygon offset, depth bounds and depth clamp. Recorded here (they were trace stubs, so the
-// stencil reference stayed 0 and polygon offset was never applied), kept in the replay state, and applied to each
+// NVN rasterizer state the game sets on the command buffer rather than in a state object: stencil reference and
+// masks, polygon offset, depth bounds and depth clamp. Recorded here, kept in the replay state, and applied to each
 // draw as Vulkan dynamic state (stencil, depth bias) or through the pipeline key (depth clamp).
-// Signatures from Wonder's call sites (nvn_trace.txt):
+// Signatures:
 //   SetStencilRef / SetStencilMask / SetStencilValueMask(cmd, NVNface faces, int value): faces 1 front, 2 back,
 //     3 front and back, the same bits as VkStencilFaceFlags. ValueMask is the compare mask (glStencilFuncSeparate's
-//     mask), Mask the write mask (glStencilMaskSeparate). Wonder: ValueMask(3, 0xff), Mask(3, 0xff), Ref(2, 0),
-//     Ref(1, 0).
+//     mask), Mask the write mask (glStencilMaskSeparate).
 //   SetPolygonOffsetClamp(cmd, float factor [s0], float units [s1], float clamp [s2])  (glPolygonOffsetClamp)
-//   SetDepthBounds(cmd, NVNboolean enable, float min [s0], float max [s1])  (Wonder: disabled)
-//   SetDepthClamp(cmd, NVNboolean enable)  (Wonder: 0)
+//   SetDepthBounds(cmd, NVNboolean enable, float min [s0], float max [s1])
+//   SetDepthClamp(cmd, NVNboolean enable)
 #include <atomic>
 #include <cstdlib>
 
@@ -71,11 +69,9 @@ float equal_slack_factor() {
 // keeps the pre-pass's clear (black silhouettes, black/white wedges on slopes). A bias toward the camera of a few
 // units, plus one per unit of slope, covers that; it lets through only what lies within that distance of the
 // surface the pre-pass kept.
-// GREATER without depth writes is the same case the other way (DEBUG-2.md #65): the world map's "behind scenery"
-// silhouette draws the player again with GREATER after the G-buffer wrote it with LESS, and must fail where the player
-// is visible. With the two vertex shaders a few ulps apart it passed over the whole player (a flat purple figure, no
-// Luigi). The same bias toward the camera makes those ties fail. Off unless NX_GREATER_SLACK=1: it did not bring the
-// player back (the map composites it from its own target, issue #50), so it stays an experiment.
+// GREATER without depth writes is the same case the other way: a draw that must fail where another vertex shader
+// wrote the same surface passes where the two land a few ulps apart. The same bias toward the camera makes those ties
+// fail. Off unless NX_GREATER_SLACK=1: an experiment.
 bool equal_slack_pass(const DepthStencilInfo& d) {
     static const bool greater = [] {
         const char* e = std::getenv("NX_GREATER_SLACK");
@@ -104,8 +100,8 @@ bool raster_command(const Cmd& c) {
             s.bias_factor = c.f[0], s.bias_units = c.f[1], s.bias_clamp = c.f[2];
             return true;
         case Cmd::SetDepthBounds: {
-            // Recorded only: MoltenVK has no depthBounds feature (Metal has no depth bounds test), and Wonder keeps
-            // it disabled. Logged once if a game ever enables it.
+            // Recorded only: MoltenVK has no depthBounds feature (Metal has no depth bounds test). Logged once if a
+            // game ever enables it.
             s.depth_bounds = c.n != 0, s.depth_bounds_range[0] = c.f[0], s.depth_bounds_range[1] = c.f[1];
             static std::atomic<bool> logged{false};
             if (s.depth_bounds && !logged.exchange(true))
@@ -152,13 +148,10 @@ void raster_dynamic(VkCommandBuffer cb, bool slack) {
     // A non-zero clamp needs the depthBiasClamp feature (MoltenVK has it: Metal's setDepthBias clamp).
     float clamp = vk_features().depthBiasClamp ? s.bias_clamp : 0.0f;
     float units = s.bias_units * units_scale, factor = s.bias_factor * factor_scale;
-    // When slack is enabled for the EQUAL (taken as LESS_OR_EQUAL) color pass, we apply a tiny constant bias
-    // (units -= equal_slack_units(), default 4.0 units = 4 ULPs) toward the camera to cover minor floating-point
-    // rounding discrepancies between VS_depth and VS_color.
-    // Crucially, factor (slope-dependent bias) must NOT be biased by default (equal_slack_factor() = 0.0f):
-    // any negative slope factor (-1.0f) offsets sloped geometry by 1 full pixel of depth slope, which allows
-    // underlying or intersecting geometry (white pants waistband under shirt, hair scalp under forehead, brochure
-    // stand pockets, trunk seams) to pass the depth test and punch through as dashed/zipper diagonal lines.
+    // With slack (the EQUAL colour pass, taken as LESS_OR_EQUAL), a small constant bias toward the camera
+    // (equal_slack_units, default 4 units) covers the rounding between the two passes' vertex shaders. The slope factor
+    // stays unbiased by default (equal_slack_factor 0): a negative one lets geometry under or intersecting a sloped
+    // surface pass the depth test and punch through as dashed diagonal lines.
     if (slack) units -= equal_slack_units(), factor -= equal_slack_factor(), clamp = 0.0f;
     p_vkCmdSetDepthBias(cb, units, clamp, factor);
 }

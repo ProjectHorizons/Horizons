@@ -1,6 +1,6 @@
-// NVN programs (docs/NVN.md, N5): the shader stages the game binds. Each stage arrives as Maxwell code at a GPU
-// address in one of its memory pools, plus the NVN control section (docs/nvn/SHADERS.md). The code was translated
-// to SPIR-V offline (docs/nvn/TRANSLATOR.md); nvn_shaders.cpp finds each stage's by the hash of its code block.
+// NVN programs: the shader stages the game binds. Each stage arrives as Maxwell code at a GPU address in one of its
+// memory pools, plus the NVN control section. The code was translated to SPIR-V offline; nvn_shaders.cpp finds each
+// stage's by the hash of its code block.
 //
 // nvnProgramSetShaders(NVNprogram*, int count, const NVNshaderData*): {NVNbufferAddress code; const void* control}
 // per stage (0x10 bytes); the Ext variant's entries have a third, zero word (0x18 bytes).
@@ -53,7 +53,7 @@ void set_shaders(CPU& c, size_t stride) {
         log("nvn: program %llx set:%s", (unsigned long long)c.x[0], line.c_str());
     }
     if (auto* p = get<Program>(c.x[0])) {
-        // Compute shaders (27 here, ~200 ms each the first time) are built as soon as the game has them.
+        // Compute shaders are slow to build the first time: built as soon as the game has them.
         const bool compute = !shaders.empty() && shaders[0]->stage == ShaderStage::Compute;
         if (compute) pipeline_program_bound(shaders);
         p->shaders = std::move(shaders), p->missing = missing, p->bound = compute;

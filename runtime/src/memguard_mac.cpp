@@ -1,7 +1,7 @@
 // Memory guard (macOS): the process's physical footprint (what Activity Monitor shows, GPU memory included on Apple
 // silicon) is checked every 250 ms; past the limit the process ends at once, so a leak can never push the machine
-// into swap until it freezes (it did: 85 GB, texture images never freed). The limit is NX_MEM_LIMIT_GB (default 8, half of a 16 GB Mac);
-// the footprint is logged every 30 s so growth shows before it matters.
+// into swap until it freezes. The limit is NX_MEM_LIMIT_GB (default 8, half of a 16 GB Mac); the footprint is logged
+// every 30 s so growth shows before it matters.
 #include <mach/mach.h>
 #include <unistd.h>
 

@@ -1,5 +1,6 @@
-// recomp/__main__.py, ported: analysis, emission on worker threads (one Emitter each, as the Python's forked workers
-// each have their own), the --variant patch (a second body per changed function), table.cpp and report.txt.
+// ACNHRecomp's recomp/__main__.py, ported: analysis, emission on worker threads (one Emitter each, as the Python's
+// forked workers each have their own), the --variant patch (a second body per changed function), table.cpp and
+// report.txt.
 #include "recomp.h"
 
 #include <algorithm>

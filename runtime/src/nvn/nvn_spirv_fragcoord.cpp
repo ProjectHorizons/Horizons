@@ -1,10 +1,9 @@
 // gl_FragCoord in the game's 16:9 units on a widened screen target (nvn_ultrawide.cpp). Ryujinx's render scale is one
-// number per target (the resolution part): gl_FragCoord / scale ran to 1920 * k across a target k times wider than
-// 16:9, and the game's passes that make a screen coordinate as gl_FragCoord.x * (1 / 1920) sampled past the edge from
-// 1/k of the width on: the right quarter of the island smeared into horizontal bands at 21:9 (docs/STATUS.md). The
-// fragment module's reads of gl_FragCoord.x and .y are multiplied by specialization constants 2 and 3 (1 / k on the
-// wider axis, set per pipeline; 1 elsewhere) and added constants 4 and 5 (pixels: a squeezed UI draw, laid out over the
-// 16:9 middle of the target, sees its coordinates from the middle's left edge).
+// number per target (the resolution part): gl_FragCoord / scale runs to 1920 * k across a target k times wider than
+// 16:9, and the game's passes that make a screen coordinate as gl_FragCoord.x * (1 / 1920) would sample past the edge
+// from 1/k of the width on. The fragment module's reads of gl_FragCoord.x and .y are multiplied by specialization
+// constants 2 and 3 (1 / k on the wider axis, set per pipeline; 1 elsewhere) and added constants 4 and 5 (pixels: a
+// squeezed UI draw, laid out over the 16:9 middle of the target, sees its coordinates from the middle's left edge).
 #include <map>
 
 #include "nvn_pipeline.h"

@@ -1,6 +1,6 @@
-// What the device offers that the Android performance plan (docs/nvn/android-perf/PLAN.md, phase 0) decides on:
-// descriptor and pipeline extensions (R3, P1), dynamic state, present timing (P2), and the memory types (R5: is there
-// a host-cached one for reading compute results back). Logged once, when the device is made.
+// What the device offers that the Android performance work decides on: descriptor and pipeline extensions, dynamic
+// state, present timing, and the memory types (is there a host-cached one for reading compute results back). Logged
+// once, when the device is made.
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -47,11 +47,10 @@ void log_device_caps(VkPhysicalDevice physical, const std::vector<VkExtensionPro
     log("nvn/vk: memory types (D device-local, V host-visible, C coherent, $ cached, L lazy):%s", types.c_str());
 }
 
-// NVN's R11G11B10F (0x3f) as B10G11R11_UFLOAT_PACK32 (docs/nvn/android-perf/PHASE4.md G2): the same bits (R in 0-10,
-// G 11-21, B 22-31), half the bytes of the RGBA16F it is stored as elsewhere, for every load, store and sample of the
-// HDR chain. Vulkan converts negative results to 0 as Maxwell does; Metal wrote Inf/NaN into it (the green screens of
-// nvn_format.cpp), so MoltenVK keeps RGBA16F. Android, when the format can be rendered to, blended, sampled with a
-// linear filter and copied; NX_R11G11B10_EMULATE=1: RGBA16F there too.
+// NVN's R11G11B10F (0x3f) as B10G11R11_UFLOAT_PACK32: the same bits (R in 0-10, G 11-21, B 22-31), half the bytes of
+// the RGBA16F it is stored as elsewhere, for every load, store and sample of the HDR chain. Vulkan converts negative
+// results to 0 as Maxwell does; Metal wrote Inf/NaN into it, so MoltenVK keeps RGBA16F. Android, when the format can be
+// rendered to, blended, sampled with a linear filter and copied; NX_R11G11B10_EMULATE=1: RGBA16F there too.
 bool native_r11g11b10() {
     static std::atomic<int> state{-1};
     int s = state.load(std::memory_order_acquire);
@@ -74,8 +73,8 @@ bool native_r11g11b10() {
     return on;
 }
 
-// Image flags that keep Adreno's framebuffer compression (PHASE4.md G1a): MUTABLE_FORMAT only with a format list.
-// Android by default (NX_UBWC_FLAGS=0: every colour image mutable, as before); elsewhere NX_UBWC_FLAGS=1.
+// Image flags that keep Adreno's framebuffer compression: MUTABLE_FORMAT only with a format list.
+// Android by default (NX_UBWC_FLAGS=0: every colour image mutable); elsewhere NX_UBWC_FLAGS=1.
 bool ubwc_flags() {
     static const bool on = [] {
         const char* e = std::getenv("NX_UBWC_FLAGS");
@@ -88,9 +87,9 @@ bool ubwc_flags() {
     return on;
 }
 
-// The upload ring takes ~11 MB of CPU writes per course frame (copies and zero padding). Host-visible coherent memory
-// is write-combined (uncached) on Adreno; NX_RING_CACHED=1 asks for a host-cached coherent type first, where the GPU
-// snoops the CPU's caches (PLAN.md R5).
+// The upload ring takes megabytes of CPU writes per frame (copies and zero padding). Host-visible coherent memory is
+// write-combined (uncached) on Adreno; NX_RING_CACHED=1 asks for a host-cached coherent type first, where the GPU
+// snoops the CPU's caches.
 uint32_t upload_memory_type(uint32_t bits) {
     const VkMemoryPropertyFlags plain = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     const char* e = std::getenv("NX_RING_CACHED");

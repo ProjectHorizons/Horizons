@@ -36,8 +36,7 @@ bool coarse_taps;
 mediump float dmean, best_dm;  // the patch's mean luma change (cur - prev): a fade, which the cost leaves out
 
 // Mean-removed: the differences' spread around their mean, so a fade or a flash still matches. Fixed loop bounds
-// (unrolled: the values stay in registers): with the patch size chosen at run time the array was indexed dynamically,
-// and Adreno's compiler kept it in memory (the search took ~3 ms a frame on an Adreno 650).
+// (unrolled: the values stay in registers): an array indexed dynamically is kept in memory by Adreno's compiler.
 mediump float sad4(vec2 h) {  // the same 4x4 texels as 2x2 bilinear taps (means of 2x2), a quarter of the samples
     mediump float d[4];
     mediump float m = 0.0;
@@ -110,8 +109,8 @@ vec2 fetch(sampler2D f, vec2 full_pos, float fscale, ivec2 off) {
 }
 
 // The candidates come in order from two try_v call sites (the first ones, then the refinement): each site inlines a
-// whole matching (both patch sizes, unrolled), and with one per candidate (16 sites) the code outgrew what Adreno's
-// small instruction cache keeps (SPIR-V 210 KB, now 31 KB).
+// whole matching (both patch sizes, unrolled), and with one per candidate (16 sites) the code outgrows what Adreno's
+// small instruction cache keeps.
 vec2 neighbour(int k, vec2 full) {
     ivec2 off = k == 0 ? ivec2(-1, 0) : k == 1 ? ivec2(1, 0) : k == 2 ? ivec2(0, -1) : ivec2(0, 1);
     return fetch(coarse, full, p.a.z, off);

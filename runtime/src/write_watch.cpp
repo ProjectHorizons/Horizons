@@ -1,14 +1,14 @@
-// Write watches (docs/nvn/android-perf/PLAN.md R4): whether the CPU wrote a range since it was last asked, from page
-// protection instead of hashing. A watched range is mapped read-only; the first write into one of its pages faults,
-// the crash handler (platform_android.cpp, platform_mac.cpp) hands the address here first, and the page is made
-// writable again with the range marked written, so the store retries and succeeds. write_watch_take re-protects the
-// range and then reads the mark: a store before the re-protection found the mark already set (its page was writable
-// only because a fault set it), one after it faults again.
+// Write watches: whether the CPU wrote a range since it was last asked, from page protection instead of hashing. A
+// watched range is mapped read-only; the first write into one of its pages faults, the crash handler
+// (platform_android.cpp, platform_mac.cpp) hands the address here first, and the page is made writable again with the
+// range marked written, so the store retries and succeeds. write_watch_take re-protects the range and then reads the
+// mark: a store before the re-protection found the mark already set (its page was writable only because a fault set
+// it), one after it faults again.
 //
-// For Wonder's glyph cache (a 16 MB pitch-linear texture the CPU writes without a flush), which was hashed in full
-// every 4th frame (~5 ms on a phone, a spike every 4 frames). Only for game code's stores: the kernel writing into a
-// read-only page fails the syscall instead (EFAULT), so it is kept to textures, and dropped with them. POSIX only;
-// elsewhere (and with NX_WRITE_WATCH=0) write_watch_add fails and callers hash as before.
+// For large textures the CPU writes without a flush (a glyph cache, say), which would otherwise be hashed in full every
+// few frames. Only for game code's stores: the kernel writing into a read-only page fails the syscall instead
+// (EFAULT), so it is kept to textures, and dropped with them. POSIX only; elsewhere (and with NX_WRITE_WATCH=0)
+// write_watch_add fails and callers hash the range instead.
 #include <algorithm>
 #include <atomic>
 #include <cstdint>

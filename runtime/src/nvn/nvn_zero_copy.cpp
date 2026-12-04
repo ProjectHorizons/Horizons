@@ -1,11 +1,10 @@
 // Zero copy (Android; NX_ZERO_COPY=0: off). A memory pool the CPU writes through its cache and the GPU reads (meshes,
-// vertex and index data: ~80 MB of ACNH's pools) has its storage replaced by Vulkan memory exported as a
-// dma-buf and mapped at the same address (MAP_FIXED): the game's bytes stay where they were, and a VkBuffer covers
-// them, so the replay can bind them where it copied them for every draw (memcpy and dedup were ~15% of the replay
-// thread on a Snapdragon 865). Turnip offers a device-local, host-visible, coherent and cached memory type there.
+// vertex and index data) has its storage replaced by Vulkan memory exported as a dma-buf and mapped at the same
+// address (MAP_FIXED): the game's bytes stay where they were, and a VkBuffer covers them, so the replay can bind them
+// instead of copying them for every draw. Turnip offers a device-local, host-visible, coherent and cached memory type.
 // Not the pools the CPU writes uncached (NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED: the game's per-frame streaming rings):
-// the GPU, reading them when it runs, saw the next frame's bytes (black spikes along the grass and the river banks).
-// NX_ZERO_COPY_FLAGS=<hex>: the CPU access bits taken (6: both kinds). S20 FE island: replay 24.6 -> 23.0 ms.
+// the GPU, reading them when it runs, would see the next frame's bytes.
+// NX_ZERO_COPY_FLAGS=<hex>: the CPU access bits taken (6: both kinds).
 // The replay binds those bytes in place (zero_copy_range) where it copied them: vertex and index buffers, and uniform
 // blocks whose reads stay within the bound data (Maxwell reads 0 past it; here the pool's next bytes would be read).
 // Not ranges a compute shader of this submit wrote, or whose earlier results are still to come (late write-backs):

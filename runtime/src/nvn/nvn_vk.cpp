@@ -1,7 +1,7 @@
-// NVN's GPU side on Vulkan (docs/NVN.md, N3): the host device, a VkImage per NVN texture the GPU touches, the
+// NVN's GPU side on Vulkan: the host device, a VkImage per NVN texture the GPU touches, the
 // replay of recorded command lists, and presenting a window texture on the host swapchain.
 //
-// First version: every submit is recorded into one Vulkan command buffer and waited for (NX_PIPELINED, NX_ASYNC_GPU:
+// Every submit is recorded into one Vulkan command buffer and waited for (NX_PIPELINED, NX_ASYNC_GPU:
 // into a slot's, not waited for, nvn_frames.cpp); image layouts are tracked per image, in submission order. The image
 // behind a texture is nvn_image.cpp. On macOS this is MoltenVK: the instance enumerates portability drivers and the
 // device enables VK_KHR_portability_subset.
@@ -82,9 +82,9 @@ uint64_t g_shown_frames = 0;  // game frames given to the window (under the GPU 
 std::atomic<bool> g_frame_shown{true};  // the last game frame was one of them (vsync_frame_cap)
 std::atomic<bool> g_picture{false};  // a frame with something on it was presented (present_image)
 bool g_display_timing = false;      // VK_GOOGLE_display_timing enabled
-bool g_integrated = false;
+bool g_integrated = false;  // the chosen GPU is an integrated one (unified memory, the GPU is the long side)
 bool g_nvidia = false;  // the device's vendor is NVIDIA (the settings screen offers DLSS)
-bool g_require_sg32 = false;  // compute pipelines are made with a required subgroup size of 32 (Maxwell's warp)  // the chosen GPU is an integrated one (unified memory, the GPU is the long side)
+bool g_require_sg32 = false;  // compute pipelines are made with a required subgroup size of 32 (Maxwell's warp)
 VkPhysicalDeviceFeatures g_features{};  // the core features enabled (vk_features())
 // Reads past a buffer binding (vk_robust_buffer_access2, vk_robust_buffer_align, vk_oob_reads_not_zero):
 // robustBufferAccess2 enabled and the size its bounds are checked at; a driver whose plain robustBufferAccess may
@@ -100,7 +100,7 @@ VkDeviceMemory g_upload_memory = VK_NULL_HANDLE;
 uint8_t* g_upload_ptr = nullptr;
 uint64_t g_upload_size = 0, g_upload_used = 0;
 
-// Commands the Hades bridge intercepts are not in the generated table: ours are loaded here.
+// Commands not in the generated table: ours are loaded here.
 PFN_vkEnumerateInstanceExtensionProperties p_enum_instance_ext = nullptr;
 PFN_vkCreateInstance p_create_instance = nullptr;
 PFN_vkEnumeratePhysicalDevices p_enum_physical = nullptr;
@@ -111,7 +111,7 @@ PFN_vkCreateDevice p_create_device = nullptr;
 HdrOutput g_hdr = HdrOutput::Off;
 
 // A lost device means the GPU hung (a shader looping for ever): the process ends at once. Submitting more work, or
-// waiting, keeps the GPU stuck, and on macOS that froze WindowServer and restarted the machine.
+// waiting, keeps the GPU stuck, and on macOS can freeze the whole machine.
 // The programs drawn by the last three submits (vertex + fragment shader), logged when the GPU hangs: a hang shows
 // up one or two submits later than the one that caused it (pipelined frames). Then NX_SKIP_FS finds the culprit.
 std::mutex g_hang_lock;
@@ -121,7 +121,7 @@ std::atomic<uint64_t> g_hang_serial{1};  // hang_next_submit's count: empties ha
 
 void hang_note(const ShaderInfo* vs, const ShaderInfo* fs) {
     // Every draw: a direct-mapped cache of the pairs already noted in this submit, before the lock and the list's
-    // linear search (2% of the replay thread at 60 fps). The replay thread is the only caller.
+    // linear search. The replay thread is the only caller.
     struct Seen {
         const ShaderInfo *vs = nullptr, *fs = nullptr;
         uint64_t serial = 0;
@@ -186,8 +186,7 @@ bool init() {
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(plat::vulkan_get_instance_proc_addr());
     if (!gipa) {
         log("nvn/vk: no Vulkan loader");
-        // Nothing would ever be drawn: the game ran on unseen, its sound playing (Discord: a driver updated without a
-        // restart). Said and ended instead.
+        // Nothing would ever be drawn (a driver updated without a restart, say): said and ended instead.
         if (!plat::headless())
             fatal("Vulkan, which the game draws with, could not be loaded on this computer (vulkan-1.dll / libvulkan "
                   "not found). Update or reinstall your graphics card's driver, restart the computer, then try again.");
@@ -276,7 +275,7 @@ bool init() {
     p_vkEnumerateDeviceExtensionProperties(g_physical, nullptr, &n, dext.data());
     std::vector<const char*> dexts = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     // Features: everything core the GPU has, dynamic rendering (1.3), 8-bit indices (NVN has them), clip-space
-    // depth -1..1 (NVN's default depth mode, what Wonder uses), and on MoltenVK the portability subset's own
+    // depth -1..1 (NVN's default depth mode), and on MoltenVK the portability subset's own
     // features, which must be enabled to be used.
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
@@ -287,8 +286,8 @@ bool init() {
         void* pNext = nullptr;
         VkBool32 fields[15] = {};
     } fport;
-    // 1.1 and 1.2 too: the translated shaders declare DrawParameters (gl_BaseInstance/DrawIndex; ~3,100 of ACNH's
-    // blocks), and without shaderDrawParameters enabled the Intel driver drew nothing into ACNH's main target.
+    // 1.1 and 1.2 too: the translated shaders declare DrawParameters (gl_BaseInstance/DrawIndex), and without
+    // shaderDrawParameters enabled the Intel driver draws nothing into the main target.
     // Fragment shader interlock: the translator emits it where the host has it (StaticGpuAccessor).
     VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
@@ -372,14 +371,13 @@ bool init() {
         *tail = &fport, tail = &fport.pNext;
     }
     // Reads past a uniform or storage binding: Maxwell returns 0, and the game's shaders do read past (constant reads
-    // beyond a short block, banks indexed with computed values: nvn_sets.cpp, uniform_info). The uploads are no longer
+    // beyond a short block, banks indexed with computed values: nvn_sets.cpp, uniform_info). The uploads are not
     // zero-padded where the GPU has robustBufferAccess (nvn_sets.cpp, pad_min), which only promises values from
     // "within the memory bound to the buffer": NVIDIA, AMD and Mesa return 0 there, but a driver may return other
-    // bytes of the buffer (here the 256 MB upload ring: the next blocks' data). The suspected cause of issue #49 (Intel
-    // HD 530/620/630, Windows only): the Dodo Airlines interior lit pink and green, villagers' clothes far too bright. On Intel's
-    // Windows driver robustBufferAccess2 (VK_EXT_robustness2, what DXVK uses for the same D3D rule) makes every such
-    // read 0; without it the uploads are padded as on the Mac. NX_ROBUST2=1: robustBufferAccess2 on any GPU that has
-    // it; NX_ROBUST2=0: never (Intel's Windows driver then pads).
+    // bytes of the buffer (here the upload ring: the next blocks' data), as Intel's Windows driver is suspected to (HD
+    // 530/620/630: wrong lighting). There robustBufferAccess2 (VK_EXT_robustness2, what DXVK uses for the same D3D
+    // rule) makes every such read 0; without it the uploads are padded as on the Mac. NX_ROBUST2=1:
+    // robustBufferAccess2 on any GPU that has it; NX_ROBUST2=0: never (Intel's Windows driver then pads).
     VkPhysicalDeviceRobustness2FeaturesEXT frob2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
     {
         VkPhysicalDeviceDriverProperties drv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
@@ -390,7 +388,7 @@ bool init() {
         }
         g_oob_not_zero = drv.driverID == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS;
         // The driver's own name and build ("Mesa 26.2.5 (git-...)" for Turnip): a report then says which custom
-        // driver was in use (#74), not only the GPU.
+        // driver was in use, not only the GPU.
         if (drv.driverName[0] || drv.driverInfo[0])
             log("nvn/vk: driver %.*s, %.*s", int(sizeof drv.driverName), drv.driverName, int(sizeof drv.driverInfo),
                 drv.driverInfo);
@@ -444,7 +442,7 @@ bool init() {
                                               rp.robustStorageBufferAccessSizeAlignment});
         if (g_robust2_align > 256 || (g_robust2_align & (g_robust2_align - 1))) g_robust2_align = 256;
     }
-    {   // The translated shaders assume Maxwell's warp of 32 (TRANSLATOR.md). Intel runs subgroups of 8, 16 or 32 as its
+    {   // The translated shaders assume Maxwell's warp of 32. Intel runs subgroups of 8, 16 or 32 as its
         // compiler chooses; where the size can be pinned (core 1.3 subgroup size control), compute pipelines pin 32.
         VkPhysicalDeviceSubgroupSizeControlProperties sgc{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_PROPERTIES};
         VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -453,7 +451,7 @@ bool init() {
         const char* e = std::getenv("NX_SUBGROUP32");
         bool can = f13.subgroupSizeControl && sgc.minSubgroupSize <= 32 && sgc.maxSubgroupSize >= 32 &&
                    (sgc.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT);
-        g_require_sg32 = can && e && e[0] == '1';  // experimental, off by default: no visible effect on the Intel silhouettes
+        g_require_sg32 = can && e && e[0] == '1';  // experimental, off by default
         log("nvn/vk: subgroup sizes %u..%u, compute subgroup size %s", sgc.minSubgroupSize, sgc.maxSubgroupSize,
             g_require_sg32 ? "pinned to 32" : "left to the driver");
     }
@@ -521,17 +519,13 @@ bool init() {
     p_vkCreateSemaphore(g_device, &sci, nullptr, &g_acquired);
     p_vkCreateSemaphore(g_device, &sci, nullptr, &g_rendered);
 
-    // A busy submit reached 67 MB: the 2048x8192 glyph atlas's first upload (R8 widened to RGBA8), which now has a
-    // staging buffer of its own (nvn_upload.cpp); the scripted run's other submits stay under ~12 MB. Android: 64 MB
-    // (docs/nvn/android-perf/PIPELINES-1810.md: 0 "upload buffer full" lines at 64 and at 32 MB on the PC; staging_wanted
-    // spills bigger uploads to staging buffers in proportion to the ring).
+    // The upload ring. The biggest uploads (the glyph atlas's first one, R8 widened to RGBA8) get staging buffers of
+    // their own (nvn_upload.cpp), and staging_wanted spills big uploads to staging buffers in proportion to the ring.
     {
 #if defined(__ANDROID__)
-        // Arm Mali: its dma-buf pools cannot be mapped (no zero copy), so more goes through uploads: one submit
-        // entering the Resident Services tent uploaded 144 MB and wrapped the 64 MB ring into a GPU hang (#12).
-        // Samsung Xclipse (0x144D, RDNA): a scene load (the island, and back out of a building)
-        // uploaded 117-131 MB in one submit (#50's log: ~17,000 "upload buffer full" lines over three loads); the wrap wrote the load's last data over
-        // its first before the GPU had copied it, and the textures staged there stayed garbled (glitched outdoors).
+        // Arm Mali: its dma-buf pools cannot be mapped (no zero copy), so more goes through uploads, and one submit
+        // can wrap a 64 MB ring (a GPU hang). Samsung Xclipse (0x144D, RDNA): a scene load can upload over 100 MB in
+        // one submit; a wrap writes the load's last data over its first before the GPU has copied it.
         uint64_t ring_mb = props.vendorID == 0x13B5 || props.vendorID == 0x144D ? 256 : 64;
 #else
         // 64 MB: the island stages ~6 MB a frame, a heavy load's frame ~50. What does not fit spills (nvn_frames.cpp);
@@ -556,8 +550,8 @@ bool init() {
 }
 
 // The window's surface, and the swapchain format from what the surface offers: B8G8R8A8_UNORM (the Mac), else
-// R8G8B8A8_UNORM (Android surfaces offer no BGRA: a swapchain made with it showed nothing on a Galaxy S23), else the
-// first. A new Android window (the app back from home or the lock screen) needs a new surface (gpu_present).
+// R8G8B8A8_UNORM (Android surfaces offer no BGRA), else the first. A new Android window (the app back from home or
+// the lock screen) needs a new surface (gpu_present).
 void* g_window = nullptr;
 uint64_t g_window_gen = 0;
 bool make_surface() {
@@ -672,10 +666,10 @@ bool make_swapchain() {
     if (!extent.width || !extent.height) return false;  // minimized
     VkSwapchainCreateInfoKHR ci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = g_surface;
-    // With frame generation two images are queued per game frame: with three, acquiring the next one waited for the
-    // display (~14 ms a frame on a Snapdragon 865), and the replay thread, which presents, could not go on with the
-    // next frame meanwhile. Five keep a free image, also for the 30 fps repeat without it, and frame generation can be
-    // turned on while the game runs. NX_SWAP_IMAGES: the count.
+    // With frame generation two images are queued per game frame: with three, acquiring the next one waits for the
+    // display, and the replay thread, which presents, cannot go on with the next frame meanwhile. Five keep a free
+    // image, also for the 30 fps repeat without it, and frame generation can be turned on while the game runs.
+    // NX_SWAP_IMAGES: the count.
     const unsigned want = [] {
         const char* e = std::getenv("NX_SWAP_IMAGES");
         if (e && std::atoi(e) > 0) return unsigned(std::atoi(e));
@@ -683,8 +677,8 @@ bool make_swapchain() {
         return 5u;
 #else
         framegen_update();
-        // AMD's frame generation (nvn_temporal.cpp) too: with three, acquiring waited ~15 ms a game frame for an
-        // image its pacing threads still held (40 fps instead of 60). Asked again each time (turned on and off live).
+        // AMD's frame generation (nvn_temporal.cpp) too: with three, acquiring waits for an image its pacing threads
+        // still hold. Asked again each time (turned on and off live).
         return framegen_wanted() || ffx_fg_should() ? 5u : 3u;
 #endif
     }();
@@ -723,11 +717,11 @@ bool make_swapchain() {
         extent.width, extent.height, caps.currentExtent.width, caps.currentExtent.height, unsigned(caps.currentTransform),
         caps.supportedTransforms, unsigned(ci.compositeAlpha), caps.supportedCompositeAlpha,
         caps.supportedUsageFlags);
-    // VSync (video.vsync, NX_VSYNC; on by default): FIFO. IMMEDIATE tore in full screen on the Mac (MoltenVK turns the
-    // Metal layer's display sync off; only a window goes through the compositor, which hid it). Off: the game paces
-    // itself on its vsync event (hle_vi.cpp, 60 Hz) and a FIFO present also waits for the display's own refresh, two
-    // clocks drifting against each other (stutter near 60 fps, docs/nvn/DEBUG.md #33): MAILBOX never blocks and shows
-    // the newest frame at each refresh, else IMMEDIATE. NX_FIFO=1: FIFO either way (DEBUG.md #62).
+    // VSync (video.vsync, NX_VSYNC; on by default): FIFO. IMMEDIATE tears in full screen on the Mac (MoltenVK turns
+    // the Metal layer's display sync off; only a window goes through the compositor, which hides it). Off: the game
+    // paces itself on its vsync event (hle_vi.cpp, 60 Hz) and a FIFO present would also wait for the display's own
+    // refresh, two clocks drifting against each other (stutter near 60 fps): MAILBOX never blocks and shows the
+    // newest frame at each refresh, else IMMEDIATE. NX_FIFO=1: FIFO either way.
     ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
     const bool vsync = !(std::getenv("NX_VSYNC") && std::getenv("NX_VSYNC")[0] == '0');
     uint32_t modes_n = 0;
@@ -943,8 +937,7 @@ void end_and_wait(VkSemaphore wait, VkSemaphore signal) {
 }
 
 // NX_AB=<name>: an A/B test within one run. ab_b(name) is false for 1200 presents (logged as "ab A"), then true for
-// as many ("ab B"), and so on: both halves see the same scene and the same heat, which runs one after the other on the
-// fanless M1 did not (the later run was always slower). tools/play/ab_report.py averages each half.
+// as many ("ab B"), and so on: both halves see the same scene and the same heat, which separate runs do not.
 std::atomic<int> g_ab_phase{0};
 }  // namespace
 bool ab_b(const char* name) {
@@ -997,7 +990,7 @@ void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_
     uint64_t lists_epoch = 0;
     for (auto& l : lists) lists_epoch = std::max(lists_epoch, l->epoch);
     hang_next_submit();
-    ReplayScope replay(lists_epoch);  // the texture mark (#55, #57), then drain_objects (under the GPU lock, #50)
+    ReplayScope replay(lists_epoch);  // the texture mark, then drain_objects (under the GPU lock)
     if (!init()) return;
     uw_apply();  // a new screen scale starts with a frame (nvn_ultrawide.cpp)
     bool async = async_gpu();
@@ -1053,9 +1046,9 @@ void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_
 }
 
 // Headless: the presented texture is only counted, logged and dumped (no swapchain). Nothing is submitted unless a
-// frame dump is due: the empty submit was a Metal command buffer and a fence wait per frame.
+// frame dump is due: an empty submit would cost a command buffer and a fence wait per frame.
 void present_headless(uint64_t texture) {
-    GpuImage* src = image_of(texture);  // made here if new, as before (the targets rendered into it share it, #44)
+    GpuImage* src = image_of(texture);  // made here if new (the targets rendered into it share it)
     static uint64_t presents = 0;
     presents++;
     if (presents % (presents < 300 ? 60 : 300) == 0) draw_log_stats();
@@ -1187,14 +1180,14 @@ void display_timing_log() {
 // ---- the presenter thread -----------------------------------------------------------------------------------------
 // On Android vkQueuePresentKHR does not return until the GPU has finished the image queued before (the BufferQueue
 // throttles an EGL/Vulkan producer to two queued buffers: "Throttling EGL Production"). With frame generation two
-// images go out per game frame, so the game frame's present waited for the generated one, that is for the whole
-// frame's GPU work: ~10 ms a frame on a Snapdragon 865 in which the replay thread did nothing. The game frame's
-// present is handed to this thread instead, and the replay goes on with the next frame. Everything else that uses the
+// images go out per game frame, so the game frame's present would wait for the generated one, that is for the whole
+// frame's GPU work, with the replay thread idle. The game frame's present is handed to this thread instead, and the
+// replay goes on with the next frame. Everything else that uses the
 // queue or the swapchain first waits for that present to be done (presenter_wait), or holds the queue lock for its
 // submit (vkQueueSubmit and vkQueuePresentKHR on one queue must not overlap).
 // Without frame generation, the game frame's repeat (its second refresh at 30 fps, present_vsync_paced) is handed over
-// the same way: presented from the replay thread it waited ~16 ms for the frame before on the GPU (26 fps at 1080 rows
-// on the S20 FE, the GPU idle meanwhile and clocked down to 400 MHz by the system).
+// the same way: presented from the replay thread it would wait for the frame before on the GPU, the GPU then idle and
+// clocked down by the system.
 // NX_PRESENT_THREAD=1/0: on/off (default: on Android and on macOS).
 struct PendingPresent {
     VkFence before = VK_NULL_HANDLE;  // the image queued before it done on the GPU (g_gen_fence), or none
@@ -1210,7 +1203,7 @@ PendingPresent g_pres_job;
 VkResult g_pres_result = VK_SUCCESS;
 // Signalled once the generated image queued before a game frame is done on the GPU: the presenter waits for it without
 // the queue lock, so that its vkQueuePresentKHR (throttled on that image) then holds the lock for a moment only, not
-// while the GPU finishes (the replay thread's next submit waited ~5 ms a frame for the lock).
+// while the GPU finishes (the replay thread's next submit would wait for the lock).
 VkFence g_gen_fence = VK_NULL_HANDLE;
 bool g_gen_fence_used = false;
 
@@ -1222,8 +1215,7 @@ bool presenter_wanted() {
 #if defined(__ANDROID__)
         return true;
 #elif defined(__APPLE__)
-        // MoltenVK: the present waits for the next drawable; off the replay thread the north walk's lowest windows on
-        // a warm M1 Air went from 53-56 to 57-59 fps.
+        // MoltenVK: the present waits for the next drawable, which is better done off the replay thread.
         return true;
 #else
         return false;
@@ -1378,7 +1370,7 @@ void present_image(const int32_t* crop, Record&& record) {
             VkImageSubresourceRange rr{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
             p_vkCmdClearColorImage(g_cb, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rr);
             // The blit below writes the same image: without a barrier the two transfer writes may overlap, and
-            // AMD's clear landed over parts of the picture (#71, black stair-stepped blocks at the top on 16:10).
+            // AMD's clear may land over parts of the picture.
             VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             mb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -1423,7 +1415,7 @@ void present_image(const int32_t* crop, Record&& record) {
 #endif
     // A fence behind the generated image (see g_gen_fence); without frame generation behind the game frame, for its
     // repeat: the presenter waits for the frame's GPU work without the queue lock before presenting the repeat, whose
-    // vkQueuePresentKHR (throttled on that frame) held the lock ~10 ms while the replay's submits waited (27 fps).
+    // vkQueuePresentKHR (throttled on that frame) would otherwise hold the lock while the replay's submits wait.
     if (presenter_wanted() && (framegen_wanted() ? !real : fence_own)) {
         if (!g_gen_fence) {
             VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -1447,7 +1439,7 @@ void present_image(const int32_t* crop, Record&& record) {
     }
     VkPresentTimeGOOGLE when{uint32_t(display_timing_next(real)), 0};
     // On the display's vblank its interval asks for (hle_vi.cpp). Not with AMD frame generation: its swapchain paces
-    // the game's frames and its own between them; both holding cost a 60 fps game a third of its frames (40 fps).
+    // the game's frames and its own between them; both holding would drop frames.
     if (real && !ffx_fg_on()) vblank_hold();
     parts.mark(3);
     if (handed) {
@@ -1480,8 +1472,8 @@ void present_image(const int32_t* crop, Record&& record) {
 }
 
 // The window's pixel size changed (full screen, a drag, a display of another scale) with the swapchain still at the old
-// one. Vulkan lets a driver go on presenting the old images without OUT_OF_DATE or SUBOPTIMAL, and Windows drivers do:
-// a 4K full screen showed the game in its top-left corner at the window's earlier size. The surface's size is read
+// one. Vulkan lets a driver go on presenting the old images without OUT_OF_DATE or SUBOPTIMAL, and Windows drivers do
+// (the picture stays at the window's earlier size, in its top-left corner). The surface's size is read
 // again while the window's differs from the one the swapchain was made at; when the surface keeps its own size for
 // 60 presents (the window system may lag behind SDL's event), that window size is no longer asked about.
 bool window_resized() {
@@ -1513,7 +1505,7 @@ bool window_resized() {
 void after_present(VkResult r, bool real) {
     if (g_display_timing && real) display_timing_log();
     // SUBOPTIMAL re-makes the swapchain only when the surface size changed: Android returns it for every present when
-    // the swapchain's transform is not the display's (a Galaxy S23 did for Hades), a rebuild per frame.
+    // the swapchain's transform is not the display's, a rebuild per frame.
     bool remake = r == VK_ERROR_OUT_OF_DATE_KHR;
     if (r == VK_SUBOPTIMAL_KHR) {  // compared with what the swapchain was made from (its extent may be turned)
         VkSurfaceCapabilitiesKHR caps{};
@@ -1531,12 +1523,11 @@ uint64_t g_replay_presents = 0;
 // Frame pacing on the display's own vsync (with VSync, FIFO): each of the game's frames is presented for as many
 // refreshes as its present interval asks (interval x refresh / 60: twice at 30 fps on a 60 Hz display), and the FIFO
 // queue holds the replay, and through the two present slots the game, to that rhythm. Paced by a timer instead
-// (pace_present), frames became ready at times that wandered against the display's refresh: some were shown for three
-// refreshes and the next for one (50 ms then 17 ms), a judder at a steady 30 fps. NX_VSYNC_PACING=0: the timer.
-// Only on a display whose refresh is a whole multiple of 60 Hz (60, 120, 180, 240): on 75, 144 or 165 Hz the frame
-// was shown round(refresh / 60) refreshes, so the game ran at 72 fps on 144 Hz (too fast) or 55 on 165 Hz (too slow),
-// and with VSync on the frame rate was not capped at 60. There the timer paces the game, and FIFO still shows each
-// frame on a refresh, without tearing.
+// (pace_present), frames become ready at times that wander against the display's refresh: some shown for three
+// refreshes and the next for one, a judder at a steady 30 fps. NX_VSYNC_PACING=0: the timer.
+// Only on a display whose refresh is a whole multiple of 60 Hz (60, 120, 180, 240): on 75, 144 or 165 Hz, round(refresh
+// / 60) refreshes a frame would run the game too fast or too slow. There the timer paces the game, and FIFO still
+// shows each frame on a refresh, without tearing.
 bool refresh_is_multiple_of_60() {
     const int hz = plat::display_refresh_hz();
     if (hz <= 0) return true;  // unknown: as 60 Hz
@@ -1650,8 +1641,8 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
         });
         if (!gen) return;
         // FIFO (VSync): the real frame is queued right behind the generated one and the display shows them a refresh
-        // apart, by itself. The half-frame sleep that timed it made the replay thread wait (replay + delay per game
-        // frame: ~21 fps where the replay took 29 ms on a Snapdragon 865). Without FIFO, or NX_FG_SLEEP=1: the sleep.
+        // apart, by itself; a half-frame sleep would make the replay thread wait (replay + delay per game frame).
+        // Without FIFO, or NX_FG_SLEEP=1: the sleep.
         static const bool sleep_env = std::getenv("NX_FG_SLEEP") && std::getenv("NX_FG_SLEEP")[0] == '1';
         if (sleep_env || !g_fifo.load()) {
             uint64_t at = plat::monotonic_ns() + framegen_real_delay_ns(), slept = plat::monotonic_ns();
@@ -1666,7 +1657,7 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     }
     present_image(crop, [&](VkCommandBuffer, bool&) { return src; });
     // A display faster than the game: the frame again each refresh between two. Not with AMD frame generation, whose
-    // own frame fills that refresh: a repeat was a game frame to it, and each one waited out its pacing (40 fps).
+    // own frame fills that refresh: a repeat would be a game frame to it, each waiting out its pacing.
     if (present_vsync_paced() && interval > 0 && !ffx_fg_on()) {
         const int repeats = std::max(1, int(std::lround(double(interval) * plat::display_refresh_hz() / 60.0))) - 1;
         const uint64_t start = plat::monotonic_ns();

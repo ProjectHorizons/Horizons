@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the shader tool the game folder's preparation runs (prepare/prepare.cpp, the Shaders stage): this
-repository's tools/maxwell/spirv_harness (Ryujinx's shader translator, MIT, with ACNHRecomp's patches, and the
-extraction of the game's shaders), compiled ahead of time into one native executable (.NET NativeAOT, so no .NET is
+repository's tools/shader_tool (the extraction of the game's shaders, and Ryujinx's shader translator, MIT, from the
+DLLs in third_party/ryubing), compiled ahead of time into one native executable (.NET NativeAOT, so no .NET is
 needed where it runs). It is run as
     spirv_harness --prepare <romfs> <analysis/main.bin> --out <work> --spirv <game folder>/spirv --jobs N --no-val
 
@@ -10,64 +10,15 @@ harness instead of a separate one.
 
 usage: build_shader_tool.py <rid> <dest folder> [ACNHRecomp checkout (default: this one)]
   rid: linux-x64, win-x64, osx-arm64, linux-bionic-arm64 (Android: the NDK's clang on PATH, ANDROID_NDK_ROOT set)
-Needs the .NET 10 SDK. The translator's sources (Ryubing, at the commit tools/setup_acnh.py pins) are downloaded into
-the checkout's private/third_party/ryubing when missing, checked against their SHA-256 (RYUBING_SHA256).
+Needs the .NET 10 SDK. Nothing of Ryubing is downloaded: the translator is third_party/ryubing's DLLs.
 """
-import hashlib
-import http.client
-import time
-import io
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
-import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-# The SHA-256 of Codeberg's archive (.tar.gz) of each Ryubing commit tools/setup_acnh.py may pin (RYUBING): what is
-# compiled into the shader tool every package carries is exactly that. A new commit there needs its hash here.
-RYUBING_SHA256 = {
-    "a82350bb77": "aba9789bdcf3fda9e90f965636e9e85e9dcc299333fbf5451bcf22ecfd608506",
-}
-
-
-def fetch_ryubing(repo):
-    dest = os.path.join(repo, "private", "third_party", "ryubing")
-    if os.path.exists(os.path.join(dest, "Ryujinx.sln")):
-        return
-    with open(os.path.join(repo, "tools", "setup_acnh.py"), encoding="utf-8") as f:
-        commit = re.search(r'^RYUBING = "([0-9a-f]+)"', f.read(), re.M).group(1)
-    want = RYUBING_SHA256.get(commit)
-    if not want:
-        sys.exit(f"Ryubing {commit} (tools/setup_acnh.py) has no SHA-256 in RYUBING_SHA256 (tools/build_shader_tool.py)")
-    url = f"https://codeberg.org/Software_arch/Ryubing/archive/{commit}.tar.gz"
-    print("downloading", url, flush=True)
-    for attempt in range(3):  # Codeberg times out now and then (a release job failed on it once)
-        try:
-            data = urllib.request.urlopen(url, timeout=120).read()
-            break
-        except (OSError, http.client.HTTPException) as e:  # a timeout, an HTTP error, a download cut short
-            if attempt == 2:
-                raise
-            print(f"{url}: {e}, trying again", flush=True)
-            time.sleep(10 * (attempt + 1))
-    got = hashlib.sha256(data).hexdigest()
-    if got != want:
-        sys.exit(f"{url}: SHA-256 {got}, not the expected {want}: not extracted")
-    os.makedirs(dest, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
-        members = []
-        for m in t.getmembers():
-            parts = m.name.split("/", 1)
-            if len(parts) < 2 or not parts[1]:
-                continue
-            m.name = parts[1]
-            members.append(m)
-        t.extractall(dest, members=members, filter="tar")
-
 
 def copy_dotnet_notices(repo, rid, dest):
     """The licence and third-party notices of .NET's NativeAOT runtime, compiled into the tool: from the NuGet package
@@ -103,16 +54,15 @@ def main():
         sys.exit(__doc__)
     rid, dest = sys.argv[1:3]
     repo = os.path.abspath(sys.argv[3] if len(sys.argv) == 4 else HERE)
-    fetch_ryubing(repo)
     out = os.path.join(repo, "private", "build", f"shader-tool-{rid}")
-    cmd = ["dotnet", "publish", os.path.join(repo, "tools", "maxwell", "spirv_harness", "SpirvHarness.csproj"),
+    cmd = ["dotnet", "publish", os.path.join(repo, "tools", "shader_tool", "SpirvHarness.csproj"),
            "-c", "Release", "-r", rid, "-p:PublishAot=true", "-p:InvariantGlobalization=true",
            "-p:DebugType=none", "-p:StripSymbols=true", "-o", out]
     if "bionic" in rid:
         cmd += ["-p:DisableUnsupportedError=true", "-p:PublishAotUsingRuntimePack=true"]
     print(" ".join(cmd), flush=True)
     # MSBuild takes environment variables as properties, names in any case: the release workflow's VERSION (v0.11.0)
-    # became the packages' Version, which NuGet's restore refused ("not a valid version string")
+    # would become the packages' Version, which NuGet's restore refuses ("not a valid version string")
     env = {k: v for k, v in os.environ.items() if k.upper() not in ("VERSION", "VERSIONPREFIX", "VERSIONSUFFIX",
                                                                       "PACKAGEVERSION", "CONFIGURATION", "PLATFORM")}
     env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"

@@ -7,17 +7,15 @@ usage: python3 tools/setup_acnh.py --game <game folder> [--mod <name>=<zip>]... 
        python3 tools/setup_acnh.py [--out <folder>]          (later runs: the game folder is linked, the rest is checked)
   The game folder holds the game's executables and files as your own console dump gives them: exefs/ (main, sdk,
   subsdk0, main.npdm) and romfs/ (the update applied; extract/romfs/ is accepted too), and aoc/<index>/ for add-on
-  content. It is linked into the data folder, not copied: keep it where it is. Any version of the game builds
-  (games/acnh/versions.txt, docs/VERSIONS.md); one version per --out folder.
+  content. It is linked into the data folder, not copied: keep it where it is. The game must have update 3.0.3.
   env: JOBS=<compile jobs> (default: free RAM / 700 MB, at most the core count)   FORCE=<stage> to redo one stage
-       (game, recomp, shaders, harness, glyphs)
+       (game, recomp, shaders, harness, glyphs)   SPIRV_VAL=1 checks every converted shader with spirv-val (slow)
 
 Stages: tools -> game -> version -> recompile -> shaders -> fonts -> build. Everything it writes stays in private/
 (gitignored) and the --out folder. On Windows the tools stage also fetches LLVM (clang-cl, lld) and SDL3 into
 private/third_party and uses the Visual Studio C++ build tools found by vswhere (the Windows SDK and C runtime).
 """
 import argparse
-import hashlib
 import os
 import platform
 import re
@@ -45,7 +43,6 @@ VK_HEADERS = "1.4.357"
 LLVM = "23.1.3"  # Windows only: clang-cl and lld-link (Linux and macOS use the system's clang)
 SDL3 = "3.4.16"  # Windows only: SDL's VC development package (Linux and macOS: the system's SDL3)
 IMGUI = "1.91.9"
-RYUBING = "a82350bb77"
 DOTNET = "10.0.401"
 FFX = "v2.4.0"  # Windows only: AMD FidelityFX SDK (MIT): the API headers and its signed Vulkan DLLs (temporal AA)
 DLSS = "v310.9.16"  # Windows only: NVIDIA DLSS SDK: NGX headers, its static library and nvngx_dlss.dll (DLAA)
@@ -134,15 +131,9 @@ def fetch(url, dest_dir, strip=True, py=None):
 
 
 def recomp_hash():
-    """sha256 over "name\0content\0" of recomp/*.py in name order, without CRs (a checkout may have CRLF): the
-    recompiler's version, as ACNHRecomp-Importer records it next to the code it generated (its C++ port gives the same
-    text for the same recompiler)."""
-    h = hashlib.sha256()
-    for f in sorted(os.listdir(os.path.join(ROOT, "recomp"))):
-        if f.endswith(".py"):
-            with open(os.path.join(ROOT, "recomp", f), "rb") as fh:
-                h.update(f.encode() + b"\0" + fh.read().replace(b"\r", b"") + b"\0")
-    return h.hexdigest()
+    """The recompiler's version (prepare/recomp/SOURCE), as ACNHRecomp-Importer records it next to the code it made."""
+    with open(os.path.join(ROOT, "prepare", "recomp", "SOURCE")) as f:
+        return f.read().strip()
 
 
 def prepared_gen(G, mod, profile):
@@ -367,7 +358,7 @@ def main():
     ap.add_argument("--mod", action="append", default=[])
     ap.add_argument("--out", default="")
     ap.add_argument("--no-build", action="store_true",
-                    help="stop before compiling the desktop game (for tools/android_install.sh: Android compiles its own)")
+                    help="stop before compiling the desktop game (for tools/android/android_install.sh: Android compiles its own)")
     a = ap.parse_args()
     G = os.path.abspath(a.out) if a.out else os.path.join(P, "acnh")
     os.makedirs(os.path.join(G, "logs"), exist_ok=True)
@@ -382,12 +373,10 @@ def main():
     py = os.path.join(P, "venv", "Scripts" if WIN else "bin", "python.exe" if WIN else "python")
     if not os.path.exists(py):
         run([sys.executable, "-m", "venv", os.path.join(P, "venv")])
-    # capstone 5.0.7 exactly: the version prepare/recomp/ (the C++ port, third_party/capstone) gives the same code with
-    # (5.0.9's __version__ says 5.0.7 too: the package's own metadata is checked)
+    # capstone 5.0.7, the version third_party/capstone (the recompiler's) is: modkit's type harvesters read main with it
     if subprocess.call([py, "-c", "import capstone, lz4, zstandard, fontTools, cmake, ninja, importlib.metadata as m; "
                         "assert m.version('capstone') == '5.0.7'"], stderr=subprocess.DEVNULL):
-        run([py, "-m", "pip", "install", "-q", "capstone==5.0.7", "lz4", "zstandard", "fonttools", "cmake", "ninja",
-             "unicorn"])
+        run([py, "-m", "pip", "install", "-q", "capstone==5.0.7", "lz4", "zstandard", "fonttools", "cmake", "ninja"])
     bindir = os.path.dirname(py)
     cmake = os.path.join(bindir, "cmake.exe" if WIN else "cmake")
     ninja = os.path.join(bindir, "ninja.exe" if WIN else "ninja")
@@ -396,8 +385,6 @@ def main():
         fetch(f"https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v{VK_HEADERS}.tar.gz", vkh)
     if not os.path.exists(os.path.join(T, "imgui", "imgui.cpp")):  # the settings screen (Dear ImGui, MIT)
         fetch(f"https://github.com/ocornut/imgui/archive/refs/tags/v{IMGUI}.tar.gz", os.path.join(T, "imgui"))
-    if not os.path.exists(os.path.join(T, "ryubing", "Ryujinx.sln")):
-        fetch(f"https://codeberg.org/Software_arch/Ryubing/archive/{RYUBING}.tar.gz", os.path.join(T, "ryubing"))
     if WIN:
         # Temporal AA (runtime/src/nvn/nvn_temporal.cpp): FSR 3.1 / 4 through AMD's loader, and DLAA through NVIDIA's
         # DLSS SDK (nvn_temporal_dlss.cpp); their DLLs are copied beside the exe.
@@ -479,12 +466,16 @@ def main():
     hlog = os.path.join(logs, "harness.log")
 
     def ensure_harness(rebuild):
-        """The shader translator's spirv_harness.dll: built when missing (or rebuild); when the normal build leaves it
-        elsewhere or not at all (reported on some Windows computers), built again into a folder of its own (-o)."""
+        """The shader translator's spirv_harness.dll: built when missing, older than its sources or the Ryubing DLLs (or
+        rebuild); when the normal build leaves it elsewhere or not at all (reported on some Windows computers), built
+        again into a folder of its own (-o)."""
         nonlocal harness
-        if os.path.exists(harness) and not rebuild:
+        sources = [os.path.join(d, f) for top in ("tools/shader_tool", "third_party/ryubing")
+                   for d, _, fs in os.walk(os.path.join(ROOT, top))
+                   for f in fs if f.endswith((".cs", ".csproj", ".props", ".dll"))]
+        if os.path.exists(harness) and not rebuild and max(map(os.path.getmtime, sources)) <= os.path.getmtime(harness):
             return
-        proj = "tools/maxwell/spirv_harness/SpirvHarness.csproj"
+        proj = "tools/shader_tool/SpirvHarness.csproj"
         run([dotnet, "build", proj, "-c", "Release", "-m:4"], log=hlog, env=env)
         if os.path.exists(harness):
             return
@@ -586,33 +577,54 @@ def main():
 
     # ---- version ------------------------------------------------------------------------------------------------
     say("version")
-    # Main's build id picks the profile (games/acnh/versions.txt): the hooks file of a known build, none for the others.
+    # Main must be 3.0.3's (games/acnh/versions.txt): its hooks are games/acnh/hooks.txt.
     run([py, "-I", "tools/acnh_version.py", G])
     get = lambda k: subprocess.run([py, "-I", "tools/acnh_version.py", G, "--get", k], capture_output=True,
                                    text=True, cwd=ROOT).stdout.strip()
     hooks, version = get("hooks"), get("version")
+    if hooks == "-":
+        fail(f"the game's main is version {version}, not 3.0.3: install update 3.0.3 and dump the game again")
 
     # ---- recompile ----------------------------------------------------------------------------------------------
     say("recompile (main, sdk, subsdk0)")
-    # Any change to the recompiler (emit.py, emit_ext.py, ...) makes the generated code stale.
-    recomp_mtime = max(os.path.getmtime(os.path.join(ROOT, "recomp", f))
-                       for f in os.listdir(os.path.join(ROOT, "recomp")) if f.endswith(".py"))
+    if WIN:
+        extra_prefix = [f"-DCMAKE_PREFIX_PATH={os.path.join(T, f'SDL3-{SDL3}')};{MOVIE_LIBS}"]
+    elif MAC:
+        # Started from the Finder (the launcher), PATH has no Homebrew: its usual places.
+        brew_exe = shutil.which("brew") or next((b for b in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
+                                                 if os.path.exists(b)), None)
+        brew = (subprocess.run([brew_exe, "--prefix"], capture_output=True, text=True).stdout.strip() if brew_exe
+                else "") or "/opt/homebrew"
+        extra_prefix = [f"-DCMAKE_PREFIX_PATH={brew}"]
+    else:
+        extra_prefix = []
+
+    def configure(build, gen_dir, log, extra=()):
+        run([cmake, "-S", ".", "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}", "-DNX_GAME=acnh",
+             "-DCMAKE_BUILD_TYPE=Release", f"-DNX_VULKAN_INCLUDE={os.path.join(vkh, 'include')}",
+             f"-DNX_GEN_DIR={gen_dir}"] + cc + extra_prefix + list(extra), log=log, env=env)
+
+    # The recompiler (prepare/recomp, acnh_recomp) is only part of a build without generated code: a folder of its own.
+    rbuild = os.path.join(P, "build", "recomp")
+    configure(rbuild, os.path.join(rbuild, "no_gen"), os.path.join(logs, "recomp_cmake.log"))
+    run([ninja, "-C", rbuild, "acnh_recomp"], log=os.path.join(logs, "recomp_build.log"), env=env)
+    recomp = os.path.join(rbuild, "acnh_recomp.exe" if WIN else "acnh_recomp")
+    # A rebuilt recompiler makes the generated code stale.
+    recomp_mtime = os.path.getmtime(recomp)
     for mod, base in (("sdk", "0x4010000000"), ("subsdk0", "0x4018000000"), ("main", "0x4000000000")):
         h = []
-        if mod == "main" and hooks != "-":
-            h = ["--hooks", hooks]  # instructions that call the runtime first, at the addresses of this build only
+        if mod == "main":
+            h = ["--hooks", hooks]  # instructions that call the runtime first
         pch = os.path.join(G, "speedfix_main.pchtxt")
-        if mod == "main" and version in ("3.0.2", "3.0.3") and os.path.exists(pch):
-            h += ["--variant", pch]  # the native 60 FPS variant (tools/setup_60fps.sh; tmouh's patch has both builds)
+        if mod == "main" and os.path.exists(pch):
+            h += ["--variant", pch]  # the native 60 FPS variant (tools/setup_60fps.sh)
         profile = " ".join(h) or "none"
         gen = os.path.join(G, "gen", mod)
         table, prof_file = os.path.join(gen, "table.cpp"), os.path.join(gen, "profile.txt")
-        if os.path.exists(table) and not os.path.exists(prof_file):  # recompiled before profiles existed: 3.0.2 as is
-            open(prof_file, "w").write(profile + "\n")
         stale = (not os.path.exists(table) or force("recomp")
                  or recomp_mtime > os.path.getmtime(table)
-                 or open(prof_file).read().strip() != profile
-                 or (hooks != "-" and mod == "main" and os.path.getmtime(os.path.join(ROOT, hooks)) > os.path.getmtime(table)))
+                 or not os.path.exists(prof_file) or open(prof_file).read().strip() != profile
+                 or (mod == "main" and os.path.getmtime(os.path.join(ROOT, hooks)) > os.path.getmtime(table)))
         log = os.path.join(logs, f"recomp_{mod}.log")
         pre = prepared_gen(G, mod, profile) if stale else None
         if pre:
@@ -623,8 +635,8 @@ def main():
             open(prof_file, "w").write(profile + "\n")
             print(f"{mod}: the game folder's recompiled code (ACNHRecomp-Importer)")
         elif stale:
-            run([py, "-m", "recomp", os.path.join(G, "exefs", mod), gen, "--name", mod, "--base", base,
-                 "--jobs", str(min(jobs, cores))] + h, log=log)
+            run([recomp, os.path.join(G, "exefs", mod), gen, "--name", mod, "--base", base,
+                 "--jobs", str(min(jobs, cores))] + h, log=log, env=env)
             open(prof_file, "w").write(profile + "\n")
         if not pre:
             print(open(log, encoding="utf-8", errors="replace").read().strip().splitlines()[-1] if os.path.exists(log) else "")
@@ -633,10 +645,13 @@ def main():
     say("shaders (Maxwell -> SPIR-V)")
     summary = os.path.join(G, "spirv", "summary.txt")
     if not os.path.exists(summary) or force("shaders"):
-        run([py, "tools/extract_shaders.py", G, "--jobs", str(cores)])
-        val = ["--spirv-val", shutil.which("spirv-val")] if shutil.which("spirv-val") else ["--no-val"]
+        # One spirv-val process per shader block: about 4x the conversion's time, so only when asked.
+        sv = shutil.which("spirv-val") if os.environ.get("SPIRV_VAL") == "1" else None
+        val = ["--spirv-val", sv] if sv else ["--no-val"]
         ensure_harness(False)  # still there (it was, at the tools stage)
-        run([dotnet, harness, "--batch", os.path.join(G, "shaders_extracted"), "--out", os.path.join(G, "spirv"),
+        shutil.rmtree(os.path.join(G, "shaders_extracted"), ignore_errors=True)
+        run([dotnet, harness, "--prepare", romfs, os.path.join(G, "analysis", "main.bin"),
+             "--out", os.path.join(G, "shaders_extracted"), "--spirv", os.path.join(G, "spirv"),
              "--jobs", str(cores)] + val, log=os.path.join(logs, "spirv.log"), env=env)
     first = open(summary, encoding="utf-8", errors="replace").readline().strip()
     print(first)
@@ -667,19 +682,9 @@ def main():
 
     # ---- build --------------------------------------------------------------------------------------------------
     if a.no_build:
-        say(f"done: the game is ready for tools/android_install.sh (the desktop build was skipped: --no-build)")
+        say(f"done: the game is ready for tools/android/android_install.sh (the desktop build was skipped: --no-build)")
         return
-    say(f"build (-j{jobs}; the first build compiles ~5 CPU-hours of code, about {300 // jobs + 10} minutes here)")
-    extra = [f"-DNX_GEN_DIR={os.path.join(G, 'gen')}", f"-DNX_X86_LEVEL={x86_level(env)}"]
-    if WIN:
-        extra.append(f"-DCMAKE_PREFIX_PATH={os.path.join(T, f'SDL3-{SDL3}')};{MOVIE_LIBS}")
-    elif MAC:
-        # Started from the Finder (the launcher), PATH has no Homebrew: its usual places.
-        brew_exe = shutil.which("brew") or next((b for b in ("/opt/homebrew/bin/brew", "/usr/local/bin/brew")
-                                                 if os.path.exists(b)), None)
-        brew = (subprocess.run([brew_exe, "--prefix"], capture_output=True, text=True).stdout.strip() if brew_exe
-                else "") or "/opt/homebrew"
-        extra.append(f"-DCMAKE_PREFIX_PATH={brew}")
+    say(f"build (-j{jobs}; the first build compiles ~3 CPU-hours of code, about {180 // jobs + 5} minutes here)")
     build = os.path.join(G, "build")
     # A build configured from another copy of the repository (an earlier release package with the same --out): its
     # cache names that copy's sources and compiler, which CMake refuses. Configured again from this one.
@@ -691,9 +696,7 @@ def main():
             print(f"the build was configured from {home}: configured again from {ROOT}", flush=True)
             os.remove(cache)
             shutil.rmtree(os.path.join(build, "CMakeFiles"), ignore_errors=True)
-    run([cmake, "-S", ".", "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}", "-DNX_GAME=acnh",
-         "-DCMAKE_BUILD_TYPE=Release", f"-DNX_VULKAN_INCLUDE={os.path.join(vkh, 'include')}"] + cc + extra,
-        log=os.path.join(logs, "cmake.log"), env=env)
+    configure(build, os.path.join(G, "gen"), os.path.join(logs, "cmake.log"), [f"-DNX_X86_LEVEL={x86_level(env)}"])
     run([ninja, "-C", build, f"-j{jobs}", "acnh"], env=env)
     exe = os.path.join(build, "acnh.exe" if WIN else "acnh")
     say(f"done: {exe}   (NX_DATA_ROOT={G})")

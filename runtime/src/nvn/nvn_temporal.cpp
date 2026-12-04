@@ -69,7 +69,7 @@ std::string wanted_mode() {
 }
 
 // ---- the game's cameras (game threads) ---------------------------------------------------------------------------
-// sead::LookAtCamera: pos +0x38, at +0x44, up +0x50; doUpdateMatrix (main+37e4624, 3.0.3 +37e4634) makes the view
+// sead::LookAtCamera: pos +0x38, at +0x44, up +0x50; doUpdateMatrix (main+37e4634) makes the view
 // matrix from them: z = normalize(pos - at), x = normalize(up x z), y = z x x, rows (axis, -axis . pos).
 struct LookAt {
     float pos[3], at[3], up[3];
@@ -139,7 +139,7 @@ std::shared_ptr<const TemporalFrame> snapshot() {
     std::lock_guard lk(g_cam_lock);
     const Proj* p = nullptr;
     // The field's projection is made twice a frame; two others share its far plane (100000) with another field of view
-    // (25 degrees against its 22): taking one of those made the motion vectors wrong in scale (a jelly-like wobble).
+    // (25 degrees against its 22): taking one of those would make the motion vectors wrong in scale.
     for (auto& [obj, q] : g_projs)
         if (q.present + 2 >= now && (!p || q.updates > p->updates || (q.updates == p->updates && q.f > p->f))) p = &q;
     // The island has three: two copies of the real camera (from main+292cb0c and +374b944), and one updated from
@@ -169,7 +169,7 @@ std::shared_ptr<const TemporalFrame> snapshot() {
     return fr;
 }
 
-// main+37e4624 (3.0.2) / +37e4634 (3.0.3): sead::LookAtCamera::doUpdateMatrix(this = x0, Matrix34f* dst = x1).
+// main+37e4634: sead::LookAtCamera::doUpdateMatrix(this = x0, Matrix34f* dst = x1).
 void lookat_update(CPU& c) {
     if (!temporal_on()) return;
     const uint64_t cam = c.x[0];
@@ -183,8 +183,7 @@ void lookat_update(CPU& c) {
 
 }  // namespace
 
-NX_HOOK(0x37e4634, lookat_update);  // 3.0.3 (games/acnh/hooks-3.0.3.txt)
-void temporal_lookat_hook(CPU& c) { lookat_update(c); }  // 3.0.2's, shared with native60_diag.cpp
+NX_HOOK(0x37e4634, lookat_update);
 
 namespace {
 enum class Backend { None, Fsr, Dlss };
@@ -211,7 +210,7 @@ Backend backend() {
 
 // Built with a backend (Windows with FidelityFX or DLSS): what the device and every pipeline get at boot, whether
 // temporal AA is on now or not (the device's extensions and queues, the motion patch and its push constants), so
-// the settings screen can turn it on later. NX_TEMPORAL_LIVE=0: only when on at boot (as before).
+// the settings screen can turn it on later. NX_TEMPORAL_LIVE=0: only when on at boot.
 bool temporal_capable() {
     static const bool c = [] {
 #if defined(_WIN32) && (defined(NX_FFX) || defined(NX_DLSS))
@@ -370,7 +369,7 @@ struct State {
 
 // Our images about to be made again (a new size, a backend switched in the settings): the GPU done with them. The
 // game's queue only while AMD frame generation runs: vkDeviceWaitIdle needs every queue left alone meanwhile, and its
-// threads present and compute on theirs (the game crashed in its DLL when the picture's size changed with it on).
+// threads present and compute on theirs (else its DLL can crash when the picture's size changes).
 void gpu_wait_game() {
     if (async_gpu()) frame_wait_all();
     if (!ffx_fg_on()) {
@@ -669,7 +668,7 @@ struct ObjectMotion {
     uint64_t draws = 0, matched = 0, full = 0;      // this frame's, for the log
     bool failed = false;
     // Pixel buffers replaced by a larger one: freed once the frames that may still use them are done (the draws of the
-    // frame that grew were recorded with the old one; freeing it at once hung the GPU on a switch to 4K).
+    // frame that grew were recorded with the old one; freeing it at once can hang the GPU).
     struct Retired {
         VkBuffer buffer;
         VkDeviceMemory memory;
@@ -952,9 +951,8 @@ void ffx_fg_prepare(const TemporalInputs& in, const TemporalFrame& fr, uint32_t 
 #endif
 
 // Each submit is drawn with the camera of the submit before it: the snapshot taken at a submit (temporal_submit) holds
-// the projection the game has already made for the next frame, jitter and all. Measured standing still (NX_TAA_PROBE):
-// the static objects' motion read about a pixel each frame, following the jitter (DLSS told the next frame's jitter:
-// a heat-haze vibration, 1.5 screen pixels when upscaling); with this, 0.00. NX_TAA_LAG=0: as before.
+// the projection the game has already made for the next frame, jitter and all. Without the lag, static objects'
+// motion follows the jitter (a heat-haze vibration at rest). NX_TAA_LAG=0: no lag.
 void temporal_allow(std::shared_ptr<const TemporalFrame> frame) {
     static const bool lag = !(std::getenv("NX_TAA_LAG") && std::getenv("NX_TAA_LAG")[0] == '0');
     static std::shared_ptr<const TemporalFrame> held;
@@ -973,8 +971,7 @@ void temporal_note_depth(GpuImage* depth) {
 
 // nvn_draw.cpp, right before a skinned model's draw is issued (its pipeline and layout bound): its history slots.
 // The vertex range of an index list: scanned once per list (its guest address, count and type), then taken from here
-// while its first and last indices are unchanged (scanning every skinned draw's indices each frame cost the replay
-// ~3 ms a frame on the island).
+// while its first and last indices are unchanged (scanning every skinned draw's indices each frame is costly).
 struct IndexRange {
     uint32_t lo = 0, hi = 0;
     uint64_t probe = 0;
@@ -1004,7 +1001,7 @@ void temporal_reactive_draw(VkCommandBuffer cb, VkPipelineLayout layout, bool ad
 // Draws that are not skinned keep their history when they are this small (an object: a bug, a fish, a tool, hair; not
 // the terrain or a building, which only the camera moves). Copies of a mesh are told apart by their uniform blocks
 // where those stay put (`ident`, nvn_draw.cpp), by draw order elsewhere; a copy given another's history (the game
-// culls and re-sorts them: a flower flickered, the twins doubled) has its motion dropped by motion.comp.
+// culls and re-sorts them) has its motion dropped by motion.comp.
 // NX_TAA_OBJECT_VERTICES=<n>: another limit (0: skinned draws only).
 const uint32_t kObjectVertices = std::getenv("NX_TAA_OBJECT_VERTICES") ? uint32_t(std::atoi(std::getenv("NX_TAA_OBJECT_VERTICES"))) : 8192;
 struct Excluded {
@@ -1394,7 +1391,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
 // from them, paced by threads of its own on queues of its own (a present queue, an image acquire queue, an async
 // compute queue: requested with the device, as AMD's sample picks them). Each frame temporal AA's pass hands it the
 // scene's depth and motion vectors (ffx_fg_prepare). Needs temporal AA (the motion vectors) and amd_fidelityfx_
-// framegeneration_vk.dll beside the exe. The UI is interpolated with the picture for now (no HUD-less copy yet).
+// framegeneration_vk.dll beside the exe.
 namespace {
 struct FgQueue {
     uint32_t family = UINT32_MAX, index = 0;
@@ -1481,8 +1478,8 @@ ffxReturnCode_t fg_dispatch(ffxDispatchDescFrameGeneration* params, void* ctx) {
 
 // AMD's swapchain keeps the context its callback was last configured with, and takes a new one only when the callback,
 // the on/off state or the flags change (setFrameGenerationConfig, SDK 2.4): a context made again for the same swapchain
-// (made again in place on a resize, ffx_fg_create_swapchain) has the same callback, and the next generated frame called
-// into the freed one (amd_fidelityfx_framegeneration_vk.dll+fbdc4 on going full screen). Turned off without a callback
+// (made again in place on a resize, ffx_fg_create_swapchain) has the same callback, and the next generated frame would
+// call into the freed one. Turned off without a callback
 // first, the swapchain lets go of it; the new context's first configure turns it on again with its own.
 void fg_destroy_contexts() {
     if (!fg.fg_ctx) return;
@@ -1775,9 +1772,8 @@ bool split_init() {
 // backbuffer and lays the UI layer (registered with its swapchain, double-buffered by it) over the real and the
 // generated frames alike.
 void ffx_fg_ui_split(VkCommandBuffer cb, VkImage backbuffer, uint32_t slot) {
-    // Separate UI composition crashes in the AMD Vulkan present path on the
-    // tested RX 9070 XT. Interpolate the complete frame there until the SDK/
-    // driver path is fixed; retain separate UI composition on other vendors.
+    // Separate UI composition crashes in AMD's Vulkan present path (seen on an RX 9070 XT): the complete frame is
+    // interpolated there until the SDK or driver is fixed; other vendors keep the separate UI layer.
     static const bool split_by_default = [] {
         VkPhysicalDeviceProperties props{};
         p_vkGetPhysicalDeviceProperties(vk_physical(), &props);
@@ -1862,7 +1858,7 @@ void ffx_fg_prepare(const TemporalInputs& in, const TemporalFrame& fr, uint32_t 
     c.frameGenerationCallback = fg_dispatch, c.frameGenerationCallbackUserContext = &fg.fg_ctx;
     c.frameGenerationEnabled = true;
     c.generationRect = {0, 0, int32_t(fg.extent.width), int32_t(fg.extent.height)};
-    // The UI is not given as a HUD-less colour to extract it from (that left it see-through and blurred in the
+    // The UI is not given as a HUD-less colour to extract it from (it comes out see-through and blurred in the
     // generated frames): the backbuffer is the HUD-less picture and the UI a layer of its own (ffx_fg_ui_split).
     c.frameID = fg.frame_id;
     const uint64_t t0 = plat::monotonic_ns();

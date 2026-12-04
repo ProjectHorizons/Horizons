@@ -1,5 +1,5 @@
-// Which Vulkan device Wonder runs on (docs/nvn/WINDOWS-PLAN.md, gap 8). A laptop has two: on the PC this was written
-// on, the loader lists the integrated Intel GPU first and the NVIDIA one second, so "the first device" was the slow one.
+// Which Vulkan device the game runs on. A laptop may have two, and the loader can list the integrated GPU first, so
+// "the first device" can be the slow one.
 #pragma once
 
 #include <cstddef>

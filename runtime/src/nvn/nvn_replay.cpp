@@ -1,5 +1,5 @@
-// The replay of recorded NVN command lists into a Vulkan command buffer (split from nvn_vk.cpp): render targets,
-// clears, calls into other lists, copies; draws and state go to nvn_draw.cpp.
+// The replay of recorded NVN command lists into a Vulkan command buffer: render targets, clears, calls into other
+// lists, copies; draws and state go to nvn_draw.cpp.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -14,12 +14,12 @@ namespace nx::nvn {
 using namespace nx::vk;
 
 namespace {
-// The lists called during one submit, by handle (PHASE4.md C5): command_list() takes a mutex and walks a map, and a
-// course frame calls hundreds of lists, each looked up twice (the dispatch count, then the replay). The first lookup
-// of a handle in a submit is kept for the rest of it: a list re-recorded meanwhile on the game's recording thread
-// is not mixed into a submit already being replayed. NX_CALL_TABLE=0: every call looks up.
-// Open addressing, a slot per handle; a slot of an older submit is empty (no clearing: a submit only bumps the
-// generation). The lists themselves are kept alive by g_kept until the submit ends.
+// The lists called during one submit, by handle: command_list() takes a mutex and walks a map, and a frame calls
+// hundreds of lists, each looked up twice (the dispatch count, then the replay). The first lookup of a handle in a
+// submit is kept for the rest of it: a list re-recorded meanwhile on the game's recording thread is not mixed into a
+// submit already being replayed. NX_CALL_TABLE=0: every call looks up. Open addressing, a slot per handle; a slot of an
+// older submit is empty (no clearing: a submit only bumps the generation). The lists themselves are kept alive by
+// g_kept until the submit ends.
 struct CallSlot {
     uint64_t handle = 0, generation = 0;
     CmdList* list = nullptr;
@@ -43,8 +43,8 @@ void calls_grow() {
 
 void submit_lists_reset() { g_call_gen++, g_call_used = 0, g_kept.clear(); }
 
-// A raw pointer: the submit keeps the list alive until it ends (a shared_ptr returned by value was an atomic increment
-// and decrement per call, thousands a frame). NX_CALL_TABLE=0: every call looks up.
+// A raw pointer: the submit keeps the list alive until it ends (a shared_ptr returned by value would be an atomic
+// increment and decrement per call). NX_CALL_TABLE=0: every call looks up.
 CmdList* submit_command_list(uint64_t handle) {
     static const bool off = [] {
         const char* e = std::getenv("NX_CALL_TABLE");
@@ -103,7 +103,7 @@ void replay_cmd(VkCommandBuffer& cb, Targets& st, const Cmd& c, const CmdList& l
         draw_merge_flush();
     switch (c.op) {
         case Cmd::SetRenderTargets: {  // the pass ends only when a draw or clear needs other targets
-            static const bool always = std::getenv("NX_TARGETS_BREAK") != nullptr;  // bisecting: the old way
+            static const bool always = std::getenv("NX_TARGETS_BREAK") != nullptr;  // bisecting: the pass always ends
             if (always) draw_end_rendering(cb, 7);
             st.color_count = c.n;
             for (uint32_t k = 0; k < 8; k++) st.colors[k] = k < c.n ? c.a[k] : 0;
@@ -139,7 +139,7 @@ void replay_list(VkCommandBuffer cb, Targets& st, const CmdList& list, int depth
     static int live_n = 0;
     if (depth == 0 && live_n <= 0) live_n = live_trace_cmds();
     for (const Cmd& c : list.cmds) {
-        cb = frame_chunk(frame_cb(cb), (*replay::g_stats).done, pass_open());  // part of the submit queued early (PLAN.md R1)
+        cb = frame_chunk(frame_cb(cb), (*replay::g_stats).done, pass_open());  // part of the submit queued early
         // NX_TRACE_CMDS=<first draw>: the ops replayed from that draw on (20000), with n, mask and a[0].
         static const char* tc = std::getenv("NX_TRACE_CMDS");
         static const uint64_t tc_from = tc ? std::strtoull(tc, nullptr, 10) : 0;

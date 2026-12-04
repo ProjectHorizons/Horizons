@@ -1,9 +1,9 @@
 // Where the GPU was when it hung (NX_GPU_CHECKPOINTS=1; off by default: the barriers keep the GPU from overlapping
-// passes). The hang report names the programs of whole submits (hang_note, nvn_vk.cpp), ~90 of them in an ACNH frame,
-// and is no help when no single shader is to blame (the Adreno 642L and 644 with Turnip). Here the command buffers get
-// a mark at each part's start and end, each render pass's and each dispatch's: a 4-byte copy into host-visible memory
-// once everything before it has finished. When the GPU hangs, the first queued mark that was not written says which
-// work did not finish: the report names the marks around it, with the passes' targets and the programs drawn in them.
+// passes). The hang report names the programs of whole submits (hang_note, nvn_vk.cpp), and is no help when no single
+// shader is to blame. Here the command buffers get a mark at each part's start and end, each render pass's and each
+// dispatch's: a 4-byte copy into host-visible memory once everything before it has finished. When the GPU hangs, the
+// first queued mark that was not written says which work did not finish: the report names the marks around it, with
+// the passes' targets and the programs drawn in them.
 // Only marks in command buffers that vkQueueSubmit took count (gpu_checkpoints_queued): what was recorded and never
 // queued cannot have hung.
 //

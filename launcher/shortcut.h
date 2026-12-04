@@ -1,6 +1,7 @@
 // Which shortcuts "Add to desktop" (desktop.cpp) may replace or remove: only those the launcher made itself, under its
-// name today (Project Horizons) or the ones it had before (Project Dodo; ACNHRecomp until 0.11.0), told by what they hold and never by their
-// file name. Anything else under those names is the player's: it stays, and the launcher says so.
+// name today (Project Horizons) or the ones it had before (Project Dodo; ACNHRecomp until 0.11.0), told by what they
+// hold and never by their file name. Anything else under those names is the player's: it stays, and the launcher says
+// so.
 #pragma once
 
 #include <filesystem>
@@ -73,8 +74,8 @@ inline bool is_our_desktop_entry(const std::string& text) {
 enum class Placed { Made, Taken, Failed };
 
 // Makes the shortcut `now`, then removes `old` (those under the former names, {} for none) beside it. ours(path):
-// whether the launcher made what is there; make(path), a Placed: makes it, replacing one of ours. Unless it is Made nothing is
-// changed. Each of `old` goes only once `now` is made, and only if ours.
+// whether the launcher made what is there; make(path), a Placed: makes it, replacing one of ours. Unless it is Made
+// nothing is changed. Each of `old` goes only once `now` is made, and only if ours.
 template <class Ours, class Make>
 Placed place_shortcut(const std::filesystem::path& now, std::initializer_list<std::filesystem::path> old, Ours ours,
                       Make make) {

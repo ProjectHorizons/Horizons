@@ -1,4 +1,4 @@
-// NVN shader stages -> offline-translated SPIR-V (nvn_shaders.h, docs/nvn/TRANSLATOR.md "Runtime side").
+// NVN shader stages -> offline-translated SPIR-V (nvn_shaders.h).
 //
 // The meaning of each binding comes from the translator's own naming and numbering (Ryujinx.Graphics.Shader,
 // Translation/ResourceManager.cs): uniform buffers are "<stage>_c<k>" at binding stageSlot * 18 + 1 + k, storage
@@ -226,10 +226,10 @@ bool read_whole(const std::string& path, std::string& out) {
 }
 
 // spirv.pak (tools/pack_spirv.py): the spirv folder's .spv files in one file, opened once. On Android the data folder
-// is on shared storage (FUSE), where opening each of ~9,000 small files took milliseconds: shaders met for the first
-// time while playing stalled the replay. Header "SPK1", the count, then per file 16 bytes of hash, its offset and
-// size (u64 each), then the data. A .spv missing from it is read from the folder. The folder's results.tsv is in it
-// too, as "results.tsv" (packs made since): read when the folder has none.
+// is on shared storage (FUSE), where opening thousands of small files is slow: shaders met for the first time while
+// playing would stall the replay. Header "SPK1", the count, then per file 16 bytes of hash, its offset and size (u64
+// each), then the data. A .spv missing from it is read from the folder. The folder's results.tsv is in it too, as
+// "results.tsv": read when the folder has none.
 struct SpirvPak {
     FILE* f = nullptr;
     std::unordered_map<std::string, std::pair<uint64_t, uint64_t>> at;
@@ -395,13 +395,13 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
     info->dynamic_uniforms = dynamic_uniform_bindings(info.get());
     info->written_storage = written_storage_bindings(info.get());
     uniform_read_extents(info->spirv, info->uniform_extent);
-    // NX_DEPTH_PASS_COLOUR=1: an effect's depth pass writes its yellow too, as before (A/B).
+    // NX_DEPTH_PASS_COLOUR=1: an effect's depth pass writes its yellow too (A/B).
     static const bool depth_pass_colour = std::getenv("NX_DEPTH_PASS_COLOUR") && std::getenv("NX_DEPTH_PASS_COLOUR")[0] == '1';
     info->depth_pass = info->stage == ShaderStage::Fragment && !depth_pass_colour && writes_depth_pass_yellow(info->spirv);
     info->masks_known = true;
     if (std::lock_guard lk(g_hdr_lock); g_hdr_replaced.count(hash)) info->hdr_replacement = true;
     // Only pipeline builds read the words again (shader_spirv): they are dropped here and read back from the .spv,
-    // which keeps ~90 MB of SPIR-V for ~2,300 shaders out of RAM. Not `= {}`: an empty list, which keeps the capacity.
+    // which keeps tens of MB of SPIR-V out of RAM. Not `= {}`: an empty list, which keeps the capacity.
     info->spirv = std::vector<uint32_t>();
     slot = std::move(info);
     return slot.get();

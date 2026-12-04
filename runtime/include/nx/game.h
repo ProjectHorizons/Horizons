@@ -7,8 +7,8 @@
 namespace nx::game {
 
 struct Info {
-    const char* id;               // lowercase: CMake target, library, executable, log tag ("hades")
-    const char* title;            // for the player: window title, Android data folder ("Hades")
+    const char* id;               // lowercase: CMake target, library, executable, log tag
+    const char* title;            // for the player: window title, Android data folder
     uint64_t program_id;          // svcGetInfo(ProgramId)
     const char* android_package;  // the APK's package (games/<game>/AndroidManifest.xml)
     const char* pc_data_root;     // PC: where analysis/ and extract/ are ("private/<game>")

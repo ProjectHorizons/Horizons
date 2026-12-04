@@ -30,7 +30,7 @@ def blocks_of(picture):
 
 
 def tiled(blocks):
-    """As the GPU has them (docs/nvn/TILING.md)."""
+    """As the GPU has them (block-linear)."""
     across = SIZE // 4
     out = bytearray(len(blocks))
     for y in range(across):

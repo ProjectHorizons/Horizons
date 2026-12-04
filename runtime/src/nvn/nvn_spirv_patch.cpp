@@ -1,8 +1,8 @@
-// Vertex inputs with integer formats (docs/nvn/DEBUG.md #20). The offline translator declares every vertex input as a
-// float vec4 (TRANSLATOR.md, "What only the runtime knows"): on Maxwell an attribute of an integer format arrives in
-// the shader as the integer's bits, and the code reinterprets them (skinning: `floatBitsToInt(blend_index) * 48`).
-// With a float input, Vulkan/Metal convert the integer to a float value (3 -> 3.0 = 0x40400000), so every bone index
-// was garbage and skinned models (every character) were drawn with matrices read from past the palette.
+// Vertex inputs with integer formats. The offline translator declares every vertex input as a float vec4: on Maxwell
+// an attribute of an integer format arrives in the shader as the integer's bits, and the code reinterprets them
+// (skinning: `floatBitsToInt(blend_index) * 48`). With a float input, Vulkan/Metal convert the integer to a float value
+// (3 -> 3.0 = 0x40400000), so every bone index would be garbage and skinned models drawn with matrices read from past
+// the palette.
 //
 // patch_int_inputs() rewrites a module so the chosen locations are declared as ivec4/uvec4 and every load is bitcast
 // back to the float the rest of the code expects: the Maxwell semantics exactly.
@@ -169,14 +169,10 @@ bool patch_int_inputs(const std::vector<uint32_t>& in, const uint8_t kinds[16], 
 
 // ---- constant buffer reads past the bound size ------------------------------------------------------------------
 // On Maxwell a constant buffer read past the bound size returns 0. The translator declares every bank as vec4[4096] and
-// Metal checks nothing, so a computed index past the data reads whatever follows in the upload buffer. Wonder's lit
-// materials (uber/agl fragment shaders) loop over a screen tile's light list in c[8]: the tile comes from gl_FragCoord
-// scaled for a 384x216 grid (c[6][62].zw = 1/384, 1/216), so a 1920x1080 pass computes tiles up to ~800 while the bound
-// list (0xb000 bytes) holds 144. The game relies on those reads returning 0 (no lights); here they returned garbage
-// light counts, the loop ran for billions of iterations and Metal killed the command buffer (GPU hang ->
-// VK_ERROR_DEVICE_LOST): the picture froze at the first talking-flower balloon of the prologue course while the game
-// (and its sound) ran on (docs/nvn/DEBUG.md #21). Fix: the array index of such reads is clamped to 4095 (UMin: negative
-// indices clamp too) and those bindings are bound zero-padded to 64 KB, so every read past the data returns 0.
+// Metal checks nothing, so a computed index past the data reads whatever follows in the upload buffer. Shaders rely on
+// those reads returning 0: a loop over a light list that reads garbage counts can run long enough for Metal to kill the
+// command buffer (VK_ERROR_DEVICE_LOST). Fix: the array index of such reads is clamped to 4095 (UMin: negative indices
+// clamp too) and those bindings are bound zero-padded to 64 KB, so every read past the data returns 0.
 bool clamp_uniform_indices(const std::vector<uint32_t>& in, std::vector<uint32_t>& out, uint64_t* bindings) {
     enum : uint32_t {
         OpExtInstImport = 11, OpExtInst = 12, OpConstant = 43, OpStore = 62, OpDecorate = 71, OpLabel = 248,
@@ -252,10 +248,10 @@ bool clamp_uniform_indices(const std::vector<uint32_t>& in, std::vector<uint32_t
 
 // ---- shared memory sized by the translator's default -------------------------------------------------------------
 // The translator sizes a compute shader's shared memory with IGpuAccessor.QueryComputeSharedMemorySize(), which the
-// harness does not answer: Ryujinx's default is 0xc000, so all 21 of Wonder's compute shaders that use shared memory
-// declare uint[12288] (48 KB), past the M1's 32 KB of threadgroup memory, and Metal refuses the pipeline. The size
-// the NVN compiler gave the program is in the control section (+0x754: 384..2312 bytes in Wonder; 0 exactly for the
-// shaders without shared memory), the size Maxwell allocates per work group (docs/nvn/DEBUG.md #23).
+// harness does not answer: Ryujinx's default is 0xc000, so compute shaders that use shared memory declare uint[12288]
+// (48 KB), past the 32 KB of threadgroup memory of Apple GPUs, and Metal refuses the pipeline. The size the NVN
+// compiler gave the program is in the control section (+0x754; 0 exactly for the shaders without shared memory), the
+// size Maxwell allocates per work group.
 // resize_shared_memory() redeclares the Workgroup array with ceil(bytes / 4) elements. Only shrinks.
 bool resize_shared_memory(const std::vector<uint32_t>& in, uint32_t bytes, std::vector<uint32_t>& out) {
     enum : uint32_t { OpTypeArray = 28, OpConstant = 43, StorageWorkgroup = 4 };
@@ -307,7 +303,7 @@ bool resize_shared_memory(const std::vector<uint32_t>& in, uint32_t bytes, std::
 // ("Fragment input(s) `user(locn6)` mismatching vertex shader output type(s) or not written by vertex shader"). On
 // Maxwell such an attribute reads as (0, 0, 0, 1): Ryujinx initializes every output the next stage reads to that
 // (Translator.cs, InitializeOutputComponent). default_unwritten_inputs() turns the chosen input locations of a
-// fragment module into Private variables with that initializer (docs/nvn/DEBUG.md #24).
+// fragment module into Private variables with that initializer.
 bool default_unwritten_inputs(const std::vector<uint32_t>& in, uint32_t locations, std::vector<uint32_t>& out) {
     enum : uint32_t { OpEntryPoint = 15, OpConstant = 43, OpConstantComposite = 44, StoragePrivate = 6, ModelFragment = 4 };
     if (in.size() < 5 || !locations) return false;
@@ -409,11 +405,10 @@ bool default_unwritten_inputs(const std::vector<uint32_t>& in, uint32_t location
 // SPIR-V. On Maxwell an attribute component the vertex stage did not write reads as (0, 0, 0, 1) (Ryujinx's
 // translator initializes outputs so, Translator.cs InitializeOutputComponent); Mesa ANV leaves the garbage of the
 // previous vertex's registers there, NaN included, and the fragment shader that normalizes the tangent frame turns it
-// into NaN lighting (the black characters and terrain on the Intel UHD, docs/nvn/studies/intel-60fps-1710.md), and
-// Metal reads 0. zero_vertex_outputs() gives every Location output variable of a vertex module that initializer:
-// (0, 0, 0, 1) for a float vec4, zero otherwise. Defined results are unchanged. The rain's vertex shader writes only
-// .xyz of the colour its fragment shader multiplies the alpha by: read as 0 (zero initializer, or Metal), every drop
-// failed the alpha test.
+// into NaN lighting, and Metal reads 0. zero_vertex_outputs() gives every Location output variable of a vertex module
+// that initializer: (0, 0, 0, 1) for a float vec4, zero otherwise. Defined results are unchanged. Alpha 1 matters: a
+// vertex shader may write only .xyz of a colour whose alpha the fragment shader multiplies by, and with alpha 0 every
+// fragment would fail the alpha test.
 bool zero_vertex_outputs(const std::vector<uint32_t>& in, std::vector<uint32_t>& out) {
     enum : uint32_t {
         OpEntryPointOp = 15, OpConstant = 43, OpConstantComposite = 44, OpConstantNull = 46, StorageOutput = 3,
@@ -473,11 +468,11 @@ bool zero_vertex_outputs(const std::vector<uint32_t>& in, std::vector<uint32_t>&
 }
 
 // ---- position invariance ----------------------------------------------------------------------------------------
-// The colour pass after a depth pre-pass tests EQUAL against depth another vertex shader wrote (DEBUG-2 #60). Two
-// shaders computing the same position can round differently when the driver contracts or reassociates them
-// differently; Vulkan guarantees equal results only for outputs decorated Invariant. NVIDIA's compiler happens to
-// agree, Mesa ANV (Intel) does not: the characters and the terrain stayed the pre-pass's black (0,0,0,1) on an Intel
-// UHD. Decorating every vertex shader's Position Invariant makes the two passes agree (experimental, NX_INVARIANT=1 turns it on).
+// The colour pass after a depth pre-pass tests EQUAL against depth another vertex shader wrote. Two shaders computing
+// the same position can round differently when the driver contracts or reassociates them differently; Vulkan
+// guarantees equal results only for outputs decorated Invariant. NVIDIA's compiler happens to agree, Mesa ANV (Intel)
+// does not. Decorating every vertex shader's Position Invariant makes the two passes agree (experimental,
+// NX_INVARIANT=1 turns it on).
 bool make_position_invariant(const std::vector<uint32_t>& in, std::vector<uint32_t>& out) {
     constexpr uint32_t OpMemberDecorate = 72, DecorationBuiltIn = 11, DecorationInvariant = 18, BuiltInPosition = 0;
     if (in.size() < 5) return false;
@@ -618,7 +613,7 @@ std::vector<uint32_t> patched_spirv(const ShaderInfo* s, const uint8_t* kinds, u
     }();
     if (zero_outputs && s->stage == ShaderStage::Vertex && zero_vertex_outputs(code, next)) code.swap(next);
     static const bool invariant = [] {
-        const char* e = std::getenv("NX_INVARIANT");  // off by default: it did not change the Intel silhouettes
+        const char* e = std::getenv("NX_INVARIANT");  // off by default: experimental
         return e && std::atoi(e) != 0;
     }();
     if (invariant && s->stage == ShaderStage::Vertex && make_position_invariant(code, next)) code.swap(next);
@@ -679,8 +674,8 @@ bool writes_depth_pass_yellow(const std::vector<uint32_t>& in) {
 // How far into each set 0 uniform block (binding < 64) the shader reads, in bytes: the end of the furthest element an
 // access chain reaches with a constant index (the translator's blocks are struct { vec4 data[4096]; }). 0: unknown,
 // the shader may read anywhere (a computed index, or the block used other than through such a chain). Uploads pad a
-// block with zeros up to this instead of 4 KB (reads past the data return 0 on Maxwell; Metal reads what follows):
-// three quarters of the bytes copied per frame were that padding.
+// block with zeros up to this instead of 4 KB (reads past the data return 0 on Maxwell; Metal reads what follows),
+// which saves most of the padding copied per frame.
 void uniform_read_extents(const std::vector<uint32_t>& in, uint32_t (&extent)[64]) {
     enum : uint32_t {
         OpConstant = 43, OpTypeArray = 28, OpTypeStruct = 30, DecorationBinding = 33, DecorationDescriptorSet = 34,
@@ -770,7 +765,7 @@ uint64_t dynamic_uniform_bindings(const ShaderInfo* s) {
 
 // Bindings (set 0..1, binding < 64) of storage buffers the shader writes: OpStore or an atomic through a pointer into
 // them. Compute results are copied back to guest memory after the submit only for these, and a submit with
-// write-backs is waited for before the next replay (NX_ASYNC_GPU): read-only storage counted too (DEBUG.md #32).
+// write-backs is waited for before the next replay (NX_ASYNC_GPU): read-only storage counted too.
 uint64_t written_storage_bindings(const ShaderInfo* s) {
     if (s->masks_known) return s->written_storage;
     static std::mutex lock;

@@ -81,9 +81,9 @@ CPU& current_cpu() { return t_self->ctx; }
 
 uint64_t system_tick() { return plat::monotonic_ns() * 192 / 10000; }  // 19.2 MHz
 
-// The spin throttles below (a 0.5 ms nap for threads spinning on the tick or on yields) were made for Hades on phones.
-// Wonder's job system joins its workers by yielding in a loop: every join became >= 1 ms and the main thread spent
-// ~18% of its time in forced naps, holding the game near 26 fps (docs/nvn/DEBUG.md #37). NX_SPIN_NAPS=0/1 overrides.
+// The spin throttles below (a 0.5 ms nap for threads spinning on the tick or on yields) are on by default only for the
+// "hades" id: a job system that joins its workers by yielding in a loop would nap at every join. NX_SPIN_NAPS=0/1
+// overrides.
 static bool spin_naps() {
     static const bool on = [] {
         if (const char* e = std::getenv("NX_SPIN_NAPS")) return e[0] == '1';
@@ -92,11 +92,10 @@ static bool spin_naps() {
     return on;
 }
 
-// nn::os::GetSystemTick. Hades' main loop (nnMain, main+2496fc) polls it without pause until its fixed step is
-// due: on the Switch that thread owns a core, on a phone it pins a big core at 100% (80% of that thread's time was
-// clock reads) and the heat lowers everyone's clocks. A thread asking again within 20 us, 50 times in a row, is
-// spinning: let it sleep 0.5 ms (the loop keeps sub-millisecond precision against a 16.6 ms step).
-// Hades only (spin_naps()): Wonder's job loops read the tick legitimately.
+// nn::os::GetSystemTick. A main loop that polls it without pause until its fixed step is due owns a core on the
+// Switch; on a phone it pins a big core and the heat lowers everyone's clocks. A thread asking again within 20 us, 50
+// times in a row, is spinning: let it sleep 0.5 ms (the loop keeps sub-millisecond precision against a 16.6 ms step).
+// Only with spin_naps(): job loops read the tick legitimately.
 std::atomic<uint64_t> g_tick_calls{0}, g_yield_calls{0}, g_sleep_calls{0};
 static void hle_get_system_tick(CPU& c) {
     g_tick_calls.fetch_add(1, std::memory_order_relaxed);
@@ -445,7 +444,7 @@ static std::shared_ptr<KThread> new_thread(uint64_t entry, uint64_t arg, uint64_
     // Static TLS block for the thread (what rtld and the libc provide on Horizon): the thread pointer, stored at
     // TLS region +0x1F0 where nn::os loads TPIDR_EL0 from. main's TLS is 0x440 bytes of .tbss at tp+0x10.
     uint64_t block = kernel_alloc(0x4000);
-    init_tls_block(block);  // main's .tdata initial values (Wonder: 16 bytes, {-1, 0}); the rest is .tbss, zero
+    init_tls_block(block);  // main's .tdata initial values; the rest is .tbss, zero
     st<uint64_t>(t->tls + 0x1F0, block);
     t->ctx.tpidr = block;
     t->ctx.x[0] = arg;
@@ -541,7 +540,7 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
         case 0x0A: {  // ExitThread
             {
                 // The lock must be released before the host thread ends: pthread_exit runs no C++ destructors on
-                // macOS, so a lock_guard alive across it kept the kernel locked for good (Wonder, ~frame 50).
+                // macOS, so a lock_guard alive across it keeps the kernel locked for good.
                 std::lock_guard lk(g_k);
                 t_self->exited = true;
                 notify_all();

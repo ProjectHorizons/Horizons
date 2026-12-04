@@ -1,7 +1,7 @@
-// The descriptor sets of a draw or dispatch (split from nvn_draw.cpp): the textures its bindings name, resolved once
-// per draw (gather_textures), the sets built from the bound state (build_sets) and bound (bind_sets), and the draw's
-// shared inputs. The replay's CPU shortcuts of docs/nvn/PERF-PLAN.md live here and in nvn_draw.cpp; NX_DRAW_SLOW
-// turns them off (draw_slow, nvn_draw_state.h). Everything here runs under the GPU lock, one draw at a time.
+// The descriptor sets of a draw or dispatch: the textures its bindings name, resolved once per draw
+// (gather_textures), the sets built from the bound state (build_sets) and bound (bind_sets), and the draw's shared
+// inputs. The replay's CPU shortcuts live here and in nvn_draw.cpp; NX_DRAW_SLOW turns them off (draw_slow,
+// nvn_draw_state.h). Everything here runs under the GPU lock, one draw at a time.
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -55,14 +55,14 @@ void lookup_handle(uint64_t handle, uint64_t& texture, SamplerInfo& sampler, Vie
     texture = 0;
     if (view) *view = {};
     // The pools' maps are read under the objects lock, and at the replay's mark (nvn_incarnation.cpp): the game's
-    // recording thread registers the next frame's slots meanwhile (98% of the registrations, DEBUG.md #56).
+    // recording thread registers the next frame's slots meanwhile.
     auto* tp = get<DescriptorPool>((*g_state).texture_pool);
     auto* sp = get<DescriptorPool>((*g_state).sampler_pool);
     PoolEntry e;
     {
         std::shared_lock lk(objects_lock());
         // A slot empty at the mark was registered after the lists were recorded but before the submit: the current
-        // entry (NVN reads descriptors when the GPU runs; DEBUG.md #64). NX_MARK_EMPTY_OLD=1: the empty entry.
+        // entry (NVN reads descriptors when the GPU runs). NX_MARK_EMPTY_OLD=1: the empty entry.
         if (tp && (!pool_entry_at((*g_state).texture_pool, tid, replay_tls().mark, e) || (!e.has && !mark_empty_old()))) {
             e = {};
             if (auto it = tp->textures.find(tid); it != tp->textures.end()) e.has = true, e.texture = it->second;
@@ -85,15 +85,13 @@ void lookup_handle(uint64_t handle, uint64_t& texture, SamplerInfo& sampler, Vie
     if (tp) {
         texture = e.texture;
         // The slot's texture gone or re-initialized as another kind: the copy made at registration (nvn_objects.cpp).
-        // NX_SNAPSHOT_SHAPE=1 also uses the copy when only the memory or size changed (the pool's descriptor copy):
-        // it broke the course's foreground flowers (dynamic-resolution targets re-initialized every frame are meant
-        // to be followed) and did not light the Goombas (docs/nvn/DEBUG.md #45).
+        // NX_SNAPSHOT_SHAPE=1 also uses the copy when only the memory or size changed (the pool's descriptor copy),
+        // although dynamic-resolution targets re-initialized every frame are meant to be followed.
         static const bool kind_only = std::getenv("NX_SNAPSHOT_SHAPE") == nullptr;
         // Re-initialized over other memory: the struct now holds another texture, while the pool's descriptor still
-        // names the registered memory. Wonder registers its 64x36 aerial-haze texture in a new slot every frame and
-        // reuses the struct for a dynamic-resolution target of the same format before the replay: 6.5% of course
-        // frames sampled that target instead, and the background lost its haze for a frame (DEBUG-2 #92). A target
-        // re-initialized in place (same memory, new size) is still followed (#45). NX_SNAPSHOT_MEMORY=0: as before.
+        // names the registered memory (a texture registered in a new slot every frame, its struct reused for another
+        // target before the replay). A target re-initialized in place (same memory, new size) is still followed.
+        // NX_SNAPSHOT_MEMORY=0: this rule off.
         static const bool memory_rule = [] {
             const char* e = std::getenv("NX_SNAPSHOT_MEMORY");
             return !(e && e[0] == '0');
@@ -143,12 +141,11 @@ std::string explain_texture_slot(uint64_t handle) {
 
 namespace {
 
-// What a handle resolves to, once per submit (docs/nvn/PERF-PLAN.md step 4). The replay's mark (nvn_incarnation.cpp,
-// DEBUG.md #55-#57) makes (texture pool, sampler pool, handle) -> (texture, its object, view) constant within a
-// submit: every lookup answers as of the mark, and what the mark resolves to is freed only by drain_objects, between
-// replays. Sampler slots have no such history; one registered again during a replay keeps its first value here. The
-// image's state is not cached (sampled_ready and sampled_view run for every draw). Open addressing, no removal;
-// emptied by bumping the generation.
+// What a handle resolves to, once per submit. The replay's mark (nvn_incarnation.cpp) makes (texture pool, sampler
+// pool, handle) -> (texture, its object, view) constant within a submit: every lookup answers as of the mark, and what
+// the mark resolves to is freed only by drain_objects, between replays. Sampler slots have no such history; one
+// registered again during a replay keeps its first value here. The image's state is not cached (sampled_ready and
+// sampled_view run for every draw). Open addressing, no removal; emptied by bumping the generation.
 struct HandleSlot {
     uint64_t generation = 0;  // (*g_handle_generation) when filled
     uint64_t handle = 0, texture_pool = 0, sampler_pool = 0;  // the key (handle: its 32 bits)
@@ -159,7 +156,7 @@ struct HandleSlot {
     ViewInfo view;
     VkSampler vk_sampler[2] = {};  // sampler_for(sampler, shadow), once a binding asked
 };
-constexpr uint32_t kHandleSlots = 2048;  // a course frame names a few hundred handles
+constexpr uint32_t kHandleSlots = 2048;  // a frame names a few hundred handles
 PerThread<TlsArray<HandleSlot, kHandleSlots>> g_handle_slots;
 PerThread<uint64_t> g_handle_generation{1}, g_handle_mark;
 PerThread<uint32_t> g_handle_used;
@@ -193,9 +190,9 @@ HandleSlot* handle_slot(uint64_t handle) {
     }
 }
 
-// Host data every draw binds (the support buffer, c[0]) is the same for most draws of a submit, and was built and
-// copied for each stage of each draw (~11 KB per draw). DEBUG.md #30's rule stands: dedup shares bytes by address, so
-// only bytes that do not change during the submit may go through it, and the stack copies these were built in did.
+// Host data every draw binds (the support buffer, c[0]) is the same for most draws of a submit. Dedup shares bytes by
+// address, so only bytes that do not change during the submit may go through it, and the stack copies these are built
+// in do change.
 // Here each distinct content gets a block of its own for the submit, found by what it is made from, and dedup keeps
 // one upload of it. The blocks are reused from sets_begin_submit on, where dedup starts over too.
 // Ryujinx's render scales for a draw into or sampling from resized screen targets (nvn_ultrawide.cpp): [0] the
@@ -225,7 +222,7 @@ struct ConstantsBlock {
     Range storage[16];  // all driver_constants reads outside compute
     std::array<uint8_t, 0x1000> bytes;
 };
-constexpr size_t kBlocks = 32;  // more distinct ones in a submit: copied per draw, as before
+constexpr size_t kBlocks = 32;  // more distinct ones in a submit: copied per draw
 PerThread<std::vector<std::unique_ptr<SupportBlock>>> g_support;
 PerThread<std::vector<std::unique_ptr<ConstantsBlock>>> g_constants;
 PerThread<size_t> g_support_used, g_constants_used;
@@ -288,10 +285,9 @@ bool all_write_backs() {  // NX_WRITE_BACK_ALL=1: every compute storage binding,
 // Zero padding after bound data (4 KB for uniform blocks, 64 KB for dynamically indexed ones and storage buffers) exists
 // because Metal does not bound-check. Where the GPU has robustBufferAccess (Vulkan on Intel, NVIDIA, Adreno: every
 // device but MoltenVK) a read past a binding's range returns 0 by itself, so the padding is pure CPU cost (a memset
-// and a copy of up to 64 KB per unique block: ~6 MB per frame in gameplay on the Intel iGPU, 30% of the replay thread).
-// NX_PAD_BUFFERS=1 brings the padding back (bisecting); Apple always pads. robustBufferAccess may also return other
-// bytes of the buffer (the upload ring's next blocks): Intel's Windows driver gets robustBufferAccess2 instead, and
-// the padding where it lacks that (vk_oob_reads_not_zero, issue #49).
+// and a copy of up to 64 KB per unique block). NX_PAD_BUFFERS=1 brings the padding back (bisecting); Apple always pads.
+// robustBufferAccess may also return other bytes of the buffer (the upload ring's next blocks): Intel's Windows driver
+// gets robustBufferAccess2 instead, and the padding where it lacks that (vk_oob_reads_not_zero).
 uint64_t pad_min(uint64_t want) {
     static const bool pad = [] {
 #if defined(__APPLE__)
@@ -304,11 +300,10 @@ uint64_t pad_min(uint64_t want) {
 }
 
 // guest: the bytes are guest memory (a copy is shared by later draws of the submit); host scratch data (the support
-// buffer, c[0]: on the stack, at the same address for every draw) is copied every time (docs/nvn/DEBUG.md #30).
-// In front of read_upload: the bytes given the same way earlier in this upload epoch ((*g_upload_epoch), nvn_vk.h) are
-// that copy. ~25,000 of the ~28,000 uniform blocks a frame bound on the S20 FE's island were such repeats, and each
-// went through the compute-written and late write-back checks and dedup's lookups again (~0.3 us, 8 ms a frame). Only
-// plain copies are remembered (not ranges a dispatch of this submit wrote). NX_UPLOAD_MEMO=0: off.
+// buffer, c[0]: on the stack, at the same address for every draw) is copied every time. In front of read_upload: the
+// bytes given the same way earlier in this upload epoch ((*g_upload_epoch), nvn_vk.h) are that copy. Most uniform
+// blocks a frame binds are such repeats, which skip the compute-written and late write-back checks and dedup's lookups.
+// Only plain copies are remembered (not ranges a dispatch of this submit wrote). NX_UPLOAD_MEMO=0: off.
 struct BufMemo {
     const uint8_t* p = nullptr;
     uint64_t size = 0, n = 0, epoch = 0;
@@ -343,9 +338,8 @@ VkDescriptorBufferInfo buffer_of(VkCommandBuffer cb, const void* bytes, uint64_t
     Upload u = upload_alloc(n, 256);
     std::memset(u.ptr, 0, n);
     if (bytes && size) std::memcpy(u.ptr, bytes, size);
-    // Only what a compute shader may have written goes back. Host scratch data came here too and was "written back"
-    // after the submit to the stack address it had been built at (the support buffer and c[0] of every stage of every
-    // draw, into a dead frame; with NX_ASYNC_GPU from whichever thread retired the submit). NX_DRAW_SLOW keeps that.
+    // Only what a compute shader may have written goes back, not host scratch data (the support buffer and c[0],
+    // built on a stack frame that is dead after the submit). NX_DRAW_SLOW writes it back too.
     if (bytes && size && (write_back || draw_slow(kSlowUploads)))
         g_write_backs.push_back({u.ptr, const_cast<uint8_t*>(static_cast<const uint8_t*>(bytes)), size});
     return {u.buffer, u.offset, n};
@@ -376,7 +370,7 @@ VkDescriptorBufferInfo uniform_info(VkCommandBuffer cb, const ShaderInfo* s, con
 
 namespace {
 
-// The sets being built: scratch kept from draw to draw (three vectors, one of them ~130 KB, were allocated per draw).
+// The sets being built: scratch kept from draw to draw (no allocation per draw).
 struct SetWrite {  // one write of a set, as the set cache compares it
     uint32_t binding = 0, type = 0;
     uint64_t a = 0, b = 0, c = 0;  // buffer, offset, range; or view, sampler, layout
@@ -394,11 +388,11 @@ struct Descriptors {
 };
 PerThread<Descriptors> g_sets;
 
-// The set cache (docs/nvn/android-perf/PLAN.md R3): a set with the same layout and the same writes as one made earlier
-// in this submit is that set. Every draw allocated and wrote up to four sets (~1,500 allocations and ~5,000 writes per
-// course frame), most of it driver time on Adreno; texture sets repeat across the draws of a material, and buffer sets
-// whenever dedup gave the same ring offsets. Sets come from the submit's pool and are reset with it, so entries live
-// one submit (sets_begin_submit). The writes are compared in full, not by hash only. NX_SET_CACHE=0: off.
+// The set cache: a set with the same layout and the same writes as one made earlier in this submit is that set.
+// Allocating and writing up to four sets per draw is mostly driver time on Adreno; texture sets repeat across the draws
+// of a material, and buffer sets whenever dedup gave the same ring offsets. Sets come from the submit's pool and are
+// reset with it, so entries live one submit (sets_begin_submit). The writes are compared in full, not by hash only.
+// NX_SET_CACHE=0: off.
 struct CachedSet {
     uint64_t generation = 0, hash = 0;
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
@@ -433,8 +427,8 @@ uint64_t handle_bits(H h) {
 PerThread<VkDescriptorSet> g_keep_set2;
 
 // In front of the set cache: the set each slot k got last, with its writes. Runs of draws of one material bind the same
-// sets 0/1 (their per-draw blocks go by dynamic offset), and the cache's probe and compare touched cold memory for each
-// of them (~4,900 draws a frame on the S20 FE). Valid within the cache's generation (one submit).
+// sets 0/1 (their per-draw blocks go by dynamic offset), and the cache's probe and compare would touch cold memory for
+// each of them. Valid within the cache's generation (one submit).
 struct LastSet {
     uint64_t generation = 0;
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
@@ -650,7 +644,7 @@ void build_sets(VkCommandBuffer cb, const std::vector<const ShaderInfo*>& shader
                     bool written = storage(s, b, st, p, size);
                     if (!written && s->stage != ShaderStage::Compute && written_overlaps(p, size)) written_count_bind();
                     // At least 64 KB: Metal does not bound-check, and a shader writing past a small or missing
-                    // buffer overwrote the next data in the upload buffer (garbage everywhere after a compute).
+                    // buffer overwrites the next data in the upload buffer (garbage everywhere after a compute).
                     info = buffer_of(cb, p, size, written ? 0x10000 : pad_min(0x10000), written);
                     break;
                 }
@@ -837,8 +831,7 @@ void sets_bind(VkCommandBuffer cb, VkPipelineBindPoint point, const ProgramLayou
 // layout change (so no render pass may be open while the sets are built); kSampledPending: one has a pending clear.
 uint32_t gather_textures(const std::vector<const ShaderInfo*>& shaders) {
     DrawTextures& t = (*g_textures);
-    // The bindings depend on the stages only: kept while runs of draws use the same program (they were rebuilt for each
-    // of ~5000 draws a frame, with the per-draw vectors zero filled: 0.7 ms a frame at 60 fps).
+    // The bindings depend on the stages only: kept while runs of draws use the same program.
     static PerThread<std::vector<const ShaderInfo*>> last_shaders_pt;
     auto& last_shaders = *last_shaders_pt;
     static PerThread<uint32_t> last_out_pt;
@@ -877,8 +870,8 @@ uint32_t gather_textures(const std::vector<const ShaderInfo*>& shaders) {
         t.handles[k] = handle;
         ResolvedTexture& r = t.resolved[k];
         uint64_t texture = 0;
-        // A pool entry naming a texture that no longer exists samples the dummy, like no texture: it ended the
-        // render pass at every draw (~1.4M times in a run, docs/nvn/DEBUG.md #34).
+        // A pool entry naming a texture that no longer exists samples the dummy, like no texture (else it would end
+        // the render pass at every draw).
         if (HandleSlot* slot = handle_slot(handle)) {
             if (slot->object) texture = slot->texture, slot->object->last_sampled = submit_ns;
             r.sampler = slot->sampler, r.view = slot->view;
@@ -909,8 +902,7 @@ uint32_t gather_textures(const std::vector<const ShaderInfo*>& shaders) {
         if (!texture) continue;
         GpuImage* img = image_of(texture);
         // Sampling one of the open pass's targets (a depth buffer read back by the character lighting) needs what
-        // was rendered stored first: a fresh pass. SetRenderTargets used to end every pass, which did this by chance
-        // (docs/nvn/DEBUG.md #35). Only when a draw of this pass wrote it (pass_wrote, nvn_draw.cpp).
+        // was rendered stored first: a fresh pass. Only when a draw of this pass wrote it (pass_wrote, nvn_draw.cpp).
         if (pass_wrote(img)) out |= kNeedBreak;
         if (clears_pending_image(img)) out |= kNeedBreak | kSampledPending;
     }
@@ -928,8 +920,8 @@ Upload zero_stream() {
 }
 
 // draw_inputs (nvn_written.cpp) with the indices shared: a mesh drawn in several passes of a submit (depth, shadows,
-// colour) had its index buffer copied each time. Guest bytes, like the vertex streams, so dedup's rule holds; 8-bit
-// indices are widened per draw as before.
+// colour) would have its index buffer copied each time. Guest bytes, like the vertex streams, so dedup's rule holds;
+// 8-bit indices are still widened per draw.
 bool draw_inputs_shared(VkCommandBuffer cb, const ShaderInfo* vs, bool indexed, const Cmd& c, DrawInputs& in) {
     if (!indexed || draw_slow(kSlowUploads) || vk_index_type(c.mask) == VK_INDEX_TYPE_UINT8_EXT)
         return draw_inputs(cb, vs, indexed, c, in);
