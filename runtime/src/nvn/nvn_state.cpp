@@ -1,4 +1,4 @@
-// NVN command buffers (docs/NVN.md, N6): binds, state objects and draws, recorded for nvn_draw.cpp to replay.
+// NVN command buffers: binds, state objects and draws, recorded for nvn_draw.cpp to replay.
 //
 // State objects are plain structs of the SDK driver; they are decoded here, while recording, through its getters
 // (the game reuses its structs right after binding them). Signatures from the game's call sites (nvn_trace.txt):
@@ -174,8 +174,8 @@ void BindChannelMaskState(CPU& c) {
     uint64_t state = c.x[1], tmp = scratch(c, 16);
     ChannelMaskInfo s;
     for (uint32_t k = 0; k < 8; k++) {
-        // Four NVNboolean* outputs, one slot of 4 bytes each: slots 1 byte apart overlapped when the driver stores
-        // words, and draws lost channels (the title art came out green only).
+        // Four NVNboolean* outputs, one slot of 4 bytes each: slots 1 byte apart overlap when the driver stores
+        // words, and draws lose channels.
         for (int ch = 0; ch < 4; ch++) st<uint32_t>(tmp + 4 * ch, 0);
         driver(c, "nvnChannelMaskStateGetChannelMask", {state, k, tmp, tmp + 4, tmp + 8, tmp + 12});
         s.mask[k] = uint8_t((ld<uint8_t>(tmp) & 1) | (ld<uint8_t>(tmp + 4) & 1) << 1 | (ld<uint8_t>(tmp + 8) & 1) << 2 |
@@ -215,9 +215,9 @@ void BindPolygonState(CPU& c) {
     record(c.x[0], cmd, &s, sizeof s);
 }
 
-// BindMultisampleState(cmd, const NVNmultisampleState*) (G7; it was a trace stub). Render targets here are single
-// sampled, so only alpha to coverage is decoded (through the driver's getter, like the other state objects); sample
-// counts, coverage modulation and the alpha-to-coverage dither are not.
+// BindMultisampleState(cmd, const NVNmultisampleState*). Render targets here are single sampled, so only alpha to
+// coverage is decoded (through the driver's getter, like the other state objects); sample counts, coverage modulation
+// and the alpha-to-coverage dither are not.
 void BindMultisampleState(CPU& c) {
     uint64_t state = c.x[1];
     Cmd cmd{Cmd::BindMultisampleState};
@@ -284,7 +284,7 @@ void DrawElementsInstanced(CPU& c) { draw_elements(c, int32_t(c.x[5]), int32_t(c
 void ignore(CPU&) {}
 
 // ReportCounter(cmd, NVNcounterType, NVNbufferAddress): the GPU writes {u64 value, u64 timestamp} there when it gets
-// to this point. Engines read these to know how far the GPU is (Wonder skips drawing the scene when they never
+// to this point. Engines read these to know how far the GPU is (a game may skip drawing the scene when they never
 // arrive), so the replay writes them.
 void ReportCounter(CPU& c) {
     Cmd cmd{Cmd::ReportCounter};

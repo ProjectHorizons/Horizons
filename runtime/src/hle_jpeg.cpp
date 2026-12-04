@@ -1,10 +1,8 @@
-// nn::image::JpegEncoder::SetPixelData: pictures the game draws, copies to memory on the GPU and encodes as JPEG.
-// ACNH does this for the Custom Designs Portal: when a design is posted it draws a 240x240 and a 614x614 picture
-// (net_image, preview_image), copies each into memory with nvnCommandBufferCopyTextureToBuffer, waits on a sync and
-// encodes. Pipelined, the sync does not wait for that copy: it may not even be replayed yet, and it reaches guest
-// memory only when its submit is retired (a late write-back, nvn_frames.cpp). The encoder read the memory before the
-// copy landed: a black, garbled band at the top of each picture. Before the SDK's SetPixelData, the submits made so
-// far are replayed (as nvnQueueFinish does) and the ones whose write-backs cover the pixels retired.
+// nn::image::JpegEncoder::SetPixelData: pictures the game draws, copies to memory on the GPU and encodes as JPEG
+// (ACNH: the Custom Designs Portal's net_image and preview_image). Pipelined, the sync the game waits on does not
+// cover that copy: it reaches guest memory only when its submit is retired (nvn_frames.cpp). So before the SDK's
+// SetPixelData, the submits made so far are replayed (as nvnQueueFinish does) and the ones whose write-backs cover
+// the pixels retired.
 #include <algorithm>
 #include <cstdint>
 

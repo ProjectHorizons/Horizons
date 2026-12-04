@@ -106,7 +106,7 @@ struct JmpState {
 
 // ---- whole registers ------------------------------------------------------------------------------------------
 
-// A register as a Clang vector of T (recomp/emit_neon.py).
+// A register as a Clang vector of T (prepare/recomp/emit_neon.cpp).
 template <typename T>
 using Vec = T __attribute__((vector_size(16)));
 
@@ -222,7 +222,7 @@ NX_INLINE T amo_minmax(T* p, T v) {
 NX_INLINE void barrier() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 // ---- flags --------------------------------------------------------------------------------------------------
-// The helpers take the CPU or a function's local copy of the flags (recomp/regcache.py keeps NZCV in a Flags local).
+// The helpers take the CPU or a function's local copy of the flags (prepare/recomp/regcache.cpp keeps NZCV in a Flags local).
 
 struct Flags {
     uint8_t nf, zf, cf, vf;
@@ -331,8 +331,7 @@ inline uint64_t bswap(uint64_t v) { return __builtin_bswap64(v); }
 
 // CRC32 / CRC32C (reflected polynomials), `size` bytes of `data` into `acc`. The game hashes names with CRC32B
 // (~15k sites in main). Hosts with the instructions use them (AArch64: both polynomials; x86 SSE4.2: CRC32C only);
-// otherwise a table, a byte at a time. The bit-serial loop this replaces cost ~6 ns a byte (1 ns with __crc32b).
-// `poly` is a constant at every call site, so the choice below folds away.
+// otherwise a table, a byte at a time. `poly` is a constant at every call site, so the choice below folds away.
 namespace crc_detail {
 struct Table {
     uint32_t t[256];
@@ -667,9 +666,8 @@ inline uint32_t rol(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
 inline uint32_t ror(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 
 // x86 hosts: AES-NI, when the CPU has it (decided once at run time; some older Pentium/Celeron parts lack it).
-// The software path above costs ~1000x more: ACNH decrypts its data with AESE/AESMC rounds while loading, and
-// mix_columns was the top function of the whole process during loads. The AArch64 and x86 instructions use the
-// same byte order. AESE = AESENCLAST(d ^ k, 0) (ShiftRows and SubBytes commute); AESD = AESDECLAST(d ^ k, 0);
+// The software path above is far slower, and ACNH decrypts its data with AESE/AESMC rounds while loading. The
+// AArch64 and x86 instructions use the same byte order. AESE = AESENCLAST(d ^ k, 0) (ShiftRows and SubBytes commute); AESD = AESDECLAST(d ^ k, 0);
 // AESIMC = AESIMC; AESMC = AESENC(AESDECLAST(s, 0), 0): the inverse ShiftRows/SubBytes cancel the forward ones and
 // only MixColumns remains.
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__clang__) || defined(__GNUC__))

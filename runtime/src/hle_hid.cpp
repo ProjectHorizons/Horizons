@@ -93,7 +93,7 @@ std::vector<Scripted>& script() {
 // Live input for interactive test runs: a file named input_live in the data folder, holding the NX_INPUT syntax
 // with frames counted from when it is read (buttons, sticks, touches and mouse moves), is added to the script and
 // deleted (checked every 15 frames). Together with the dump_frames file, a session can be driven step by step past
-// the scripted intro (tools/play/live.py).
+// the scripted intro.
 void poll_live(std::vector<Scripted>& script) {
     static uint64_t next_check = 0;
     if (g_frame < next_check) return;
@@ -219,11 +219,9 @@ void GetNpadState(CPU& c) {
     out->attributes = 1;
 }
 
-// GetNpadStates(State* out, int count, const u32& id) -> number written: the newest first. One sample: the current
-// one for player 1's full-key style, a not-connected one otherwise.
 // GetNpadStates(State* out, int count, const u32& id) -> number written, newest first. Like the real hid, a history:
-// Wonder ignores the return value and reads all 16 entries it asks for, telling new samples by their sampling
-// numbers, so every call adds a sample and returns up to 16 of the latest (older entries stay as they were).
+// a game may ignore the return value and read every entry it asks for, telling new samples by their sampling numbers,
+// so every call adds a sample and returns up to 16 of the latest. A player not connected gets one sample.
 void GetNpadStatesFullKey(CPU& c) {
     mods_frame();
     {
@@ -625,7 +623,7 @@ NX_HLE("_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiRKjN
 NX_HLE("_ZN2nn3hid25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE", noop);
 NX_HLE("_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE", GetVibrationDeviceInfo);
 NX_HLE("_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE", ShowControllerSupport);
-// SDK 16 (Super Mario Bros. Wonder)
+// SDK 16
 NX_HLE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKj", GetNpadStatesFullKey);
 NX_HLE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyDualStateEiRKj", GetNpadStatesOther);
 NX_HLE("_ZN2nn3hid13GetNpadStatesEPNS0_16NpadJoyLeftStateEiRKj", GetNpadStatesOther);

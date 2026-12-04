@@ -126,7 +126,7 @@ const Font& font(uint32_t type) {
     candidates.push_back("/usr/share/fonts/google-noto/NotoSans-Regular.ttf");
     candidates.push_back("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf");
     // Then whatever fontconfig calls sans-serif, and at last any TrueType file in the usual folders (a Steam Deck
-    // in game mode has few fonts): the game crashes on its first dialog without one (#40).
+    // in game mode has few fonts): the game crashes on its first dialog without one.
     static const std::vector<std::string> found = linux_fonts();
     for (const std::string& path : found) candidates.push_back(path);
 #endif

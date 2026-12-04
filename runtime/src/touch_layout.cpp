@@ -1,11 +1,10 @@
-// Drawn touch controls (docs/nvn/ANDROID-PORT.md A4): a fixed layout of round buttons per game, hit-tested by
-// platform_android_input.cpp and drawn by the NVN present pass (nvn_present.cpp) over the picture.
+// Drawn touch controls: a fixed layout of round buttons per game, hit-tested by platform_android_input.cpp and drawn
+// by the NVN present pass (nvn_present.cpp) over the picture.
 //
-// Super Mario Bros. Wonder, landscape: A (jump, the big one) at the bottom right with B (jump), Y (dash, action) and
-// X (action) around it; ZR (roll), R, L, + and - along the top. The left half is the stick (platform_android_input.cpp):
-// it appears where the thumb lands, and pushed past its ring it also holds Y, so running needs no second thumb.
-// ACNH adds a right stick, and the game's own touch screen away from the controls (touch_zone). Games without a layout
-// here keep their own touch handling (Hades: zones around the thumb).
+// kWonder, landscape: A (the big one) at the bottom right with B, Y and X around it; ZR, R, L, + and - along the top.
+// The left half is the stick (platform_android_input.cpp): it appears where the thumb lands. ACNH adds a right stick,
+// and the game's own touch screen away from the controls (touch_zone). Games without a layout here keep their own
+// touch handling.
 //
 // Elsewhere touch_overlay() draws nothing, except with NX_OVERLAY_DEMO=1 (the buttons at rest), to check the look
 // on the Mac with NX_PRESENT_TEST.
@@ -56,7 +55,7 @@ const TouchButton kAcnh[] = {
 // kAcnh is drawn for 16:9. On another shape each button keeps its distance from its side of the screen (in screen
 // heights, as a thumb measures it) and the clusters keep their corners: on a 20:9 phone the d-pad and the face
 // buttons stay under the thumbs instead of spreading toward the middle. Settings > Controls > On-screen controls
-// size (input.touch_size, or NX_TOUCH_SIZE: 50..150 %) scales every button and its distance from its corner (#42).
+// size (input.touch_size, or NX_TOUCH_SIZE: 50..150 %) scales every button and its distance from its corner.
 constexpr float kAcnhAspect = 16.0f / 9.0f;
 constexpr size_t kAcnhCount = sizeof kAcnh / sizeof kAcnh[0];
 constexpr size_t kAcnhDpadRight = 14, kAcnhRightStick = kAcnhCount - 1;
@@ -90,7 +89,7 @@ TouchButton fit_acnh(const TouchButton& b, float aspect, float s) {
     return o;
 }
 
-// The layout editor (Settings > Controls > Edit layout, #42) moves groups of buttons: the face buttons and the d-pad
+// The layout editor (Settings > Controls > Edit layout) moves groups of buttons: the face buttons and the d-pad
 // as a whole, the others one by one. input.touch_layout = "FACE:dx,dy;DPAD:dx,dy;..." holds each moved group's offset
 // from its place above, in screen heights (so it means the same on any screen shape); empty: the default layout.
 const char* const kAcnhGroups[kAcnhCount] = {"FACE", "FACE", "FACE",  "FACE", "R",    "ZR",   "L",    "ZL",
@@ -318,8 +317,8 @@ bool touch_screen_enabled() {
     return acnh && config_get_bool("input.touch_screen", true);
 }
 
-// A thumb that just misses a button (the middle of the face buttons' diamond too) did nothing before and still does:
-// in a menu it would press the item under it.
+// A thumb that just misses a button (the middle of the face buttons' diamond too) does nothing: in a menu it would
+// press the item under it.
 bool touch_screen_at(float x, float y, float aspect) {
     if (!touch_screen_enabled() || touch_hit(x, y, aspect)) return false;
     size_t n = 0;
@@ -332,10 +331,10 @@ bool touch_screen_at(float x, float y, float aspect) {
     return true;
 }
 
-// The stick starts anywhere in its half, as it always did; what lands in the rest of the screen did nothing, and is the
-// game's screen now. A tap in the stick's half reaches the game too, when it lifts (platform_android_input.cpp); only
-// drags there do not, unless Smaller stick area leaves them room: the zone then ends a little past the stick's ring
-// (touch_stick_rest, which follows the d-pad in the layout editor), from a third of the screen to half of it.
+// The stick starts anywhere in its half; what lands in the rest of the screen goes to the game's screen. A tap in the
+// stick's half reaches the game too, when it lifts (platform_android_input.cpp); only drags there do not, unless
+// Smaller stick area leaves them room: the zone then ends a little past the stick's ring (touch_stick_rest, which
+// follows the d-pad in the layout editor), from a third of the screen to half of it.
 float touch_stick_zone(float aspect) {
     if (!touch_screen_enabled() || !config_get_bool("input.touch_stick_small", false)) return 0.5f;
     if (!(aspect > 0.5f && aspect < 5.0f)) aspect = kAcnhAspect;

@@ -1,5 +1,4 @@
-// The NVN present pass (docs/nvn/ANDROID-PORT.md A2; DEBUG-2.md #79): the window texture drawn into the swapchain
-// image by a render pass instead of vkCmdBlitImage.
+// The NVN present pass: the window texture drawn into the swapchain image by a render pass instead of vkCmdBlitImage.
 // - Rotated by the swapchain's preTransform: phones scan out portrait, and a pre-rotated image goes to the display
 //   controller as is (the compositor rotates otherwise, on the GPU whenever system UI is on top).
 // - Fit with bars: a 16:9 picture on a 19.5:9 screen keeps its shape.
@@ -715,8 +714,8 @@ std::atomic<bool> g_hdr_unavailable{false};
 }
 
 // nvn_vk.cpp: the first surface offers no format for the HDR asked for. HDR is then off for the whole session (the
-// window's textures, the tonemap's replacement), not only the swapchain: else the SDR picture was drawn from the HDR
-// scene's values and the first-picture probe waited on it.
+// window's textures, the tonemap's replacement), not only the swapchain: else the SDR picture would be drawn from the
+// HDR scene's values.
 void hdr_unavailable() { g_hdr_unavailable.store(true, std::memory_order_relaxed); }
 
 HdrOutput hdr_requested() {
@@ -760,7 +759,7 @@ bool present_pass_wanted() {
 #else
         constexpr bool windows = false;
 #endif
-        // AMD on Windows shows black blocks at the top of the picture with the blit, and none with this pass (#71).
+        // AMD on Windows shows black blocks at the top of the picture with the blit, and none with this pass.
         VkPhysicalDeviceProperties props{};
         p_vkGetPhysicalDeviceProperties(vk_physical(), &props);
         const bool by_default = windows && props.vendorID == 0x1002;
@@ -822,8 +821,8 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
         return false;
     transition(cb, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     // The set and the circles' uniform data come from this submit's slot (descriptor pool and upload ring, reset when
-    // the slot is retired): nothing a frame still in flight reads is written. Per swapchain image they were not safe
-    // (MAILBOX can hand an image back before the frame that last drew into it finished; review of DEBUG-2.md #88).
+    // the slot is retired): nothing a frame still in flight reads is written. Per swapchain image they would not be
+    // safe (MAILBOX can hand an image back before the frame that last drew into it finished).
     VkDescriptorSet set = descriptor_set(g.set_layout);
     Upload ubo = upload_alloc(kOverlayBytes, 256);
     std::memset(ubo.ptr, 0, kOverlayBytes);

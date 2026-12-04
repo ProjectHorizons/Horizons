@@ -148,9 +148,9 @@ bool commit(uint64_t addr, uint64_t size) {
     return mprotect(reinterpret_cast<void*>(a), e - a, PROT_READ | PROT_WRITE) == 0;
 }
 
-// The guest frees 4 KiB pages; Apple silicon pages are 16 KiB, and mprotect would take the neighbours of a partly
-// freed page with it (SIGBUS in Wonder when nn::os's VAMM unmapped single pages). Only whole host pages are
-// released; the freed part of a shared one is zeroed, which is what the guest would see if it maps it again.
+// The guest frees 4 KiB pages; Apple silicon pages are 16 KiB, and mprotect would take the neighbours of a partly freed
+// page with it (SIGBUS when nn::os's VAMM unmaps single pages). Only whole host pages are released; the freed part of a
+// shared one is zeroed, which is what the guest would see if it maps it again.
 void decommit(uint64_t addr, uint64_t size) {
     uint64_t page = uint64_t(getpagesize());
     uint64_t lo = (addr + page - 1) & ~(page - 1), hi = (addr + size) & ~(page - 1);
@@ -199,10 +199,8 @@ void sleep_ns(int64_t ns) {
     nanosleep(&ts, nullptr);
 }
 
-// macOS sched_yield drops the caller to priority 0 for a while: measured 20-180 us per call on the M1, and Wonder's
-// job system yields after every job item and in its barriers, so the main thread spent ~60% of its frame there and
-// the game's governor fell to 30 fps (docs/nvn/DEBUG.md #44). thread_switch with no hint (2-4 us) gives the core to
-// another ready thread without that penalty. NX_YIELD=sched: the old call.
+// macOS sched_yield drops the caller to priority 0 for a while, costly for a game that yields after every job item.
+// thread_switch with no hint gives the core to another ready thread without that penalty. NX_YIELD=sched: sched_yield.
 void yield() {
     static const bool sched = [] {
         const char* e = std::getenv("NX_YIELD");
@@ -938,15 +936,13 @@ int main(int argc, char** argv) {
     sigaction(SIGILL, &sa, nullptr);
     sigaction(SIGFPE, &sa, nullptr);
 
-    // MoltenVK encodes the Metal commands of a vkQueueSubmit inside the call. Its own dispatch queue (=0) took ~2.4 ms
-    // of encoding per frame off the replay thread, but crashed MoltenVK 1.4.2 within minutes at 60 fps (signal 11 in
-    // MVKAttachmentDescription, the render pass of a vkCmdBeginRendering, on its encoding thread; 5 of 5 runs, none of
-    // 2 synchronous; the image views it named were all alive). Set before the Vulkan library loads; an
-    // MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS in the environment wins.
+    // MoltenVK encodes the Metal commands of a vkQueueSubmit inside the call. Its own dispatch queue (=0) takes the
+    // encoding off the replay thread, but crashed MoltenVK 1.4.2 within minutes (in MVKAttachmentDescription, on its
+    // encoding thread). Set before the Vulkan library loads; an MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS in the environment
+    // wins.
     setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "1", 0);
-    // Descriptor sets as Metal argument buffers (MoltenVK's default) cost the replay ~2.5 ms a frame at ~4000 sets a
-    // frame: walking about the island's north at 60 fps on an M1 Air, replay 12.5 -> 10.1 ms and 56-59 -> 60 fps,
-    // the picture the same (island, inventory, phone, map). Off; an MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS set wins.
+    // Descriptor sets as Metal argument buffers (MoltenVK's default) cost the replay milliseconds a frame for the same
+    // picture. Off; an MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS set wins.
     setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0);
     // A release package: the Vulkan loader and MoltenVK beside the player (tools/package_release_mac.sh), before any
     // installed ones. A VK_DRIVER_FILES or SDL_VULKAN_LIBRARY in the environment wins.
@@ -984,8 +980,8 @@ int main(int argc, char** argv) {
     using namespace nx::plat;
     pthread_setname_np("events");        // the Cocoa main thread (NX_THREAD_CPU names it)
     nx::cpu_profile_register("events");  // NX_CPU_PROFILE (cpu_profile.cpp)
-    // One Cocoa event pump per turn (SDL_PollEvent pumps on every call: each pump walks AppKit's gesture recognizers,
-    // ~0.25 ms on an M1), then the queue drained without pumping; a turn every 4 ms (250 Hz) when idle.
+    // One Cocoa event pump per turn (SDL_PollEvent pumps on every call: each pump walks AppKit's gesture recognizers),
+    // then the queue drained without pumping; a turn every 4 ms (250 Hz) when idle.
     for (;;) {
         SDL_Event e;
         SDL_PumpEvents();

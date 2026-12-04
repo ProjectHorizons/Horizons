@@ -1,27 +1,26 @@
-// Submits that are not waited for (the design, and what stays synchronous and why:
-// private/wonder/patches/async_submit.md). The synchronous path waits for every submit's fence before returning to
-// the game, so the submitting thread stalls for the whole GPU time of each frame. Here a submit or a present takes one
-// of a few slots (command buffers, fences, descriptor pool, the stretch of the upload ring its replay filled, the
-// compute results to copy back) and returns once queued. A slot is retired (its fences waited, 2 s at most, as the
-// synchronous path) when it is reused, when the ring needs its memory back, or when something waits for it.
+// Submits that are not waited for. The synchronous path waits for every submit's fence before returning to the game,
+// so the submitting thread stalls for the whole GPU time of each frame. Here a submit or a present takes one of a few
+// slots (command buffers, fences, descriptor pool, the stretch of the upload ring its replay filled, the compute
+// results to copy back) and returns once queued. A slot is retired (its fences waited, 2 s at most, as the synchronous
+// path) when it is reused, when the ring needs its memory back, or when something waits for it.
 //
 // Replays copy everything the GPU reads from guest memory into the ring at submit time, so the game may change its
 // memory while a submit runs. Only compute results flow back (write-backs). Two modes use the slots:
 //
-// NX_PIPELINED (the default since DEBUG.md #61; docs/nvn/PERF-PLAN.md step 3): "pipelined fences". The
-// replay and vkQueueSubmit stay on the submitting thread; the fence of the frame's work is not waited for. A submit
-// with dispatches is split after its last DispatchCompute into two command buffers: the first part is queued at the
-// split, while the rest is still being replayed, and only its fence is waited for, after the rest is queued. Its
-// write-backs are copied before gpu_submit returns, so guest memory holds the compute results exactly when it does
-// synchronously, and nothing the game waits on (nvnSyncWait, nvnQueueFinish, pool invalidation and finalization) has
-// anything left to wait for: gpu_serial() is 0, as synchronously, and those calls never take the GPU lock. At most
-// g_max_replays submits are in flight (the oldest is waited for before another is queued).
+// NX_PIPELINED (the default): "pipelined fences". The replay and vkQueueSubmit stay on the submitting thread; the
+// fence of the frame's work is not waited for. A submit with dispatches is split after its last DispatchCompute into
+// two command buffers: the first part is queued at the split, while the rest is still being replayed, and only its
+// fence is waited for, after the rest is queued. Its write-backs are copied before gpu_submit returns, so guest memory
+// holds the compute results exactly when it does synchronously, and nothing the game waits on (nvnSyncWait,
+// nvnQueueFinish, pool invalidation and finalization) has anything left to wait for: gpu_serial() is 0, as
+// synchronously, and those calls never take the GPU lock. At most g_max_replays submits are in flight (the oldest is
+// waited for before another is queued).
 // NX_PIPELINED_NO_SPLIT=1: no split (a submit with write-backs is waited for whole).
 //
-// Chunks (docs/nvn/android-perf/PLAN.md R1): a submit's replay is also queued in parts while it is recorded, at the
-// first point with no render pass open after NX_SUBMIT_CHUNK_DRAWS draws (at twice that, a pass is ended for it), so
-// the GPU starts on a frame a few milliseconds into its replay instead of at its end (or at the split). At most
-// kMaxParts command buffers per submit; each begins with the barrier that orders it after everything queued before.
+// Chunks: a submit's replay is also queued in parts while it is recorded, at the first point with no render pass open
+// after NX_SUBMIT_CHUNK_DRAWS draws (at twice that, a pass is ended for it), so the GPU starts on a frame a few
+// milliseconds into its replay instead of at its end (or at the split). At most kMaxParts command buffers per submit;
+// each begins with the barrier that orders it after everything queued before.
 // Default 150 on Android, 0 (off) elsewhere: MoltenVK encodes Metal inside each vkQueueSubmit.
 //
 // NX_ASYNC_GPU=<frames in flight> (the older experiment): a submit that has write-backs is retired before the next
@@ -53,8 +52,8 @@ std::recursive_mutex& gpu_lock();  // nvn_vk.cpp
 namespace {
 
 constexpr uint32_t kMaxSlots = 8;
-constexpr uint32_t kMaxParts = 64;
-constexpr int kMaxWorkers = 4;  // parallel replay threads, the replay thread included (nvn_parallel.cpp)  // command buffers per submit: chunks, the split, the last part
+constexpr uint32_t kMaxParts = 64;  // command buffers per submit: chunks, the split, the last part
+constexpr int kMaxWorkers = 4;  // parallel replay threads, the replay thread included (nvn_parallel.cpp)
 constexpr uint64_t kFenceTimeout = 2'000'000'000ull;  // a frame's work takes milliseconds; longer is a hung shader
 
 struct Slot {
@@ -121,15 +120,15 @@ struct Stats {
     uint64_t late = 0;  // write-backs left to the slot's retirement
     uint64_t chunks = 0;
 } g_stats;
-// A command pool per slot, reset whole when the slot is taken again (PHASE3.md C2): resetting each part's command
-// buffer was 6-9% of the replay thread on Adreno (it frees the driver's per-pass objects). NX_CB_RESET=1: as before.
+// A command pool per slot, reset whole when the slot is taken again: resetting each part's command buffer is costly on
+// Adreno (it frees the driver's per-pass objects). NX_CB_RESET=1: a reset per command buffer.
 bool g_slot_pools = false;
 uint64_t g_chunk_draws = 0;           // NX_SUBMIT_CHUNK_DRAWS (frame_init); 0: no chunks
 bool g_chunking = false;              // this submit is chunked (frame_plan_split)
 uint64_t g_chunk_from = UINT64_MAX;   // the draw count at the last part's start (UINT64_MAX: the next call's)
-std::atomic<uint64_t> g_game_waits{0}, g_game_wait_ns{0};
+std::atomic<uint64_t> g_game_waits{0}, g_game_wait_ns{0};  // the game's waits that blocked (NX_ASYNC_GPU only)
 uint32_t g_peak_sets = 0, g_peak_descs[16] = {};  // the most one slot's descriptor pool held in a submit, per log period
-uint64_t g_staging_count = 0, g_staging_bytes = 0;  // staging_alloc's buffers, per log period (PHASE4.md U1)  // the game's waits that blocked (NX_ASYNC_GPU only)
+uint64_t g_staging_count = 0, g_staging_bytes = 0;  // staging_alloc's buffers, per log period
 
 // The upload ring (the synchronous path's upload buffer). Positions only grow; position p is byte p % size. What
 // lies before g_tail belongs to retired submits; g_begin is where the submit being recorded started.
@@ -164,9 +163,8 @@ std::vector<std::pair<uint64_t, std::shared_ptr<GpuImage>>> g_grave;
 std::vector<std::tuple<uint64_t, VkBuffer, VkDeviceMemory>> g_staging;  // staging_alloc's, freed like the grave's
 
 // GPU-written images of destroyed textures, kept a few submits for a new texture over the same memory with the same
-// shape. Wonder re-creates ~180 NVNtexture objects per frame over the same render-target memory: each got a new
-// image, and its first draw ended the render pass to set it up (most of the ~300 passes per frame, each reloading
-// and storing its targets; docs/nvn/DEBUG.md #34).
+// shape. A game may re-create its NVNtexture objects over the same render-target memory every frame: each would get a
+// new image, and its first draw would end the render pass to set it up.
 struct ReuseKey {
     uint64_t memory = 0;
     uint32_t format = 0, width = 0, height = 0, depth = 0, levels = 0, target = 0, samples = 0, swizzle = 0;
@@ -179,7 +177,7 @@ struct ReuseKey {
 ReuseKey reuse_key(const Texture& t) {
     uint32_t swizzle = uint32_t(t.swizzle[0]) | uint32_t(t.swizzle[1]) << 8 | uint32_t(t.swizzle[2]) << 16 |
                   uint32_t(t.swizzle[3]) << 24;
-    static const bool key_swizzle = std::getenv("NX_KEY_SWIZZLE") != nullptr;  // as image_of's key (#46)
+    static const bool key_swizzle = std::getenv("NX_KEY_SWIZZLE") != nullptr;  // as image_of's key
     if (!key_swizzle) swizzle = 0;
     return {t.memory, t.format, t.width, t.height, t.depth, t.levels, t.target, t.samples, swizzle, t.shadow};
 }
@@ -196,12 +194,12 @@ void wait_fences(const VkFence* fences, uint32_t n) {
     g_times.fence_ns += plat::monotonic_ns() - t0;
 }
 
-// Late write-backs (pipelined; NX_WRITE_BACK_LATE=0: off). A submit's compute results used to be waited for right
-// after it was queued, so the replay thread waited for the GPU to finish everything before the frame's last dispatch:
-// ~6 ms a frame on the island (an M1 Air), for 144 bytes in 3 ranges. Now the slot keeps them and applies them when it
-// is retired (the next submits' throttle, normally a frame later). The replay waits for them only where it reads those
-// guest bytes before that (write_back_before_read: uploads and storage bindings); the game's CPU sees them a frame
-// or two later, as a later sync would have shown them on the console.
+// Late write-backs (pipelined; NX_WRITE_BACK_LATE=0: off). Waiting for a submit's compute results right after it is
+// queued makes the replay thread wait for the GPU to finish everything before the frame's last dispatch, for a few
+// bytes. The slot keeps them and applies them when it is retired (the next submits' throttle, normally a frame
+// later). The replay waits for them only where it reads those guest bytes before that (write_back_before_read:
+// uploads and storage bindings); the game's CPU sees them a frame or two later, as a later sync would have shown them
+// on the console.
 struct LateRange {
     uint64_t serial;
     const uint8_t* p;     // guest bytes
@@ -274,7 +272,7 @@ bool retire_oldest() {
     gpu_busy_retired(uint32_t(s - g_slots), s->queued);  // NX_GPU_PROFILE=3
     apply_write_backs(*s);
     late_retired(s->serial);
-    // Its command and descriptor pools: reset on the janitor thread (PHASE4.md C2b), or here (NX_JANITOR=0).
+    // Its command and descriptor pools: reset on the janitor thread, or here (NX_JANITOR=0).
     if (janitor_on()) {
         s->reset_done.store(false, std::memory_order_relaxed);
         janitor_run([s] {
@@ -372,9 +370,8 @@ bool late_copy(VkCommandBuffer cb, const uint8_t* p, uint64_t size, VkBuffer to,
         if (lo >= hi) continue;
         // Only the words the CPU did not write since that copy was made (the guest still holds its `before`): the
         // rest is newer than the GPU's result. A bound range is often larger than what the shader writes: the rain's
-        // particles are moved by a compute shader while the game writes each new drop's birth time beside them, and
-        // the whole earlier copy put the first frames' births back over every new one (every drop dead: no rain).
-        // NX_LATE_COPY_WHOLE=1: the whole range, as before.
+        // particles are moved by a compute shader while the game writes each new drop's birth time beside them, and a
+        // whole copy would put old births back over the new ones. NX_LATE_COPY_WHOLE=1: the whole range.
         static const bool whole = std::getenv("NX_LATE_COPY_WHOLE") != nullptr;
         std::vector<VkBufferCopy> runs;
         const uint64_t src0 = uint64_t(r.from - g_ring_ptr), dst0 = to_offset;
@@ -483,8 +480,7 @@ bool submit_part(VkCommandBuffer cb, VkFence fence, VkSemaphore wait, VkSemaphor
     return r == VK_SUCCESS;
 }
 
-// As replay_list walks it. A list's own commands are scanned once (a recorded list does not change): the walk over
-// every command of the frame took ~4% of the replay thread on the S23.
+// As replay_list walks it. A list's own commands are scanned once (a recorded list does not change).
 uint32_t count_dispatches(const CmdList& list, int depth) {
     auto& l = const_cast<CmdList&>(list);
     if (l.scanned_size != l.cmds.size()) {
@@ -495,8 +491,7 @@ uint32_t count_dispatches(const CmdList& list, int depth) {
         }
         l.scanned_size = l.cmds.size();
     }
-    // Once per plan: the game calls the same lists from many places (~4000 draws a frame through a few hundred
-    // lists), and the walk over every call path was 9% of the replay thread at 60 fps.
+    // Once per plan: the game calls the same lists from many places, and walking every call path is costly.
     if (l.counted_plan == g_plan_serial) return l.counted_total;
     uint32_t n = l.own_dispatches;
     if (depth < 8)
@@ -528,10 +523,8 @@ VkCommandBuffer next_part(Slot& s) {
 
 }  // namespace
 
-// On by default. The synchronous path waits for every frame's fence on the thread that replays it, so the CPU and the
-// GPU take turns. ACNH 3.0.3 on the island (a laptop with a dedicated GPU, the same scripted walk): replay 19.2 ->
-// 14.8 ms and fence wait 7.8 -> 4.0 ms per frame, and 16 -> 2 frames over 50 ms in play, with the picture unchanged.
-// (Another game's course once showed exploded meshes pipelined on a native driver; ACNH has shown none.)
+// On by default: the synchronous path waits for every frame's fence on the thread that replays it, so the CPU and the
+// GPU take turns.
 // NX_PIPELINED=0: synchronous; 1..4: pipelined, that many submits in flight (2 at least). NX_ASYNC_GPU wins.
 bool pipelined() {
     static const bool on = [] {
@@ -763,7 +756,7 @@ void frame_submit(VkSemaphore wait, VkSemaphore signal, std::vector<WriteBack> w
     if (s.split_part >= 0 && !has_first) s.write_backs.clear();
     if (pipelined()) {
         // At most g_max_replays submits in flight, this one included: the oldest are waited for once this one is
-        // queued (before, the rest waited behind them and the GPU idled between the two parts).
+        // queued (waiting before would leave the GPU idle between the two parts).
         struct Throttle {
             Slot& s;
             ~Throttle() {
@@ -1026,8 +1019,7 @@ void free_retired_images(uint64_t completed) {
 }
 
 // Images of destroyed textures are freed once no submit can use them: the one being recorded now included (a replay
-// on another thread may hold it), hence the serial after the last submitted. Before the graveyard no image was ever
-// freed: the opening creates textures continuously and the process reached 85 GB (the machine froze).
+// on another thread may hold it), hence the serial after the last submitted.
 Texture::~Texture() {
     if (watched) plat::write_watch_remove(memory);
     if (!image) return;
@@ -1048,8 +1040,8 @@ void retire_image(std::shared_ptr<GpuImage> img) {
 }
 
 // A host-visible buffer of its own for one big texture upload: the ring is 256 MB, and a scene load with ASTC decoded
-// to RGBA8 staged 312 MB in one submit, wrapping over its own data before the GPU had copied it (DEBUG-2 #72). Freed
-// once the submit being recorded is retired (as images in the grave). Falls back to the ring if allocation fails.
+// to RGBA8 can stage more in one submit, wrapping over its own data before the GPU copied it. Freed once the submit
+// being recorded is retired (as images in the grave). Falls back to the ring if allocation fails.
 Upload staging_alloc(uint64_t size) {
     g_staging_count++, g_staging_bytes += size;
     VkDevice d = vk_device();
@@ -1078,11 +1070,10 @@ Upload staging_alloc(uint64_t size) {
 }
 
 std::shared_ptr<GpuImage> reuse_image(const Texture& t) {
-    // Off unless NX_IMAGE_REUSE=1: a CPU-written texture placed over a freed render target's memory would sample the
-    // old render, and swizzle/alpha_from_r come from the old texture (review of #34). The pass breaks it avoided came
-    // mostly from destroyed pool textures (fixed separately).
-    // On by default (NX_IMAGE_REUSE=0 turns it off): the course's player samples AO/ambient targets of a destroyed
-    // texture object two frames later (DEBUG.md #39); without the reused image they were black (a dark Mario).
+    // On by default (NX_IMAGE_REUSE=0 turns it off): a game may sample render targets (AO, ambient light) through a
+    // new texture object over a destroyed one's memory frames later; without the reused image they read black. The
+    // risk: a CPU-written texture placed over a freed render target's memory samples the old render, and
+    // swizzle/alpha_from_r come from the old texture.
     static const bool off = [] {
         const char* e = std::getenv("NX_IMAGE_REUSE");
         return e && e[0] == '0';

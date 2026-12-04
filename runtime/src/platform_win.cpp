@@ -74,8 +74,8 @@ void exit_process(int code) {
     ExitProcess(UINT(code));
 }
 
-// Sleep() and std::this_thread::sleep_for round up to the timer tick (1-15.6 ms), which made the vsync and present
-// pacing uneven (G4). A high-resolution waitable timer per thread sleeps to within ~0.5 ms; the last stretch spins.
+// Sleep() and std::this_thread::sleep_for round up to the timer tick (1-15.6 ms), which makes the vsync and present
+// pacing uneven. A high-resolution waitable timer per thread sleeps to within ~0.5 ms; the last stretch spins.
 void sleep_ns(int64_t ns) {
     if (ns <= 0) return;
     thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
@@ -94,7 +94,7 @@ void sleep_ns(int64_t ns) {
 
 void yield() { SwitchToThread(); }
 
-// Thread names show in debuggers, profilers and crash dumps (G7).
+// Thread names show in debuggers, profilers and crash dumps.
 void set_thread_name(const char* name) {
     int n = MultiByteToWideChar(CP_UTF8, 0, name, -1, nullptr, 0);
     std::wstring w(size_t(n > 0 ? n : 1), L'\0');
@@ -312,7 +312,7 @@ LONG WINAPI throw_tracer(EXCEPTION_POINTERS* e) {
 }
 
 // The process at full speed: 1 ms timer resolution for the waits the game's own threads make, and no EcoQoS power
-// throttling when the window is in the background or the laptop is on battery (G4, G10).
+// throttling when the window is in the background or the laptop is on battery.
 void tune_process() {
     timeBeginPeriod(1);
     PROCESS_POWER_THROTTLING_STATE pt{};
@@ -348,7 +348,7 @@ int main() {
     }
     tune_process();
 
-    // The window class stays "<game title>Recomp": tools/capture.ps1 finds the window by it.
+    // The window class is "<game title>Recomp".
     std::string cls = std::string(nx::game::kInfo.title) + "Recomp";
     SDL_RegisterApp(cls.c_str(), 0, nullptr);
     if (!nx::plat::sdl_start()) return 1;

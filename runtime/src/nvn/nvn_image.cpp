@@ -23,8 +23,8 @@ bool check(VkResult r, const char* what) {  // as nvn_vk.cpp's
 }
 
 // Whether the device can make this image. An unsupported format or usage is undefined behaviour in vkCreateImage:
-// NVIDIA's driver divided by zero on one (WINDOWS-PLAN.md). Usages the device refuses (storage, attachment) are
-// dropped first; a format it cannot make at all is logged once and the texture gets no image (the dummy).
+// NVIDIA's driver can divide by zero on one. Usages the device refuses (storage, attachment) are dropped first; a
+// format it cannot make at all is logged once and the texture gets no image (the dummy).
 bool image_supported(VkImageCreateInfo& ci, uint32_t nvn_format) {
     auto ok = [&] {
         VkImageFormatProperties p{};
@@ -67,8 +67,8 @@ bool image_supported(VkImageCreateInfo& ci, uint32_t nvn_format) {
 // 4 2D array, 5 2D multisample, 6 2D multisample array, 7 rectangle, 8 cube map, 9 cube map array, 10 buffer.
 // Arrays and cube maps keep their layer count in the builder's depth.
 // Live textures over the same storage share one image: the game renders through one NVNtexture and samples the same
-// memory through another (UI capture and blur chains, agl filters). With an image per object the sampled one was a
-// stale upload of guest memory: no blur behind the menus, missing UI masks (docs/nvn/DEBUG.md #36).
+// memory through another (UI capture and blur chains, agl filters). With an image per object the sampled one would be
+// a stale upload of guest memory.
 struct StorageKey {
     uint64_t memory = 0;
     uint32_t format = 0, width = 0, height = 0, depth = 0, levels = 0, target = 0, samples = 0, swizzle = 0;
@@ -81,9 +81,9 @@ struct StorageKey {
 std::map<StorageKey, std::weak_ptr<GpuImage>> g_live_images;
 // Render targets (flag 8) of a game that re-initializes its NVNtexture structs over and over (ACNH: one transient pool,
 // each frame the same structs become a shadow map, the scene's depth, a UI capture, ... over the same memory) keep
-// their image for good, keyed by storage: with only weak references the scene depth the pre-pass wrote was dropped
-// when its struct was re-initialized, and the colour pass got a fresh, empty image (the walls drawn over the
-// characters). Render targets are few and repeat every frame; assets keep the weak rule. NX_RT_KEEP=0: off.
+// their image for good, keyed by storage: with only weak references the scene depth the pre-pass wrote is dropped
+// when its struct is re-initialized, and the colour pass gets a fresh, empty image. Render targets are few and repeat
+// every frame; assets keep the weak rule. NX_RT_KEEP=0: off.
 std::map<StorageKey, std::shared_ptr<GpuImage>> g_kept_targets;
 bool keep_targets() {
     static const bool on = [] {
@@ -119,8 +119,8 @@ GpuImage* image_of(uint64_t guest) {
     if (t->image) return t->image.get();
     uint32_t swizzle = uint32_t(t->swizzle[0]) | uint32_t(t->swizzle[1]) << 8 | uint32_t(t->swizzle[2]) << 16 |
                   uint32_t(t->swizzle[3]) << 24;
-    // Swizzles apply when sampling (sampled_view, #44): neither the key's nor a pool view's keeps textures from sharing.
-    // With them, the shadow map and the UI's text strips were sampled as stale uploads (#46). Env: bisecting.
+    // Swizzles apply when sampling (sampled_view): neither the key's nor a pool view's keeps textures from sharing
+    // (else differently swizzled textures over one storage are sampled as stale uploads). Env: bisecting.
     static const bool key_swizzle = std::getenv("NX_KEY_SWIZZLE") != nullptr;
     if (!key_swizzle) swizzle = 0;
     StorageKey key{t->memory, t->format, t->width, t->height, t->depth, t->levels, t->target, t->samples, swizzle, t->shadow};
@@ -156,7 +156,7 @@ GpuImage* image_of(uint64_t guest) {
     static const bool no_upgrade = std::getenv("NX_HDR_NO_UPGRADE") != nullptr;
     static const std::string only = std::getenv("NX_HDR_UPGRADE") ? std::getenv("NX_HDR_UPGRADE") : "";
     // Screen-sized ones only (nvn_ultrawide.cpp's screen targets): the game's small RGB10A2 targets (354x290, 132x60:
-    // effects of the opening and the transitions) are written past 0..1 and relied on the clamp; as floats they flashed.
+    // effects of the opening and the transitions) are written past 0..1 and rely on the clamp; as floats they flash.
     const bool target10 = t->format == 0x3d && (t->flags & 8) && t->uw && only != "window";
     const bool window8 = t->format == 0x25 && t->window && only != "targets";
     if ((target10 || window8) && hdr_requested() != HdrOutput::Off && !no_upgrade) {
@@ -181,7 +181,7 @@ GpuImage* image_of(uint64_t guest) {
                   : aspect == 1 ? VK_IMAGE_ASPECT_DEPTH_BIT
                   : aspect == 2 ? VK_IMAGE_ASPECT_STENCIL_BIT
                                 : VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
-    bool one_d = vk_1d_images() && (t->target == 0 || t->target == 3);  // else 2D images of height 1 (G8)
+    bool one_d = vk_1d_images() && (t->target == 0 || t->target == 3);  // else 2D images of height 1
     img->width = std::max(1u, t->width);
     img->height = (t->target == 0 || t->target == 3) && !one_d ? 1u : std::max(1u, t->height);
     img->levels = std::max(1u, t->levels);
@@ -191,7 +191,7 @@ GpuImage* image_of(uint64_t guest) {
     img->layers = is3d ? 1 : (array || cube) ? depth : 1;
     img->depth = is3d ? depth : 1;
     if (cube && img->layers < 6) img->layers = 6;
-    // NVN takes more levels than the size allows (a 1x1 texture with 5), Metal aborts on it (DEBUG.md #27).
+    // NVN takes more levels than the size allows (a 1x1 texture with 5), Metal aborts on it.
     uint32_t largest = std::max({img->width, img->height, img->depth}), fit = 1;
     while (largest >>= 1) fit++;
     img->levels = std::min(img->levels, fit);
@@ -205,7 +205,7 @@ GpuImage* image_of(uint64_t guest) {
                      : t->target == 9 ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY
                      : cube           ? VK_IMAGE_VIEW_TYPE_CUBE
                      : one_d          ? (t->target == 0 ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_1D_ARRAY)
-                     : array          ? VK_IMAGE_VIEW_TYPE_2D_ARRAY  // 1D array (G8), 2D array, 2D MS array
+                     : array          ? VK_IMAGE_VIEW_TYPE_2D_ARRAY  // 1D array, 2D array, 2D MS array
                                       : VK_IMAGE_VIEW_TYPE_2D;
     if (img->format == VK_FORMAT_UNDEFINED) {
         log("nvn/vk: texture %llx has format %#x with no Vulkan equivalent", (unsigned long long)guest, t->format);
@@ -223,10 +223,10 @@ GpuImage* image_of(uint64_t guest) {
     // 3D textures are rendered one slice at a time (a colour-grading LUT): 2D views of a slice need this flag
     // (Metal otherwise refuses a 2D view of a 3D texture).
     ci.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : is3d ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT : 0;
-    // Colour images may be viewed in another format of the same size (an sRGB view of RGBA8, docs/nvn/DEBUG.md #29).
-    // With ubwc_flags (Android): only where a view can differ, and with the list of those formats, as Adreno keeps
-    // its framebuffer compression (UBWC) on an image whose views are listed; MUTABLE_FORMAT alone turns it off
-    // (docs/nvn/android-perf/PHASE4.md G1a). In every run the only reinterpretation was RGBA8 viewed as sRGB.
+    // Colour images may be viewed in another format of the same size (an sRGB view of RGBA8). With ubwc_flags
+    // (Android): only where a view can differ, and with the list of those formats, as Adreno keeps its framebuffer
+    // compression (UBWC) on an image whose views are listed; MUTABLE_FORMAT alone turns it off. The only
+    // reinterpretation seen is RGBA8 viewed as sRGB.
     VkFormat listed[2] = {};
     VkImageFormatListCreateInfo list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
     img->mutable_format = aspect == 0 && !img->alpha_from_r;
@@ -241,7 +241,7 @@ GpuImage* image_of(uint64_t guest) {
             list.viewFormatCount = 2, list.pViewFormats = listed;
             ci.pNext = &list;
         } else {
-            img->mutable_format = compressed;  // block formats: no UBWC to keep, views of the sRGB variant as before
+            img->mutable_format = compressed;  // block formats: no UBWC to keep, views of the sRGB variant
         }
     }
     if (img->mutable_format) ci.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
@@ -259,7 +259,7 @@ GpuImage* image_of(uint64_t guest) {
         p_vkGetPhysicalDeviceFormatProperties(vk_physical(), ci.format, &fp);
         // Storage only for textures made with NVN_TEXTURE_FLAGS_IMAGE (4: the game's image load/store needs it): on
         // Adreno 6xx Turnip keeps no framebuffer compression (UBWC) on an image with STORAGE usage, and every colour
-        // target had it. NX_STORAGE_ALL=1: every colour image, as before.
+        // target had it. NX_STORAGE_ALL=1: every colour image (the default except on Android).
         static const bool all = [] {
             const char* e = std::getenv("NX_STORAGE_ALL");
 #if defined(__ANDROID__)

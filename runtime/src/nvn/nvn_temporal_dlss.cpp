@@ -1,8 +1,8 @@
 // NVIDIA DLSS for temporal anti-aliasing (video.temporal = dlaa, nvn_temporal.cpp): DLSS Super Resolution at the
-// picture's own size (DLAA), its transformer model (preset K, or video.dlss_preset). NVIDIA's DLSS SDK (NGX, MIT-style
-// licence; private/third_party/dlss): its static library here, nvngx_dlss.dll beside the exe (copied by the build;
-// NVIDIA's driver may load a newer one of its own). NGX needs instance and device extensions of its own, enabled
-// when the device is made (dlss_vk_extensions, nvn_vk.cpp). RTX GPUs only; anywhere else dlss_init says so.
+// picture's own size (DLAA), its transformer model (video.dlss_model / video.dlss_preset). NVIDIA's DLSS SDK (NGX,
+// MIT-style licence; private/third_party/dlss): its static library here, nvngx_dlss.dll beside the exe (copied by the
+// build; NVIDIA's driver may load a newer one of its own). NGX needs instance and device extensions of its own,
+// enabled when the device is made (dlss_vk_extensions, nvn_vk.cpp). RTX GPUs only; anywhere else dlss_init says so.
 #include "nvn_temporal.h"
 
 #include <cstdlib>

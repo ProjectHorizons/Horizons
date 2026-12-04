@@ -1,8 +1,8 @@
 // nn::audio AudioOut at the API level. FMOD (inside main) mixes s16 stereo 48 kHz into AudioOutBuffers and appends
 // them; a player thread hands each one to the platform's audio device (XAudio2 / AAudio / SDL3) and gives it back to
 // the game (released + system event signalled) when it has been played, so the device clock paces FMOD's mixer.
-// Without a device the same pacing runs on a timer. Audio input reports no devices. SDK 16 games (Wonder) use the
-// AudioRenderer instead, rendered in process; its final mix goes to the same device (see below).
+// Without a device the same pacing runs on a timer. Audio input reports no devices. The AudioRenderer is rendered in
+// process; its final mix goes to the same device (see below).
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -264,7 +264,7 @@ void ListAudioIns(CPU& c) { c.x[0] = 0; }
 void audio_in_fail(CPU& c) { c.x[0] = (1u << 9) | 153u; }  // audio: not found
 void zero(CPU& c) { c.x[0] = 0; }
 
-// SDK 16 (Super Mario Bros. Wonder): the AudioRenderer. The sdk carries the renderer's server side too and can
+// The AudioRenderer. The sdk carries the renderer's server side too and can
 // reach it in process ("direct function call") instead of over IPC to audren:u: hand out that one.
 // Both return nn::sf::SharedPointer<IAudioRendererManager> through x8.
 void CreateAudioRendererManagerByHipc(CPU& c) {
@@ -280,8 +280,8 @@ void CreateAudioRendererManagerByHipc(CPU& c) {
 // the frame's commands and runs the sdk's own DSP command processor on the calling thread, and its render system
 // (impl + 0x60) signals its own event, which has no kernel object in process. A guest thread of ours renders every
 // 5 ms and signals the game's event itself, then sends the frame's final mix to the host device.
-// Wonder's sdk (SDK 16.2) has no symbols for these, so they were fixed offsets; SDK 20 (ACNH) exports both, and the
-// symbol wins when it is there.
+// SDK 16.2 has no symbols for these, hence the fixed offsets below; SDK 20 (ACNH) exports both, and the symbol wins
+// when it is there.
 constexpr uint64_t kRendererVtable = 0xd04910;     // sdk 16.2: vtable of the sf object wrapping AudioRendererImpl
 constexpr uint64_t kExecuteRendering = 0x20cac8;   // sdk 16.2: AudioRendererImpl::ExecuteAudioRendererRendering
 constexpr const char* kRendererVtableSym =
@@ -484,16 +484,16 @@ void capture_device_sink(uint64_t address) {  // after Process
 
 // AudioRenderSystem::Update (the game's RequestUpdate) takes the render system's mutex, but GenerateCommand runs
 // without it: on the console both run on the audio system's side, one after the other. Here the game's sound thread
-// updates while our render thread generates, and an effect being updated mid-generation crashed
+// updates while our render thread generates, and an effect updated mid-generation crashes
 // (EffectContext::UpdateStateByDspShared on a null effect). Both are serialized by this lock.
 std::mutex g_render_system;
 
 // One update per rendered frame, as on the console: an update copies the game's parameters and a new effect's
 // "initialize" status rides on exactly one of them. Our render thread signals the game's audio event every 5 ms
-// whether or not it rendered since the last update, so a sound thread that fell behind updated twice in a row, the
-// second update overwrote the status, and the next render applied a LightLimiter whose state was never initialized
-// (null pointers in ApplyLightLimiterEffect, an intermittent crash at startup; docs/nvn/DEBUG.md #28). An update
-// now waits (at most 1 s, outside the lock) until a render ran since the previous one.
+// whether or not it rendered since the last update, so a sound thread that fell behind could update twice in a row:
+// the second update overwrites the status and the next render applies an uninitialized LightLimiter (null pointers
+// in ApplyLightLimiterEffect). An update waits (at most 1 s, outside the lock) until a render ran since the previous
+// one.
 std::mutex g_pace_lock;
 std::condition_variable g_pace_cv;
 uint64_t g_renders = 0, g_renders_at_update = ~0ull;
@@ -504,15 +504,15 @@ void AudioRenderSystemUpdate(CPU& c) {
         std::unique_lock pk(g_pace_lock);
         static uint64_t waited = 0;
         if (g_renders == g_renders_at_update && waited++ < 5) log("audio: update waits for a render");
-        // 1 s, not 50 ms: at boot, with every thread loading, a render took longer and the second update went through
-        // (the limiter crash again, once in ~25 Windows runs). The render thread runs every 5 ms: 1 s only bounds a stall.
+        // 1 s, not 50 ms: at boot, with every thread loading, a render can take longer. The render thread runs every
+        // 5 ms: 1 s only bounds a stall.
         if (!g_pace_cv.wait_for(pk, std::chrono::seconds(1), [] { return g_renders != g_renders_at_update; }))
             log("audio: no render for 1 s since the last update: updating anyway");
     }
     std::lock_guard lk(g_render_system);
     call(c, real);
     // Counted after the update, under the render lock (renders count themselves under it too): a render that began
-    // before this update and ended after it no longer passes for one that used it (the limiter crash, DEBUG-2 #74).
+    // before this update and ended after it no longer passes for one that used it.
     std::lock_guard pk(g_pace_lock);
     g_renders_at_update = g_renders;
 }
@@ -692,14 +692,12 @@ void OpenAudioRenderer(CPU& c) {
     // ExecuteAudioRendererRendering only renders in the manual execution mode on the CPU rendering device
     // (AudioRenderSystem::GetExecutionMode / GetRenderingDevice == 1, at render system + 0x2d0 / + 0x2d4); the game
     // opens the renderer in the automatic mode, where the ADSP renders on its own. Our 5 ms thread is that ADSP, so
-    // the renderer is switched to manual/CPU; otherwise every call failed with 0x40299 and nothing was ever rendered
-    // (streamed music never advanced, and the opening cutscene waited for it forever).
+    // the renderer is switched to manual/CPU; otherwise every call fails with 0x40299 and nothing is rendered.
     // Where the two fields are moves between SDKs (16.2: +0x2d0; 20.5: +0x48; ACNH 1.0.0: +0x2d8; 2.0.7: +0x2b8).
     // The sdks that export AudioRenderSystem::GetExecutionMode have it as `ldr w0, [x0, #off]`; SDK 20.5 has no such
     // symbol and AudioRenderSystem::ExecuteAudioRendererRendering starts by loading both with `ldp w8, w9,
-    // [x0, #off]`. The offset is read from whichever is there. Writing at a stale offset corrupts the render system (a
-    // mutex: StartAudioRenderer then deadlocks; in ACNH 2.0.7 every frame failed with 0x40299 and the sound handles
-    // the game stops and waits for never stopped: the island never finished loading).
+    // [x0, #off]`. The offset is read from whichever is there. Writing at a stale offset corrupts the render system
+    // (StartAudioRenderer then deadlocks on a mutex).
     uint64_t system = impl + 0x60;
     uint64_t mode_off = 0x2d0;
     if (uint64_t f = find_symbol("_ZNK2nn5audio6server17AudioRenderSystem16GetExecutionModeEv");
@@ -797,8 +795,8 @@ namespace nx {
 namespace {
 
 // NX_AUDIO_REVERB=0 (the light presets): the AudioRenderer's I3DL2 reverb runs bypassed. On the console the ADSP
-// renders it; here it is recompiled NEON on a CPU core, and in ACNH it was the costliest function of the process
-// (~20% of all CPU samples, one core busy). ApplyI3dl2ReverbEffect(parameter, state, enabled, inputs, outputs,
+// renders it; here it is recompiled NEON on a CPU core, and in ACNH it is the costliest function of the process.
+// ApplyI3dl2ReverbEffect(parameter, state, enabled, inputs, outputs,
 // samples) copies the inputs through when not enabled: the sound keeps everything but the room reverb.
 void ApplyI3dl2ReverbEffect(CPU& c) {
     static const uint64_t real = find_symbol(

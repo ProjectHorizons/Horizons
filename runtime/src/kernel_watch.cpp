@@ -1,6 +1,6 @@
 // Kernel diagnostics: the hang report (no frame for 5 s, or a dump_threads file in the data folder), the host
 // profiler request (a profile file), the stall sampler (NX_THREAD_DUMP_AT, stalls over 100 ms) and guest backtraces.
-// Split from kernel.cpp (700-line rule); the state it reads is kernel_state.h.
+// The state it reads is kernel_state.h.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -131,7 +131,8 @@ static void watchdog(void*) {
 
 
 // Stalls: while no frame comes for more than 60 ms, sample where every guest thread is (its lr, every 5 ms); a
-// stall over 100 ms (NX_STALL_MS=<ms>: that long, sampling from 3/5 of it) is logged with each thread's most frequent place, to tell what the frame waited for.
+// stall over 100 ms (NX_STALL_MS=<ms>: that long, sampling from 3/5 of it) is logged with each thread's most frequent
+// place, to tell what the frame waited for.
 // NX_THREAD_DUMP_AT=<seconds>: once, every guest thread's call chain (frame-pointer walk), to see what a stuck game
 // waits for.
 static void dump_threads() {

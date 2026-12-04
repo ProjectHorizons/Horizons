@@ -359,9 +359,8 @@ void sleep_ns(int64_t ns) {
     nanosleep(&ts, nullptr);
 }
 
-// Wonder's job system yields after every job item and in its barriers (svc YieldThread; DEBUG.md #44). NX_YIELD=spin:
-// a short pause on the core instead of the scheduler (the main thread made ~52 voluntary context switches per frame
-// in course, PHASE3.md B5); unset or sched: sched_yield, as before.
+// svc YieldThread. NX_YIELD=spin: a short pause on the core instead of the scheduler (fewer context switches for a
+// game that yields after every job item); unset or sched: sched_yield.
 void yield() {
     static const bool spin = [] {
         const char* e = std::getenv("NX_YIELD");
@@ -502,7 +501,7 @@ void log_line(const char* line) { __android_log_write(ANDROID_LOG_INFO, nx::game
 
 // ---- the game's code: lib<game>_game.so from the game folder ---------------------------------------------------
 // The APK holds no game code. The player's computer builds the recompiled game as lib<game>_game.so
-// (tools/build_android.sh) and it goes into the game folder with the data. Shared storage cannot hold code that
+// (tools/android/build_android.sh) and it goes into the game folder with the data. Shared storage cannot hold code that
 // runs (noexec), so it is copied into the app's own folder first, again whenever it changes.
 
 namespace {
@@ -575,7 +574,7 @@ std::string load_game(const std::string& folder, const std::string& own_dir) {
     };
     if (g_game_lib) return same_folder(g_game_from, folder) ? "" : "restart";
     std::string err, lib = own_dir + "/game/" + game_lib_name();
-    // the game folder ACNHRecomp-Importer prepares: game/android-arm64/; one tools/android_install.sh filled: its top
+    // the game folder ACNHRecomp-Importer prepares: game/android-arm64/; one tools/android/android_install.sh filled: its top
     std::string src = folder + "/game/android-arm64/" + game_lib_name();
     if (access(src.c_str(), R_OK) != 0) src = folder + "/" + game_lib_name();
     if (!copy_if_changed(src, lib, err)) return err;
@@ -686,7 +685,7 @@ std::string setting(const std::string& key) {
     for (const auto& [k, v] : lines)
         if (k == key) return v;
     // Else NX_<KEY>, as on the other platforms: what config.ini set through config_apply (the game language among
-    // others: Android sent the game en-US whatever the settings said).
+    // others).
     std::string env = "NX_";
     for (char ch : key) env += char(std::toupper(static_cast<unsigned char>(ch)));
     const char* v = std::getenv(env.c_str());
@@ -765,7 +764,7 @@ float scale_for_gpu(const std::string& name) {
     const bool g1 = name.find("Mali-G1-") != std::string::npos || name.find("Mali-G1 ") != std::string::npos;
     if (name.find("Immortalis") != std::string::npos || name.find("Xclipse") != std::string::npos) return 1.0f;
     if (g1) return name.find("Ultra") != std::string::npos ? 1.0f : 900.0f / 1080;
-    constexpr float k900 = 900.0f / 1080;  // Adreno 650 at 900 rows: 27 ms of GPU a frame, 66 C; 1080 rows needed 35 ms
+    constexpr float k900 = 900.0f / 1080;  // about an Adreno 650: 1080 rows miss 30 fps there
     if (adreno >= 820 || (adreno >= 725 && adreno < 800)) return 1.0f;
     if (adreno >= 710 || (adreno >= 630 && adreno < 700) || (adreno > 0 && adreno < 100)) return k900;
     if (mali >= 710) return 1.0f;
@@ -808,7 +807,7 @@ float default_render_scale() {
 void* load_vulkan();
 
 // The GPU driver (video.gpu_driver, NX_GPU_DRIVER: auto, turnip or system). On a Snapdragon phone, "auto" loads
-// Turnip (Mesa's Vulkan driver for Adreno, in the APK: tools/build_turnip.sh) through libadrenotools instead of the
+// Turnip (Mesa's Vulkan driver for Adreno, in the APK: tools/android/build_turnip.sh) through libadrenotools instead of the
 // phone's own driver: the Adreno 6xx ones phones ship are Vulkan 1.1, without dynamic rendering, and drew nothing of
 // the game. Adreno 8xx keep their own driver (load_vulkan). "system" keeps the phone's driver.
 void* vulkan_get_instance_proc_addr() {
@@ -892,8 +891,7 @@ void* load_custom_driver(const std::string& so) {
 }
 
 // Whether a Vulkan driver finds a GPU: a throwaway instance and its physical devices. Turnip loads on an Adreno it
-// doesn't support yet (the 710, 720, 722 and 732 with Mesa 26.2.5) and then lists none: the game ran with nothing
-// drawn, sound only ("no GPU" in the log).
+// doesn't support yet (the 710, 720, 722 and 732 with Mesa 26.2.5) and then lists none.
 bool driver_finds_gpu(void* gipa_ptr) {
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(gipa_ptr);
     auto create = reinterpret_cast<PFN_vkCreateInstance>(gipa(nullptr, "vkCreateInstance"));
@@ -982,7 +980,7 @@ void* load_vulkan() {
     __system_property_get("ro.hardware.vulkan", vk);
     const std::string turnip = g_native_lib_dir + "/libvulkan_freedreno.so";
     if (pick == "custom") {
-        // A driver the player chose (issue #47): the first .so in <game folder>/drivers/, e.g. a newer Turnip build's
+        // A driver the player chose: the first .so in <game folder>/drivers/, e.g. a newer Turnip build's
         // libvulkan_freedreno.so. Shared storage cannot hold code that runs, so it is copied into the app's own
         // storage first and loaded from there through libadrenotools, the way the bundled Turnip is. Adreno only.
         std::string so = custom_driver_file();
@@ -998,9 +996,9 @@ void* load_vulkan() {
     }
     // After the custom driver: one that can't be used falls back here, and an Adreno 8xx must not get the bundled Turnip
     if (pick == "auto" && std::strcmp(vk, "adreno") == 0) {
-        // Adreno 8xx (Snapdragon 8 Elite and newer): the Turnip in the APK draws only coloured noise there (Adreno 830
-        // and 840 players), while the phone's own driver is Vulkan 1.4 and draws the game, with framebuffer
-        // compression and zero copy off (what those players found working; config.txt can still turn them on).
+        // Adreno 8xx (Snapdragon 8 Elite and newer): the Turnip in the APK draws only coloured noise there, while the
+        // phone's own driver is Vulkan 1.4 and draws the game, with framebuffer compression and zero copy off
+        // (config.txt can still turn them on).
         int model = system_adreno_model(dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL));
         if (model >= 800) {
             nx::log("vulkan: Adreno %d: the phone's driver (Turnip is for Adreno 6xx/7xx)", model);
@@ -1010,10 +1008,9 @@ void* load_vulkan() {
         }
     }
     if (pick != "system" && std::strcmp(vk, "adreno") == 0 && !g_native_lib_dir.empty() && access(turnip.c_str(), R_OK) == 0) {
-        // Binning on (Turnip's default): the main pass and the whole frame took much less GPU time with it on the S20
-        // FE's Adreno 650 (the intro 27 -> ~18 ms a frame) and it ran without a fault through every test on 2026-10-26.
-        // It once faulted the GPU on this game (a write at 0x40 from VSC/VPC); NX_TURNIP_NOBIN=1 turns it off again,
-        // and config.txt can set TU_DEBUG itself.
+        // Binning on (Turnip's default): much less GPU time for the main pass and the whole frame. It once faulted the
+        // GPU on this game (a write at 0x40 from VSC/VPC); NX_TURNIP_NOBIN=1 turns it off again, and config.txt can set
+        // TU_DEBUG itself.
         if (const char* e = getenv("NX_TURNIP_NOBIN"); e && e[0] == '1') setenv("TU_DEBUG", "nobin", 0);
         std::string tmp = g_cache_dir + "/adrenotools/";
         mkdir(tmp.c_str(), 0700);
@@ -1052,9 +1049,9 @@ int vulkan_create_surface(void* instance, void* native_window, uint64_t* surface
 // ---- settings screen hooks (platform.h): the screen is not built for this platform yet (ui_stub.cpp) ----
 void set_fullscreen(bool) {}
 // The panel's current refresh rate (Display.getRefreshRate), read every second by android_main's loop (a thread
-// attached to Java for good, read_refresh_rate below): phones switch between 60, 90 and 120 Hz. It was a fixed 60, so on
-// a 120 Hz screen a 30 fps frame was shown for 2 refreshes instead of 4 (nvn_vk.cpp's repeats): 60 fps where the game
-// was light enough, interiors running twice as fast (Discord, 0.10.0). The frame's threads only load it.
+// attached to Java for good, read_refresh_rate below): phones switch between 60, 90 and 120 Hz. With a fixed 60, a
+// 120 Hz screen would show a 30 fps frame for 2 refreshes instead of 4 (nvn_vk.cpp's repeats) and the game would
+// run too fast. The frame's threads only load it.
 std::atomic<int> g_refresh_hz{60};
 int display_refresh_hz() { return g_refresh_hz.load(std::memory_order_relaxed); }
 void show_fatal(const char*) {}  // the app's own screens explain (Home.java reads nx.log's FATAL line)
@@ -1187,8 +1184,7 @@ void wifi_multicast(bool on) {
 
 // A file (the Amiibo .bin): the picker activity copies it into pick/, the only place it writes it to, and pick_result
 // checks the copy and puts it in the game folder's amiibo/ (or the app's own files/amiibo; amiibo_import.h): its path,
-// "error:<why>" or "" (cancelled). It answered "" at once before, without a dialog, and nothing
-// read that answer on this platform (android_main's loop now does): "Choose .bin" did nothing (Discord, 0.11.0).
+// "error:<why>" or "" (cancelled). android_main's loop reads the answer.
 uint32_t pick_file(const std::string&, const char* extension) {
     const uint32_t id = request_pick(kPickFile, "file");
     nx::log("app: file picker (.%s) requested (%u)", extension ? extension : "", id);
@@ -1457,11 +1453,10 @@ void hide_system_bars(JNIEnv* env, jobject activity) {
 }
 
 // ---- the phone's keyboard for the settings screen's text fields (android/java/.../TextInput.java) ----------------
-// NativeActivity's own view is no text editor and never has the focus, so the system keyboard did not come up for it
-// (One UI: Discord, 0.9.0), and nothing typed reached the field. A TextInput view, added to the activity on the UI thread
-// the first time a field is edited, takes the focus and the keyboard while one is; what is typed comes back through its
-// native methods (registered here: the library is NativeActivity's, not loaded by its class loader), on the UI thread,
-// into the settings screen's input queue (ui.cpp).
+// NativeActivity's own view is no text editor and never has the focus, so the system keyboard may not come up for
+// it. A TextInput view, added to the activity on the UI thread the first time a field is edited, takes the focus and
+// the keyboard while one is; what is typed comes back through its native methods (registered here: the library is
+// NativeActivity's, not loaded by its class loader), on the UI thread, into the settings screen's input queue (ui.cpp).
 jobject g_text_view = nullptr;  // UI thread only: a global reference, dropped with its activity
 jmethodID g_text_show = nullptr, g_text_hide = nullptr;
 enum : char { kUiBars = 1, kUiKeyboardShow = 2, kUiKeyboardHide = 3 };  // the bytes of the UI thread's pipe
@@ -1735,8 +1730,8 @@ extern "C" void android_main(android_app* app) {
     // The picked folder wins over the app's own one; else the own one (adb push), else Internal storage/<title>.
     g_root = !chosen.empty() && has_data(chosen) ? chosen : has_data(own) ? own : shared;
     // The home screen loaded the game from the folder it was given just before: that folder wins. Choosing another
-    // here (data_root.txt not written, its main.bin not readable from here, a copy in the app's own folder) only made
-    // load_game ask for a restart, which came back on every start (Discord, 0.9.0).
+    // here (data_root.txt not written, its main.bin not readable from here, a copy in the app's own folder) would make
+    // load_game ask for a restart on every start.
     std::string passed_over;  // logged below, once the log is opened in the right folder (its first line opens it)
     if (std::string loaded = loaded_game_folder(); !loaded.empty() && loaded != g_root) {
         passed_over = g_root;
@@ -1764,14 +1759,12 @@ extern "C" void android_main(android_app* app) {
             setenv("NX_HANDHELD", "1", 0);
     }
     // config.ini (the settings screen's file, as on the other platforms): NX_* defaults for what config.txt left unset.
-    // Without it the game language, frame generation and the frame rate chosen there were ignored on Android.
     nx::config_apply();
     // For the texts before the settings screen is there (the GPU driver's notice). Here, on a thread Java knows: "auto"
     // asks it for the phone's language, which would leave a game thread attached, and that aborts when it ends.
     nx::ui::ui_set_language(nx::config_get("ui.language", "auto"));
     // The heap (scudo) zero-fills every allocation and gives freed pages back at once by default: in the replay, a
-    // memset under each allocation and madvise churn (docs/nvn/android-perf/PLAN.md, phase 2). NX_MALLOC_TUNE=0: as
-    // the system set it.
+    // memset under each allocation and madvise churn. NX_MALLOC_TUNE=0: as the system set it.
     if (const char* e = getenv("NX_MALLOC_TUNE"); !(e && e[0] == '0')) {
         int zero = mallopt(M_BIONIC_ZERO_INIT, 0), decay = mallopt(M_DECAY_TIME, 1);
         nx::log("heap: zero-fill off (%d), page release delayed (%d)", zero, decay);
@@ -1781,7 +1774,7 @@ extern "C" void android_main(android_app* app) {
     thermal_start();  // thermal.cpp: the thermal mode, and the clock caps on a rooted phone (NX_ROOT_CLOCKS=1)
     app->onAppCmd = on_cmd;
     app->onInputEvent = on_input;
-    // NX_SHOW_WHEN_LOCKED=1 (unattended test runs, tools/wonder_phone_course.sh): shown over the lock screen and turning
+    // NX_SHOW_WHEN_LOCKED=1 (unattended test runs): shown over the lock screen and turning
     // the screen on, as an alarm app; the phone itself stays locked.
     uint32_t flags = AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN;
     if (const char* e = getenv("NX_SHOW_WHEN_LOCKED"); e && e[0] == '1')

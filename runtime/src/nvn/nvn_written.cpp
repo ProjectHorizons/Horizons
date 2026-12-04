@@ -1,10 +1,10 @@
-// Compute results within a submit (docs/nvn/GLITCH-PLAN.md G5). A storage buffer a compute shader writes is a copy in
-// the upload buffer, written back to guest memory once the submit completed. Each binding used to get a copy of its
-// own: later draws and dispatches of the submit read the guest bytes from before the dispatch, two dispatches writing
-// one buffer overwrote each other at write-back, and indirect dispatch arguments were read before the GPU wrote them.
-// Here the submit keeps one copy per written guest range (the ranges are disjoint, keyed by host address). Writers and
-// readers of a range bind that copy; ranges that meet are merged into a new copy on the GPU (vkCmdCopyBuffer, so in
-// command order); each range is written back once. NX_COMPUTE_SEPARATE=1: the previous behaviour.
+// Compute results within a submit. A storage buffer a compute shader writes is a copy in the upload buffer, written
+// back to guest memory once the submit completed. With a copy per binding, later draws and dispatches of the submit
+// would read the guest bytes from before the dispatch, two dispatches writing one buffer would overwrite each other at
+// write-back, and indirect dispatch arguments would be read before the GPU wrote them. So the submit keeps one copy per
+// written guest range (the ranges are disjoint, keyed by host address). Writers and readers of a range bind that copy;
+// ranges that meet are merged into a new copy on the GPU (vkCmdCopyBuffer, so in command order); each range is written
+// back once. NX_COMPUTE_SEPARATE=1: a copy per binding.
 #include <atomic>
 #include <algorithm>
 #include <cstdlib>
@@ -38,7 +38,6 @@ std::atomic<bool> g_read{false};  // a copy was bound for reading since the last
 std::atomic<uint64_t> g_binds{0};  // written_bind calls, ever (nvn_frames.cpp: did a dispatch write storage after the split)
 std::atomic<uint64_t> g_shared{0}, g_merged{0}, g_composed{0}, g_indirect{0};  // for written_log
 
-// The regions overlapping [p, p + size), in address order.
 // Whether [p, p + size) meets a written range, without building the list (asked for every buffer of every draw).
 bool overlaps_any(const uint8_t* p, uint64_t size) {
     It it = g_regions.upper_bound(p);
@@ -46,6 +45,7 @@ bool overlaps_any(const uint8_t* p, uint64_t size) {
     return it != g_regions.end() && it->first < p + size;
 }
 
+// The regions overlapping [p, p + size), in address order.
 std::vector<It> overlapping(const uint8_t* p, uint64_t size) {
     std::vector<It> v;
     It it = g_regions.upper_bound(p);
@@ -222,8 +222,8 @@ bool written_indirect(VkCommandBuffer cb, const uint8_t* p) {
 bool draw_inputs(VkCommandBuffer cb, const ShaderInfo* vs, bool indexed, const Cmd& c, DrawInputs& in) {
     // Vertex buffers: the bound ranges of the streams the vertex shader reads (the pipeline declares no others).
     // Maxwell stops a vertex buffer at its bound end: past it a fetch reads zeros. A Vulkan binding has no end here, so
-    // a draw of more instances than it bound data for (the effects draw 256 sprites whatever is alive) fetched the
-    // uploads after it: giant sprites across the screen for a frame (issue #79). Zeros up to the last instance instead.
+    // a draw of more instances than it bound data for (the effects draw 256 sprites whatever is alive) would fetch the
+    // uploads after it. Zeros up to the last instance instead.
     // shortcut: instance streams only (per-vertex streams never ran past in NX_CHECK_VERTS), and a range inside a
     // larger compute-written one reads that one's bytes; widen if NX_CHECK_VERTS logs either.
     uint64_t need[15] = {};
@@ -252,8 +252,8 @@ bool draw_inputs(VkCommandBuffer cb, const ShaderInfo* vs, bool indexed, const C
     if (!p) return false;
     in.index_type = vk_index_type(c.mask);
     if (in.index_type == VK_INDEX_TYPE_UINT8_EXT) {
-        // 8-bit indices: Metal has none, and MoltenVK converts them on the GPU at every draw (that was most of the
-        // frame's GPU time), so they are widened here, from guest memory (a dispatch writing them is only logged).
+        // 8-bit indices: Metal has none, and MoltenVK converts them on the GPU at every draw (costly), so they are
+        // widened here, from guest memory (a dispatch writing them is only logged).
         static int logs = 0;
         if (written_overlaps(p, count) && logs++ < 16) log("nvn: 8-bit indices written by a dispatch: stale");
         in.index = upload_alloc(uint64_t(count) * 2, 16);
@@ -348,9 +348,8 @@ void written_log() {
 namespace nx::nvn {
 
 // A bound storage range is often larger than what the shader writes, and the game's recording thread writes the
-// rest of those buffers while the submit is replayed. Copying the whole range back put stale bytes over them: meshes
-// exploded into beams and a band of stretched triangles at the horizon, for the rest of the run (DEBUG.md #56). Only
-// the words the GPU changed go back. NX_WRITE_BACK_WHOLE=1: the old whole-range copy.
+// rest of those buffers while the submit is replayed. Copying the whole range back would put stale bytes over them,
+// so only the words the GPU changed go back. NX_WRITE_BACK_WHOLE=1: the whole-range copy.
 void apply_write_back(const WriteBack& w) {
     static const bool whole = std::getenv("NX_WRITE_BACK_WHOLE") != nullptr;
     static const bool trace_3d = std::getenv("NX_TRACE_3D") != nullptr;

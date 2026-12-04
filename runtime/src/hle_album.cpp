@@ -1,8 +1,8 @@
 // nn::album (the console's Album) at the API level: the pictures the game saves itself, such as the phone's camera
 // app, go to <data root>/screenshots/<island>_<date>_<time>.png beside the F12 screenshots.
 //
-// On the console SaveScreenshot sends the picture to capsrv (caps:su), which has no implementation here: the call
-// went to a stub, succeeded and the picture was lost. The SDK accepts only ImageSize 0, 1280x720
+// On the console SaveScreenshot sends the picture to capsrv (caps:su), which is not implemented here. The SDK accepts
+// only ImageSize 0, 1280x720
 // (nn::album::GetImageWidth/GetImageHeight abort on anything else), as RGBA8 sRGB, at least width * height * 4 bytes.
 // ACNH draws the photo into a linear RGBA8 texture and passes that texture's memory (main+1457884), which only the
 // GPU image holds here: the image is read back at the next present (nvn_screenshot.cpp). Other memory is saved as is.
@@ -53,7 +53,7 @@ void SaveScreenshot(CPU& c) {
     const uint64_t data = c.x[0], size = c.x[1];
     const uint32_t image_size = uint32_t(c.x[2]);
     if (!data || image_size != 0 || size < uint64_t(kWidth) * kHeight * 4) {
-        // Success all the same, as the stub gave before: the game goes on, only this picture is not kept.
+        // Success all the same: the game goes on, only this picture is not kept.
         log("album: SaveScreenshot(size %llu, image size %u) not saved", (unsigned long long)size, image_size);
         c.x[0] = 0;
         return;

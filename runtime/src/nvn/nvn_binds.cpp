@@ -1,6 +1,6 @@
-// NVN command-buffer binds and state setters beyond the single ones in nvn_state.cpp (docs/NVN.md, N6): the plural
-// forms (and their "Deferred" variants, which bind the same way here) record one single bind per element, so the
-// replay needs nothing new. Signatures from Wonder's call sites (nvn_trace.txt):
+// NVN command-buffer binds and state setters beyond the single ones in nvn_state.cpp: the plural forms (and their
+// "Deferred" variants, which bind the same way here) record one single bind per element, so the replay needs nothing
+// new. Signatures:
 //   BindTextures[Deferred](cmd, stage, first, count, const NVNtextureHandle*)
 //   BindUniformBuffers[Deferred] / BindStorageBuffers[Deferred](cmd, stage, first, count, const NVNbufferRange*)
 //     with NVNbufferRange {u64 address; u64 size}
@@ -31,16 +31,15 @@ void bind_ranges(CPU& c, Cmd::Op op) {
     }
 }
 
-// The Deferred forms keep the array's address: the driver reads it when the commands are submitted, and Wonder fills
-// its (double-buffered) handle arrays after recording. Read at recording, the scene sampled the AO, ambient-light and
-// shadow textures of two frames earlier: dark actors, a white sky (docs/nvn/DEBUG.md #41).
+// The Deferred forms keep the array's address: the driver reads it when the commands are submitted, so a game may
+// fill its (double-buffered) handle arrays after recording.
 void BindTextures(CPU& c);
 void BindImages(CPU& c);
 void BindUniformBuffers(CPU& c);
 void BindStorageBuffers(CPU& c);
 
-// Off unless NX_DEFERRED_BINDS=1: reading at submit or replay did not fix the dark course actors and multiplied
-// the render passes (1.1 M ended against 125 k), so the arrays are read at recording as before until understood.
+// Off unless NX_DEFERRED_BINDS=1: reading at submit or replay multiplied the render passes, so the arrays are read at
+// recording until that is understood.
 template <uint32_t Kind>
 void bind_deferred(CPU& c) {
     static const bool on = std::getenv("NX_DEFERRED_BINDS") != nullptr;

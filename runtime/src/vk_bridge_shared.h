@@ -1,5 +1,5 @@
 // What vk_bridge.cpp (loader, instance, device, surfaces) and vk_swapchain.cpp (swapchains, acquire, present,
-// screenshots) share. Split from vk_bridge.cpp (700-line rule).
+// screenshots) share.
 #pragma once
 
 #include <algorithm>

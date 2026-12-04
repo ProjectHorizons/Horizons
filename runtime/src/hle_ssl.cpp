@@ -401,7 +401,7 @@ void Ok(CPU& c) { c.x[0] = kOk; }
 // Context::Create(this, SslVersion)
 void ContextCreate(CPU& c) {
     if (!c.x[0]) return void(c.x[0] = kBadObject);
-    if (!nextendo::online_services_active()) return void(c.x[0] = kNoSocket);  // offline: as before, no TLS at all
+    if (!nextendo::online_services_active()) return void(c.x[0] = kNoSocket);  // offline: no TLS at all
     st<uint64_t>(c.x[0], g_next_id++);
     c.x[0] = kOk;
 }

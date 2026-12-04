@@ -1,14 +1,13 @@
-// Clears (split from nvn_draw.cpp). A clear of targets other than the open pass's used to end it and begin a pass on
-// the new targets with every attachment loaded, then clear with a vkCmdClearAttachments quad: ~36 passes per course
-// frame, each a full-resolution load on a tile GPU for data the clear then overwrote. Such a clear is now kept
-// pending and becomes the loadOp CLEAR of the pass the next draw begins on the same targets (same extent, so the
-// same area as the quad). Anything else first (a draw on other targets or sampling a cleared image, a dispatch, a
-// copy, the submit's end) clears it in a pass of its own with no draw (docs/nvn/DEBUG.md #47).
-// NX_EAGER_CLEARS=1: the old way (bisecting).
-// Clears are scissored and channel-masked, as on Maxwell (G6): a clear inside a scissor smaller than its target, or
-// with some channels masked off, is never a loadOp; it runs in the pass, with vkCmdClearAttachments on the scissor
-// rectangle, or, masked, a fullscreen draw with that write mask (nvn_mask_clear.cpp). NX_CLEARS_SCISSOR=1 (off: it broke the course) and
-// NX_CLEARS_NO_MASK=1: whole-target and all-channel clears, the old way (bisecting).
+// Clears (split from nvn_draw.cpp). A clear of targets other than the open pass's is kept pending and becomes the
+// loadOp CLEAR of the pass the next draw begins on the same targets (same extent, so the same area as a
+// vkCmdClearAttachments quad): a pass that loads every attachment only for the clear to overwrite it is a
+// full-resolution load on a tile GPU. Anything else first (a draw on other targets or sampling a cleared image, a
+// dispatch, a copy, the submit's end) clears it in a pass of its own with no draw.
+// NX_EAGER_CLEARS=1: clear in the pass right away (bisecting).
+// Clears are channel-masked, as on Maxwell: a clear with some channels masked off is never a loadOp; it runs in the
+// pass as a fullscreen draw with that write mask (nvn_mask_clear.cpp). NX_CLEARS_SCISSOR=1: also clipped to the
+// scissor (vkCmdClearAttachments on its rectangle; off by default, see draw_clear). NX_CLEARS_NO_MASK=1: all-channel
+// clears (bisecting).
 #include <unordered_set>
 #include <algorithm>
 #include <cstdlib>
@@ -37,7 +36,7 @@ struct Pending {
 // Per replaying thread (docs/PARALLEL_REPLAY.md).
 PerThread<Pending> g_pending;
 PerThread<uint64_t> g_deferred, g_as_load, g_alone, g_transfer;
-PerThread<uint64_t> g_scissored, g_masked, g_mask_fallback, g_scissor_lost;  // G6
+PerThread<uint64_t> g_scissored, g_masked, g_mask_fallback, g_scissor_lost;
 
 // begin_rendering's render area for these targets: the smallest attachment at its level.
 VkExtent2D targets_extent(const Targets& t) {
@@ -83,8 +82,7 @@ bool pending_slots(const Targets& t, int slot[9]) {
         slot[8] = 8;
     }
     if (targets_same(t, p)) return true;
-    // NX_CLEARS_SUBSET=1: also a pass on more targets with the same area. It measured no faster (GPU 13.7 against
-    // 13.0 ms) and one run showed a black band across the course, so it is off.
+    // NX_CLEARS_SUBSET=1: also a pass on more targets with the same area. Off: no faster, and it showed glitches.
     static const bool subset = std::getenv("NX_CLEARS_SUBSET") != nullptr;
     if (!subset) return false;
     VkExtent2D a = targets_extent(t), b = targets_extent(p);
@@ -120,12 +118,12 @@ uint32_t clears_apply(const Targets& t, VkRenderingAttachmentInfo* colors, VkRen
     return cleared;
 }
 
-// A pending clear that no pass takes, as transfer clears instead of an empty pass (docs/nvn/android-perf/PHASE4.md
-// G5A): on Adreno each pass makes the driver's per-pass objects (~40-57 us), ~11 such passes per course frame. A pending
-// clear covers its whole target (draw_clear defers only those), so clearing the view's level and layer is the same.
-// Not for a view in another format than its image (a loadOp clears through the view, an sRGB view encodes), nor for
-// 3D images (a transfer clear takes every slice): those keep the pass. Android by default (MoltenVK encodes a transfer
-// clear as a Metal encoder of its own, DEBUG.md #31); NX_CLEARS_PASS=1: the pass; NX_CLEARS_TRANSFER=1: elsewhere too.
+// A pending clear that no pass takes, as transfer clears instead of an empty pass: on Adreno each pass makes the
+// driver's per-pass objects. A pending clear covers its whole target (draw_clear defers only those), so clearing the
+// view's level and layer is the same. Not for a view in another format than its image (a loadOp clears through the
+// view, an sRGB view encodes), nor for 3D images (a transfer clear takes every slice): those keep the pass. Android by
+// default (MoltenVK encodes a transfer clear as a Metal encoder of its own); NX_CLEARS_PASS=1: the pass;
+// NX_CLEARS_TRANSFER=1: elsewhere too.
 bool transfer_clears() {
     static const bool on = [] {
 #if defined(__ANDROID__)
@@ -199,9 +197,8 @@ void clears_log() {
 }
 
 // Clears run inside the render pass of the current targets (vkCmdClearAttachments), or become the loadOps of the
-// next one (above). A transfer clear between passes was a Metal encoder of its own and made the next pass reload its
-// targets: most of the ~25 ms per frame of GPU time "outside passes" (docs/nvn/DEBUG.md #31). Depth and stencil
-// clears honour the call's masks.
+// next one (above): on MoltenVK a transfer clear between passes is a Metal encoder of its own and makes the next pass
+// reload its targets. Depth and stencil clears honour the call's masks.
 // Whether this clear-on-bind repeats one of this frame (and counts it as done). The replay thread's.
 bool clear_once_repeat(const GpuImage* img, bool color) {
     static std::unordered_map<const GpuImage*, uint64_t> cleared[2];  // image -> 1 + the present count then
@@ -235,8 +232,8 @@ void draw_clear(VkCommandBuffer cb, const Targets& t, const Cmd& c) {
     if (!img || color != (img->aspect == VK_IMAGE_ASPECT_COLOR_BIT)) return;
     if (color && !(c.mask & 0xF)) return;  // no channel enabled
     if (c.mask & kClearOnce) {  // a clear-on-bind: the first of this image (and aspect) in the frame only
-        // A parallel replay worker: decided in order by the replay thread when it planned the chunk.
-        // (and its own replay of a chunk a worker gave up: the same decisions)
+        // A parallel replay worker (or the replay thread redoing a chunk a worker gave up): decided in order by the
+        // replay thread when it planned the chunk.
         if ((*t_clear_once_skip) ? (*t_clear_once_skip)->count(&c) != 0 : clear_once_repeat(img, color)) return;
     }
     VkClearAttachment a{};
@@ -253,8 +250,8 @@ void draw_clear(VkCommandBuffer cb, const Targets& t, const Cmd& c) {
     VkExtent2D full{std::max(1u, img->width >> level), std::max(1u, img->height >> level)};
     static const bool transfer = std::getenv("NX_TRANSFER_CLEARS") != nullptr;  // bisecting: whole-image clears
     static const bool eager = std::getenv("NX_EAGER_CLEARS") != nullptr;
-    // Off unless NX_CLEARS_SCISSOR=1: clipping clears to the bound scissor broke the course (whole regions left
-    // uncleared: huge black/white shapes, DEBUG.md #52), so NVN's clears are not scissored the way this reads it.
+    // Off unless NX_CLEARS_SCISSOR=1: clipping clears to the bound scissor left whole regions uncleared, so NVN's
+    // clears are not scissored the way this reads it.
     static const bool no_scissor = std::getenv("NX_CLEARS_SCISSOR") == nullptr;
     static const bool no_mask = std::getenv("NX_CLEARS_NO_MASK") != nullptr;
     // The part of the target the clear covers: the scissor (pass coordinates, as the draws') within the target.
@@ -300,7 +297,7 @@ void draw_clear(VkCommandBuffer cb, const Targets& t, const Cmd& c) {
         pass_begin(cb, t);
     }
     VkExtent2D pe = pass_extent();
-    if (transfer && !color) a.aspectMask = img->aspect;  // the old clears ignored the masks
+    if (transfer && !color) a.aspectMask = img->aspect;  // whole-image clears ignore the masks
     bool in_pass = rect.offset.x + rect.extent.width <= pe.width && rect.offset.y + rect.extent.height <= pe.height;
     if (transfer || !in_pass) {
         // The pass is smaller than this target (a larger shared depth buffer): clear all of it, outside the pass.

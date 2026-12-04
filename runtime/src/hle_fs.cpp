@@ -75,8 +75,7 @@ constexpr uint32_t kTargetNotFound = 0x2EE202;  // fs 6001-ish: generic "not mou
 std::mutex g_fs;
 std::map<std::string, fs::path> g_mounts;
 // Open files: shared so a read in progress survives a close from another thread. Reads run outside g_fs (which
-// only guards the tables): one global lock made every streaming thread (Bink animations, FMOD banks) wait behind
-// any big read, felt as hitches.
+// only guards the tables), so a streaming thread (Bink animations, FMOD banks) never waits behind another's big read.
 struct File {
     FILE* f;
     std::string path;
@@ -124,9 +123,9 @@ struct Dir {
 };
 
 // The packed RomFS (tools/pack_romfs.py): <data root>/romfs.pak, when there, serves every RomFS file from one file
-// instead of the ~100,000 under extract/romfs. On a phone's memory card (exFAT, 128 KiB clusters) the loose files
-// took twice their size and each open was a slow lookup. Format: "NXRP", u32 version 1, u32 count, then per file
-// u16 path length, the path ('/' separated, relative to the RomFS), u64 offset, u64 size; the data after.
+// instead of the ~100,000 under extract/romfs (on an exFAT memory card loose files take twice their size and each open
+// is a slow lookup). Format: "NXRP", u32 version 1, u32 count, then per file u16 path length, the path ('/' separated,
+// relative to the RomFS), u64 offset, u64 size; the data after.
 struct Pak {
     FILE* f = nullptr;
     std::unordered_map<std::string, std::pair<int64_t, int64_t>> files;  // path -> (offset, size)
@@ -850,7 +849,7 @@ void MountAddOnContent(CPU& c) {  // Result (const char* name, int index, void* 
     c.x[0] = kOk;
 }
 
-// ---- SDK 16 additions (Super Mario Bros. Wonder) ---------------------------------------------------------------
+// ---- SDK 16 additions ------------------------------------------------------------------------------------------
 // MountRom(name) without a cache buffer, and ReadFile(size_t* out, FileHandle, s64, void*, size_t, const ReadOption&)
 // are the older calls with one argument less / more: the same functions serve them.
 

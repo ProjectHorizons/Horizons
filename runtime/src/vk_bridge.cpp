@@ -184,7 +184,7 @@ void w_vkEnumeratePhysicalDevices(CPU& c) {  // (instance, uint32_t* count, VkPh
         p_vkGetPhysicalDeviceProperties(b, &pb);
         return (pa.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) > (pb.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU);
     });
-    // Only one: a Switch has one GPU, and The Forge's Switch path leaves per-GPU arrays unset for the others.
+    // Only one: a Switch has one GPU, and a game built for it may leave per-GPU arrays unset for the others.
     if (all.size() > 1) all.resize(1);
     if (!all.empty()) {
         g_physical = all[0];
@@ -196,7 +196,7 @@ void w_vkEnumeratePhysicalDevices(CPU& c) {  // (instance, uint32_t* count, VkPh
     c.x[0] = ret_u64(bridge::enumerate(all, c.x[1], c.x[2]));
 }
 
-// The Forge's Switch build keeps queue create infos in a 4-entry array; desktop GPUs expose more families
+// A game built for the Switch may keep queue create infos in a small fixed array; desktop GPUs expose more families
 // (video decode/encode, optical flow). Report the first three: indices stay valid, family 0 does everything.
 constexpr uint32_t kMaxQueueFamilies = 3;
 

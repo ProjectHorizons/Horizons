@@ -18,8 +18,8 @@
 
 namespace nx {
 
-// NX_DISPLAY_HZ=<hz> (30..360; study fps-unlock-1710): the host vsync event and the present unit run at <hz> instead of
-// 60. Experimental: Wonder's logic steps one 1/60 s unit per present interval, so above 60 the game runs fast.
+// NX_DISPLAY_HZ=<hz> (30..360): the host vsync event and the present unit run at <hz> instead of 60. Experimental: a
+// game whose logic steps one 1/60 s unit per present interval runs fast above 60.
 uint64_t display_period_ns() {
     static const uint64_t p = [] {
         const char* e = std::getenv("NX_DISPLAY_HZ");
@@ -37,7 +37,7 @@ uint64_t display_period_ns() {
 // although the count stays at 30 fps. With them, the vsync event fires on the display's ticks, the present pacing
 // uses their period, and each present is held until the vblank before its own (vblank_hold). Measured at the start, and
 // again only when the window's display changes or its vblanks stop, with the timed tick until the new rate is known.
-// NX_REAL_VSYNC=0: the timed tick, as before.
+// NX_REAL_VSYNC=0: the timed tick.
 std::atomic<uint64_t> g_vblanks{0};       // real vblanks seen
 std::atomic<int> g_per_tick{0};           // real vblanks per 60 Hz tick; 0: none (timed)
 std::atomic<uint64_t> g_tick_period{0};   // the measured 60 Hz tick, ns
@@ -68,7 +68,7 @@ void vblank_hold() {
         });
     }
     // Its due vblank, unless the wait ended before it: the next frame is then counted from the vblank this one shows
-    // at. Counted from its due one, each frame fell further behind and waited the whole 100 ms.
+    // at, or each frame would fall further behind.
     last = std::min(due, g_vblanks.load(std::memory_order_acquire) + 1);
 }
 

@@ -143,7 +143,7 @@ constexpr uint32_t kNsaUnavailable = (280u << 9) | 124u;
 
 std::shared_ptr<Service> manager_for_application() {
     auto s = std::make_shared<Service>("IManagerForApplication");
-    // CheckAvailability: always available, as before; offline, nifm already keeps the game off the network.
+    // CheckAvailability: always available; offline, nifm already keeps the game off the network.
     s->cmds[0] = [](IpcCtx&) { return 0u; };
     s->cmds[1] = [](IpcCtx& c) {  // GetAccountId (NetworkServiceAccountId)
         c.push<uint64_t>(nextendo::network_service_account_id());

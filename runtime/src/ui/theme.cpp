@@ -68,7 +68,7 @@ std::string find_font(bool cjk, const std::string& user_font) {
 }
 
 // True when stb can draw `cp` from face 0. CFF2 variable fonts (some Android Noto Sans builds) fail this and must
-// not be merged: one unreadable face fails the whole atlas, and the menu then falls back to "?" again.
+// not be merged: one unreadable face fails the whole atlas, and the menu then falls back to "?".
 bool file_draws(const std::string& path, int cp) {
     namespace fs = std::filesystem;
     std::ifstream in(fs::u8path(path), std::ios::binary);
@@ -86,7 +86,7 @@ bool file_draws(const std::string& path, int cp) {
 }
 
 // A font with Cyrillic and the rest of the extended ranges, merged under the menu font: rounded fonts such as
-// Quicksand have no Cyrillic, which then showed as "?" in Russian. Glyphs the menu font has keep its look.
+// Quicksand have no Cyrillic. Glyphs the menu font has keep its look.
 std::string find_cover_font(const std::string& latin) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -101,9 +101,8 @@ std::string find_cover_font(const std::string& latin) {
     return "";
 }
 
-// Dear ImGui 1.91 draws with stb_truetype, which reads TrueType and CFF but not CFF2. Android 15+ replaced
-// /system/fonts/NotoSansCJK-Regular.ttc with a CFF2 variable collection, so merging it failed the atlas and the
-// menu kept only a Latin font. Every missing glyph is then "?".
+// Dear ImGui 1.91 draws with stb_truetype, which reads TrueType and CFF but not CFF2. Android 15+ ships
+// /system/fonts/NotoSansCJK-Regular.ttc as a CFF2 variable collection, and merging it fails the whole atlas.
 int preferred_cjk_face(const std::string& lang) {
     if (lang == "zh-CN") return 2;  // Noto CJK collection: JP, KR, SC, TC, HK
     if (lang == "zh-TW") return 3;
@@ -239,10 +238,8 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     ImFontGlyphRangesBuilder cb;
     if (cjk) {
         // ChineseFull is every ideograph and GetGlyphRangesKorean is every Hangul syllable. Either one, from a
-        // complete system face, makes an atlas a phone will not build. The failure path then kept only the Latin
-        // font, so Korean (and a traditional menu) became "?" even after simplified Chinese worked. The menu's own
-        // characters are added from its strings below; simplified common and the Japanese list stay, they are the
-        // size that already fits.
+        // complete system face, makes an atlas a phone will not build. The menu's own characters are added from its
+        // strings below; simplified common and the Japanese list are small enough to fit.
 #if defined(__ANDROID__)
         if (lang == "ja") cb.AddRanges(io.Fonts->GetGlyphRangesJapanese());
         else if (lang != "ko") cb.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
@@ -276,9 +273,8 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
             f = io.Fonts->AddFontDefault(&d);
         }
         // Fredoka (the embedded title font) has no Cyrillic and little of Latin Extended: the embedded Nunito draws
-        // those, so a Russian title or button no longer depends on the system having one of the fonts above (Bazzite
-        // has none of those paths, and the launcher's titles were "???"). Merged glyphs only fill codepoints the
-        // font lacks, so the atlas grows by those alone.
+        // those, so a Russian title or button does not depend on the system having one of the fonts above. Merged
+        // glyphs only fill codepoints the font lacks, so the atlas grows by those alone.
         if (f && own.data && g_embedded_body.data && own.data != g_embedded_body.data) {
             ImFontConfig m;
             m.MergeMode = true;
@@ -317,9 +313,9 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
             m.FontNo = cjk_index;
             io.Fonts->AddFontFromFileTTF(extra.c_str(), px, &m, cjk_ranges.Data);
         }
-        // A phone's CJK face is often simplified Chinese only (Noto Sans SC, MiSans, HarmonyOS Sans). It draws 中,
-        // so it used to be the only face merged, and Hangul, kana and the traditional characters it lacks stayed
-        // "?". The embedded subset fills those holes. MergeMode keeps the system glyph where both have one.
+        // A phone's CJK face is often simplified Chinese only (Noto Sans SC, MiSans, HarmonyOS Sans): it draws 中 but
+        // lacks Hangul, kana and traditional characters. The embedded subset fills those holes. MergeMode keeps the
+        // system glyph where both have one.
         merge_embedded();
         return f;
     };
@@ -337,8 +333,8 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     fonts.body = add(std::round(20.0f * scale), g_embedded_body);
     fonts.title = add(std::round(30.0f * scale), g_embedded_title);
     fonts.icons = add_icons();
-    // A font file the atlas cannot use makes the whole build fail and leaves it empty (0x0): on Android the backend then
-    // made a zero-sized texture and the driver crashed. Then: the built-in font alone.
+    // A font file the atlas cannot use makes the whole build fail and leaves it empty (0x0), and a zero-sized texture
+    // crashes the Android driver. Then: the built-in font alone.
     unsigned char* px = nullptr;
     int w = 0, h = 0;
     auto built = [&] { return io.Fonts->Build() && (io.Fonts->GetTexDataAsRGBA32(&px, &w, &h), w > 0 && h > 0); };

@@ -6,13 +6,12 @@
 // socket discord-ipc-N in $XDG_RUNTIME_DIR, then in the Flatpak (Discord, Canary, Vesktop) and Snap folders there;
 // without it, in $TMPDIR or /tmp. A frame is {u32 opcode, u32 length} and JSON.
 //
-// config.ini, [discord]: enabled (default 1; the settings' Discord page, applied within 2 s), client_id (the Application ID of a Discord application, default
-// ACNHRecomp's: its name is what Discord shows), island (the island's name; else the save's), hemisphere
-// (north / south), large_image (default kEmblem)
-// and the small images winter, spring, summer, autumn (defaults: those names): Rich Presence art assets of that
-// application, or image URLs. trace = 1 logs the models that set the place to <data root>/discord_trace.txt. The texts
-// are in the settings screen's language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within
-// 20 s.
+// config.ini, [discord]: enabled (default 1; the settings' Discord page, applied within 2 s), client_id (the
+// Application ID of a Discord application, default ACNHRecomp's: its name is what Discord shows), island (the island's
+// name; else the save's), hemisphere (north / south), large_image (default kEmblem) and the small images winter,
+// spring, summer, autumn (defaults: those names): Rich Presence art assets of that application, or image URLs.
+// trace = 1 logs the models that set the place to <data root>/discord_trace.txt. The texts are in the settings screen's
+// language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within 20 s.
 #include <atomic>
 #include <chrono>
 #include <cstdint>

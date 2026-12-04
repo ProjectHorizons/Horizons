@@ -1,8 +1,8 @@
-// NVN command buffers (docs/NVN.md, N3): recording. Each nvnCommandBuffer* call appends a Cmd to the buffer's list;
+// NVN command buffers: recording. Each nvnCommandBuffer* call appends a Cmd to the buffer's list;
 // nvnCommandBufferEndRecording turns the list into an NVNcommandHandle, which the game submits (possibly many times)
 // or calls from other command buffers. Replaying into Vulkan is nvn_vk.cpp's job.
 //
-// Signatures from the game's call sites (nvn_trace.txt): SetRenderTargets(cmd, n, const NVNtexture* const* colors,
+// Signatures: SetRenderTargets(cmd, n, const NVNtexture* const* colors,
 // const NVNtextureView* const* views, const NVNtexture* depth, const NVNtextureView* depthView);
 // ClearColor(cmd, int index, const float* rgba, int channelMask); ClearDepthStencil(cmd, float depth [s0],
 // NVNboolean depthMask, int stencil, int stencilMask); SetViewport / SetScissor(cmd, int x, int y, int w, int h);
@@ -50,10 +50,9 @@ uint64_t used(uint64_t size, uint64_t base, size_t cmds, uint64_t per) {
 
 // A handle lives as long as its command memory: on the GPU a list is valid until the game records over the memory it
 // used, so a newer list recorded over the same bytes (our usage estimate, command_base) drops the older ones. Engines
-// record some lists once and call them for a long time: Wonder's file select called handles 0x77a/0x77b recorded ~100k
-// lists earlier, and every character's draw lists are recorded when a course loads and first called only after the
-// intro (a count limit dropped them before that and the characters were never drawn, docs/nvn/DEBUG.md #26).
-// kKeepHandles is only a safety net: past it the oldest lists that were used but not since they were queued go.
+// record some lists once and call them for a long time (draw lists recorded at a load and first called much later), so
+// a count limit would drop live lists. kKeepHandles is only a safety net: past it the oldest lists that were used but
+// not since they were queued go.
 struct HandleEntry {
     std::shared_ptr<CmdList> list;
     uint64_t queued = 0, used = 0;  // g_handle_clock values
@@ -65,11 +64,9 @@ struct HandleEntry {
 };
 uint64_t g_cross_pool_drops = 0;  // lists dropped by a list recorded in another pool (only with NX_CMD_REGION_OLD)
 
-// Where command memory is, for the overlap rule above: the pool's GPU address plus the offset. It was the
-// NVNmemoryPool* (the guest struct's address) plus the offset: pool structs sit a few hundred bytes apart while the
-// offsets reach megabytes, so a list recorded in one pool "overlapped" lists of another and dropped them. Wonder records
-// its draw lists when a course loads; a dropped one left its draws on the vertex buffers bound before them (exploded
-// geometry at course 1-1's start for the session, DEBUG-2 #90). NX_CMD_REGION_OLD=1: the old key.
+// Where command memory is, for the overlap rule above: the pool's GPU address plus the offset. Not the NVNmemoryPool*
+// (the guest struct's address): pool structs sit a few hundred bytes apart while the offsets reach megabytes, so a list
+// recorded in one pool would "overlap" lists of another and drop them. NX_CMD_REGION_OLD=1: the struct's address.
 uint64_t command_memory_address(uint64_t pool, uint64_t offset) {
     static const bool old = std::getenv("NX_CMD_REGION_OLD") != nullptr;
     if (!old)
@@ -78,8 +75,8 @@ uint64_t command_memory_address(uint64_t pool, uint64_t offset) {
 }
 std::map<uint64_t, std::pair<uint64_t, uint64_t>> g_regions;  // start -> (end, handle)
 std::mutex g_handles_lock;
-// Hashed (only found, inserted and erased by handle): a tree of ~20,000 live lists cost each submit's lookups a walk of
-// cache misses (command_list: ~4.7% of the replay thread on a Snapdragon 865).
+// Hashed (only found, inserted and erased by handle): a tree of tens of thousands of live lists cost each submit's
+// lookups a walk of cache misses.
 std::unordered_map<uint64_t, HandleEntry> g_handles = [] {
     std::unordered_map<uint64_t, HandleEntry> m;
     m.reserve(1 << 15);
@@ -90,12 +87,9 @@ constexpr size_t kKeepHandles = 1 << 18;
 uint64_t g_handle_clock = 0;
 std::atomic<uint64_t> g_next_handle{1};
 
-// The safety net counted g_handle_order, which keeps an entry for every list recorded, also those already dropped by
-// the overlap rule: past 2^18 lists ever recorded (2-3 minutes of play) it ran on every EndRecording and dropped any
-// live list not called in the last 2^18 recordings. The world map's lists, recorded at its first visit and not called
-// while Mario was in a course for 3 minutes, were gone on the way back: the map lavender with black wedges for good
-// (DEBUG-2 #77, #91). Now it counts live lists (g_handles) and stale queue entries are compacted away.
-// NX_HANDLES_OLD=1: the old count. NX_KEEP_HANDLES=<n>: the limit (to reproduce it quickly).
+// The safety net counts live lists (g_handles), and stale queue entries are compacted away: g_handle_order keeps an
+// entry for every list recorded, also those already dropped, so counting it dropped live lists not called for a few
+// minutes. NX_HANDLES_OLD=1: count g_handle_order. NX_KEEP_HANDLES=<n>: the limit (to reproduce it quickly).
 bool handles_old() {
     static const bool on = std::getenv("NX_HANDLES_OLD") != nullptr;
     return on;
@@ -324,12 +318,10 @@ bool trace_record() {
 // time in a presented frame for the storage it clears (the bound colour target 0, or the depth target), later ones are
 // dropped. For an engine that clears a target every time it binds it and, on the console, skips the clear when the
 // target was already cleared that frame (ACNH's clear-on-bind, main+37fb390: with every clear kept, a re-bind wiped
-// the depth pre-pass and the colour pass painted the back wall over the characters). Storage, not the NVNtexture:
-// the game re-initializes its texture structs many times a frame.
+// the depth pre-pass). Storage, not the NVNtexture: the game re-initializes its texture structs many times a frame.
 // Decided at replay (draw_clear, nvn_clears.cpp), where frames are the presents in queue order: the clear is recorded
-// with kClearOnce. Deciding it here by g_frame was wrong: the game records on its render threads while the main
-// thread presents, so a frame's later re-bind (the water's pass) often came just after g_frame moved on, counted as
-// the next frame's first clear and wiped the depth: the sea drawn over the pier, the player, the plaza.
+// with kClearOnce. Not here by g_frame: the game records on its render threads while the main thread presents, so a
+// frame's late re-bind can land after g_frame moved on.
 namespace {
 thread_local bool g_bind_clear = false;  // nvn_mark_bind_clear: the next clear of this thread is a bind's
 
@@ -472,7 +464,7 @@ void record(uint64_t guest, Cmd cmd, const void* blob, size_t size) {
     }
     CmdList& l = *cb->recording;
     // count_dispatches' scan (nvn_frames.cpp) kept up here, one compare per command on the recording thread: the
-    // game records its lists again every frame, so the replay thread scanned every command of the frame (~6% of it).
+    // game records its lists again every frame, so a scan on the replay thread would walk every command of the frame.
     if (l.scanned_size == l.cmds.size()) {
         if (cmd.op == Cmd::DispatchCompute) l.own_dispatches++;
         if (cmd.op == Cmd::CallList) l.calls.push_back(cmd.a[0]);
@@ -544,9 +536,8 @@ std::shared_ptr<CmdList> command_list(uint64_t handle) {
 }
 
 // A memory pool finalized: the lists recorded in its memory are gone with it (on the GPU they are invalid). GPU
-// addresses are never reused (gpu_alloc), so without this nothing records over them again and every course load's
-// lists stayed live for the session (+3,000-7,000 per course entry), until the safety net had to run again
-// (DEBUG-2 #91). NX_CMD_POOL_DROP=0: they stay.
+// addresses are never reused (gpu_alloc), so without this nothing records over them again and every load's lists
+// would stay live for the session. NX_CMD_POOL_DROP=0: they stay.
 void command_memory_released(uint64_t gpu, uint64_t size) {
     static const bool off = [] {
         const char* e = std::getenv("NX_CMD_POOL_DROP");

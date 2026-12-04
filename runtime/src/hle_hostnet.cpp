@@ -448,7 +448,7 @@ namespace {
 
 // Pia probes the NAT-check servers from a UDP socket bound to port P, closes it, and at once binds a new socket to P
 // for the session. A closed, bound, unconnected UDP socket is kept for a few seconds and becomes the next socket bound
-// to its address and port, so that P does not close in between (commit a4f096d: visits were turned down without this).
+// to its address and port, so that P does not close in between (visits are turned down otherwise).
 constexpr auto kKeepFor = std::chrono::seconds(3);
 constexpr int kMaxKept = 16;
 
@@ -958,8 +958,8 @@ void hostnet_Poll(CPU& c) {
     auto* fds = as<PollFd>(c.x[0]);
     const uint64_t n = c.x[1];
     const int timeout = int(c.x[2]);
-    // poll(nullptr, 0, ms) is a sleep (libcurl waits for its resolver thread this way): returning at once turned that
-    // wait into a busy loop that starved the resolver until curl's timeout (CURLE_OPERATION_TIMEDOUT, ens 2219-1028).
+    // poll(nullptr, 0, ms) is a sleep (libcurl waits for its resolver thread this way): returning at once would make
+    // that wait a busy loop that starves the resolver until curl's timeout (CURLE_OPERATION_TIMEDOUT, ens 2219-1028).
     if (n == 0) {
         if (timeout > 0) std::this_thread::sleep_for(std::chrono::milliseconds(timeout));
         return ret(c, 0);

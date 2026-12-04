@@ -125,15 +125,14 @@ Scale wanted(uint64_t present) {
     s *= plat::dynamic_render_scale();  // thermal.cpp: fewer rows while the GPU cannot keep up (output unchanged)
     s = std::clamp(s, 0.25, 2.0);  // 2: 2160 rows (4K)
     // Never more rows than the screen has (NX_UW_CAP=0: no cap). Taken here, in the scale every target and every
-    // shader patch uses: capping the targets alone (as uw_resize did) left the shaders that read a target by pixel
-    // position at the uncapped scale, and in a window of fewer rows than asked (1080 rows in a 720-row window, or
-    // Windows at 125-150% scaling) the 3D picture zoomed into its top left corner.
+    // shader patch uses: capping the targets alone would leave the shaders that read a target by pixel position at
+    // the uncapped scale, and in a window of fewer rows than asked the 3D picture would zoom into its top left corner.
     static const bool cap = !(std::getenv("NX_UW_CAP") && std::getenv("NX_UW_CAP")[0] == '0');
     if (const uint32_t rows = g_display_rows.load(std::memory_order_relaxed); cap && rows >= 240)
         s = std::min(s, double(rows) / (native * std::max(1.0, 1.0 / k)));
     // video.antialiasing / NX_AA supersampling: that many times the rows, scaled down again when presented. After the
-    // screen's cap, which is what it goes past (before it, 1.5x of a 1440-row window was capped back to 1440 rows: no
-    // supersampling at all). 3: 1.5x of a 2160-row (4K) screen.
+    // screen's cap, which is what it goes past (before it, the cap would undo it). 3: 1.5x of a 2160-row (4K)
+    // screen.
     std::string aa = setting("NX_AA", "video.antialiasing", "off");
     if (aa == "ssaa15") s *= 1.5;
     else if (aa == "ssaa2") s *= 2.0;
@@ -227,13 +226,12 @@ void uw_apply() {
 
 bool uw_widen_texture(Texture& t) {
     // Render targets (flags 8), the window textures (display, 1) and the scene colour (flags 0); not packaged assets (4).
-    // 2D arrays too (target 4): the island's 960x540x2 target (fmt 0x11) left at 16:9 smeared the right of a wider
-    // screen outdoors.
+    // 2D arrays too (target 4): a 960x540x2 target (fmt 0x11) left at 16:9 smears the right of a wider screen.
     static const bool off = std::getenv("NX_SCREEN_SCALE") && std::getenv("NX_SCREEN_SCALE")[0] == '0';
     if (off || (t.target != 1 && t.target != 4) || (t.flags & 4) || t.width < 16 || t.height < 9) return false;
     // Pitch-linear (a stride) and smaller than the screen: a picture the CPU reads or writes at the game's size.
     // Happy Home Paradise decodes each photo's JPEG into a 960x540 one, and draws a new photo into another it copies
-    // out to encode; widened, the first was cleared and the second read back from the wrong region (blank photos).
+    // out to encode; widened, the first would be cleared and the second read back from the wrong region.
     // The screen-sized one (the camera's 1280x720 photo) keeps the screen scale for the album.
     if (t.stride && t.width != 1920 && t.width != 1280) return false;
     double r = double(t.width) / double(t.height);
@@ -354,8 +352,8 @@ void uw_resize(Texture& t) {
     }
     double sx = double(c.s) * std::max(1.0, double(c.k)), sy = double(c.s) * std::max(1.0, 1.0 / double(c.k));
     // Never more rows than the screen has: in handheld mode the scale that takes the 720-row targets to the asked
-    // rows (x1.25 for 900) also took the game's 1080-row output to 1350 rows on a 1080-row phone, and the composite,
-    // the frame generation and the present ran at 3000x1350 to be scaled down again. NX_UW_CAP=0: as before.
+    // rows would also take the game's 1080-row output past the rows of a 1080-row screen, to be scaled down again.
+    // NX_UW_CAP=0: no cap.
     static const bool cap = !(std::getenv("NX_UW_CAP") && std::getenv("NX_UW_CAP")[0] == '0');
     // The scene's targets are capped by the scale itself (wanted()): the shaders that read targets by pixel position
     // scale with it. Only targets taller than the scene (handheld mode's 1080-row window textures over a 720-row scene)
@@ -429,19 +427,18 @@ void uw_scan(uint64_t present) {
 }
 
 // ---- camera aspect -----------------------------------------------------------------------------------------------
-// The game draws its views through sead::PerspectiveProjection objects (acnh_types.h). ACNH 3.0.2's vtable is
+// The game draws its views through sead::PerspectiveProjection objects (acnh_types.h). Its vtable is
 // main+0x4a65608 (with NX_UW_SCAN every {fovy, sin, cos, tan, 16/9} on the heap sits 0xB0 into an object with that
-// vptr); its slot 11, doUpdateMatrix (main+37e5958), makes the projection matrix from near, tan(fovy / 2), aspect and
+// vptr); its slot 11, doUpdateMatrix (main+37e5968), makes the projection matrix from near, tan(fovy / 2), aspect and
 // offset whenever the object is dirty. An instruction hook on its first instruction (games/acnh/hooks.txt, x0 = this)
 // sets the aspect to k * 16/9 before the matrix is made: the Hor+ view (same vertical field of view, wider horizontal);
 // a narrower picture (k < 1) also gets a taller field of view, tan(fovy' / 2) = tan(fovy / 2) / k (Vert+). The fields
 // are rewritten, not only the matrix, so the game's own getters (culling) agree with it. The objects the hook has seen
 // are kept; at each present they are rewritten again and marked dirty when the wanted k changed (a window resize), so a
 // view the game does not touch every frame follows too. A projection whose aspect the game set to something else
-// (shadow and cube-map views) is left alone; a field of view the game changes is followed. (Before the hook, the
-// objects were found by a heap scan every 2 s: 0.7-1.8 s of a core each time.)
+// (shadow and cube-map views) is left alone; a field of view the game changes is followed.
 namespace {
-constexpr uint64_t kProjectionVtable = 0x4a65608;  // sead::PerspectiveProjection's vptr (main+, 3.0.2)
+constexpr uint64_t kProjectionVtable = 0x4a65608;  // sead::PerspectiveProjection's vptr (main+)
 struct Camera {
     bool skip = false;                     // not widened (see projection_update)
     uint32_t aspect_set = 0, fov_set = 0;  // what was written last
@@ -464,7 +461,7 @@ uint32_t bits_of(float f) {
 }
 
 // A remembered object's memory can be unmapped since (the game shrinks its heap, unmaps physical memory): reading it
-// then crashed the game at the next aspect change. Read only what the memory map says is still readable.
+// then would crash the game at the next aspect change. Read only what the memory map says is still readable.
 bool readable(uint64_t object, uint64_t size) {
     const VmInfo v = vm_query(object);
     return v.state != kMemFree && v.state != kMemInaccessible && (v.perm & 1) && object + size <= v.addr + v.size;
@@ -502,10 +499,9 @@ void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
     else if (f != c.fov_set) c.fov_base = f;      // the game changed the field of view
     uint32_t fov = c.fov_base;
     // A taller screen (4:3, 16:10) keeps the game's vertical field of view and sees less at the sides (Hor-): with
-    // the field made taller (Vert+) the corners showed ground the game had culled, blue blocks at the edges.
-    // NX_UW_VERT_PLUS=1: the taller field as before.
+    // the field made taller (Vert+) the corners would show ground the game culled.
     // Only the world's cameras: the game's are narrow (a 22 degree vertical field, 0.384 rad). The 3D screens of the UI
-    // (the map app, the NookPhone: 40 degrees, far plane 10000) keep Vert+, or their sides were cut off.
+    // (the map app, the NookPhone: 40 degrees, far plane 10000) keep Vert+, or their sides would be cut off.
     // NX_UW_VERT_PLUS=1: Vert+ for all.
     static const bool vert_plus = std::getenv("NX_UW_VERT_PLUS") && std::getenv("NX_UW_VERT_PLUS")[0] == '1';
     const bool world = f32_of(c.fov_base) < 0.5f;
@@ -523,8 +519,8 @@ void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
     // Temporal AA (nvn_temporal.cpp): the world's cameras get this frame's jitter in their offset (a fraction of the
     // frustum) on top of the game's own, which is followed when the game sets it again. The game copies
     // projections it has seen jittered (field and room copies of the main one): an offset under a pixel's width is
-    // ours, not the game's, so its own is 0 then (taken as is, the copies were jittered twice).
-    // Not the 3D UI layer's, which DLSS / FSR never see: jittered, the design editor's easel shook.
+    // ours, not the game's, so its own is 0 then (taken as is, the copies would be jittered twice).
+    // Not the 3D UI layer's, which DLSS / FSR never see: jittered, it would shake.
     if (world && temporal_on() && !is_ui_projection(p)) {
         const uint32_t ox = bits_of(p->offset[0]), oy = bits_of(p->offset[1]);
         auto own = [](uint32_t b) { return std::fabs(f32_of(b)) < 0.002f ? 0.0f : f32_of(b); };
@@ -545,7 +541,7 @@ bool camera_off() {
     return off;
 }
 
-// main+37e5958, sead::PerspectiveProjection::doUpdateMatrix(this = x0, Matrix44f* dst = x1), before its first load.
+// main+37e5968, sead::PerspectiveProjection::doUpdateMatrix(this = x0, Matrix44f* dst = x1), before its first load.
 void projection_update(CPU& c) {
     const uint64_t object = c.x[0];
     if (camera_off() || !is_projection(object)) return;
@@ -554,9 +550,9 @@ void projection_update(CPU& c) {
     auto it = g_cams.find(object);
     if (it == g_cams.end()) {
         it = g_cams.emplace(object, Camera{}).first;
-        // The HUD's minimap renders the island through a camera of its own (updated from main+376d214 in 3.0.2,
-        // +0x10 in 3.0.3): widened, the map came out squeezed into the right of its frame. NX_UW_SKIP_LR=<offset>:
-        // another call site's cameras left alone too (bisecting).
+        // The HUD's minimap renders the island through a camera of its own (updated from main+376d224): widened, the
+        // map comes out squeezed into the right of its frame. NX_UW_SKIP_LR=<offset>: another call site's cameras left
+        // alone too (bisecting).
         static const uint64_t skip_lr = std::getenv("NX_UW_SKIP_LR") ? std::strtoull(std::getenv("NX_UW_SKIP_LR"), nullptr, 16) : 0;
         const uint64_t lr = c.x[30] - kModuleBase;
         if (lr == 0x376d214 || lr == 0x376d224 || (skip_lr && lr == skip_lr)) it->second.skip = true;
@@ -577,11 +573,11 @@ void projection_update(CPU& c) {
     rewrite(object, it->second, k, false);  // made right after this: no need to mark it
 }
 
-// main+37e572c (3.0.3: +37e573c), sead::Projection::project(this, Vector3f* dst, const Vector3f& view_pos) once dst
+// main+37e573c, sead::Projection::project(this, Vector3f* dst, const Vector3f& view_pos) once dst
 // holds the point on screen (-1..1), before its epilogue (this = x20, dst = x19). The game places 2D things over the
-// world with it (the tool ring around the player); with temporal AA's jitter in the matrix they shook a pixel each
-// frame. The jitter is taken back out: an offset o makes the matrix's [0][2] / [1][2] 2 * o, which moves a point by
-// -2 * o on screen (w = -z).
+// world with it (the tool ring around the player); with temporal AA's jitter in the matrix they would shake a pixel
+// each frame. The jitter is taken back out: an offset o makes the matrix's [0][2] / [1][2] 2 * o, which moves a point
+// by -2 * o on screen (w = -z).
 void projection_project(CPU& c) {
     const uint64_t object = c.x[20];
     std::lock_guard lk(g_cam_lock);
@@ -595,13 +591,11 @@ void projection_project(CPU& c) {
     dst[1] += 2.0f * (p->offset[1] - cam.offset_base[1]);
 }
 }  // namespace
-NX_HOOK(0x37e5958, projection_update);
-NX_HOOK(0x37e5968, projection_update);  // 3.0.3 (games/acnh/hooks-3.0.3.txt): the same function 0x10 further
-NX_HOOK(0x37e572c, projection_project);
-NX_HOOK(0x37e573c, projection_project);  // 3.0.3
+NX_HOOK(0x37e5968, projection_update);
+NX_HOOK(0x37e573c, projection_project);
 
 // ---- UI projection -------------------------------------------------------------------------------------------------
-// sead::OrthoProjection (vtable main+0x4a65688): its doUpdateMatrix (main+37e5b5c, slot 11) makes the matrix from those
+// sead::OrthoProjection (vtable main+0x4a65688): its doUpdateMatrix (main+37e5b6c, slot 11) makes the matrix from those
 // whenever the object is dirty. The game's 2D layers (nn::ui2d layouts) are drawn through such projections of the 16:9
 // screen in layout units (-960..960 by 540..-540). An instruction hook on its first instruction (x0 = this) widens a
 // 16:9 one by k (or makes it taller by 1 / k), about its middle: the layouts then span the whole target, unstretched,
@@ -609,7 +603,7 @@ NX_HOOK(0x37e573c, projection_project);  // 3.0.3
 // change of k, and values the game sets again are followed. Projections of other shapes (shadow maps, square targets)
 // are left alone. NX_UW_ORTHO=0: off (the UI is then squeezed by its draws, nvn_draw.cpp).
 namespace {
-constexpr uint64_t kOrthoVtable = 0x4a65688;  // sead::OrthoProjection's vptr (main+, 3.0.2)
+constexpr uint64_t kOrthoVtable = 0x4a65688;  // sead::OrthoProjection's vptr (main+)
 struct Ortho {
     uint32_t set[4] = {};  // top, bottom, left, right written last
     float base[4] = {};    // the game's own
@@ -648,14 +642,14 @@ void rewrite_ortho(uint64_t object, Ortho& o, float k, bool dirty) {
     if (changed && dirty) p->base.dirty = p->base.device_dirty = true;
 }
 
-// Off unless NX_UW_ORTHO=1: widening the 2D projections left ghosts of the 3D scene in the Nook Inc. scenes at 21:9;
+// Off unless NX_UW_ORTHO=1: widening the 2D projections leaves ghosts of the 3D scene in the Nook Inc. scenes at 21:9;
 // the UI squeeze (nvn_draw.cpp) lays them out right.
 bool ortho_off() {
     static const bool off = !(std::getenv("NX_UW_ORTHO") && std::getenv("NX_UW_ORTHO")[0] == '1');
     return off;
 }
 
-// main+37e5b5c, sead::OrthoProjection::doUpdateMatrix(this = x0, Matrix44f* dst = x1), before its first load.
+// main+37e5b6c, sead::OrthoProjection::doUpdateMatrix(this = x0, Matrix44f* dst = x1), before its first load.
 void ortho_update(CPU& c) {
     const uint64_t object = c.x[0];
     if (ortho_off() || !is_ortho(object)) return;
@@ -675,8 +669,7 @@ void ortho_update(CPU& c) {
     rewrite_ortho(object, it->second, k, false);  // made right after this
 }
 }  // namespace
-NX_HOOK(0x37e5b5c, ortho_update);
-NX_HOOK(0x37e5b6c, ortho_update);  // 3.0.3 (games/acnh/hooks-3.0.3.txt): the same function 0x10 further
+NX_HOOK(0x37e5b6c, ortho_update);
 
 bool uw_ortho_on() { return !ortho_off(); }
 
@@ -746,7 +739,7 @@ void uw_cameras(uint64_t present) {
 }
 
 // ---- UI layouts ----------------------------------------------------------------------------------------------------
-// The UI is nn::ui2d. Its panes (ACNH 3.0.2's nn::ui2d::Pane, acnh_types.h, vtable main+474d1f8; Picture
+// The UI is nn::ui2d. Its panes (nn::ui2d::Pane, acnh_types.h, vtable main+474d1f8; Picture
 // main+474d418, Window main+474de58): Pane::Calculate (main+27d4c0, slot
 // 0x98; Picture, Window and TextBox call it first) makes the global matrix from them (main+27d74c): a pane whose
 // basePosition bits 4-5 / 6-7 name its parent's left/right or top/bottom edge is placed from the parent's size.
@@ -857,9 +850,9 @@ void pane_calculate(CPU& c) {
     auto it = g_panes.find(pane);
     if (k == 1.0f && it == g_panes.end()) return;  // nothing changed yet
     PaneFix& fix = it != g_panes.end() ? it->second : g_panes[pane];
-    // Taller than 16:9 (16:10, 4:3): layouts keep the 16:9 height, in the middle. A root made taller sent what is
-    // anchored to its bottom edge out of place (the dialogue's "next" arrow under its box at 16:10), while the box,
-    // placed from the middle, stayed. Backgrounds still cover the whole target (below). NX_UW_TALL_EDGES=1: taller.
+    // Taller than 16:9 (16:10, 4:3): layouts keep the 16:9 height, in the middle. A root made taller would send what
+    // is anchored to its bottom edge out of place (the dialogue's "next" arrow under its box), while the box, placed
+    // from the middle, stays. Backgrounds still cover the whole target (below). NX_UW_TALL_EDGES=1: taller.
     static const bool tall_edges = std::getenv("NX_UW_TALL_EDGES") && std::getenv("NX_UW_TALL_EDGES")[0] == '1';
     const float kx = std::max(1.0f, k), ky = tall_edges ? std::max(1.0f, 1.0f / k) : 1.0f;
     if (root) {
@@ -894,9 +887,9 @@ void pane_calculate(CPU& c) {
     const auto r = top ? g_panes.find(top) : g_panes.end();
     if (group) {
         // A group placed at an edge of the 16:9 screen (the footer's button hints at x = +-960, a clock in a corner):
-        // its place in the outer eighth of the layout (the keyboard's outer key columns, at 86%, are not), and not itself
-        // as wide as the screen. Moved outward by the
-        // width (or height) the target adds on that side, so it stays at the edge of the window.
+        // its place in the outer eighth of the layout (the keyboard's outer key columns, at 86%, are not), and not
+        // itself as wide as the screen. Moved outward by the width (or height) the target adds on that side, so it
+        // stays at the edge of the window.
         follow(p, p->translate, fix.tset, fix.tbase, nullptr);
         const Pane* parent = p->parent;
         const float pm00 = parent->global_matrix[0][0], pm11 = parent->global_matrix[1][1];
@@ -952,18 +945,19 @@ void pane_calculate(CPU& c) {
         if (tall && !wide && hw > W * 0.7f) tall = false;
         full = (wide && kx > 1.0f) || (tall && ty > 1.0f) || (wide && tall);
         // Already as large as the whole target on the axes that grew (the NookPhone's 2940x2272 frame around its
-        // screen, a glow scaled up by its animation): scaling it moved its cut-out off the phone, a dark band beside it.
-        // Its own size, without the scale written here last frame: with it, a 1920-wide background covered exactly
-        // as much as the target, was taken for one already that large and given its own scale back, every other frame
-        // (the sides of loading screens and menus flickered at 21:9).
+        // screen, a glow scaled up by its animation): scaling it would move its cut-out off the phone.
+        // Its own size, without the scale written here last frame: with it, a 1920-wide background covering exactly
+        // as much as the target would be taken for one already that large and given its own scale back, every other
+        // frame (a flicker at the sides).
         const float TW = r->second.base[0] * 0.5f * kx, TH = r->second.base[1] * 0.5f * ty;
         const float hw1 = hw / fix.applied[0], hh1 = hh / fix.applied[1];
         if (full && (kx <= 1.0f || (mx - hw1 <= -TW && mx + hw1 >= TW)) &&
             (ty <= 1.0f || (my - hh1 <= -TH && my + hh1 >= TH)))
             full = false;
         // A band as tall as the layout on one side (to the middle at most), past its edge (the circle wipe's P_L_00 /
-        // P_R_00, 1019 wide, to 1125 of 960; they meet in the middle when it closes): stretched outward about its inner edge, so its outer edge passes the target's by as much. The
-        // squeeze left the scene showing beside it.
+        // P_R_00, 1019 wide, to 1125 of 960; they meet in the middle when it closes): stretched outward about its
+        // inner edge, so its outer edge passes the target's by as much. The squeeze alone would leave the scene
+        // showing beside it.
         const float cur = fix.base[0] != 0.0f ? p->scale[0] / fix.base[0] : 1.0f;
         const float hw0 = cur > 0.0f ? hw / cur : hw, half = r != g_panes.end() ? r->second.base[0] * 0.5f : 0.0f;
         if (!full && r != g_panes.end() && !nested && kx > 1.0f && !wide && tall_cover(my, hh, H) && m00 > 0.0f &&

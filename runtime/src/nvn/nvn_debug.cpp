@@ -1,4 +1,4 @@
-// Debug readback of any NVN texture (docs/NVN.md): NX_DUMP_TEXTURES=<hex NVNtexture*>[,...] writes, at every frame
+// Debug readback of any NVN texture: NX_DUMP_TEXTURES=<hex NVNtexture*>[,...] writes, at every frame
 // NX_DUMP_FRAMES dumps, each listed texture's level 0 / layer 0 to <data root>/frames/NNNNN_<texture>.ppm. The image
 // is blitted to RGBA8 first, so float and packed formats come out as the GPU would display them (clamped to 0..1).
 // Runs under the GPU lock, after the frame's work completed, on its own command buffer.
@@ -256,7 +256,7 @@ uint32_t frame_dump_every() {
 
 // NX_DUMP_FRAMES, or on demand while playing: a file named dump_frames in the data folder (optionally holding
 // "<count> [<every>]", default 40 frames, every 2nd) dumps the next presented frames, then is deleted. The game runs
-// at full speed until then, for glitches that only show in a long session (DEBUG-2 #77). Checked once a second.
+// at full speed until then, for glitches that only show in a long session. Checked once a second.
 bool frame_dump_due(uint64_t presents) {
     static uint64_t left = 0, every = 2, next_check = 0;
     if (presents >= next_check && plat::live_files()) {
@@ -273,8 +273,8 @@ bool frame_dump_due(uint64_t presents) {
         }
     }
     if (left && presents % every == 0) return left--, true;
-    // NX_DUMP_EVERY_S=<seconds> (study fps-unlock-1710): a dump every <seconds> of wall time since the first present, so
-    // runs at different frame rates are compared at equal wall times. The wall time is logged with the present number.
+    // NX_DUMP_EVERY_S=<seconds>: a dump every <seconds> of wall time since the first present, so runs at different
+    // frame rates are compared at equal wall times. The wall time is logged with the present number.
     static const double every_s = std::getenv("NX_DUMP_EVERY_S") ? std::atof(std::getenv("NX_DUMP_EVERY_S")) : 0.0;
     if (every_s > 0) {
         static uint64_t t0 = 0, next_ns = 0, last_presents = ~0ull;
@@ -308,7 +308,7 @@ Readback g_readback;
 bool frame_dump_record(VkCommandBuffer cb, GpuImage& img) {
     VkDevice d = vk_device();
     // 8-bit colour, or RGBA16F: the window's textures with HDR output on (nvn_image.cpp), which the first-picture
-    // probe has to read too (else the window stayed hidden behind the launcher for the 60 s fallback)
+    // probe has to read too (else the window stays hidden behind the launcher until the 60 s fallback)
     const bool half = img.format == VK_FORMAT_R16G16B16A16_SFLOAT;
     if (img.format != VK_FORMAT_R8G8B8A8_UNORM && img.format != VK_FORMAT_R8G8B8A8_SRGB &&
         img.format != VK_FORMAT_B8G8R8A8_UNORM && !half)
@@ -511,7 +511,7 @@ bool debug_snap_wanted(uint64_t draw) {
     // which it is read (checked once a second, then deleted): those draws are snapped as listed in NX_SNAP_DRAWS.
     static std::vector<uint64_t> live;
     static uint64_t next_check = 0, calls = 0;
-    // The clock every 4096 draws, not every draw (it was ~1% of the replay thread): about once a second still.
+    // The clock every 4096 draws, not every draw: about once a second still.
     if (uint64_t now = (calls++ & 4095) ? 0 : plat::monotonic_ns(); now >= next_check && now) {
         next_check = now + 1'000'000'000;
         const std::string path = plat::data_root() + "/snap_draws";

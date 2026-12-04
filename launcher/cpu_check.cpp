@@ -1,6 +1,6 @@
 // The packages carry two players: acnh, built for x86-64-v3 (AVX2, FMA, BMI1/2, F16C, LZCNT, MOVBE: /arch:AVX2,
 // -march=x86-64-v3), and acnh_compat, built for x86-64-v2 (SSE4.2, POPCNT: CMake's NX_X86_LEVEL=v2), for the CPUs
-// without AVX2 (ACNHRecomp #46). The game folder's library is built at the level of the CPU that prepares it
+// without AVX2. The game folder's library is built at the level of the CPU that prepares it
 // (gamelib.cpp). On a CPU below x86-64-v2 neither runs: they would stop at the first such instruction (0xc000001d on
 // Windows). The launcher itself is built without any of it (launcher.cmake), so it can say why instead.
 #include "launcher.h"

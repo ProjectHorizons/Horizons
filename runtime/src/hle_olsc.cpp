@@ -75,7 +75,7 @@ std::mutex g_state_lock;
 fs::path state_path() { return fs::u8path(saves::backups_folder()) / "island_backup.txt"; }
 
 // Never path::string(): on Windows it converts to the ANSI code page and throws for a character that has none there
-// (a Korean island name on an English system: the game closed at boot, at the first olsc command).
+// (a Korean island name on an English system).
 std::string utf8(const fs::path& p) {
     auto s = p.u8string();
     return std::string(s.begin(), s.end());

@@ -1,7 +1,7 @@
-// Where a frame's threads run, and how evenly frames reach the display (docs/nvn/android-perf/PLAN.md, phase 0 and
-// R2). Every 600 ticks each frame thread logs which kind of core it was found on (Android: clusters by their highest
-// clock, little/mid/prime on a Snapdragon 8 Gen 2) and how much of the wall clock it spent on a CPU; the presenting
-// thread also logs a histogram of the intervals between presents and the thermal headroom.
+// Where a frame's threads run, and how evenly frames reach the display. Every 600 ticks each frame thread logs which
+// kind of core it was found on (Android: clusters by their highest clock, little/mid/prime on a Snapdragon 8 Gen 2)
+// and how much of the wall clock it spent on a CPU; the presenting thread also logs a histogram of the intervals
+// between presents and the thermal headroom.
 //
 // NX_AFFINITY (Android): 1 puts the thread that replays and presents on the fastest cluster and the game's main
 // thread on the middle ones; 2 puts both on everything but the slowest cluster. Re-applied every 60 ticks (Android
@@ -86,8 +86,7 @@ const Cpus& cpus() {
 }
 
 int affinity_mode() {
-    // 1 by default: on the S20 FE's island 595 of 600 game frames came 31-36 ms apart (422 with the scheduler
-    // placing the threads, the rest 25-31 and 36-50 ms).
+    // 1 by default: frames reach the display more evenly than with the scheduler placing the threads.
     static const int m = [] {
         const char* e = std::getenv("NX_AFFINITY");
         return e ? std::atoi(e) : 1;
@@ -151,8 +150,7 @@ void thread_counters(uint64_t& cpu_ns, long faults[2], long switches[2]) {
 
 // Linux desktop (power-profiles-daemon): under its power-saver profile (and a laptop's "low-power" platform profile)
 // the CPU's energy preference is "power" and the package power limit low; the game's threads, which wake every few
-// milliseconds and sleep again, then run at a fraction of the clock: on the Intel laptop of docs/nvn/studies/
-// intel-60fps-1710.md the same scripted scene ran at 54 fps under power-saver and at 60 under performance. A helper
+// milliseconds and sleep again, then run at a fraction of the clock and can miss 60 fps. A helper
 // (`powerprofilesctl launch -p performance -- tail --pid=<us> -f /dev/null`, the way GameMode and Steam do it) holds
 // the profile until this process ends; the daemon puts the user's profile back by itself. Nothing happens when
 // powerprofilesctl or the daemon is missing. NX_POWER_PROFILE=0 never asks.
@@ -181,8 +179,8 @@ void request_performance_profile() {
 #endif
 }
 
-// A helper of the frame (the Vulkan recording thread, the presenter): with NX_AFFINITY, on the game main thread's cores.
-// Unplaced, the recorder ran on the little cores of a Snapdragon 865 and the replay waited for it at every submit.
+// A helper of the frame (the Vulkan recording thread, the presenter): with NX_AFFINITY, on the game main thread's
+// cores. Unplaced, the recorder can land on little cores and the replay waits for it at every submit.
 void frame_helper_tick() {
 #if defined(__ANDROID__)
     thread_local uint32_t n = 0;

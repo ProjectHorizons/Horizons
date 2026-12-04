@@ -2462,7 +2462,7 @@ double g_opening_since = -1;
 
 void play() {
     if (g_opening_since >= 0) return;  // already starting
-    if (const char* missing = cpu_missing_feature()) {  // the game would stop at once (issue #46)
+    if (const char* missing = cpu_missing_feature()) {  // the game would stop at once
         g_banner = trf("launcher.cpu_unsupported", missing);
         g_autostart_at = -1;
         return;
@@ -3045,8 +3045,8 @@ void saves_popup() {
                 ImGuiContext& gui = *ImGui::GetCurrentContext();
                 ImGui::EndChild();
                 ImVec2 a = tile_min, b(tile_min.x + tile_w, tile_min.y + tile_h);
-                // Unclipped hit test — IsMouseHoveringRect(..., clip=true) against the grid
-                // ClipRect was missing the tiles after the open animation settled.
+                // Unclipped hit test: IsMouseHoveringRect(..., clip=true) against the grid's ClipRect misses the tiles
+                // after the open animation settles.
                 const ImVec2 mp = ImGui::GetIO().MousePos;
                 const bool mouse_over = mp.x >= a.x && mp.x < b.x && mp.y >= a.y && mp.y < b.y;
                 const bool nav_here = gui.NavInputSource == ImGuiInputSource_Gamepad && gui.NavIdIsAlive &&
@@ -4076,7 +4076,7 @@ void page_credits() {
     credit_entry("ACNH 60 FPS + SpeedFix", tr("launcher.credits.ref.speedfix"),
                  "https://github.com/tmouh/acnh-60fps");
     credit_entry("NookKit", tr("launcher.credits.ref.nookkit"), "https://github.com/acnhmodding/nookkit");
-    credit_entry("SDL3, Capstone, Unicorn, libvpx, libvorbis, FSR 1", tr("launcher.credits.ref.libs"));
+    credit_entry("SDL3, Capstone, libvpx, libvorbis, FSR 1", tr("launcher.credits.ref.libs"));
     credit_entry("Fredoka, Nunito, Lucide, IconFontCppHeaders", tr("launcher.credits.ref.fonts"));
     credit_entry("LASRecomp", tr("launcher.credits.ref.las"), "https://github.com/peiikai/LASRecomp");
     credit_entry("SwitchRecomp", tr("launcher.credits.ref.switchrecomp"), "https://github.com/bgyss/SwitchRecomp");
@@ -4403,8 +4403,8 @@ bool pages_draw(float scale, ImFont* title, ImFont* icons) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, paper_page ? col4(kPaper) : ImVec4(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, S(22));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(14), S(12)));
-    // A page that overflows by a few pixels only (rounding, the buttons' lip) does not scroll: the wheel moved the
-    // home page by that much with nothing to see. Its overflow from the last frame.
+    // A page that overflows by a few pixels only (rounding, the buttons' lip) does not scroll: the wheel would move
+    // the page by that much with nothing to see. Its overflow from the last frame.
     static float overflow[int(Page::Count)] = {};
     const bool still = overflow[int(g_page)] < S(12);
     ImGui::BeginChild("##page", ImVec2(0, -footer), ((paper_page ? ImGuiChildFlags_AlwaysUseWindowPadding : ImGuiChildFlags_None) | ImGuiChildFlags_NavFlattened),
@@ -4414,7 +4414,7 @@ bool pages_draw(float scale, ImFont* title, ImFont* icons) {
     ImGui::PopStyleColor();
     g_nav_section = 1;
     // The short pages sit in the middle of the card: their height from the last frame. The offset is whole pixels:
-    // ImGui rounds item positions down, so a fractional start changed the measured height and the page bobbed by a
+    // ImGui rounds item positions down, so a fractional start changes the measured height and the page bobs by a
     // pixel every frame.
     static float content_h[int(Page::Count)] = {};
     const int pi = int(g_page);

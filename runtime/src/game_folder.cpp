@@ -1,8 +1,7 @@
 // The desktop player's game code: game/<platform>/lib<game>_game from the game folder prepared by the launcher
-// (prepare/, or ACNHRecomp-Importer before it)
-// (NX_GAME_DYNAMIC, CMake's NX_GAME_FROM_FOLDER), as the Android app loads lib<game>_game.so. The executable holds no
-// game code: it exports the runtime's calls (NX_GAME_API) and refuses a library built against other runtime headers
-// (NX_GAME_ABI).
+// (prepare/, or ACNHRecomp-Importer before it) (NX_GAME_DYNAMIC, CMake's NX_GAME_FROM_FOLDER), as the Android app loads
+// lib<game>_game.so. The executable holds no game code: it exports the runtime's calls (NX_GAME_API) and refuses a
+// library built against other runtime headers (NX_GAME_ABI).
 #if defined(NX_GAME_DYNAMIC) && !defined(__ANDROID__)
 
 #include <cstring>

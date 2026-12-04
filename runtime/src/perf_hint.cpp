@@ -1,8 +1,8 @@
-// Performance hints (docs/nvn/ANDROID-PORT.md A5, DEBUG-2.md #84): on Android the threads that make a frame (the
-// game's render thread, which also replays NVN, and the presenting one) join an ADPF session (APerformanceHint,
-// Android 13+) with the frame period as its target, and each frame's duration is reported. The system then raises the big cores'
-// clocks when a frame runs late instead of guessing from load, which on phones keeps a steady 60 fps cooler and faster
-// than the default governor. The API is looked up with dlsym, so older Android versions just go without.
+// Performance hints: on Android the threads that make a frame (the game's render thread, which also replays NVN, and
+// the presenting one) join an ADPF session (APerformanceHint, Android 13+) with the frame period as its target, and
+// each frame's duration is reported. The system then raises the big cores' clocks when a frame runs late instead of
+// guessing from load, which keeps a steady 60 fps cooler and faster than the default governor. The API is looked up
+// with dlsym, so older Android versions just go without.
 // The target and the duration reported follow the thermal mode (thermal.cpp). NX_ADPF=0: off. Other platforms: nothing.
 #include "platform.h"
 
@@ -78,12 +78,10 @@ bool g_dirty = false;
 int64_t g_target = 0;
 uint64_t g_target_at = 0;
 int g_efficiency = -1;  // what the session was told (-1: nothing yet)
-// Clock keeper (NX_CLOCK_KEEPER, off by default). On the Galaxy Tab S10+ (Dimensity 9300+, Mali) a frame is a chain
-// of many guest threads that each keep a core busy for a fraction of the time, so the governor kept every cluster
-// at 0.6-2.2 GHz and the game ran at 17 fps with less than two cores busy; ADPF did not raise them. Busy loops at the
-// lowest priority, one on a core of each cpufreq policy, held the clusters' clocks up and the same scene ran at 30
-// fps (the game's own cap). A keeper thread runs at SCHED_IDLE, so any game thread on its core preempts it, and only
-// while frames are presented (it sleeps when none came for a second: the app paused or loading).
+// Clock keeper (NX_CLOCK_KEEPER, off by default). On some SoCs a frame is a chain of many guest threads that each keep
+// a core busy for a fraction of the time, so the governor keeps the clusters' clocks low and ADPF does not raise them.
+// A busy loop on one core of each cpufreq policy holds the clocks up. It runs at SCHED_IDLE, so any game thread on its
+// core preempts it, and only while frames are presented (it sleeps when none came for a second: paused or loading).
 // NX_CLOCK_KEEPER=1: the first core of each policy; or a list of cores ("4,7"). NX_CLOCK_KEEPER_DUTY: percent of
 // each 2 ms the loop spins (default 100); less costs less power and holds the clocks less high.
 std::atomic<uint64_t> g_last_frame{0};
@@ -150,9 +148,8 @@ void clock_keeper_start() {
 // NX_GPU_TURBO=1 (an experiment, off by default): the Adreno kernel driver's power control off, so the GPU runs at its
 // highest clock (thermal limits still apply). The idea is libadrenotools' adrenotools_set_turbo (BSD-2-Clause); this
 // is written from the kernel's msm_kgsl UAPI: IOCTL_KGSL_SETPROPERTY (type 0x09, nr 0x32) with KGSL_PROP_PWRCTRL (0xE)
-// and the value 0. The 30-fps lock lowered the GPU clock and frames then took longer (MEASUREMENTS.md, phase 4).
-// The setting outlives the process (the GPU stayed at its top clock with the game closed), so every start sets it:
-// off with NX_GPU_TURBO=1, back on (the driver's normal clock control) otherwise.
+// and the value 0. The setting outlives the process, so every start sets it: off with NX_GPU_TURBO=1, back on (the
+// driver's normal clock control) otherwise.
 void gpu_turbo() {
     const char* e = std::getenv("NX_GPU_TURBO");
     const bool turbo = e && e[0] == '1';
@@ -192,10 +189,9 @@ void perf_hint_frame(int64_t ns) {
     std::call_once(keeper, clock_keeper_start);
     const Api& a = api();
     if (!a.ok || ns <= 0) return;
-    // Performance: as before: 33.3 ms when NX_FPS_CAP holds the game at 30 fps, else 16.7, and the game thread's work.
-    // Balanced and cool: the game's own period (its present interval, nvn_queue.cpp) times the mode's share. Unset,
-    // NX_FPS_CAP left the target at 16.7 ms while the game ran at 30 fps: every frame looked twice too long and the
-    // system kept the clocks up. The duration is the longer of the game's and the replay's work: the replay is the
+    // Performance: 33.3 ms when NX_FPS_CAP holds the game at 30 fps, else 16.7, and the game thread's work. Balanced
+    // and cool: the game's own period (its present interval, nvn_queue.cpp) times the mode's share, so a 30 fps frame
+    // does not look twice too long. The duration is the longer of the game's and the replay's work: the replay is the
     // frame's other half, on other threads of the session.
     const int mode = thermal_mode();
     static const int64_t fixed = [] {

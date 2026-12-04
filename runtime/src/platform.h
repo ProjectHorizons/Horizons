@@ -52,13 +52,13 @@ void start_thread(ThreadFn fn, void* arg, size_t stack_size);
 [[noreturn]] void exit_process(int code);
 void sleep_ns(int64_t ns);
 void yield();
-void set_thread_name(const char* name);
+void set_thread_name(const char* name);  // the host thread's name (debuggers, profilers, top)
 int64_t current_thread_id();  // the host OS thread id
 // Samples the given threads (thread CPU time, 1 kHz) for `seconds`: host pc, a few host frames and the guest lr
 // (read through guest_lr[k], the thread's x30). Writes one line per sample to `path`:
 //   <tid> <guest lr> <module>:<offset> [<module>:<offset> ...]   (host pc first, then callers)
 // False where not implemented.
-bool profile(const int64_t* tids, const uint64_t* const* guest_lr, size_t count, int seconds, const std::string& path);  // the host thread's name (debuggers, profilers, top)
+bool profile(const int64_t* tids, const uint64_t* const* guest_lr, size_t count, int seconds, const std::string& path);
 uint64_t monotonic_ns();
 
 // ---- files ----
@@ -74,8 +74,8 @@ bool read_asset(const std::string& path, std::string& out);  // a file of the AP
 
 // ---- output ----
 void log_line(const char* line);  // stderr / logcat
-std::string data_root();
-std::string setting(const std::string& key);  // a player setting: config.txt (Android), NX_<KEY> (PC); "" if unset          // where private/ lives ("private" on PC, the app's external files dir on Android)
+std::string data_root();  // where private/ lives ("private" on PC, the app's external files dir on Android)
+std::string setting(const std::string& key);  // a player setting: config.txt (Android), NX_<KEY> (PC); "" if unset
 // The OS locale as a BCP 47 tag ("zh-Hans-CN", "pt-BR"). "" where the process has no device locale of its own
 // (desktop builds read LANG instead). Android does not put the phone's language in LANG.
 std::string device_locale();
@@ -172,7 +172,7 @@ void set_picture_box(float x, float y, float w, float h);
 // doing so now (it turned a key into a character lately), and while it is the keys stop driving the pad.
 void set_keyboard(uint64_t modifiers, const uint8_t keys[32]);
 bool keyboard_typing();
-// A game that can tell when its text entry is open says so each frame (games/acnh/v2_0_7.cpp): that decides typing
+// A game that can tell when its text entry is open says so each frame (a text-entry hook in games/acnh/): that decides typing
 // from then on, not the GetKeyCode guess (the game turns keys into characters whether its text entry is up or not).
 void keyboard_text_entry(bool open);
 bool keyboard_state_known();
@@ -228,9 +228,9 @@ bool write_watch_fault(void* at);
 // NX_DUMP_FRAMES still writes them. For unattended test runs.
 bool headless();
 // Test files polled in the data folder while the game runs (input_live, dump_frames, window_size; the debugging ones:
-// debug_files). On Android the data folder is on shared storage (FUSE): each check of a
-// file that is not there took milliseconds, on the replay thread (~15% of its time on a Snapdragon 865). There they are
-// off unless NX_LIVE=1 or a test run (NX_LIVE_FRAME); elsewhere on unless NX_LIVE=0.
+// debug_files). On Android the data folder is on shared storage (FUSE), where each check of a missing file costs the
+// replay thread milliseconds: there they are off unless NX_LIVE=1 or a test run (NX_LIVE_FRAME); elsewhere on unless
+// NX_LIVE=0.
 inline bool live_files() {
     static const bool on = [] {
         if (const char* e = std::getenv("NX_LIVE")) return e[0] == '1';
@@ -243,7 +243,7 @@ inline bool live_files() {
     return on;
 }
 // Debugging files polled while the game runs (trace_cmds, trace_draws, skip_fs, uw_nosqueeze, uw_trace, uw_cams,
-// uw_probe): some were checked every 2000-3000 draws, ~500 file opens a second at 60 fps. Only with NX_DEBUG_FILES=1.
+// uw_probe): some are checked every few thousand draws, hundreds of file opens a second. Only with NX_DEBUG_FILES=1.
 inline bool debug_files() {
     static const bool on = std::getenv("NX_DEBUG_FILES") && std::getenv("NX_DEBUG_FILES")[0] == '1';
     return on;

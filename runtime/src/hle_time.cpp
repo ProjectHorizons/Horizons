@@ -1,9 +1,8 @@
 // nn::time at the API level: the clocks read the host's clock, and calendar conversions use the host's time zone.
 // First needed by Animal Crossing: New Horizons, whose whole world runs on the local date and time. SDK 20 converts
 // between POSIX and calendar time in process, with the TZif rule nn::time::LoadTimeZoneRule loads from the time
-// service; time:u has no such rule to give (ITimeZoneService 4 was a stub), so the conversion produced a date the game
-// rejected ("The system is set to a date outside the supported range."). Here the rule is ignored and the host's
-// localtime/mktime do the work: the island follows the computer's clock, as it follows the console's.
+// service, which has no such rule to give here. So the rule is ignored and the host's localtime/mktime do the work:
+// the island follows the computer's clock, as it follows the console's.
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -74,7 +73,7 @@ void no(CPU& c) { c.x[0] = 0; }  // bool false
 
 // The network clock: online, a console's is synced to real UTC and "accurate"; the island services wait for that
 // (an inaccurate clock ended Orville's connection with a timeout, ens 2219-1028). Offline it stays the game clock,
-// as before, so time travel is untouched.
+// so time travel is untouched.
 void network_time(CPU& c) {
     st<int64_t>(c.x[0], nextendo::online_services_active() ? game_clock_real_unix_seconds() : unix_now());
     c.x[0] = 0;
@@ -82,7 +81,7 @@ void network_time(CPU& c) {
 // libc time for the game's own libraries (libcurl's clock): gettimeofday(timeval* {s64 sec, s64 usec}, tz), time(t*),
 // clock(). Left to the SDK's libc they read the time service the runtime only partly emulates; online, curl then saw
 // its request already past its deadline and gave up before resolving (CURLE_OPERATION_TIMEDOUT, ens 2219-1028). Only
-// online: offline the SDK's own functions answer, as they always did.
+// online: offline the SDK's own functions answer.
 bool sdk_libc(CPU& c, const char* name) {
     if (nextendo::online_services_active()) return false;
     const uint64_t fn = find_symbol(name);

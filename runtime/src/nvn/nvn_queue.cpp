@@ -1,10 +1,9 @@
-// NVN queues, command buffers, windows and syncs (docs/NVN.md, N3). Synchronously every command completes at
-// submit: fences are signaled right away, the window hands out its textures in turn, and presents are counted. With
-// NX_ASYNC_GPU a fence is the submit it follows, and waiting for it waits for that submit (nvn_frames.cpp). With
-// NX_PIPELINED the GPU work is in flight when a submit returns but its compute results are in guest memory, so
-// syncs and nvnQueueFinish have nothing to wait for, as synchronously (gpu_serial() is 0). Return
-// values follow the SDK driver (nvnSyncWait sdk+45a960: 0 once the fence has passed; nvnWindowAcquireTexture
-// sdk+45e050: 0 on success).
+// NVN queues, command buffers, windows and syncs. Synchronously every command completes at submit: fences are signaled
+// right away, the window hands out its textures in turn, and presents are counted. With NX_ASYNC_GPU a fence is the
+// submit it follows, and waiting for it waits for that submit (nvn_frames.cpp). With NX_PIPELINED the GPU work is in
+// flight when a submit returns but its compute results are in guest memory, so syncs and nvnQueueFinish have nothing to
+// wait for, as synchronously (gpu_serial() is 0). Return values follow the SDK driver (nvnSyncWait sdk+45a960: 0 once
+// the fence has passed; nvnWindowAcquireTexture sdk+45e050: 0 on success).
 #include <algorithm>
 #include <mutex>
 #include <condition_variable>
@@ -47,8 +46,8 @@ namespace nx::nvn {
 // Submits the game made and submits whose replay (and GPU work, write-backs) finished. The game records the next frame
 // on one thread while another submits the last one, and our replay runs inside nvnQueueSubmitCommands: a fence the
 // game waits on must not pass before the submits it follows were replayed, or the game rewrites the next frame's
-// vertex and uniform data while this one is still read (the horizon band, exploded meshes, DEBUG.md #59).
-// NX_SYNC_LOOSE=1: the old behaviour (fences passed at once).
+// vertex and uniform data while this one is still read (the horizon band, exploded meshes).
+// NX_SYNC_LOOSE=1: fences pass at once.
 namespace {
 // NX_TRACE_TIMELINE=<present>: from that present on, the queue events (submit, replay, sync wait, present) of 8 frames
 // with their times and threads are logged (where a frame's wall clock goes).
@@ -84,8 +83,8 @@ void submit_done() {
     g_sub_cv.notify_all();
 }
 
-// Where the game waits for the replay (docs/nvn/android-perf/PHASE3.md I1): calls, the ones that blocked and for how
-// long, per 600 presents; frame_ns is this main-thread frame's blocked time, for the hitch lines (frame_time_probe).
+// Where the game waits for the replay: calls, the ones that blocked and for how long, per 600 presents; frame_ns is
+// this main-thread frame's blocked time, for the hitch lines (frame_time_probe).
 struct WaitSite {
     const char* name;
     std::atomic<uint64_t> calls{0}, blocked{0}, ns{0}, frame_ns{0};
@@ -151,8 +150,8 @@ void signal_sync(uint64_t guest) {
     if (auto* s = get<Sync>(guest)) s->serial = 0, s->job = 0, s->seq = 0, s->signaled = true;
 }
 
-// NVNsyncWaitResult (const NVNsync*, u64 timeout). Always 0 (already signaled), as before: a fenced submit is waited
-// for whatever the timeout, 2 s at most (then the GPU hung and the process ends). Correct results before latency.
+// NVNsyncWaitResult (const NVNsync*, u64 timeout). Always 0 (already signaled): a fenced submit is waited for whatever
+// the timeout, 2 s at most (then the GPU hung and the process ends). Correct results before latency.
 void SyncWait(CPU& c) {
     auto* s = get<Sync>(c.x[0]);
     tl("syncwait>");
@@ -348,12 +347,12 @@ void WindowGetPresentInterval(CPU& c) {
 
 // Our governor over the game's (NX_GOVERNOR; on by default on Android unless NX_MAX_INTERVAL is set). The game's own
 // rule (below) locks 30 fps after 3 frames over 15.83 ms; at 30 fps a phone lowers its clocks, every frame then takes
-// longer, and it never leaves 30 (a Galaxy S23 sat at 30 fps in course with frames that run at 60 when allowed).
-// This one holds 60 (the game's maximum clamped to 1) while it is kept: it watches the main thread's loop period over
-// 120-frame windows, and when two windows in a row had over 20% of their frames past 20 ms (the game would run
-// visibly slow; one window is a scene load), it hands the choice back to the game (30 fps at the right speed) for a
-// while, then tries 60 again, skipping the first 90 frames of a try (the clocks ramp up from the 30-fps level). The
-// wait doubles after each failed try (10 s, 20 s, ... 80 s) and resets once a try holds. Returns 1 (clamp) or 0.
+// longer, and it never leaves 30. This one holds 60 (the game's maximum clamped to 1) while it is kept: it watches the
+// main thread's loop period over 120-frame windows, and when two windows in a row had over 20% of their frames past
+// 20 ms (the game would run visibly slow; one window is a scene load), it hands the choice back to the game (30 fps at
+// the right speed) for a while, then tries 60 again, skipping the first 90 frames of a try (the clocks ramp up from the
+// 30-fps level). The wait doubles after each failed try (10 s, 20 s, ... 80 s) and resets once a try holds. Returns 1
+// (clamp) or 0.
 uint32_t governor_max(uint64_t now) {
     static const bool on = [] {
         const char* e = std::getenv("NX_GOVERNOR");
@@ -459,15 +458,14 @@ static void cpu_log_tick() {
 static void cpu_log_tick() {}
 #endif
 
-// Wonder's sead::GameFramework::procFrame_ override (main+e15ec) picks the interval every frame from frame_ticks: 2
-// when it reaches 15.83 ms, locked after 3 slow frames, back to 1 after 15 fast ones (docs/nvn/DEBUG.md #43). From
-// that call site (lr main+e16ac, x19 = the framework): a histogram of that time every 600 frames, and
-// NX_MAX_INTERVAL=1 clamps the game's own maximum to 1.
+// The sead::GameFramework::procFrame_ override (main+e15ec) picks the interval every frame from frame_ticks: 2 when it
+// reaches 15.83 ms, locked after 3 slow frames, back to 1 after 15 fast ones. From that call site (lr main+e16ac, x19 =
+// the framework): a histogram of that time every 600 frames, and NX_MAX_INTERVAL=1 clamps the game's own maximum to 1.
 void frame_time_probe(CPU& c) {
     const LoadedModule* m = module_at(c.x[30]);
     if (!m || c.x[30] - m->base != 0xe16ac || !c.x[19]) return;
     auto* fw = as<WonderFramework>(c.x[19]);
-    plat::perf_hint_thread();  // the game's main thread makes the frame too (ADPF, PLAN.md R2)
+    plat::perf_hint_thread();  // the game's main thread makes the frame too (ADPF)
     plat::frame_thread_tick(1);
     {
         static thread_local bool marked = false;
@@ -498,7 +496,7 @@ void frame_time_probe(CPU& c) {
         for (uint32_t& interval : fw->intervals) interval = std::min(interval, max);
         if (int(c.x[1]) > int(max)) c.x[1] = max;
     }
-    // NX_FW_PROBE=1: which words of the framework object count with the frames (study fps-unlock-1710).
+    // NX_FW_PROBE=1: which words of the framework object count with the frames.
     static const bool fwprobe = std::getenv("NX_FW_PROBE") != nullptr;
     if (fwprobe) {
         static uint32_t prev[0xc0] = {};
@@ -522,13 +520,13 @@ void frame_time_probe(CPU& c) {
             log("fwprobe: %.2f s wall, %d frames, interval sum %llu, step %u", double(plat::monotonic_ns() - t0) / 1e9, n,
                 (unsigned long long)ivsum, fw->step);
     }
-    // NX_CPU_LOG=1: process CPU use per 300 frames, total and by thread (Linux /proc), for the low-end study.
+    // NX_CPU_LOG=1: process CPU use per 300 frames, total and by thread (Linux /proc).
     static const bool cpulog = std::getenv("NX_CPU_LOG") != nullptr;
     if (cpulog) cpu_log_tick();
     static uint64_t bins[5] = {}, frames = 0;
     double ms = double(fw->frame_ticks) / 19200.0;
-    // A main-thread frame over 33 ms: what it waited on (PHASE3.md I1), its CPU time, faults and switches since the
-    // last call, and how much of it a memory-guard read covered (PHASE4.md H0). NX_HITCH_LINES lines at most (300).
+    // A main-thread frame over 33 ms: what it waited on, its CPU time, faults and switches since the last call, and
+    // how much of it a memory-guard read covered. NX_HITCH_LINES lines at most (300).
     static int hitches = 0;
     static const int max_hitches = std::getenv("NX_HITCH_LINES") ? std::atoi(std::getenv("NX_HITCH_LINES")) : 300;
     static uint64_t cpu_prev = 0;
@@ -576,8 +574,8 @@ void WindowSetPresentInterval(CPU& c) {
 // it the game runs as fast as it can once it is faster than 60 fps. A late frame is not snapped to the next vsync
 // (an 18 ms frame stays 18 ms, not 33). NX_NO_FRAME_LIMIT=1: unpaced. NX_FAST_UNTIL=<frame>: 60 fps until that frame,
 // the game's own interval after it (scripted test runs: the logic steps per frame, so the intro of a new save plays
-// twice as fast and what follows is measured at the game's pace; unpaced, loads that follow the clock took thousands
-// of frames and a frame-numbered input script lost its place).
+// twice as fast and what follows is measured at the game's pace; unpaced, loads that follow the clock would take
+// thousands of frames and a frame-numbered input script would lose its place).
 void pace_present(int interval) {
     static const bool off = std::getenv("NX_NO_FRAME_LIMIT") != nullptr;
     static const uint64_t fast_until = std::getenv("NX_FAST_UNTIL") ? std::strtoull(std::getenv("NX_FAST_UNTIL"), nullptr, 10) : 0;
@@ -615,10 +613,9 @@ void QueuePresentTexture(CPU& c) {
     }
     plat::perf_hint_thread();
     if (work_from) plat::perf_hint_frame(int64_t(t_in - work_from));
-    // The thermal governor's view of the game thread: its CPU time since the last present, not the time passed. That
-    // also counted its waits for the replay and the GPU, so frames late because of the GPU looked like a busy CPU and
-    // the big cores were kept at their top clock (2.84 GHz on the S20 FE) for nothing: heat, and the battery's
-    // temperature then made Samsung hold the GPU at 400 MHz (the airport at ~20 fps).
+    // The thermal governor's view of the game thread: its CPU time since the last present, not the time passed, which
+    // also counts its waits for the replay and the GPU: frames late because of the GPU would look like a busy CPU and
+    // keep the big cores at their top clock for nothing, heating the phone until it throttles the GPU.
     static uint64_t cpu_from = 0;
     if (const uint64_t cpu = thread_cpu_ns(); cpu) {
         if (cpu_from && cpu >= cpu_from) plat::thermal_main_work(int64_t(cpu - cpu_from));

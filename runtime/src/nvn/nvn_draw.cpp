@@ -1,4 +1,4 @@
-// Draws (docs/NVN.md, N6): replays the bind, state and draw commands of nvn_state.cpp into Vulkan. Everything a draw
+// Draws: replays the bind, state and draw commands of nvn_state.cpp into Vulkan. Everything a draw
 // reads from guest memory (vertices, indices, uniform and storage buffers, textures) is copied at replay time into
 // the submit's upload buffer: the replay runs right when the game submits and is waited for, so the memory holds
 // what the GPU would have read. Render targets become a dynamic-rendering pass, begun at the first draw and ended
@@ -44,12 +44,12 @@ namespace {
 
 PerThread<bool> g_rendering;
 PerThread<bool> g_render_pass;
-PerThread<bool> g_vertex_pending;  // a narrow pass-end barrier since the last one that covers vertex stages (G4)
+PerThread<bool> g_vertex_pending;  // a narrow pass-end barrier since the last one that covers vertex stages
 PerThread<uint64_t> g_pass_serial, g_vertex_visible_at;  // pass ends so far; the serial a full barrier covered
 PerThread<uint64_t> g_vertex_barriers;
 
-// Off by default (NX_PASS_BARRIER_NARROW=1 turns it on): the first S23 run with it showed a black band over the course
-// background in 2 of 28 frames (phone_n6def, 15000 and 16200), a timing-dependent hazard of the DEBUG-2 #71 class.
+// Off by default (NX_PASS_BARRIER_NARROW=1 turns it on): it showed a timing-dependent hazard (a black band over the
+// background in some frames).
 bool narrow_pass_barrier() {
     static const bool on = std::getenv("NX_PASS_BARRIER_NARROW") != nullptr;
     return on;
@@ -185,7 +185,7 @@ void begin_rendering(VkCommandBuffer cb, const Targets& t) {
     if ((*t_bail)) return;
     if (clears_pending_other(t)) clears_flush(cb);  // other targets' clears first, in order
     // An image never written (layout UNDEFINED) has nothing to load: loadOp CLEAR to zero, not a LOAD of whatever
-    // the memory held (G3, docs/nvn/DEBUG.md #50); a pending clear still wins (clears_apply). Env: bisecting.
+    // the memory held; a pending clear still wins (clears_apply). Env: bisecting.
     static const bool load_undefined = std::getenv("NX_UNDEFINED_LOAD") != nullptr;
     uint32_t fresh = 0;  // bit c colour c, bit 8 depth: begun cleared to 0 (depth 0, stencil 0)
     VkRenderingAttachmentInfo colors[8]{};
@@ -206,12 +206,12 @@ void begin_rendering(VkCommandBuffer cb, const Targets& t) {
         // A worker of the parallel replay renders only into images already rendered (GENERAL): the first time is the
         // replay thread's (docs/PARALLEL_REPLAY.md).
         if ((img->layout != VK_IMAGE_LAYOUT_GENERAL || !img->rendered) && worker_bail("target not rendered yet")) continue;
-        // CPU texel writes queued before this pass land first. Applied later (at the next sample or copy) they wiped
-        // what the pass drew: ACNH clears its Slumber Island map with WriteTexels, draws it, then copies it out for
-        // the JPEG thumbnail, which came out black.
+        // CPU texel writes queued before this pass land first: applied later (at the next sample or copy) they would
+        // wipe what the pass drew. ACNH clears its Slumber Island map with WriteTexels, draws it, then copies it out
+        // for the JPEG thumbnail.
         if (tex && tex->has_writes.load(std::memory_order_acquire)) {
             if (worker_bail("target has texel writes")) continue;
-            // Never written: cleared first, as the loadOp CLEAR would have (a partial write left garbage around it).
+            // Never written: cleared first, as the loadOp CLEAR would have (a partial write leaves garbage around it).
             if (img->layout == VK_IMAGE_LAYOUT_UNDEFINED && !load_undefined) clear_image(cb, *img, false);
             apply_texel_writes(cb, *tex, *img);
         }
@@ -228,8 +228,7 @@ void begin_rendering(VkCommandBuffer cb, const Targets& t) {
         uint32_t level = std::min<uint32_t>(t.views.level[k], img->levels - 1);
         formats[k] = view_format(*img, t.views.format[k]);
         colors[k].imageView = attachment_view(*img, level, t.views.layer[k], formats[k]);
-        // NX_TRACE_CUBES=<first frame>: writes into cube images from that frame on. With 400 from the start, the log
-        // ran out at the first 3D scene (frame ~171) and never reached a course load.
+        // NX_TRACE_CUBES=<first frame>: writes into cube images from that frame on.
         static const char* trace_cubes = std::getenv("NX_TRACE_CUBES");
         static const uint64_t cube_from = trace_cubes ? std::strtoull(trace_cubes, nullptr, 10) : 0;
         static int cube_logs = 0;
@@ -246,8 +245,8 @@ void begin_rendering(VkCommandBuffer cb, const Targets& t) {
     }
     GpuImage* dimg = t.depth ? image_of(t.depth) : nullptr;
     // Upscaling: the UI drawn into the picture-sized screen target with the smaller scene's depth still bound. The
-    // render area is the smallest attachment's, so the UI was cut to the scene's size: the depth goes when this draw
-    // neither tests nor writes it (a later draw of the pass that does is logged).
+    // render area is the smallest attachment's, so the UI would be cut to the scene's size: the depth goes when this
+    // draw neither tests nor writes it (a later draw of the pass that does is logged).
     if (dimg && t.color_count && extent.width != UINT32_MAX && (dimg->width < extent.width || dimg->height < extent.height)) {
         const DepthStencilInfo& ds = (*g_state).depth;
         const bool used = ds.depth_test || ds.depth_write || ds.stencil_test;
@@ -269,7 +268,7 @@ void begin_rendering(VkCommandBuffer cb, const Targets& t) {
         depth.imageView = attachment_view(*dimg, level, t.views.layer[8]);
         depth.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         depth.loadOp = fresh >> 8 & 1 ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
-        depth.clearValue.depthStencil = {1.0f, 0};  // far (a fresh depth buffer; the course passes test LESS)
+        depth.clearValue.depthStencil = {1.0f, 0};  // far (a fresh depth buffer)
         depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         extent = {std::min(extent.width, std::max(1u, dimg->width >> level)),
                   std::min(extent.height, std::max(1u, dimg->height >> level))};
@@ -392,7 +391,7 @@ inline uint64_t draw_ticks() {
 }
 }  // namespace
 // NX_AB=1 (with NX_DRAW_TIMING): a change under test runs every other 300 submits (ab_new() true), the old code in
-// between, and the timing lines say which: both halves see the same heat (an M1 Air throttles within minutes).
+// between, and the timing lines say which: both halves see the same heat (thermal throttling).
 bool g_ab_new = true;
 bool ab_new() { return g_ab_new; }
 void draw_part(int k) {
@@ -408,11 +407,9 @@ void draw_viewport(float ui_x, VkViewport& vp, VkRect2D& sc) {
     if ((*g_state).has_viewport)
         vp = {float((*g_state).viewport[0]), float((*g_state).viewport[1]), float((*g_state).viewport[2]),
               float((*g_state).viewport[3]), (*g_state).depth_near, (*g_state).depth_far};
-    // NVN's upper-left window origin (what Wonder sets) maps NDC +Y to the top of the render target, like D3D;
-    // Vulkan maps it to the bottom. A negative-height viewport gives NVN's mapping, and with it NVN's front faces.
-    // (Before this, the front face was inverted instead: triangles were culled right, but every render target was
-    // upside down, which the post chain undid in some scenes and not in others: the first course showed a
-    // mirrored sky.)
+    // NVN's upper-left window origin maps NDC +Y to the top of the render target, like D3D; Vulkan maps it to the
+    // bottom. A negative-height viewport gives NVN's mapping, and with it NVN's front faces (inverting the front face
+    // instead would leave every render target upside down).
     sc = VkRect2D{{0, 0}, (*g_pass_extent)};
     if ((*g_state).has_scissor)
         sc = {{std::max(0, (*g_state).scissor[0]), std::max(0, (*g_state).scissor[1])},
@@ -578,12 +575,12 @@ void draw_issue(VkCommandBuffer cb, const Targets& t, bool indexed, const Cmd& c
     (*g_pass_written) |= ((1u << t.color_count) - 1) | ((*g_state).depth.depth_write || (*g_state).depth.stencil_test ? 1u << 8 : 0);
 }
 
-// The draw fast path (docs/PARALLEL_REPLAY.md, after Wind Waker HD's port): a draw whose state generation
-// (g_state_gen: nothing but data changed since), targets, command buffer and open pass are the last full draw's reuses
-// what that draw resolved: program, layout, textures (their set 2), pipeline, screen-scale decisions. Only the data is
-// done again: uniform and storage buffers (sets 0-1), vertex and index data, viewport and scissor. ~86% of the island's
-// draws at noon. Checked on each use: the sampled textures unchanged (not written by the CPU, same image), the texture
-// handles read from uniform buffers the same, the screen scale's generation. NX_FAST_DRAW=0: off.
+// The draw fast path (docs/PARALLEL_REPLAY.md): a draw whose state generation (g_state_gen: nothing but data changed
+// since), targets, command buffer and open pass are the last full draw's reuses what that draw resolved: program,
+// layout, textures (their set 2), pipeline, screen-scale decisions. Only the data is done again: uniform and storage
+// buffers (sets 0-1), vertex and index data, viewport and scissor. Checked on each use: the sampled textures unchanged
+// (not written by the CPU, same image), the texture handles read from uniform buffers the same, the screen scale's
+// generation. NX_FAST_DRAW=0: off.
 struct Prepared {
     bool valid = false;
     uint64_t gen = 0, uw_gen = 0;
@@ -613,16 +610,16 @@ struct Prepared {
 PerThread<Prepared> g_prep;
 PerThread<uint64_t> g_fast_hits, g_fast_misses;
 
-// Draw merging (docs/PARALLEL_REPLAY.md): on the island ~95% of the fast path's draws repeat the previous draw's mesh,
+// Draw merging (docs/PARALLEL_REPLAY.md): on the island most of the fast path's draws repeat the previous draw's mesh,
 // state and viewport and differ only in one or two uniform blocks of the vertex shader (an object's transform, its
-// skinning or wind constants): ~12 draws a run. Turnip's fixed cost per draw (~3.5 us of GPU time) made those runs
-// most of the frame's GPU time. The run becomes one instanced draw: the first draw binds everything and its
-// vkCmdDraw is held back; each next draw that would bind the same things but those blocks only counts, and where its
-// blocks are in guest memory is noted; at the end of the run (anything else recorded, see merge_flush's callers) the
-// blocks are gathered one after another into the upload ring, bound once over the whole run, and the vertex module
-// reads instance k's copies (nvn_spirv_instance.cpp). Instances are drawn in order, as the draws were. Guest memory
-// stays as it was through the run: no upload was invalidated (an inline uniform update) since its first draw.
-// NX_DRAW_MERGE=0: off (on by default on Android and Windows; RTX 4060 Ti, island: the replay 13.4 -> 9.5 ms a frame).
+// skinning or wind constants). A driver's fixed GPU cost per draw (Turnip) makes those runs expensive. The run becomes
+// one instanced draw: the first draw binds everything and its vkCmdDraw is held back; each next draw that would bind
+// the same things but those blocks only counts, and where its blocks are in guest memory is noted; at the end of the
+// run (anything else recorded, see merge_flush's callers) the blocks are gathered one after another into the upload
+// ring, bound once over the whole run, and the vertex module reads instance k's copies (nvn_spirv_instance.cpp).
+// Instances are drawn in order, as the draws were. Guest memory stays as it was through the run: no upload was
+// invalidated (an inline uniform update) since its first draw.
+// NX_DRAW_MERGE=0: off (on by default on Android and Windows).
 // Not while temporal AA keeps object motion: that is pushed per draw.
 constexpr uint32_t kMergeMax = 256;  // instances a run
 struct Merge {
@@ -649,7 +646,7 @@ struct Merge {
         uint32_t size;
     } src[2][kMergeMax];
     // Run continuation (merge_continues): the data the run's last draw was built from. A next draw that binds the same
-    // but the run's blocks is counted in without building its sets and inputs again (~80% of the island's draws).
+    // but the run's blocks is counted in without building its sets and inputs again.
     uint64_t epoch = 0, a0 = 0;
     Range uniforms[2][18], storage[2][16], vertex_buffers[16];  // stages 0 and 1 (nvn_sets.cpp's api_stage)
     int32_t viewport[4] = {}, scissor[4] = {};
@@ -903,11 +900,11 @@ bool prepared_holds(const Prepared& p) {
     return true;
 }
 
-// video.shadows = off (issue #54): the shadow maps are not drawn. The game draws them depth only into square targets
-// of 1024 texels or more (2048x2048 in TV mode, in the opening and on the island: ~750 of ~3,600 draws a frame there;
-// docs/PARALLEL_REPLAY.md counted 1536x1536), the only depth-only targets it has. Their clear still runs (a clear no
-// draw takes gets a pass of its own, nvn_clears.cpp), so every lookup reads the far plane: everything is lit. A
-// square depth target once drawn with colour targets is not one, and never skipped (uw_shadow_not_a_map below).
+// video.shadows = off: the shadow maps are not drawn. The game draws them depth only into square targets of 1024
+// texels or more (2048x2048 in TV mode; docs/PARALLEL_REPLAY.md counted 1536x1536), the only depth-only targets it
+// has. Their clear still runs (a clear no draw takes gets a pass of its own, nvn_clears.cpp), so every lookup reads
+// the far plane: everything is lit. A square depth target once drawn with colour targets is not one, and never skipped
+// (uw_shadow_not_a_map below).
 // (video.shadows = low halves them instead: nvn_ultrawide.cpp, uw_shadow_texture.)
 bool shadow_target(const Targets& t) {
     if (!t.depth) return false;
@@ -1086,9 +1083,8 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     }
     // A pass that neither tests nor writes depth but keeps its depth image bound while sampling that same image (the
     // world map's depth-to-colour linearization, fs 0aa56d1b): on Metal the image is then attached and read in one
-    // encoder, which is undefined, and the copy came out 0 everywhere; the composite then took the player for
-    // occluded (a flat silhouette, issue #50; DEBUG-2.md #67). The depth is unused: the pass runs without it.
-    // NX_KEEP_SAMPLED_DEPTH=1: as before.
+    // encoder, which is undefined (the copy comes out 0 everywhere). The depth is unused: the pass runs without it.
+    // NX_KEEP_SAMPLED_DEPTH=1: keep it bound.
     Targets detached;
     const Targets& tt = [&]() -> const Targets& {
         static const bool keep = std::getenv("NX_KEEP_SAMPLED_DEPTH") != nullptr;
@@ -1122,7 +1118,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         }
     }
     if (tt.depth && (*g_state).depth.depth_write && temporal_on()) temporal_note_depth(image_of(tt.depth));
-    vertex_read_barrier(cb, vs);  // G4
+    vertex_read_barrier(cb, vs);
     // Is this draw's target a scaled screen target (viewport, scissor, render scale, UI squeeze; nvn_ultrawide.cpp)
     (*g_uw) = UwTarget{};
     GpuImage* wi = nullptr;
@@ -1210,7 +1206,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     for (uint32_t k = 0; k < t.color_count; k++) {
         GpuImage* img = t.colors[k] ? image_of(t.colors[k]) : nullptr;
         key.color_formats[k] = img ? view_format(*img, t.views.format[k]) : unused_slot_format();
-        if (img && (img->nvn_format == 0x3f || t.views.format[k] == 0x3f)) key.ufloat_colors |= 1u << k;  // G4
+        if (img && (img->nvn_format == 0x3f || t.views.format[k] == 0x3f)) key.ufloat_colors |= 1u << k;
         if (img && img->hdr_clamp && fs && !fs->hdr_replacement) key.clamp_colors |= 1u << k;  // HDR: as its UNORM
     }
     GpuImage* dimg = tt.depth ? image_of(tt.depth) : nullptr;
@@ -1237,8 +1233,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         if (GpuImage* ci = image_of(t.colors[0])) ci->full_frame = g_frame.load(std::memory_order_relaxed);
     if (aniso && uw_vs_scaled(vs) && ui_pick) {
         // A draw that samples a widened render target is a screen-space pass (post chain, composite) or a picture
-        // of the screen (the blurred capture behind a menu): it already covers the whole target. (Only short draws
-        // counted before: the capture behind the birthday screen was squeezed twice, a 1920 / k wide band.)
+        // of the screen (the blurred capture behind a menu): it already covers the whole target.
         bool samples_wide = false;
         for (const ResolvedTexture& r : (*g_textures).resolved)
             if (r.texture)
@@ -1537,12 +1532,11 @@ void pass_end_only(VkCommandBuffer cb, int reason) {
         p_vkCmdEndRendering(cb);
     (*g_rendering) = false;
     // What the pass wrote is read by what follows (sampled, copied, loaded by the next pass), and what it sampled may
-    // be rendered over next. The images stay GENERAL, so transition() records no barrier. Metal (MoltenVK) and the
-    // Intel driver ordered passes anyway; NVIDIA overlaps them, and later passes read half-written tiles: the course
-    // HUD in blocks (DEBUG-2 #71). NX_NO_PASS_BARRIER=1: none, as before (bisecting).
-    // Narrow (PHASE4.md G4; NX_PASS_BARRIER_NARROW=1): the later stages only, so the next pass's vertex work and
-    // binning may start while this one finishes. A draw whose vertex shader samples a rendered image gets a barrier
-    // of its own first (vertex_read_barrier). By default ALL_COMMANDS, as before.
+    // be rendered over next. The images stay GENERAL, so transition() records no barrier. Some drivers order passes
+    // anyway; NVIDIA overlaps them, and later passes read half-written tiles. NX_NO_PASS_BARRIER=1: none (bisecting).
+    // Narrow (NX_PASS_BARRIER_NARROW=1): the later stages only, so the next pass's vertex work and binning may start
+    // while this one finishes. A draw whose vertex shader samples a rendered image gets a barrier of its own first
+    // (vertex_read_barrier). By default ALL_COMMANDS.
     static const bool no_barrier = std::getenv("NX_NO_PASS_BARRIER") != nullptr;
     if (!no_barrier) {
         VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};

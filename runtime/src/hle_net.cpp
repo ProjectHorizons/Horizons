@@ -114,8 +114,8 @@ void show_error(CPU& c) {
         const auto* words = as<uint32_t>(code);
         log("nn::err::%s variant %08x %08x %08x %08x (lr %s)", hle_current_name(), words[0], words[1], words[2],
             words[3], describe(c.x[30]).c_str());
-        if (words[0] == 2) online_error(error_code_text(words[1], words[2]));  // as in players' logs: 2, 2618, 513
-        // 1: a Result (0x1778db in a player's log). Module 219 is ens, the game's own online requests (Orville, the
+        if (words[0] == 2) online_error(error_code_text(words[1], words[2]));  // e.g. 2, 2618, 513
+        // 1: a Result. Module 219 is ens, the game's own online requests (Orville, the
         // design portal); other modules' Results can be about something else.
         if (words[0] == 1 && (words[1] & 0x1ff) == 219) online_error(result_code_text(words[1]));
         return;

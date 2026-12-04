@@ -15,7 +15,7 @@ namespace {
 
 // X, A, B and W descriptors carry 39 address bits, the guest's address space on Horizon. On macOS that space sits at
 // kGuestShift (0xC0_0800_0000..0x140_0000_0000), so a guest pointer such as main + x (0x100_xxxx_xxxx) arrives with
-// its high bits cut off: they are put back here (issue #77, a crash reading hid's vibration values on macOS).
+// its high bits cut off: they are put back here.
 uint64_t desc_addr(uint64_t v) {
     if (kGuestShift == 0 || v == 0) return v;
     return kGuestShift + ((v - kGuestShift) & 0x7FFFFFFFFFull);
@@ -56,7 +56,7 @@ std::shared_ptr<Service> make_service(const std::string& name) {
 uint32_t Service::handle(IpcCtx& ctx) {
     auto it = cmds.find(ctx.cmd);
     if (it != cmds.end()) return it->second(ctx);
-    // A few times each, then every 10000th: ACNH polls pctl 1018 every frame (28k lines in a day-1 log).
+    // A few times each, then every 10000th: ACNH polls pctl 1018 every frame.
     static std::mutex m;
     static std::map<std::pair<std::string, uint32_t>, uint64_t> calls;
     uint64_t n;
@@ -279,7 +279,6 @@ uint32_t ipc_request(CPU& c, uint32_t handle, uint64_t buf, uint64_t) {
                 ctx.out_move.push_back(new_session_handle(o));
             }
         }
-        // Build the response.
         std::memset(w, 0, 0x100);
         bool has_special = !ctx.out_copy.empty() || !ctx.out_move.empty();
         size_t q = 2;

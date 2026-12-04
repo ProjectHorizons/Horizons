@@ -1,7 +1,7 @@
 // A VkPipelineCache kept on disk (<data root>/pipelines_<vendor>_<device>.bin), and the cost of what the replay
-// creates on the fly. Pipelines are compiled the first time a draw needs them, inside the replay: the course's
-// stutters when new objects come in (16-42 ms replays on the RTX 3050). The driver checks the cache header itself
-// (vendor, device, driver build): a stale file is ignored. Saved every 600 presents when it grew.
+// creates on the fly. Pipelines are compiled the first time a draw needs them, inside the replay: the stutters when
+// new objects come in. The driver checks the cache header itself (vendor, device, driver build): a stale file is
+// ignored. Saved every 600 presents when it grew.
 // NX_PIPELINE_CACHE=0: no cache (bisecting, or to measure first-run stutter).
 #include <cstdio>
 #include <cstdlib>
@@ -64,8 +64,8 @@ VkPipelineCache pipeline_cache() {
     return g_cache;
 }
 
-// On a thread of its own: serializing a cache of some 20 MB (MoltenVK) and writing it took ~80 ms, a stutter every
-// 600 presents when it ran on the replay thread. The cache is internally synchronized; one save at a time.
+// On a thread of its own: serializing and writing a large cache is a stutter on the replay thread. The cache is
+// internally synchronized; one save at a time.
 std::atomic<bool> g_saving{false};
 
 void pipeline_cache_save() {

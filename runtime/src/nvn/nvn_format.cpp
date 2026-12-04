@@ -1,9 +1,9 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-// NVNformat -> VkFormat (docs/nvn/API.md). The NVN values index the SDK driver's own format table (sdk+d34198,
-// 0x30 bytes each): its block size, bytes per block, bits per channel, integer/normalized flags, sRGB bit and
-// depth/stencil kinds fix what each value is. The families come in the table's order:
+// NVNformat -> VkFormat. The NVN values index the SDK driver's own format table (sdk+d34198, 0x30 bytes each): its
+// block size, bytes per block, bits per channel, integer/normalized flags, sRGB bit and depth/stencil kinds fix what
+// each value is. The families come in the table's order:
 //   R8 R16 R32 RG8 RG16 RG32 RGB8 RGB16 RGB32 RGBA8 RGBA16 RGBA32 (normalized, signed, integer variants), stencil and
 //   depth formats, sRGB RGBA8, 16-bit packed, RGB10A2, R11G11B10F, RGB9E5, BC1-BC7, vertex-only formats, ASTC
 //   4x4..12x12 (linear then sRGB), BGR(A) orders.
@@ -46,8 +46,8 @@ constexpr Entry kFormats[] = {
     /* 0x3b */ {VK_FORMAT_A1R5G5B5_UNORM_PACK16, 0}, {VK_FORMAT_R5G6B5_UNORM_PACK16, 0},
     /* 0x3d */ {VK_FORMAT_A2B10G10R10_UNORM_PACK32, 0}, {VK_FORMAT_A2B10G10R10_UINT_PACK32, 0},
     // 0x3f R11G11B10F becomes RGBA16F: Maxwell stores negative/NaN results of blending as 0 in this unsigned float
-    // format, Metal writes Inf/NaN, and the NaN spread through every later pass (bloom, the dialog's frosted-glass
-    // blur: green screens). Twice the bandwidth, same values otherwise.
+    // format, Metal writes Inf/NaN, and the NaN spreads through every later pass (bloom, blurs). Twice the bandwidth,
+    // same values otherwise.
     /* 0x3f */ {VK_FORMAT_R16G16B16A16_SFLOAT, 0}, {VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, 0},
     /* 0x41 */ {VK_FORMAT_BC1_RGB_UNORM_BLOCK, 0}, {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 0}, {VK_FORMAT_BC2_UNORM_BLOCK, 0},
     /* 0x44 */ {VK_FORMAT_BC3_UNORM_BLOCK, 0}, {VK_FORMAT_BC1_RGB_SRGB_BLOCK, 0}, {VK_FORMAT_BC1_RGBA_SRGB_BLOCK, 0},

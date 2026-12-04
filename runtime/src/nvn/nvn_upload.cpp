@@ -1,5 +1,5 @@
 // Texture uploads (nvn_pipeline.h): guest pool memory into the host image, untiled, widened where the host stores a
-// format wider than NVN does, and checked against what the copies read (docs/nvn/DEBUG.md #50).
+// format wider than NVN does, and checked against what the copies read.
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -19,8 +19,8 @@ namespace {
 
 // R11G11B10F (NVN 0x3f) is stored as RGBA16F (nvn_format.cpp). Its channels are unsigned floats with half's 5-bit
 // exponent and bias 15, and 6 (R, G) or 5 (B) mantissa bits: each is a half with the low mantissa bits zero and no
-// sign, so shifting it into place is exact (Inf and NaN included). Alpha is 1. Copying the 4-byte texels as they are
-// read twice the data: rows side by side, bits reinterpreted, the bottom half from other uploads (the garbage band).
+// sign, so shifting it into place is exact (Inf and NaN included). Alpha is 1. Copied as 4-byte texels, the image
+// would read twice the staged data.
 void widen_r11g11b10(const uint8_t* src, uint8_t* dst, uint64_t texels) {
     for (uint64_t k = 0; k < texels; k++) {
         uint32_t v;
@@ -48,8 +48,8 @@ uint64_t copy_end(const VkBufferImageCopy& r, uint64_t base, uint32_t bw, uint32
 }
 
 // The copies read at most `staged` bytes from `base`, counted at the host format's size. A copy past it reads other
-// uploads of the submit (or past the buffer): garbage, so the image is cleared instead. NX_NO_UPLOAD_GUARD=1: the old
-// way (bisecting).
+// uploads of the submit (or past the buffer): garbage, so the image is cleared instead. NX_NO_UPLOAD_GUARD=1: no
+// check (bisecting).
 bool copies_fit(const Texture& t, const VkBufferImageCopy* r, uint32_t n, uint64_t base, uint64_t staged, uint32_t bw,
                 uint32_t bh, uint32_t bytes) {
     static const bool off = std::getenv("NX_NO_UPLOAD_GUARD") != nullptr;
@@ -94,11 +94,10 @@ void decode_astc(uint32_t format, std::vector<uint8_t>& linear, std::vector<Line
             (unsigned long long)textures, double(bytes) / 1e6, double(ns) / 1e6, (unsigned long long)invalid);
 }
 
-// Whether a 1 MB+ upload gets a staging buffer of its own (PHASE4.md U1). In steady state (a course frame stages ~30
-// such textures, ~40 MB per second) the ring takes them: a fresh buffer each was an allocation (a kgsl ioctl that
-// zero-fills), a page fault per 4 KB of the copy and a free at retire, on the replay thread. A scene load, which
-// stages hundreds of MB in one submit, still gets its own buffers: past a quarter of the ring in this submit, or one
-// upload over an eighth of it. NX_STAGING_MIN=0: a staging buffer for every 1 MB+ upload, as before.
+// Whether a 1 MB+ upload gets a staging buffer of its own. In steady state the ring takes them: a fresh buffer each
+// is an allocation that zero-fills, a page fault per 4 KB of the copy and a free at retire, on the replay thread. A
+// scene load, which stages hundreds of MB in one submit, still gets its own buffers: past a quarter of the ring in this
+// submit, or one upload over an eighth of it. NX_STAGING_MIN=0: a staging buffer for every 1 MB+ upload.
 bool staging_wanted(uint64_t size) {
     static const bool always = [] {
         const char* e = std::getenv("NX_STAGING_MIN");
@@ -109,7 +108,7 @@ bool staging_wanted(uint64_t size) {
 }
 
 // Which uploads may get a staging buffer at all: 1 MB and up, and, once this submit has put a quarter of the ring
-// in the ring already (a scene load), 64 KB and up. NX_STAGING_LOAD=0: the 1 MB floor only, as before.
+// in the ring already (a scene load), 64 KB and up. NX_STAGING_LOAD=0: the 1 MB floor only.
 bool staging_candidate(uint64_t size) {
     static const bool load = [] {
         const char* e = std::getenv("NX_STAGING_LOAD");
@@ -121,7 +120,7 @@ bool staging_candidate(uint64_t size) {
 }
 
 // Room for one texture's upload: a staging buffer of its own when it is big (or the submit already is), else the ring.
-// NX_STAGING_RING=1: always the ring, as before (bisecting).
+// NX_STAGING_RING=1: always the ring (bisecting).
 Upload texture_stage(uint64_t size) {
     static const bool ring_only = std::getenv("NX_STAGING_RING") != nullptr;
     if (!ring_only && staging_candidate(size) && staging_wanted(size)) return staging_alloc(size);
@@ -130,7 +129,7 @@ Upload texture_stage(uint64_t size) {
 
 }  // namespace
 
-// NX_1D_IMAGES=1: NVN 1D textures as Vulkan 1D images again (they are 2D of height 1: Ryujinx samples 1D as 2D, G8).
+// NX_1D_IMAGES=1: NVN 1D textures as Vulkan 1D images again (they are 2D of height 1: Ryujinx samples 1D as 2D).
 bool vk_1d_images() {
     static const bool on = std::getenv("NX_1D_IMAGES") != nullptr;
     return on;
@@ -144,7 +143,7 @@ void clear_image(VkCommandBuffer cb, GpuImage& img, bool magenta) {
         if (magenta) v = {{1.0f, 0.0f, 1.0f, 1.0f}};
         p_vkCmdClearColorImage(cb, img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &r);
     } else {
-        VkClearDepthStencilValue v{1.0f, 0};  // far: the course passes test LESS
+        VkClearDepthStencilValue v{1.0f, 0};  // far
         p_vkCmdClearDepthStencilImage(cb, img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &v, 1, &r);
     }
 }
@@ -165,7 +164,7 @@ void upload_texture(VkCommandBuffer cb, const Texture& t, GpuImage& img, uint64_
     format_block(t.format, bw, bh, bytes);
     // What the copies read per block: the host format's size (RGBA16F for R11G11B10F), else the NVN one.
     uint32_t host_bytes = vk_block_bytes(img.format) ? vk_block_bytes(img.format) : bytes;
-    // NX_R11G11B10_NARROW=1: R11G11B10F copied at 4 bytes per texel, as before (the guard then clears it unless
+    // NX_R11G11B10_NARROW=1: R11G11B10F copied at 4 bytes per texel (the guard then clears it unless
     // NX_NO_UPLOAD_GUARD=1 too; bisecting).
     static const bool narrow = std::getenv("NX_R11G11B10_NARROW") != nullptr;
     bool widen = !narrow && t.format == 0x3f && img.format == VK_FORMAT_R16G16B16A16_SFLOAT && !img.alpha_from_r;
@@ -242,8 +241,8 @@ void upload_texture(VkCommandBuffer cb, const Texture& t, GpuImage& img, uint64_
     }
     const uint64_t p0 = plat::monotonic_ns();
     // Nothing to convert after untiling (the common case): untiled straight into the staging memory, without the
-    // linear buffer in between (its allocation, a page fault per 4 KB, and a second pass over the bytes: the first
-    // map or phone screen of a session uploads ~10 MB in one frame). NX_UNTILE_COPY=1: through the buffer, as before.
+    // linear buffer in between (its allocation, a page fault per 4 KB, and a second pass over the bytes).
+    // NX_UNTILE_COPY=1: through the buffer.
     static const bool untile_copy = std::getenv("NX_UNTILE_COPY") != nullptr;
     if (!untile_copy && !decode && !widen && !astc_decoded(t.format) && !(img.alpha_from_r && bytes == 1)) {
         TextureLayout lay = block_linear_layout(img.width, img.height, layers, img.levels, bw, bh, bytes,
@@ -306,8 +305,7 @@ void upload_texture(VkCommandBuffer cb, const Texture& t, GpuImage& img, uint64_
         bw = bh = 1, bytes = host_bytes = 4;
     }
     if (img.alpha_from_r && bytes == 1) {  // block-linear R8 -> RGBA8 (255, 255, 255, R), as pitch-linear above
-        // Copied as it was, the guard saw a quarter of the bytes and cleared the image: the bitmap fonts'
-        // sheets (BmpFont: an item stack's count, SystemBOutline) were blank.
+        // Copied as R8, the guard would see a quarter of the bytes and clear the image (the bitmap fonts' sheets).
         std::vector<uint8_t> wide(linear.size() * 4);
         uint32_t* d = reinterpret_cast<uint32_t*>(wide.data());
         for (size_t k = 0; k < linear.size(); k++) d[k] = 0x00FFFFFFu | (uint32_t(linear[k]) << 24);

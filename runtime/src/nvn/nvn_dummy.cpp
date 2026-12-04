@@ -1,5 +1,4 @@
-// The 1x1 stand-in images sampled where a texture has no usable image (nvn_pipeline.h). Split from nvn_pipeline.cpp
-// (700-line rule).
+// The 1x1 stand-in images sampled where a texture has no usable image (nvn_pipeline.h). Split from nvn_pipeline.cpp.
 #include <cstdlib>
 #include <map>
 

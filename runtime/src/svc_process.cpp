@@ -58,8 +58,8 @@ uint64_t get_info(uint32_t type, uint32_t handle, uint64_t sub, uint32_t& rc) {
 // ---- svcSetThreadCoreMask ---------------------------------------------------------------------------------------
 
 // (handle, ideal core, affinity mask): the core a thread then reports with svcGetCurrentProcessorNumber. Engines
-// keep one job queue per core and pick theirs that way (Wonder's workers never saw their jobs while every thread
-// reported core 0).
+// keep one job queue per core and pick theirs that way, so workers never see their jobs if every thread reports
+// core 0.
 uint32_t set_thread_core_mask(uint32_t handle, int32_t ideal, uint64_t mask) {
     auto t = std::dynamic_pointer_cast<KThread>(handle_get(handle));
     if (!t || ideal == -3) return 0;  // -3: keep the ideal core

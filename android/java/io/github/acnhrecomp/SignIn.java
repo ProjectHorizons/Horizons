@@ -1,9 +1,8 @@
 // Nextendo's sign-in page inside the app (nextendo.cpp sign_in_start, started by platform_android.cpp open_sign_in).
-// In the phone's browser the game went to the background while the player signed in, and Android froze it (the
-// cached apps freezer) or ended it for memory, so the page's last step, the redirect to the game's listener on
-// 127.0.0.1, hung or found nobody there (Discord, 0.9.0). Here the app stays in front: the page loads in a WebView,
-// its redirect loads here too (res/xml/network_security_config.xml allows plain HTTP to 127.0.0.1 and nowhere else),
-// the game's listener answers it, and the screen closes. Cancel, or Back on the first page, ends the sign-in as a
+// In the phone's browser the game goes to the background, where Android may freeze or end it, and the page's last
+// step, the redirect to the game's listener on 127.0.0.1, finds nobody there. Here the app stays in front: the page
+// loads in a WebView, its redirect loads here too (res/xml/network_security_config.xml allows plain HTTP to 127.0.0.1
+// and nowhere else), the game's listener answers it, and the screen closes. Cancel, or Back on the first page, ends the sign-in as a
 // refusal does: the redirect address with error=access_denied, which the listener takes as "cancelled".
 package io.github.acnhrecomp;
 
@@ -58,7 +57,7 @@ public class SignIn extends Activity {
         } catch (RuntimeException e) {  // no WebView on this phone (turned off, or being updated)
             web = null;
         }
-        if (web == null) {  // the browser, as before
+        if (web == null) {  // the phone's browser instead
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, page));
                 done = true;

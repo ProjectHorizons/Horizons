@@ -40,11 +40,9 @@ public class Home extends Activity {
         if (CPU_MISSING.isEmpty()) System.loadLibrary("acnh");
     }
 
-    // Only "atomics" is asked of /proc/cpuinfo: kernels report it (Linux 4.4, 4.9, 4.14 and 4.19 looked at), and
-    // no ARMv8.0 processor has it. That list is what the kernel knows of, not what the processor has: 4.9 ones never
-    // say lrcpc, which the Snapdragon 845, 710 and 670 have and the game's code (cortex_a76) uses, and others stay out
-    // for the same reason. ARMv8.1 has CRC32, and mbedtls looks for AES and PMULL before it uses them. A list that
-    // cannot be read, or is none of a 64-bit ARM's, refuses no phone.
+    // Only "atomics" is asked of /proc/cpuinfo: every kernel reports it and no ARMv8.0 processor has it. Other features
+    // (lrcpc) are missing from older kernels' lists even when the processor has them. A list that cannot be read, or is
+    // none of a 64-bit ARM's, refuses no phone.
     private static String cpuMissing() {
         try (BufferedReader r = new BufferedReader(new FileReader("/proc/cpuinfo"))) {
             for (String line; (line = r.readLine()) != null; ) {
@@ -71,7 +69,7 @@ public class Home extends Activity {
     private boolean busy;
 
     // The app started again in a new process (the chosen folder is saved: it opens straight into it). Android keeps a
-    // closed app's process, with the game of the last folder loaded, so "close and open again" was not enough.
+    // closed app's process, with the game of the last folder still loaded.
     private void restartProcess() {
         Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (i != null) {
@@ -233,12 +231,12 @@ public class Home extends Activity {
     }
 
     private static boolean hasPackage(File f) {
-        // the game folder ACNHRecomp-Importer prepares (game/android-arm64/), or one tools/android_install.sh filled
+        // the game folder ACNHRecomp-Importer prepares (game/android-arm64/), or one tools/android/android_install.sh filled
         return (new File(f, "game/android-arm64/" + GAME_LIB).isFile() || new File(f, GAME_LIB).isFile())
                 && new File(f, "analysis/main.bin").isFile();
     }
 
-    // The app's own folders (phone and memory card) where tools/android_install.sh puts the game: readable without
+    // The app's own folders (phone and memory card) where tools/android/android_install.sh puts the game: readable without
     // any permission, and not offered by the system's folder picker.
     private List<String> found() {
         List<String> out = new ArrayList<>();

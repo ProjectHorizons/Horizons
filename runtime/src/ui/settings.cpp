@@ -480,7 +480,7 @@ bool button(const char* text, float width = 0) {
 }
 
 #if defined(__ANDROID__)
-// Settings > Controls > Edit layout (#42): the screen in small, with the on-screen buttons where they are drawn. A
+// Settings > Controls > Edit layout: the screen in small, with the on-screen buttons where they are drawn. A
 // finger drags a button, and the group it belongs to (the face buttons and the d-pad move as a whole), to where it
 // should be; input.touch_layout keeps the offsets (touch_layout.cpp). Reset puts every button back.
 bool g_touch_edit = false;
@@ -1093,7 +1093,7 @@ void page_video() {
 #if defined(__ANDROID__)
     resolutions.insert(resolutions.begin(), {"auto", tr("video.resolution.auto")});
 #endif
-    // Below 540 for weak phones and integrated GPUs (#82): blurrier, but the 3D scene's cost falls with the rows.
+    // Below 540 for weak phones and integrated GPUs: blurrier, but the 3D scene's cost falls with the rows.
     for (const char* r : {"360", "432", "480", "540", "720", "900", "1080", "1440"})
         resolutions.push_back({r, std::string(r) + "p"});
     resolutions.push_back({"2160", "2160p (4K)"});
@@ -1244,7 +1244,7 @@ void page_video() {
         combo("video.anisotropy", "game",
               {{"game", console("video.aniso.game")}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}, w);
     });
-    // Read live (issue #54): low draws the shadow maps at half size (nvn_ultrawide.cpp), off skips them (nvn_draw.cpp).
+    // Read live: low draws the shadow maps at half size (nvn_ultrawide.cpp), off skips them (nvn_draw.cpp).
     row("video.shadows", "video.shadows.desc", [&](float w) {
         combo("video.shadows", "on",
               {{"on", console("common.on")}, {"low", tr("video.shadows.low")}, {"off", tr("common.off")}}, w);
@@ -1279,7 +1279,7 @@ void page_video() {
               w);
     });
     row("video.root_clocks", "video.root_clocks.desc", [&](float w) { toggle("video.root_clocks", false, w); });
-    // Read when Vulkan is loaded (platform_android.cpp load_vulkan): a restart (issue #47).
+    // Read when Vulkan is loaded (platform_android.cpp load_vulkan): a restart.
     row("video.gpu_driver", "video.gpu_driver.desc", [&](float w) {
         combo("video.gpu_driver", "auto",
               {{"auto", tr("common.auto")}, {"turnip", tr("video.gpu_driver.turnip")},
@@ -2004,7 +2004,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         r_label = "R";
     }
     if (kind.empty()) l_label = "PgUp", r_label = "PgDn";  // no controller: the keys that change the tab
-    // The arrows are drawn (bumper_label): the UI font has no ◀ ▶, which showed as "?".
+    // The arrows are drawn (bumper_label): the UI font has no ◀ ▶.
     const std::string& l_text = l_label;
     const std::string& r_text = r_label;
 
@@ -2141,7 +2141,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
     ImGui::EndChild();
     if (!portrait) ImGui::SameLine();
     // The page: a sand panel with a stitched edge that stays put, the rows scrolling inside the stitch (an inner
-    // child: a child's own padding is not a clip, so rows scrolled under the panel's edge showed past the stitch).
+    // child: a child's own padding is not a clip, so rows scrolled under the panel's edge would show past the stitch).
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
     ImGui::BeginChild("##page_panel", ImVec2(0, -footer), ImGuiChildFlags_AlwaysUseWindowPadding,
                       ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);

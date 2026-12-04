@@ -70,7 +70,7 @@ void settings_page_amiibo(float scale) {
 
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
 #if defined(__ANDROID__)
-    const bool waiting = g_tag_pick != 0;  // one at a time: a double tap opened two pickers
+    const bool waiting = g_tag_pick != 0;  // one at a time: a double tap would open two pickers
 #else
     const bool waiting = false;  // a file dialog that never answers must not take the button away
 #endif

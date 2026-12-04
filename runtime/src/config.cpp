@@ -174,9 +174,8 @@ const Mapping kMappings[] = {
     {"video.root_clocks", "NX_ROOT_CLOCKS", on_off, true},  // Android, rooted phones (perf_hint.cpp)
 };
 
-// video.preset: a named group of the settings that cost the most (measured on an M1, intro scene, GPU time per frame:
-// TV mode 1080p 14.9 ms, handheld 720p 9.4 ms, TV mode at 540p 6.8 ms; the audio reverb ~1 CPU core). Choosing one on the
-// settings screen writes its keys; in config.ini a preset fills only the keys the file leaves out, so a hand-set
+// video.preset: a named group of the settings that cost the most (resolution, mode, the audio reverb). Choosing one on
+// the settings screen writes its keys; in config.ini a preset fills only the keys the file leaves out, so a hand-set
 // key still wins. "custom" (or none): nothing.
 struct Preset {
     const char* name;
@@ -189,8 +188,8 @@ const std::vector<Preset>& presets() {
         {"balanced", {{"video.mode", "handheld"}, {"video.resolution", "native"}, {"video.upscaler", "fsr"},
                       {"audio.reverb", "1"}}},
         // Weak PCs (dual/quad-core CPUs, Intel UHD/Iris, old APUs, 4-6 GB): TV mode drawn at 540 rows (half of 1080)
-        // and upscaled with FSR 1, no frame generation, the CPU-rendered reverb bypassed. TV mode at 540 measured
-        // cheaper on the GPU than handheld mode at the same 540 rows (6.8 vs 8.2 ms; handheld's 720p native: 9.4 ms).
+        // and upscaled with FSR 1, no frame generation, the CPU-rendered reverb bypassed. TV mode at 540 rows costs
+        // the GPU less than handheld mode at the same rows.
         {"low", {{"video.mode", "docked"}, {"video.resolution", "540"}, {"video.upscaler", "fsr"},
                  {"video.frame_gen", "off"}, {"audio.reverb", "0"}}},
     };
@@ -279,8 +278,8 @@ std::vector<std::pair<std::string, std::string>> config_preset(const std::string
 
 namespace {
 
-// The NX_* variables (and Mesa/Turnip's TU_*, MESA_*, FD_*) set before the game (a .bat's `set`, a script, the launcher, config.txt on Android), as the
-// player sees them: whether a switch reached it shows in the log (issue #49: one that did not looked tested).
+// The NX_* variables (and Mesa/Turnip's TU_*, MESA_*, FD_*) set before the game (a .bat's `set`, a script, the
+// launcher, config.txt on Android), as the player sees them: whether a switch reached it shows in the log.
 void log_environment() {
 #if defined(_WIN32)
     (void)std::getenv("NX_LOG");  // the CRT makes its narrow table on demand (a wide entry point): now
@@ -311,7 +310,7 @@ void config_apply() {
     std::string game_lang = config_get("game.language", "auto");
     // On Android the phone locale wins for "auto", and an explicit choice in the settings wins too. A language.txt
     // or NX_LANGUAGE= left in the game folder by the computer that prepared it would otherwise keep the game in
-    // English on a Chinese phone. Elsewhere the environment and language.txt still win, as before.
+    // English on a Chinese phone. Elsewhere the environment and language.txt still win.
     bool language_from_phone = false;
     {
         std::error_code ec;

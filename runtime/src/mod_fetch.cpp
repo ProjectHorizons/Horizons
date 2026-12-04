@@ -6,9 +6,8 @@
 //
 // bundle.txt: its first line is the bundle's version, the other lines the files (paths under mods/). The game folder's
 // mods/.bundle holds the version last copied there: a package with another version copies its files again (a fixed
-// translation reaches folders that have the old one). Downloads were tried first (0.6.1): MediaFire's page changed,
-// and Linux without unzip or a blocked curl left many players without either mod. NX_MOD_FETCH=0 or
-// game.mod_fetch = off: nothing is copied.
+// translation reaches folders that have the old one). Bundled, not downloaded: a download depends on a third-party
+// page, unzip and curl. NX_MOD_FETCH=0 or game.mod_fetch = off: nothing is copied.
 #include "platform.h"
 
 #include <algorithm>

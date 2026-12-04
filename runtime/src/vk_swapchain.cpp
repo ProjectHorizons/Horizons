@@ -1,6 +1,6 @@
-// Swapchain bridges (Hades): the game's swapchains on host ones, a virtual swapchain where the host hands out more
-// images than the game's fixed arrays of 3, acquire/present with the window taken away and given back (Android),
-// frame timing and NX_SCREENSHOT captures. Split from vk_bridge.cpp (700-line rule).
+// Swapchain bridges: the game's swapchains on host ones, a virtual swapchain where the host hands out more images
+// than the game's fixed arrays of 3, acquire/present with the window taken away and given back (Android), frame
+// timing and NX_SCREENSHOT captures.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -19,9 +19,9 @@ namespace {
 
 // ---- screenshots: NX_SCREENSHOT=<frame>[,<frame>...] writes private/captures/frame_<n>.bmp ---------------------
 
-// Hades keeps its per-frame command pools and buffers in fixed arrays of 3 (main+26e428), indexed by the swapchain
-// image index. Hosts that hand out more images (Android: 4+) get a virtual swapchain: the game sees 3 plain images
-// and each present copies the rendered one into the host image acquired for it.
+// A Switch game may keep its per-frame command pools and buffers in fixed arrays of 3, indexed by the swapchain image
+// index. Hosts that hand out more images (Android: 4+) get a virtual swapchain: the game sees 3 plain images and each
+// present copies the rendered one into the host image acquired for it.
 constexpr uint32_t kMaxGuestImages = 3;
 
 // Where the frame time goes, reported with the fps line: host time spent blocked in fence waits (GPU behind),

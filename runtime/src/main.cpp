@@ -111,8 +111,8 @@ static uint64_t init_status_addr(const ModuleInfo& m) {
 }
 
 // DT_INIT hands __nnmusl_init_dso the module's layout: consecutive GOT slots it loads with adrp + ldr. Slots 13
-// and 14 are the start and end of the module's .tdata (checked on SDK 16: Wonder's main 0x359cc18..0x359cc28,
-// sdk empty). Returns false when the pattern is not there (SDK 9 modules have no .tdata to worry about).
+// and 14 are the start and end of the module's .tdata (checked on SDK 16). Returns false when the pattern is not
+// there (SDK 9 modules have no .tdata to worry about).
 static bool tdata_range(const ModuleInfo& m, uint64_t& start, uint64_t& end) {
     uint64_t page[32] = {}, lo = ~0ull, hi = 0;
     const uint64_t init = dt_init(m);
@@ -241,8 +241,8 @@ void boot() {
     CPU& c = current_cpu();
     c.x[0] = main_thread;
     c.x[1] = nx_module_main.base;
-    // SDK 9: Start(thread, main base, init, fini). SDK 16 adds a first callback: rtld's sets a word to 1 (rtld+0x1330
-    // in Wonder), before its init and fini that walk the module list.
+    // SDK 9: Start(thread, main base, init, fini). SDK 16 adds a first callback: rtld's sets a word to 1, before its
+    // init and fini that walk the module list.
     uint64_t start = find_symbol("_ZN2nn4init5StartEmmPFvvES2_");
     if (start) {
         c.x[2] = hle_address("__rtld_init");

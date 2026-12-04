@@ -1,7 +1,7 @@
 // nn::ldn, local wireless play (the airport's "local play": visiting other islands nearby).
 //
 // Off by default, as on a console in airplane mode: Initialize answers ResultDeviceDisabled and the game says local
-// play is unavailable (before, it reached the ipc stub, got no session object back and read through a null pointer).
+// play is unavailable.
 //
 // online.enabled or NX_LDN=1: local play between computers (docs/LOCAL_PLAY.md): the API answers as a console with
 // wireless on, its network is ldn_mitm's over the local network (ldn_link.cpp), and every call is logged with what the game passed

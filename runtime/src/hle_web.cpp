@@ -1,7 +1,7 @@
 // nn::web::ShowSharePage: the system "post to social media" page. Animal Crossing: New Horizons opens it through
 // nn::album::SaveAndShareScreenshot after a design is posted to the Custom Designs Portal. The SDK launches it as a
-// library applet; the applet creator here does not emulate it (ILibraryAppletCreator cmd 3), so the SDK read a
-// null applet handle and crashed. The page is answered as closed by the player at once instead.
+// library applet; the applet creator here does not emulate it (ILibraryAppletCreator cmd 3), and the SDK would read a
+// null applet handle and crash. The page is answered as closed by the player at once instead.
 #include <cstdint>
 
 #include <nx/runtime.h>
