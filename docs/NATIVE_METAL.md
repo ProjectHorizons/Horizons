@@ -36,7 +36,7 @@ Built beside the Vulkan backend (`NX_GPU_BACKEND=metal`), switched on by default
 3. **Copies, clears, uploads**: tiling and format tables shared with Vulkan (`nvn_tiling`, `nvn_format`).
 4. **Draws**: render passes from NVN targets, pipelines (`MTLRenderPipelineState` + depth/stencil states), argument
    buffers for the pools, vertex fetch.
-5. **Parity**: the same scenes dumped with both backends from a save (`tools/play`), compared image by image.
+5. **Parity**: the same scenes dumped with both backends from a save (`NX_INPUT` scripts), compared image by image.
 6. **Default on macOS**, MoltenVK dropped from the Mac build.
 
 The code that only understands NVN (command recording, objects, formats, tiling, shader reflection) is shared; the

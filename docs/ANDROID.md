@@ -50,12 +50,12 @@ The rest of this page builds the app and the game folder from this repository in
   Manager, or `sdkmanager "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-35"`), and a JDK 17
   (`brew install openjdk@17` on macOS). The SDK is looked for in `ANDROID_SDK_ROOT`, else `~/Library/Android/sdk`
   (macOS) or `~/Android/Sdk` (Linux).
-- Turnip: `tools/build_turnip.sh` builds it from Mesa's sources (needs Homebrew's `bison`, `flex` and Python 3.10+),
+- Turnip: `tools/android/build_turnip.sh` builds it from Mesa's sources (needs Homebrew's `bison`, `flex` and Python 3.10+),
   or take `libvulkan_freedreno.so` from a release of this repository and put it in
   `private/third_party/mesa/build-android/src/freedreno/vulkan/`.
-- libvpx, which decodes the game's movies: `tools/build_libvpx_android.sh` downloads a pinned release and builds its
+- libvpx, which decodes the game's movies: `tools/android/build_libvpx_android.sh` downloads a pinned release and builds its
   decoders with the NDK (under a minute; needs `curl`, `make` and `perl`). Without it the movies are black, and
-  `tools/build_android.sh` says so.
+  `tools/android/build_android.sh` says so.
 - The phone: Android 10 or newer, USB debugging on (Settings > About > tap the build number 7 times, then
   Developer options > USB debugging), connected by USB, `adb devices` listing it. About 11 GB free on the memory card
   or the phone's storage.
@@ -65,7 +65,7 @@ The rest of this page builds the app and the game folder from this repository in
 All in one (checks what is missing and says how to get it):
 
 ```sh
-tools/android_install.sh --save      # --save: also your computer's save (the phone's own is kept beside it)
+tools/android/android_install.sh --save      # --save: also your computer's save (the phone's own is kept beside it)
 ```
 
 It builds the app and `libacnh_game.so` (the first build compiles the whole game: 30-60 min), installs the app and
@@ -76,11 +76,11 @@ again: it resumes, and later runs re-send only what changed (the phone's own set
 Or step by step:
 
 ```sh
-tools/build_android.sh --install     # the app (APK) and private/acnh/apk/libacnh_game.so
-tools/push_android.sh                # the game folder to the phone (~10 GB)
+tools/android/build_android.sh --install     # the app (APK) and private/acnh/apk/libacnh_game.so
+tools/android/push_android.sh                # the game folder to the phone (~10 GB)
 ```
 
-`tools/build_android.sh --no-game` builds only the app, without any game set up on the computer (what a release
+`tools/android/build_android.sh --no-game` builds only the app, without any game set up on the computer (what a release
 carries). The tools the app prepares the game with are made once into `private/android-tools/`: zig for
 aarch64-linux (`tools/fetch_zig.py aarch64-linux <dir> --android`, trimmed to what the phone's own platform uses:
 `lib/arm64-v8a/libzig.so` and `assets/zig-lib.zip`, which the app unpacks once per version) and the shader tool
@@ -102,7 +102,7 @@ into the app). To pick another folder later: long press on the app icon > *Chang
 
 If the app was updated and the folder was prepared by an older version, the home screen says so and offers
 *Prepare it again on this phone* (where it is, from its own files: only the game's library is built again), or run
-`tools/android_install.sh` again (it rebuilds `libacnh_game.so` for the new app).
+`tools/android/android_install.sh` again (it rebuilds `libacnh_game.so` for the new app).
 
 The pt-BR translation: install it on the computer as for the desktop version (the setup installs a
 `*ptbr*.zip` found in the game folder or `private/translations/`); `push_android.sh` sends `mods/` with it.
@@ -234,7 +234,7 @@ the game for lack of memory can look like a driver that ends it; the game's own 
 - **Black screen or the app closes at start**: `adb shell cat <data folder>/nx.log | tail -50` and open an issue
   with it. `adb logcat -s acnh` shows the same log live.
 - **The home screen says the folder has no prepared game**: it lacks `libacnh_game.so` or `analysis/main.bin`, and
-  the extracted `exefs/` and `romfs/` too: pick the folder that has them, or run `tools/push_android.sh` again.
+  the extracted `exefs/` and `romfs/` too: pick the folder that has them, or run `tools/android/push_android.sh` again.
 - **The preparation on the phone stopped**: its screen says why; the whole log is `.import/prepare.log` in the game
   folder (or `Android/data/io.github.acnhrecomp/files/prepare.log`), and `adb logcat -s acnh_prepare` shows it live.
 - **The game freezes and closes with "GPU hang" in `nx.log`**: put `NX_GPU_CHECKPOINTS=1` in `config.txt` (a little
