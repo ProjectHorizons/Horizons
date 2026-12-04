@@ -223,23 +223,13 @@ bool write_game_mods_key(const std::string& data_root, const std::string& text, 
     }
     if (sections.empty() && !value.empty()) sections.push_back("game");
 
-    fs::path tmp = u8_path(path_utf8(path) + ".tmp");
-    std::ofstream o(tmp, std::ios::trunc);
-    if (!o) return set_err(error, "cannot write config.ini"), false;
-    o << "# Project Horizons settings\n";
+    std::string o = "# Project Horizons settings\n";
     for (const std::string& s : sections) {
-        o << "\n[" << s << "]\n";
+        o += "\n[" + s + "]\n";
         for (const auto& [k, v] : entries)
-            if (k.compare(0, s.size() + 1, s + ".") == 0) o << k.substr(s.size() + 1) << " = " << v << "\n";
+            if (k.compare(0, s.size() + 1, s + ".") == 0) o += k.substr(s.size() + 1) + " = " + v + "\n";
     }
-    o.close();
-    if (!o) return set_err(error, "cannot write config.ini"), false;
-    fs::rename(tmp, path, ec);
-    if (ec) {
-        fs::remove(tmp, ec);
-        return set_err(error, "cannot replace config.ini: " + ec.message()), false;
-    }
-    return true;
+    return nx::save_storage::write_whole(path, o, error);
 }
 
 fs::path find_child(const fs::path& dir, bool (*named)(const std::string&)) {
