@@ -21,7 +21,7 @@ XCI are ever used.
    way, as `aoc/1000/` beside them or picked on the phone.
 2. Copy that folder to the phone (about 11 GB; e.g. to `ACNH` on the memory card).
 3. Install `ACNHRecomp-<version>-android.apk` from the
-   [releases](https://github.com/Nycolazs/ACNHRecomp/releases), open **Project Horizons**, choose *Choose the game folder*
+   [releases](https://github.com/ProjectHorizons/Horizons/releases), open **Project Horizons**, choose *Choose the game folder*
    and pick that folder (the app asks once for access to all files).
 4. The app sees the extracted files and opens *Prepare the game*: their check (version 3.0.3, the RomFS whole, what
    is wrong said there), the game folder it writes (`ACNH Recomp Game` beside the extracted one, another one chosen,

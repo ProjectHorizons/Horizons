@@ -152,7 +152,7 @@ shader translator is not downloaded: its three DLLs are in `third_party/ryubing/
 
 ### Release packages
 
-The [releases](https://github.com/Nycolazs/ACNHRecomp/releases) hold no part of the game and need no compiler. The
+The [releases](https://github.com/ProjectHorizons/Horizons/releases) hold no part of the game and need no compiler. The
 files keep the project's former name (`ACNHRecomp-<version>-...`) so older launchers find their updates.
 
 | File | System |
