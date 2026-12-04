@@ -25,7 +25,7 @@ Project Horizons runs Animal Crossing: New Horizons natively: `prepare/recomp` r
 
 ## Verify
 
-- Build and run through `tools/setup_acnh.py`; run the tests with `ctest` in the build directory and report which tests ran and which need a game dump.
+- Build and run through `tools/setup_acnh.py`; run the tests with `ctest -j` in the build directory (in parallel: ~20 s instead of ~100 s) and report which tests ran and which need a game dump.
 - For runtime or rendering changes, check the affected scene in game and say how you checked it.
 
 ## Commits and pull requests
