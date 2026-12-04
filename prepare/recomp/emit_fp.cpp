@@ -1,5 +1,5 @@
 // Scalar floating point: arithmetic, fused multiply-add, rounding, conversions, compares and moves. ACNHRecomp's
-// recomp/emit_fp.py (FpOps), ported.
+// ACNHRecomp's recomp/emit_fp.py (FpOps), ported.
 #include <cmath>
 
 #include "emitter.h"

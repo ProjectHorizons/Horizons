@@ -27,7 +27,7 @@ concurrency:  # a pull request pushed again cancels the build of what it had
 env:
   SDL3: "3.4.16"          # as tools/setup_acnh.py
   VK_HEADERS: "1.4.357"   # as tools/setup_acnh.py
-  DOTNET: "10.0.x"        # the shader tool (tools/build_shader_tool.py: tools/maxwell/spirv_harness, NativeAOT)
+  DOTNET: "10.0.x"        # the shader tool (tools/build_shader_tool.py: tools/shader_tool, NativeAOT)
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:

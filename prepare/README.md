@@ -30,9 +30,9 @@ ACNHRecomp-Importer v1.0.7 (`src/nxcore_api.cpp`): its stages after the extracti
 
 | Stage | |
 |---|---|
-| Check | `io/` `probe()` of the picks (3.0.3 needed, 3.0.2 accepted with a note), the game folder (empty or prepared before; never inside the RomFS), the free space, zig against its `sizes.txt`, the shader tool |
+| Check | `io/` `probe()` of the picks (3.0.3 needed), the game folder (empty or prepared before; never inside the RomFS), the free space, zig against its `sizes.txt`, the shader tool |
 | ExeFS | `exefs/main, sdk, subsdk0, main.npdm` copied; `analysis/<module>.bin`, the flat image ending where the data segment ends (the loader's size rule), and `analysis/main.npdm` |
-| Recompile | `gen/<module>/` (`recomp/`), main with the hooks of its version and, on 3.0.2 / 3.0.3, the native 60 FPS variant (tmouh's SpeedFix as a second body); if the variant does not recompile, main without it |
+| Recompile | `gen/<module>/` (`recomp/`), main with its hooks and the native 60 FPS variant (tmouh's SpeedFix as a second body); if the variant does not recompile, main without it |
 | Shaders | the shader tool: `spirv_harness --prepare <romfs> analysis/main.bin --out .import/shaders_extracted --spirv spirv --jobs N --no-val`; kept only when converted for this main (`.import/shaders.build_id`; a folder from before it: `game.ini`'s build id, when it was complete), else `spirv/` and `spirv.pak` are made again |
 | Packs | `romfs.pak` from the player's RomFS (packages left out; not with `--in-place`; kept when packed for this main, `.import/romfs.pak.build_id`, from a RomFS of the same files), `aoc/<index>/` copies of the add-ons, `spirv.pak` (the packed `.spv` then go; `spirv/summary.txt` and `results.tsv` stay). The folder's own `romfs.pak` as the RomFS is refused when packed for another main (a change of version cut short) |
 | Compile | `game/<platform>/` for each platform chosen (`gamelib/`); if it fails with the variant, main again without it and every platform again, except when the toolchain itself is at fault; a library of a platform not chosen, built from another main, is removed; then `gen/` goes |
@@ -83,7 +83,7 @@ From the Importer's `src/gamelib/` (its runtime copies were identical to `runtim
   as `tools/zig/` beside the launcher and `acnh_prepare` (in ACNHRecomp.app: `Contents/Resources/tools/zig/`; Android:
   `libzig.so` in the APK's native libraries, `--android` trimming its lib folder to the phone's own platform, about
   75 MB, unpacked from the APK's `assets/zig-lib.zip` with its `sizes.txt`: `--zig-lib`).
-- The shader tool: `tools/build_shader_tool.py <rid> <dest>` builds `tools/maxwell/spirv_harness` NativeAOT (one
+- The shader tool: `tools/build_shader_tool.py <rid> <dest>` builds `tools/shader_tool` NativeAOT (one
   executable of about 5 MB, no .NET needed where it runs; .NET 10 SDK to build it), carried as `tools/shaders/`
   (in ACNHRecomp.app: `Contents/Resources/tools/shaders/`; Android: `linux-bionic-arm64`, `libspirv_harness.so` in the
   APK). `tools/package_release_*.sh` put both there.
@@ -95,41 +95,38 @@ player's `libacnh.so`) gives `android/java/io/github/acnhrecomp/PrepareNative.ja
 `status` (with the log lines numbered, so the screen and the notification both read them) and `cancel`, as UTF-8
 requests and JSON answers. `Prepare.java` is the screen (the check translated, the game folder, the add-on, the
 stages), `PrepareService.java` the foreground service that runs it (wake lock, notification, the tools made ready);
-`tools/build_android.sh` builds the library and carries the tools. The log goes to `.import/prepare.log` in the game
+`tools/android/build_android.sh` builds the library and carries the tools. The log goes to `.import/prepare.log` in the game
 folder once it ends.
 
 ## recomp/
 
-`recomp/*.py` (`python -m recomp`) ported to C++. Taken from ACNHRecomp-Importer v1.0.7 (`src/recomp/`, MIT, same
-author) unchanged, except for the include paths and the command line's name.
+The AArch64 -> C++ recompiler: ACNHRecomp-Importer's Python recompiler (`src/recomp/`, MIT, same author) ported to
+C++, taken from its v1.0.7.
 
 - `nx_recomp`: static library, C++20 with no desktop-only code (it builds for Android too). `rc::recompile()`
   (`recomp.h`); `rc::acnh_data()` (`acnh_data.h`): `games/acnh/versions.txt`, `games/acnh/hooks*.txt` and the
   SpeedFix, embedded at build time.
-- `acnh_recomp`: the command line, with `python -m recomp`'s arguments:
+- `acnh_recomp`: the command line, which `tools/setup_acnh.py` runs:
   `acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f] [--variant f.pchtxt]`.
 - Capstone 5.0.7, AArch64 only (`third_party/capstone/`, BSD-3-Clause). The generated code is built from Capstone's
-  text, so the Python uses the same version (`tools/setup_acnh.py` installs `capstone==5.0.7`).
+  text, so another Capstone version can change it.
 - `acnh/speedfix-*.pchtxt`: tmouh's SpeedFix for main, CC BY-NC 4.0 (`acnh/SPEEDFIX.md`).
 
 `recomp/recomp.cmake` and `prepare.cmake` build them; the top `CMakeLists.txt` includes them on desktop, except in a
 build of the generated code (`NX_GEN_PROBE`), and always on Android (`libacnh_prepare.so`). `io/`, `gamelib/` and `prepare.cpp` are plain C++20 too.
 
-## The source guard
+## The recompiler's version
 
-The Python and the C++ must generate the same code. `recomp/SOURCE` holds the version of `recomp/*.py` this port
-matches: sha256 over `name\0content\0` of `recomp/*.py` in name order (without CRs), as `tools/setup_acnh.py`'s `recomp_hash()`
-computes it (and the Importer wrote it as `gen/recomp_source.txt`). `recomp_source_test` fails when `recomp/*.py` no
-longer has that hash. A change to the Python recompiler is then ported to `recomp/` here, checked to give the same
-output (`python -m recomp` and `acnh_recomp` with the same arguments on the game's modules), and the new hash, which
-the test prints, goes into `SOURCE`.
+`recomp/SOURCE` names the recompiler's version: the preparation writes it as `gen/recomp_source.txt`, and code made
+by another version (an ACNHRecomp-Importer folder, an earlier preparation) is only reused when it matches. It is the
+hash ACNHRecomp-Importer's Python recompiler had when this port was made, so folders the Importer recompiled are
+reused. Change it whenever a change here changes the generated code.
 
 ## Tests
 
 `-DNX_TESTS=ON`, `ctest -R "prepare|recomp"`, synthetic inputs only (no game data):
 
-- `recomp_test`: the analysis on made-up modules (`tests/jump_tables.txt`, which `python -m tests.jump_tables` checks
-  the Python recompiler with).
+- `recomp_test`: the analysis on made-up modules (`tests/jump_tables.txt`).
 - `prepare_io_test`: the probe, the NSOs, the packs (byte for byte with `tools/pack_*.py`).
 - `prepare_e2e`: the stages and `acnh_prepare` end to end on a synthetic ExeFS (`io/test_inputs.h`), RomFS, add-on
   and a package beside them, the recompile skipped and `fake_shader_tool` for the shaders; the folder checked as the

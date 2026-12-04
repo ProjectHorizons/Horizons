@@ -1,5 +1,5 @@
 // AdvSIMD (NEON): lane helpers, element-wise arithmetic and logic, compares, shifts by immediate. ACNHRecomp's
-// recomp/emit_neon.py (NeonOps), ported.
+// ACNHRecomp's recomp/emit_neon.py (NeonOps), ported.
 #include "emitter.h"
 
 namespace rc {

@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(SwitchGamesRecomp C CXX)
 if(WIN32)
-    # Compiler arguments through response files: Bitdefender holds each compiler process for a second, one at a time,
-    # when its command line has vcpkg's installed/<triplet>/include (the runtime's files: 40 s of a clean build).
+    # Compiler arguments through response files: Bitdefender stalls each compiler process whose command line has
+    # vcpkg's installed/<triplet>/include.
     set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
     enable_language(RC)  # assets/acnhrecomp.rc: the executables' icon
     # clang-cl + Ninja uses cmake_llvm_rc (preprocess via clang-cl, then rc.exe). That path breaks here
@@ -32,12 +32,12 @@ endif()
 
 set(CMAKE_CXX_STANDARD 20)
 if(ANDROID)
-    # Thin archives: the generated modules' libraries list their objects instead of copying them (main alone has
-    # ~3 GB of objects for Android; a copy doubled the build's disk use).
+    # Thin archives: the generated modules' libraries list their objects instead of copying them (a copy doubles the
+    # build's disk use).
     set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> qcT <TARGET> <LINK_FLAGS> <OBJECTS>")
     set(CMAKE_CXX_ARCHIVE_APPEND "<CMAKE_AR> qT <TARGET> <LINK_FLAGS> <OBJECTS>")
-    # The NDK's toolchain adds -g: debug info made main's objects 3.9 GB and lib<game>.so 2.4 GB (224 MB stripped).
-    # The runtime symbolizes guest code itself (nx::describe), so none is needed.
+    # The NDK's toolchain adds -g, which bloats the objects and lib<game>.so. The runtime symbolizes guest code itself
+    # (nx::describe), so no debug info is needed.
     add_compile_options(-g0)
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,8 +65,8 @@ if(NOT EXISTS "${NX_GAME_DIR}/game.cpp")
     message(FATAL_ERROR "games/${NX_GAME}/game.cpp not found")
 endif()
 
-# Generated code of the game (python -m recomp <nso> <gen dir>/<module> --name <module> --base ...). Never committed.
-# Hades keeps the layout from before there were other games (private/gen); the others use private/<game>/gen.
+# Generated code of the game (acnh_recomp <nso> <gen dir>/<module> --name <module> --base ...). Never committed.
+# Hades keeps its older layout (private/gen); the others use private/<game>/gen.
 if(NX_GAME STREQUAL "hades")
     set(NX_GEN_DEFAULT "${CMAKE_SOURCE_DIR}/private/gen")
 else()
@@ -79,7 +79,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
                         -Wno-unused-but-set-variable -Wno-constant-logical-operand -Wno-unused-function)
 endif()
 # The x86-64 level the player and the game's code are built for (Linux, Windows): v3 (AVX2, FMA, BMI1/2, F16C, LZCNT,
-# MOVBE: Intel Haswell, AMD Zen and newer), or v2 (SSE4.2, POPCNT: the CPUs before them, ACNHRecomp #46). A release
+# MOVBE: Intel Haswell, AMD Zen and newer), or v2 (SSE4.2, POPCNT: the CPUs before them). A release
 # carries both players: acnh (v3) and acnh_compat (a second build at v2, tools/package_release_*.sh); the launcher
 # starts the one this CPU runs (launcher/files.cpp). The launcher and the preparation are built without either, so they
 # run on any x86-64 and say what is missing.
@@ -134,7 +134,7 @@ if(WIN32)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
-# Unit tests of runtime pieces that build without the game (docs/nvn/WINDOWS-PLAN.md, "Test plan"): ctest.
+# Unit tests of runtime pieces that build without the game: ctest.
 option(NX_TESTS "Build the standalone unit tests" OFF)
 include(FetchContent)
 # zstd (BSD): the NookKit message patches unpack and repack the game's Message/*.sarc.zs in memory
@@ -363,7 +363,7 @@ endif()
 # The game folder's preparation (prepare/README.md): the recompiler (nx_recomp, acnh_recomp), the game library's build
 # and the stages (nx_gamelib, nx_prepare) and the command line acnh_prepare, on desktop; on Android the app's own
 # libacnh_prepare.so (prepare_jni.cpp), which the APK carries with or without the game set up here. Not in a desktop
-# build with the generated code (NX_GEN_PROBE, used below too: tools/setup_acnh.py's, made by the Python recompiler).
+# build with the generated code (NX_GEN_PROBE, used below too: tools/setup_acnh.py's).
 file(GLOB NX_GEN_PROBE "${NX_GEN_DIR}/main/*.cpp")
 if(ANDROID OR NOT NX_GEN_PROBE)
     include(prepare/recomp/recomp.cmake)
@@ -430,7 +430,7 @@ foreach(mod ${NX_MODULES})
         endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # Windows, clang-cl: /arch:AVX2 comes from above (x86-64-v2: -march here); no FMA contraction either (clang
-        # fuses within a statement by default). -O1: 12% less compile time than -O2 for code of the same size.
+        # fuses within a statement by default). -O1: compiles faster than -O2 for code of the same size.
         target_compile_options(game_${mod} PRIVATE /clang:-O1 /clang:-ffp-contract=off)
         if(NX_X86_LEVEL STREQUAL "v2")
             target_compile_options(game_${mod} PRIVATE /clang:-march=${NX_X86_MARCH})
@@ -586,7 +586,7 @@ if(ANDROID)
     set_source_files_properties("${GLUE}/android_native_app_glue.c" PROPERTIES
         COMPILE_DEFINITIONS "ANativeActivity_onCreate=glue_ANativeActivity_onCreate")
     target_link_libraries(${NX_GAME} PRIVATE android log aaudio)
-    # NX_ANDROID_GAME_IN_APP=ON: the game's code linked into lib<game>.so as before (comparisons; never published).
+    # NX_ANDROID_GAME_IN_APP=ON: the game's code linked into lib<game>.so (comparisons; never published).
     option(NX_ANDROID_GAME_IN_APP "Link the game's code into the app's library" OFF)
     if(NX_ANDROID_GAME_IN_APP)
         target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS})
@@ -594,7 +594,7 @@ if(ANDROID)
     else()
         target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
     endif()
-    # libadrenotools (BSD-2-Clause): loads Turnip (tools/build_turnip.sh) instead of the phone's Adreno driver. Its
+    # libadrenotools (BSD-2-Clause): loads Turnip (tools/android/build_turnip.sh) instead of the phone's Adreno driver. Its
     # hook libraries (libhook_impl.so, libmain_hook.so, ...) go into the APK next to lib<game>.so.
     include(FetchContent)
     FetchContent_Declare(adrenotools GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git
@@ -604,9 +604,9 @@ if(ANDROID)
     add_dependencies(${NX_GAME} hook_impl main_hook file_redirect_hook gsl_alloc_hook)
     target_compile_options(${NX_GAME} PRIVATE -fvisibility=hidden -fno-semantic-interposition -march=armv8.2-a+crypto)
     # The runtime (not the game's code) with ThinLTO and, when a profile is given, profile-guided optimization: the
-    # replay is spread over many functions and misses the instruction cache (~9 refills per 1000 instructions on the
-    # S20 FE), what code layout by use helps with. NX_PGO=generate: an instrumented build that writes
-    # <data folder>/acnh.profraw after NX_PGO_SECONDS of play (platform_android.cpp); NX_PGO=<file.profdata>: used.
+    # replay is spread over many functions and misses the instruction cache, which code layout by use helps with.
+    # NX_PGO=generate: an instrumented build that writes <data folder>/acnh.profraw after NX_PGO_SECONDS of play
+    # (platform_android.cpp); NX_PGO=<file.profdata>: used.
     set(NX_PGO "" CACHE STRING "Android runtime PGO: generate, or a .profdata file")
     target_compile_options(${NX_GAME} PRIVATE -flto=thin)
     target_link_options(${NX_GAME} PRIVATE -flto=thin -Wl,--lto-O3)
@@ -622,7 +622,7 @@ if(ANDROID)
     # The glue's ANativeActivity_onCreate must be exported. 16 KB page alignment: Android 15+ devices with 16 KB pages.
     target_link_options(${NX_GAME} PRIVATE -u ANativeActivity_onCreate -Wl,-z,max-page-size=16384)
     # The game's code: lib<game>_game.so, linked against the app's library for the few functions it calls (nx::call,
-    # svc, mrs, ...: NX_GAME_API). Never in the APK; tools/build_android.sh leaves it beside, for the game folder.
+    # svc, mrs, ...: NX_GAME_API). Never in the APK; tools/android/build_android.sh leaves it beside, for the game folder.
     if(NX_GAME_LIBS AND NOT NX_ANDROID_GAME_IN_APP)
         add_library(${NX_GAME}_game SHARED runtime/src/game_abi.cpp)
         target_include_directories(${NX_GAME}_game PRIVATE runtime/include)
@@ -855,7 +855,7 @@ if(ZLIB_FOUND)
     target_compile_definitions(${NX_GAME} PRIVATE NX_HAVE_ZLIB)
 endif()
 # A release build (.github/workflows/build.yml) names its version: git describe would give the previous tag when the
-# packages are built before the release's tag exists, and 0.8.0 then called itself 0.7.0 (issue #76).
+# packages are built before the release's tag exists.
 if("$ENV{NX_RELEASE_VERSION}" MATCHES "^v?[0-9]+\\.[0-9]+")
     set(NX_GIT_DESCRIBE "$ENV{NX_RELEASE_VERSION}")
 else()
@@ -886,7 +886,7 @@ endif()
 set(NX_VPX_TARGET PkgConfig::VPX)
 set(NX_VORBIS_TARGET PkgConfig::VORBIS)
 # Without pkg-config (a Mac with Homebrew's libvpx and libvorbis but no pkgconf) the libraries are looked up
-# directly; before, such a build quietly had black movies.
+# directly.
 if(NOT ANDROID AND NOT VPX_FOUND)
     find_path(NX_VPX_INCLUDE vpx/vpx_decoder.h
               HINTS $ENV{HOMEBREW_PREFIX}/include /opt/homebrew/include /opt/homebrew/opt/libvpx/include

@@ -1,6 +1,5 @@
-# The recompiler of the game folder's preparation (prepare/README.md): recomp/*.py ported to C++ (nx_recomp), over
-# Capstone 5.0.7 (third_party/capstone/, the version the Python recompiler runs with), its command line (acnh_recomp,
-# with python -m recomp's arguments) and its tests. Included by the top CMakeLists.txt on desktop; nx_recomp itself is
+# The AArch64 -> C++ recompiler (prepare/README.md): nx_recomp over Capstone 5.0.7 (third_party/capstone/), its
+# command line (acnh_recomp) and its tests. Included by the top CMakeLists.txt on desktop; nx_recomp itself is
 # plain C++20 with no desktop-only code, so it builds for Android too.
 set(NX_RECOMP_DIR "${CMAKE_CURRENT_LIST_DIR}")
 get_filename_component(NX_RECOMP_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)  # the repository
@@ -43,8 +42,7 @@ configure_file("${NX_ACNH_INC}.tmp" "${NX_ACNH_INC}" COPYONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NX_ACNH_DATA})
 
 file(GLOB NX_RECOMP_SRC "${NX_RECOMP_DIR}/*.cpp")
-list(REMOVE_ITEM NX_RECOMP_SRC "${NX_RECOMP_DIR}/recomp_cli.cpp" "${NX_RECOMP_DIR}/recomp_test.cpp"
-     "${NX_RECOMP_DIR}/recomp_source_test.cpp")
+list(REMOVE_ITEM NX_RECOMP_SRC "${NX_RECOMP_DIR}/recomp_cli.cpp" "${NX_RECOMP_DIR}/recomp_test.cpp")
 add_library(nx_recomp STATIC ${NX_RECOMP_SRC})
 target_include_directories(nx_recomp PUBLIC "${NX_RECOMP_DIR}" PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/prepare")
 target_link_libraries(nx_recomp PUBLIC nx_capstone Threads::Threads)
@@ -74,13 +72,9 @@ foreach(t nx_capstone nx_recomp acnh_recomp)
     endif()
 endforeach()
 
-# recomp_test: the analysis on tiny hand-made modules (no game code). recomp_source_test: recomp/*.py is still the
-# version this port was made from (SOURCE: tools/setup_acnh.py's recomp_hash()).
+# recomp_test: the analysis on tiny hand-made modules (no game code).
 if(NX_TESTS)
     add_executable(recomp_test "${NX_RECOMP_DIR}/recomp_test.cpp")
     target_link_libraries(recomp_test PRIVATE nx_recomp)
     add_test(NAME recomp_test COMMAND recomp_test "${NX_RECOMP_ROOT}/tests/jump_tables.txt")
-    add_executable(recomp_source_test "${NX_RECOMP_DIR}/recomp_source_test.cpp")
-    target_include_directories(recomp_source_test PRIVATE "${NX_RECOMP_ROOT}/runtime/src")
-    add_test(NAME recomp_source_test COMMAND recomp_source_test "${NX_RECOMP_ROOT}" "${NX_RECOMP_DIR}/SOURCE")
 endif()

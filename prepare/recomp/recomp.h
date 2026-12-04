@@ -27,7 +27,7 @@ struct RecompOptions {
     std::string variant;    // a .pchtxt patch: a second body per changed function ("" none)
     std::vector<uint64_t> only;  // debug: only these functions
     std::atomic<bool>* cancel = nullptr;
-    std::function<void(const std::string&)> log;                  // the lines `python -m recomp` prints
+    std::function<void(const std::string&)> log;                  // its progress lines
     std::function<void(uint64_t done, uint64_t total)> progress;  // functions emitted
 };
 

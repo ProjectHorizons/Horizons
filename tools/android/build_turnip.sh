@@ -4,10 +4,10 @@
 # (Settings > Video > GPU driver): the Adreno 6xx drivers phones ship are Vulkan 1.1 without dynamic rendering and
 # drew nothing of the game, Turnip is Vulkan 1.3 with the extensions the runtime uses.
 #
-# Patches in tools/patches/turnip-*.patch are applied to the release (its MIT licence covers them).
-# usage: tools/build_turnip.sh     -> private/third_party/mesa/build-android/src/freedreno/vulkan/libvulkan_freedreno.so
-#   needs: the Android NDK (as tools/build_android.sh), Homebrew's bison, flex and Python 3.10+ (macOS's are too old)
-cd "$(dirname "$0")/.." || exit 1
+# Patches in tools/android/patches/turnip-*.patch are applied to the release (its MIT licence covers them).
+# usage: tools/android/build_turnip.sh     -> private/third_party/mesa/build-android/src/freedreno/vulkan/libvulkan_freedreno.so
+#   needs: the Android NDK (as tools/android/build_android.sh), Homebrew's bison, flex and Python 3.10+ (macOS's are too old)
+cd "$(dirname "$0")/../.." || exit 1
 set -e
 MESA=private/third_party/mesa
 TAG=mesa-26.2.5
@@ -38,8 +38,8 @@ endian = 'little'
 EOF2
 [ -d "$MESA/.git" ] || git clone -q --depth 1 --branch "$TAG" https://gitlab.freedesktop.org/mesa/mesa.git "$MESA"
 cd "$MESA"
-# Our changes to the compiler (tools/patches/turnip-*.patch), applied once to the clean release.
-for p in ../../../tools/patches/turnip-*.patch; do
+# Our changes to the compiler (tools/android/patches/turnip-*.patch), applied once to the clean release.
+for p in ../../../tools/android/patches/turnip-*.patch; do
   git apply --check "$p" 2>/dev/null && git apply "$p" && echo "applied $(basename "$p")"
 done
 [ -f build-android/build.ninja ] || meson setup build-android --cross-file "$CROSS" \

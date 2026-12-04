@@ -36,7 +36,7 @@ launcher:
 
 recompiler:
 - changed-files:
-  - any-glob-to-any-file: ['recomp/**', 'prepare/**']
+  - any-glob-to-any-file: ['prepare/**']
 
 acnh:
 - changed-files:
@@ -48,7 +48,7 @@ modkit:
 
 android:
 - changed-files:
-  - any-glob-to-any-file: ['android/**', 'runtime/src/*android*', 'tools/*android*', 'tools/build_turnip.sh']
+  - any-glob-to-any-file: ['android/**', 'runtime/src/*android*', 'tools/android/**']
 
 tools:
 - changed-files:

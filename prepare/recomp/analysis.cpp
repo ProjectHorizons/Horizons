@@ -1,6 +1,6 @@
-// recomp/analysis.py: whole-module analysis on Capstone's lite disassembly (mnemonic + operand string): functions
-// (FDE bounds, entries from symbols, calls, PLT stubs, pointers), PLT stubs, jump tables. The operand strings are
-// read the way the Python's regular expressions read them, so the results are the same.
+// ACNHRecomp's recomp/analysis.py: whole-module analysis on Capstone's lite disassembly (mnemonic + operand string):
+// functions (FDE bounds, entries from symbols, calls, PLT stubs, pointers), PLT stubs, jump tables. The operand strings
+// are read the way the Python's regular expressions read them, so the results are the same.
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -442,8 +442,7 @@ void fixpoint(Analysis& an, std::set<uint64_t>& entries, const Fdes& fdes, const
                     auto tg = jump_table(an, f, a);
                     if (tg) {
                         // Keep every function's view: the table is cut to each function's bounds, and a function
-                        // that overlaps this br must not lose the targets another one saw (ACNHRecomp 8d0f374, issue
-                        // #58: the SpeedFix's entry 0x10cac40 in the middle of a table; a lost case became a call
+                        // that overlaps this br must not lose the targets another one saw (a lost case becomes a call
                         // into a function's middle). sorted(set(old) | set(new)), as analysis.py does.
                         std::vector<uint64_t>& seen = an.jump_tables[a];
                         seen.insert(seen.end(), tg->begin(), tg->end());

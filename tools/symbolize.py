@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Map a hades.exe address (as logged: hades.exe+<va>) to the recompiled function and guest instruction.
+"""Map a <game>.exe address (as logged: <game>.exe+<va>) to the recompiled function and guest instruction.
 
-Usage: python tools/symbolize.py <hades.map> <va hex> [generated dir]
+Usage: python tools/symbolize.py <game>.map <va hex> [generated dir]
 """
 import bisect
 import re

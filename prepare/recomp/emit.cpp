@@ -1,7 +1,7 @@
-// recomp/emit.py: the Emitter core. Each guest function becomes `void <prefix>_XXXXXXXX(nx::CPU& c)`; registers live in
-// the context (regcache.cpp moves them into locals), branches inside the function are gotos, jump tables switches,
-// calls direct when the target is known and through nx::call otherwise; an instruction the emitter does not handle
-// becomes an nx::unimpl trap and is counted.
+// ACNHRecomp's recomp/emit.py: the Emitter core. Each guest function becomes `void <prefix>_XXXXXXXX(nx::CPU& c)`;
+// registers live in the context (regcache.cpp moves them into locals), branches inside the function are gotos, jump
+// tables switches, calls direct when the target is known and through nx::call otherwise; an instruction the emitter
+// does not handle becomes an nx::unimpl trap and is counted.
 #include <cstdlib>
 #include <cstring>
 

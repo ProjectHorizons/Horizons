@@ -1,5 +1,5 @@
 // AdvSIMD structured loads and stores (ld1-ld4, st1-st4, single lanes, replicating ldNr). ACNHRecomp's
-// recomp/emit_vldst.py (VecLdSt), ported.
+// ACNHRecomp's recomp/emit_vldst.py (VecLdSt), ported.
 #include "emitter.h"
 
 namespace rc {

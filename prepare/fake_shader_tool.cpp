@@ -1,4 +1,4 @@
-// A stand-in for the shader tool (tools/maxwell/spirv_harness) in the preparation's tests: it takes the arguments the
+// A stand-in for the shader tool (tools/shader_tool) in the preparation's tests: it takes the arguments the
 // Shaders stage gives the real one and writes what the real one leaves, with no game in it:
 //   fake_shader_tool --prepare <romfs dir> <main.bin> --out <work dir> --spirv <dir> --jobs N --no-val
 // writes <dir>/0123456789abcdef.spv and fedcba9876543210.spv (a SPIR-V header each), results.tsv and summary.txt.

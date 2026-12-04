@@ -1,5 +1,5 @@
-// recomp/regcache.py: keeps a function's guest registers (general, vector, NZCV) in C++ locals instead of the CPU
-// context, synced around everything that can see the context (calls, syscalls, setjmp, traps, returns).
+// ACNHRecomp's recomp/regcache.py: keeps a function's guest registers (general, vector, NZCV) in C++ locals instead of
+// the CPU context, synced around everything that can see the context (calls, syscalls, setjmp, traps, returns).
 #pragma once
 
 #include <string>

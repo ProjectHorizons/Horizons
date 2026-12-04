@@ -5,7 +5,7 @@ A dodo on a dark green tile, an original drawing from what the real bird looked 
 tiny wing, curly tail feathers and strong legs. No other picture is behind it. The menus draw the same shapes
 (theme_emblem, runtime/src/ui/theme.cpp), from runtime/src/ui/emblem.inc, which this writes.
 
-The icons come from artwork/roundedIcon.png and circularIcon.png (draw); the shapes below still make the
+The icons come from assets/icons/roundedIcon.png and circularIcon.png (draw); the shapes below still make the
 logo SVGs and emblem.inc.
 
 Writes assets/acnhrecomp.png (Linux, Discord Rich Presence), .ico (Windows, assets/acnhrecomp.rc), .icns (macOS,
@@ -69,8 +69,8 @@ def points(path, steps):
 
 
 def draw(size, circle=False):
-    """The app icon, size px square: artwork/roundedIcon.png, or circularIcon.png for Android's round icon."""
-    return Image.open('artwork/circularIcon.png' if circle else 'artwork/roundedIcon.png').convert('RGBA').resize(
+    """The app icon, size px square: assets/icons/roundedIcon.png, or circularIcon.png for Android's round icon."""
+    return Image.open('assets/icons/circularIcon.png' if circle else 'assets/icons/roundedIcon.png').convert('RGBA').resize(
         (size, size), Image.LANCZOS)
 
 

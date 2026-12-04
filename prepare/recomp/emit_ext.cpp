@@ -1,5 +1,5 @@
-// Instructions first needed by SDK 16 (Super Mario Bros. Wonder): AdvSIMD pairwise, reductions and rounding forms,
-// exclusive pairs, ARMv8.1 LSE atomics and the crypto extension. ACNHRecomp's recomp/emit_ext.py (ExtOps), ported.
+// Instructions first needed by SDK 16: AdvSIMD pairwise, reductions and rounding forms, exclusive pairs, ARMv8.1 LSE
+// atomics and the crypto extension. ACNHRecomp's recomp/emit_ext.py (ExtOps), ported.
 #include "emitter.h"
 
 namespace rc {

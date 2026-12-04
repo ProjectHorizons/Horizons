@@ -98,7 +98,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    // The same folder written by ACNHRecomp-Importer: accepted as before. By neither, or unfinished: refused.
+    // The same folder written by ACNHRecomp-Importer: accepted too. By neither, or unfinished: refused.
     const fs::path copy = fs::path(folder).parent_path() / "launcher_copy";
     copy_tree(folder, copy);
     set_first_line(copy / "game.ini", "# Written by ACNHRecomp-Importer: what this game folder holds.");

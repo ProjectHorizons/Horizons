@@ -1,7 +1,7 @@
 #!/bin/bash
 # Android (arm64-v8a): builds the app (lib<game>.so: the runtime, no game code; Home.java: the screen that asks for the
 # game folder) and, from the game set up on this computer, the game's recompiled code as lib<game>_game.so, which
-# goes into the game folder on the phone with the data (tools/push_android.sh), never into the APK. Packs the APK,
+# goes into the game folder on the phone with the data (tools/android/push_android.sh), never into the APK. Packs the APK,
 # signs it with a local debug key and, with --install, installs it on the phone connected by adb.
 # The APK also prepares the game folder on the phone (Prepare.java, prepare/prepare_jni.cpp: lib<game>_prepare.so)
 # with the tools it carries as native libraries, the only files Android lets an app run: libzig.so (zig for
@@ -10,14 +10,14 @@
 # once into private/android-tools/ (PREPARE_TOOLS= another folder; a spirv_harness put in its shaders/ is used as it
 # is).
 #
-# usage: tools/build_android.sh [--install] [--jobs N] [--no-game]
+# usage: tools/android/build_android.sh [--install] [--jobs N] [--no-game]
 #   --no-game: the app only, without the game set up here (what a release carries)
 #   the Vulkan headers: private/third_party/Vulkan-Headers-1.4.357 (tools/setup_acnh.sh; the NDK's are older than
 #   what the runtime calls)
 #   needs: Android SDK with ndk;28.2.13676358, build-tools;35.0.0, platforms;android-35 (ANDROID_SDK_ROOT, default
 #   ~/Library/Android/sdk on macOS, ~/Android/Sdk on Linux) and a JDK 17 (JAVA_HOME; Homebrew's openjdk@17 found by
 #   itself)
-cd "$(dirname "$0")/.." || exit 1
+cd "$(dirname "$0")/../.." || exit 1
 set -e
 GAME=acnh
 # macOS: Android Studio's SDK folder; Linux: ~/Android/Sdk.
@@ -65,7 +65,7 @@ if [ ! -f "$TOOLS/zig/zig" ] || [ ! -f "$TOOLS/zig/sizes.txt" ]; then
   python3 tools/fetch_zig.py aarch64-linux "$TOOLS/zig" --android ||
     { echo "zig could not be downloaded into $TOOLS/zig (no network?): the APK carries it to prepare the game"; exit 1; }
 fi
-# Built again when .NET's licence texts are not beside it (one built before they were copied): the APK needs them.
+# Built again when .NET's licence texts are not beside it: the APK needs them.
 if [ ! -f "$TOOLS/shaders/spirv_harness" ] || [ ! -s "$TOOLS/shaders/LICENSE-dotnet.txt" ] ||
    [ ! -s "$TOOLS/shaders/THIRD-PARTY-NOTICES-dotnet.txt" ]; then
   echo "== the shader tool for the phone (tools/build_shader_tool.py linux-bionic-arm64)"
@@ -103,7 +103,7 @@ mkdir -p "$(dirname "$OUT")"
 # The movies' VP9 decoder, linked in when it was built (CMakeLists.txt, NX_VPX_ANDROID).
 VPX=private/third_party/libvpx-android
 [ -f "$VPX/lib/libvpx.a" ] ||
-  echo "WARNING: no libvpx in $VPX: the game's movies will be BLACK in this app (tools/build_libvpx_android.sh builds it)"
+  echo "WARNING: no libvpx in $VPX: the game's movies will be BLACK in this app (tools/android/build_libvpx_android.sh builds it)"
 
 echo "== configure ($BUILD)"
 cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -137,10 +137,10 @@ mkdir -p "$OUT/classes"
 javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$PLATFORM" -classpath "$BT/core-lambda-stubs.jar" \
   -d "$OUT/classes" $(find android/java -name "*.java")
 "$BT/d8" --release --min-api 29 --lib "$PLATFORM" --output "$OUT" $(find "$OUT/classes" -name "*.class")
-# libadrenotools' hook libraries, and Turnip when it was built (tools/build_turnip.sh): the Adreno driver it loads.
+# libadrenotools' hook libraries, and Turnip when it was built (tools/android/build_turnip.sh): the Adreno driver it loads.
 cp $(find "$BUILD/_deps" -name "lib*hook*.so") "$OUT/lib/arm64-v8a/"
 TURNIP=private/third_party/mesa/build-android/src/freedreno/vulkan/libvulkan_freedreno.so
-[ -f "$TURNIP" ] && cp "$TURNIP" "$OUT/lib/arm64-v8a/" || echo "(no Turnip: tools/build_turnip.sh; the phone's driver is used)"
+[ -f "$TURNIP" ] && cp "$TURNIP" "$OUT/lib/arm64-v8a/" || echo "(no Turnip: tools/android/build_turnip.sh; the phone's driver is used)"
 # The icons are in git: drawn again only when missing (each Pillow writes other bytes for the same pixels).
 [ -f android/res/mipmap-xxxhdpi/ic_launcher.png ] || python3 tools/make_emblem.py 2>/dev/null || true
 "$BT/aapt2" compile --dir android/res -o "$OUT/res.zip"
@@ -193,10 +193,10 @@ for f in LICENSE-dotnet.txt THIRD-PARTY-NOTICES-dotnet.txt; do
 done
 # Turnip: Mesa's own licence documents, of the release the driver says it is (no list of what each of its files has)
 if [ -f "$OUT/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
-  MESA_VER=$(sed -n 's/^TAG=mesa-//p' tools/build_turnip.sh)
+  MESA_VER=$(sed -n 's/^TAG=mesa-//p' tools/android/build_turnip.sh)
   grep -aqF "Mesa $MESA_VER " "$TURNIP" && [ -f "third_party/licenses/mesa-$MESA_VER/license.rst" ] ||
     { echo "ERROR: no licence documents of this Turnip's Mesa: put docs/license.rst and licenses/ of the release it was"
-      echo "built from in third_party/licenses/mesa-<version> (tools/build_turnip.sh: $MESA_VER)"; exit 1; }
+      echo "built from in third_party/licenses/mesa-<version> (tools/android/build_turnip.sh: $MESA_VER)"; exit 1; }
   cp -r "third_party/licenses/mesa-$MESA_VER" "$OUT/assets/licenses/mesa"
 fi
 (cd "$OUT" && zip -q -r base.apk lib classes.dex && zip -q -r -0 base.apk assets)
@@ -206,7 +206,7 @@ KEY=private/android-debug.keystore
   -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ACNH Recomp debug" >/dev/null 2>&1
 "$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --out "$OUT/$GAME.apk" "$OUT/aligned.apk"
 ls -la "$OUT/$GAME.apk"
-[ -f "$VPX/lib/libvpx.a" ] || echo "WARNING: built without libvpx: the game's movies are BLACK (tools/build_libvpx_android.sh)"
+[ -f "$VPX/lib/libvpx.a" ] || echo "WARNING: built without libvpx: the game's movies are BLACK (tools/android/build_libvpx_android.sh)"
 
 if [ $INSTALL = 1 ]; then
   echo "== install"

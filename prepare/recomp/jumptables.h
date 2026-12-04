@@ -1,4 +1,5 @@
-// recomp/jumptables.py: which addresses the br of a compressed clang jump table can go to, by reaching definitions.
+// ACNHRecomp's recomp/jumptables.py: which addresses the br of a compressed clang jump table can go to, by reaching
+// definitions.
 #pragma once
 #include <cstdint>
 #include <map>

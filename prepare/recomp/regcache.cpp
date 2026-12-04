@@ -1,6 +1,6 @@
-// recomp/regcache.py, ported. The Python works on the emitted text with regular expressions; each one is matched here
-// by hand with the same semantics (word boundaries, the look-behind of CALL, the order of alternatives), so the
-// rewritten text is the same. The environment switches of the Python (NX_REGCACHE, NX_REGCACHE_REGS,
+// ACNHRecomp's recomp/regcache.py, ported. The Python works on the emitted text with regular expressions; each one is
+// matched here by hand with the same semantics (word boundaries, the look-behind of CALL, the order of alternatives),
+// so the rewritten text is the same. The environment switches of the Python (NX_REGCACHE, NX_REGCACHE_REGS,
 // NX_REGCACHE_FLAGS, NX_REGCACHE_V) are honoured the same way.
 //   REG         \bc\.x\[(\d+)\]
 //   WRITE       \bx(\d+)\s*(?:[-+|&^]?=(?!=)|\+\+|--)

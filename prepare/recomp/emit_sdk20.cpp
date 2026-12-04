@@ -1,7 +1,7 @@
 // Instructions first needed by SDK 20 (Animal Crossing: New Horizons 3.0.2): saturating shifts and absolute value,
 // signed long add across lanes, bfc, umnegl, and two hints that do nothing here (csdb, MTE's stg). ACNHRecomp's
-// recomp/emit_sdk20.py (Sdk20Ops), ported: placed before ExtOps in the MRO, its i_pmull extends ExtOps' version.
-// The saturation flag (FPSR.QC) is not modelled, as elsewhere in the recompiler.
+// ACNHRecomp's recomp/emit_sdk20.py (Sdk20Ops), ported: placed before ExtOps in the MRO, its i_pmull extends ExtOps'
+// version. The saturation flag (FPSR.QC) is not modelled, as elsewhere in the recompiler.
 #include "emitter.h"
 
 namespace rc {

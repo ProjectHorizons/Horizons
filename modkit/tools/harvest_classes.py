@@ -8,14 +8,12 @@ name. Every page of NookKit's data/pages-3.0.3.tsv has to come out with its name
 Actors and what they are made of have them after two that return the class's name and size.
 
 Columns: name, the nearest base with a name, vtable, getRuntimeTypeInfo (offsets in main)."""
-import os
 import sys
 
 import capstone
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT)
-from recomp import nso  # noqa: E402
+import nso  # modkit/tools, beside this file
+
 
 R_RELATIVE = 1027
 CS = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_ARM)

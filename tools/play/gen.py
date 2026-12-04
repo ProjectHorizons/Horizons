@@ -4,7 +4,7 @@
 NX_INPUT holds "<frame>:<what>" items, each held for 8 frames from that frame: a button (A B X Y L R ZL ZR Plus
 Minus Up Down Left Right), the left stick at full tilt (LUp LDown LLeft LRight; two on one frame make a diagonal),
 a touch T<x>x<y> or a mouse move M<x>x<y> (1280x720 screen). The same syntax, with frames counted from when it is
-read, goes into the data folder's input_live file of a running game (live.py).
+read, goes into the data folder's input_live file of a running game.
 
 Script lines (one command each; '#' starts a comment; frames are presented frames, 30 per second in game):
   at <frame>                      move the cursor to an absolute frame

@@ -4,7 +4,7 @@ loose files (hle_fs.cpp, "packed RomFS"). On a phone's memory card the ~100,000 
 (exFAT clusters of 128 KiB) and every open was a slow lookup.
 
 usage: pack_romfs.py <romfs dir> <out file | - | --size> [--from N] [--to M]   ("-": stdout; --from/--to: only bytes N..M-1
-       of the pack, to send it in parts, see tools/push_android.sh)
+       of the pack, to send it in parts, see tools/android/push_android.sh)
 
 Format: "NXRP", u32 version 1, u32 count, then per file u16 path length, the UTF-8 path ('/' separated, relative to
 the RomFS), u64 offset, u64 size; then the files' bytes, each at a 16-byte aligned offset."""

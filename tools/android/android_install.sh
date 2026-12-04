@@ -3,8 +3,8 @@
 # checks the Android SDK, the JDK and the phone, gets Turnip (built here, or the prebuilt one from this repository's
 # releases), builds and installs the APK, copies the game's data to the phone, and with --save the computer's save.
 #
-# usage: tools/android_install.sh [--save] [--skip-data]
-cd "$(dirname "$0")/.." || exit 1
+# usage: tools/android/android_install.sh [--save] [--skip-data]
+cd "$(dirname "$0")/../.." || exit 1
 set -e
 SAVE=0
 DATA=1
@@ -45,16 +45,16 @@ if [ ! -f "$TURNIP" ]; then
   else
     rm -f "$TURNIP.tmp"
     echo "no prebuilt Turnip downloaded: building it from Mesa's sources"
-    tools/build_turnip.sh
+    tools/android/build_turnip.sh
   fi
 fi
 
 say "the APK (the first build compiles the whole game: 30-60 minutes)"
-tools/build_android.sh --install
+tools/android/build_android.sh --install
 
 if [ $DATA = 1 ]; then
   say "the game's data to the phone (~10 GB; can be stopped and run again)"
-  tools/push_android.sh
+  tools/android/push_android.sh
 fi
 
 if [ $SAVE = 1 ]; then

@@ -1,5 +1,5 @@
 // Every SPIR-V shader of a game through the Metal backend's path: SPIR-V -> MSL (mtl_shaders.cpp) -> the system's
-// Metal compiler. Reports what converts and compiles, and the errors by kind (docs/NATIVE_METAL.md, step 1).
+// Metal compiler. Reports what converts and compiles, and the errors by kind (docs/NATIVE_METAL.md).
 // usage: metal_shader_check <game data dir> [max]   (reads <dir>/spirv/*.spv)
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

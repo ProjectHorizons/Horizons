@@ -274,8 +274,8 @@ int main() {
     unset("input.touch_rstick");
     CHECK(count() == 16);
 
-    // A touch on no control. The stick's half is all of it, as before; beyond it, the game's screen, but nothing just
-    // beside a button, the middle of the diamond included. Touch the game's screen off: nothing there, as before.
+    // A touch on no control. The stick's half is all of it; beyond it, the game's screen, but nothing just beside a
+    // button, the middle of the diamond included. Touch the game's screen off: nothing there.
     for (const char* on : {"1", "0"})
         for (const char* size : {"50", "100", "150"})
             for (float aspect : aspects) {

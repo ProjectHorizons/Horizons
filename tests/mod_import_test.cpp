@@ -92,7 +92,7 @@ int main() {
     fs::path in = root / "in", data = root / "data";
     fs::create_directories(data);
 
-    // A plain romfs/ mod, as before.
+    // A plain romfs/ mod.
     put(in / "plain" / "romfs" / "Bcsv" / "ItemParam.bcsv", "x");
     Result r = import(data, in / "plain");
     CHECK(r.ok && r.id == "plain" && has(data, r, "Bcsv/ItemParam.bcsv") && !r.exefs);

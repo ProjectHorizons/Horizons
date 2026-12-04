@@ -4,8 +4,8 @@
 # file (tools/pack_romfs.py) sent in parts of 1 GiB and appended on the phone, so an interrupted copy resumes where
 # it stopped (adb exec-in streams stalled after a few GB) and the Mac needs only 1 GiB free for it.
 #
-# usage: tools/push_android.sh [--skip-romfs]
-cd "$(dirname "$0")/.." || exit 1
+# usage: tools/android/push_android.sh [--skip-romfs]
+cd "$(dirname "$0")/../.." || exit 1
 set -e
 GAME=acnh
 PKG=io.github.acnhrecomp
@@ -38,9 +38,9 @@ if [ -d "$SRC/spirv" ]; then
   phone_s=$(adb shell "stat -c %s $D/spirv.pak 2>/dev/null || echo 0" | tr -d '\r')
   if [ "$local_s" != "$phone_s" ]; then adb push "$SRC/spirv.pak" "$D/" | tail -1; else echo "== spirv.pak: already there"; fi
 fi
-# The game's recompiled code (tools/build_android.sh): the app loads it from this folder.
+# The game's recompiled code (tools/android/build_android.sh): the app loads it from this folder.
 LIB=private/$GAME/apk/lib${GAME}_game.so
-[ -f "$LIB" ] || { echo "no $LIB: tools/build_android.sh first"; exit 1; }
+[ -f "$LIB" ] || { echo "no $LIB: tools/android/build_android.sh first"; exit 1; }
 local_s=$(stat -f %z "$LIB" 2>/dev/null || stat -c %s "$LIB")
 phone_s=$(adb shell "stat -c %s $D/lib${GAME}_game.so 2>/dev/null || echo 0" | tr -d '\r')
 if [ "$local_s" != "$phone_s" ] || [ "$LIB" -nt private/$GAME/apk/.pushed ]; then

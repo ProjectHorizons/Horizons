@@ -3,10 +3,10 @@
 # flight to the island, runtime/src/hle_movie.cpp) are black without it. A pinned release, checked against its SHA-256,
 # built as a static library with the NDK, where CMakeLists.txt looks for it (NX_VPX_ANDROID).
 #
-# usage: tools/build_libvpx_android.sh     -> private/third_party/libvpx-android/{include,lib/libvpx.a,LICENSE,PATENTS}
-#   (the new library is used by tools/build_android.sh's next build; already built: nothing is done)
-#   needs: the Android NDK (as tools/build_android.sh), curl, make and perl
-cd "$(dirname "$0")/.." || exit 1
+# usage: tools/android/build_libvpx_android.sh     -> private/third_party/libvpx-android/{include,lib/libvpx.a,LICENSE,PATENTS}
+#   (the new library is used by tools/android/build_android.sh's next build; already built: nothing is done)
+#   needs: the Android NDK (as tools/android/build_android.sh), curl, make and perl
+cd "$(dirname "$0")/../.." || exit 1
 set -e
 VERSION=1.17.0
 SHA256=1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a

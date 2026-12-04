@@ -1,4 +1,4 @@
-// acnh_recomp: the recompiler from the command line, with python -m recomp's arguments (for comparing the two).
+// acnh_recomp: the recompiler from the command line, with the arguments of ACNHRecomp's python -m recomp.
 //   acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks <file>] [--variant <file.pchtxt>]
 //               [--only 0xADDR ...]
 #include <cstdio>

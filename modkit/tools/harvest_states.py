@@ -9,15 +9,14 @@ machines(m): the function -> (the vtable it leaves in its object, [(machine's ad
 adjustment makes the pointer an offset in the vtable."""
 import bisect
 import collections
-import os
 import struct
 import sys
 
 import capstone
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, ROOT)
-from recomp import ehframe, nso  # noqa: E402
+import ehframe
+import nso  # modkit/tools, beside this file
+
 
 INITIALIZE, SET_NAME = 0x3dbac90, 0x3dbaf40
 STATE_SIZE = 0x40  # { delegate's vtable, object, then a member function each: enter, update, exit }
