@@ -1,6 +1,6 @@
-// Switch shader containers, ported from tools/maxwell/containers.py (the parts extract_shaders.py runs: open_blob, the
-// SARC / FSHA / BNSH / VFXB / BAHS / BYML / sample-pair parsers, describe and extract --unique). Same ids, hashes,
-// manifest lines and log text; docs/nvn/SHADERS.md has the layouts.
+// Switch shader containers, ported from tools/maxwell/containers.py (open_blob, the SARC / FSHA / BNSH / VFXB / BAHS /
+// BYML / sample-pair parsers, describe and extract --unique). Same ids, hashes,
+// manifest lines and log text.
 //
 // Reads follow Python's semantics on purpose, since what is extracted depends on them: struct reads past the end
 // raise (a negative offset counts from the end, as struct.unpack_from does), slices clamp, and any error drops the

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Offline Maxwell -> SPIR-V through Ryujinx's shader translator (MIT). The translator is not built here: it is
+       the three DLLs in third_party/ryubing, built from Ryubing. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>spirv_harness</AssemblyName>
+    <RootNamespace>SpirvHarness</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Background GC slows the parallel translation: 39 s -> 25 s for 3.0.3's 9452 blocks on 16 threads, peak
+         memory 1.3 GB -> 0.8 GB for the whole prepare run. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <RyuDlls>$(MSBuildThisFileDirectory)../../third_party/ryubing/</RyuDlls>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="$(RyuDlls)Ryujinx.Graphics.Shader.dll" />
+    <Reference Include="$(RyuDlls)Ryujinx.Common.dll" />
+    <Reference Include="$(RyuDlls)Spv.Generator.dll" />
+  </ItemGroup>
+
+</Project>

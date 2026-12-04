@@ -1,8 +1,6 @@
-// spirv_harness --extract: tools/extract_shaders.py in C# (with exefs_shaders.py and model_shaders.py), so one native
-// binary extracts and translates the game's shaders. The output tree is the one the Python writes, byte for byte:
-// one group per container (<group>/code_<hash>.bin, ctrl_<hash>.bin, manifest.tsv, <group>.log), then `exefs` (the
-// blocks embedded in main) and `model` (the blocks only models carry). The one difference: model/manifest.tsv lists
-// its rows in model-file order, where the Python's (multiprocessing imap_unordered) order changes from run to run.
+// spirv_harness --extract: every shader block of the game, so one native binary extracts and translates them. One
+// group per container (<group>/code_<hash>.bin, ctrl_<hash>.bin, manifest.tsv, <group>.log), then `exefs` (the
+// blocks embedded in main) and `model` (the blocks only models carry), its rows in model-file order.
 
 using System;
 using System.Collections.Concurrent;
@@ -18,9 +16,9 @@ namespace SpirvHarness.Extract
     {
         static readonly UTF8Encoding Utf8 = new(false);
 
-        // ---- the driver (extract_shaders.py) -------------------------------------------------------------------
+        // ---- the driver --------------------------------------------------------------------------------------
 
-        public static int Run(string romfs, string mainBin, string o, int jobs, bool full)
+        public static int Run(string romfs, string mainBin, string o, int jobs, bool full, bool allModels)
         {
             if (!Directory.Exists(romfs))
             {
@@ -87,7 +85,7 @@ namespace SpirvHarness.Extract
             int mrc;
             using (var w = new StreamWriter(Path.Combine(o, "model.log"), false, Utf8) { AutoFlush = true })
             {
-                mrc = Guard(() => Models(Path.Combine(romfs, "Model"), o, jobs, mlog, w), mlog);
+                mrc = Guard(() => Models(Path.Combine(romfs, "Model"), o, jobs, allModels, mlog, w), mlog);
                 w.Write(mlog.ToString());
             }
             if (mrc != 0) Console.WriteLine("FAIL model");
@@ -180,7 +178,7 @@ namespace SpirvHarness.Extract
             }
         }
 
-        // ---- exefs_shaders.py ----------------------------------------------------------------------------------
+        // ---- the blocks embedded in main ----------------------------------------------------------------------
 
         static uint U32(byte[] d, long o) => Py.U32(d, o);
         static long Up(long x) => (x + 0xff) & ~0xffL;
@@ -293,11 +291,21 @@ namespace SpirvHarness.Extract
             return 0;
         }
 
-        // ---- model_shaders.py ----------------------------------------------------------------------------------
+        // ---- the blocks only models carry --------------------------------------------------------------------
 
         sealed record ModelStage(Stage S, byte[] Code, byte[] Ctrl);
 
-        static int Models(string models, string root, int jobs, StringBuilder log, StreamWriter progress)
+        // The only model archives of 3.0.3 with code no other group has (86 blocks), so the ~60k others are not
+        // scanned. From a --all-models run: the first column of model/manifest.tsv.
+        static readonly HashSet<string> ModelsWithOwnBlocks = new(StringComparer.Ordinal)
+        {
+            "CapFullfaceKnightIron.Nin_NX_NVN.zs", "EvtobjKotono.Nin_NX_NVN.zs", "FtrBathHinoki.Nin_NX_NVN.zs",
+            "FtrBirthdayTable.Nin_NX_NVN.zs", "FtrDrawingChair.Nin_NX_NVN.zs", "FtrFishPaiku.Nin_NX_NVN.zs",
+            "FtrFittingroom.Nin_NX_NVN.zs", "FtrZodiacScorpio.Nin_NX_NVN.zs", "HouseRoofPA04StandardA.Nin_NX_NVN.zs",
+            "IdrObjATM.Nin_NX_NVN.zs", "NpcSpOwl.Nin_NX_NVN.zs", "PltFlwTulip.Nin_NX_NVN.zs",
+        };
+
+        static int Models(string models, string root, int jobs, bool all, StringBuilder log, StreamWriter progress)
         {
             const string group = "model";
             string outDir = Path.Combine(root, group);
@@ -309,7 +317,10 @@ namespace SpirvHarness.Extract
                 if (Path.GetFileName(dir) != group && File.Exists(manifest)) AddKnown(known, manifest, false);
             }
             var files = Directory.EnumerateFiles(models).Where(f => f.EndsWith(".Nin_NX_NVN.zs", StringComparison.Ordinal))
+                .Where(f => all || ModelsWithOwnBlocks.Contains(Path.GetFileName(f)))
                 .OrderBy(f => f, StringComparer.Ordinal).ToList();
+            if (!all && files.Count != ModelsWithOwnBlocks.Count)
+                log.Append($"only {files.Count} of the {ModelsWithOwnBlocks.Count} model archives with their own code blocks\n");
             progress.Write($"{files.Count} model archives, {known.Count} code blocks known from the other groups\n");
             Directory.CreateDirectory(outDir);
             var written = new HashSet<string>();

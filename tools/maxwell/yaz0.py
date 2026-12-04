@@ -5,7 +5,7 @@ eight items: a set bit copies one literal byte, a clear bit is a back-reference:
 `0xRRR + 1`, length `N + 2`), or when N == 0 a third byte gives length `byte + 0x12`.
 
 A small C decoder (tools/maxwell/yaz0_fast.c, built once into private/) is used when a C compiler is around;
-otherwise the pure Python loop below (slow: ~3 MB/s).
+otherwise the pure Python loop below (slow).
 """
 import ctypes
 import os

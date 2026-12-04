@@ -6,12 +6,12 @@
 //   spirv_harness --batch <extracted dir> --out <dir> [--jobs 2] [--limit N] [--no-val] [--no-retry] [--debug-mode] [--target-env vulkan1.2]
 //       every distinct code block named in any manifest.tsv under <extracted dir>; writes <hash>.spv, results.tsv
 //       (one line per block) and summary.txt (counts, exceptions and translator messages grouped by text)
-//   spirv_harness --extract <romfs dir> <main.bin> --out <shaders_extracted dir> [--jobs N] [--full]
-//       tools/extract_shaders.py ported (extract/): the same tree, so no Python is needed to prepare the shaders
-//   spirv_harness --prepare <romfs dir> <main.bin> --out <shaders_extracted dir> --spirv <dir> [--jobs N] [--full] [--batch options]
+//   spirv_harness --extract <romfs dir> <main.bin> --out <shaders_extracted dir> [--jobs N] [--full] [--all-models]
+//       (extract/): extracts the game's shader blocks itself
+//   spirv_harness --prepare <romfs dir> <main.bin> --out <shaders_extracted dir> --spirv <dir> [--jobs N] [--full] [--all-models] [--batch options]
 //       --extract, then --batch on what it extracted
 //
-// Everything this program learns about the block comes from the control section (see docs/nvn/SHADERS.md):
+// Everything this program learns about the block comes from the control section:
 // +0x708 program start (0x30 graphics, 0x100 compute), +0x6fc/+0x700 constant data size/offset. The stage comes
 // from the SPH inside the code (graphics) or from the NVN header magic (0x12345679 = compute).
 
@@ -66,19 +66,19 @@ namespace SpirvHarness
             }
             Console.Error.WriteLine("usage: spirv_harness <code.bin> <ctrl.bin> [-o out.spv]\n" +
                                     "       spirv_harness --batch <extracted dir> --out <dir> [--jobs N] [--limit N] [--no-val] [--no-retry] [--debug-mode] [--target-env E]\n" +
-                                    "       spirv_harness --extract <romfs dir> <main.bin> --out <shaders_extracted dir> [--jobs N] [--full]\n" +
-                                    "       spirv_harness --prepare <romfs dir> <main.bin> --out <shaders_extracted dir> --spirv <dir> [--jobs N] [--full] [--batch options]");
+                                    "       spirv_harness --extract <romfs dir> <main.bin> --out <shaders_extracted dir> [--jobs N] [--full] [--all-models]\n" +
+                                    "       spirv_harness --prepare <romfs dir> <main.bin> --out <shaders_extracted dir> --spirv <dir> [--jobs N] [--full] [--all-models] [--batch options]");
             return 2;
         }
 
-        // --extract: tools/extract_shaders.py (see extract/Extractor.cs). --prepare: --extract, then --batch on its output.
+        // --extract: extract/Extractor.cs. --prepare: --extract, then --batch on its output.
         static int ExtractAndPrepare(string[] args)
         {
             string outDir = Opt(args, "--out", null) ?? throw new ArgumentException("--out is required");
             int jobsN = int.Parse(Opt(args, "--jobs", Math.Max(1, Environment.ProcessorCount / 2).ToString()));
             string spirv = args[0] == "--prepare" ? Opt(args, "--spirv", null) ?? throw new ArgumentException("--spirv is required") : null;
             Stopwatch sw = Stopwatch.StartNew();
-            int rc = Extract.Extractor.Run(args[1], args[2], outDir, jobsN, args.Contains("--full"));
+            int rc = Extract.Extractor.Run(args[1], args[2], outDir, jobsN, args.Contains("--full"), args.Contains("--all-models"));
             Console.Error.WriteLine($"extraction: {sw.Elapsed.TotalSeconds:F1} s");
             if (rc != 0 || args[0] == "--extract") return rc;
             List<string> batch = new() { "--batch", outDir, "--out", spirv, "--jobs", jobsN.ToString() };
@@ -139,7 +139,7 @@ namespace SpirvHarness
             // Attempt 1: normal translation. Attempt 2 (only after an exception, SPIR-V only, unless NoRetry):
             // DebugMode, which turns off the translator's expression propagation. That pass folds the temporaries
             // Ryujinx creates for SPIR-V call arguments back into the call, and the SPIR-V backend then throws in
-            // GenerateCall (see docs/nvn/TRANSLATOR.md, "Failures"). Status "ok-retry" = translated by attempt 2.
+            // GenerateCall. Status "ok-retry" = translated by attempt 2.
             for (int attempt = 1; attempt <= (glsl || NoRetry ? 1 : 2); attempt++)
             {
                 StaticGpuAccessor gpu = new(code, constOff, constSize, stage, ctrl);
@@ -271,7 +271,7 @@ namespace SpirvHarness
 
             List<Result> all = results.OrderBy(r => r.Group).ThenBy(r => r.Hash).ToList();
             WriteResults(Path.Combine(outDir, "results.tsv"), all);
-            string summary = Summarize(all, total.Elapsed, targetEnv);
+            string summary = Summarize(all, total.Elapsed, validate ? targetEnv : null);
             File.WriteAllText(Path.Combine(outDir, "summary.txt"), summary);
             Console.Write(summary);
             return 0;
@@ -312,7 +312,8 @@ namespace SpirvHarness
         {
             StringBuilder sb = new();
             int stagesTotal = all.Sum(r => r.Stages);
-            sb.AppendLine($"blocks {all.Count} (stages using them: {stagesTotal}), {elapsed.TotalSeconds:F0} s, spirv-val --target-env {targetEnv}");
+            sb.AppendLine($"blocks {all.Count} (stages using them: {stagesTotal}), {elapsed.TotalSeconds:F0} s, " +
+                          (targetEnv == null ? "validation off" : $"spirv-val --target-env {targetEnv}"));
             sb.AppendLine();
             sb.AppendLine("status        blocks   stages   (per stage kind)");
             foreach (var g in all.GroupBy(r => r.Status).OrderByDescending(g => g.Count()))
