@@ -85,8 +85,9 @@ Needs: $NEEDS
 Settings: in the launcher (Settings), or in the game with F1 (on a controller: Minus + Plus). The game needs
 update 3.0.3.
 
-Problems, questions, saves: our Discord (https://discord.gg/BfkxwynZBM) or the issues of https://github.com/ProjectHorizons/Horizons.
-A report made in the game's settings (About > Report a problem) helps a lot.
+Problems, questions, saves: our Discord (https://discord.gg/BfkxwynZBM) or the issues of
+https://github.com/ProjectHorizons/Horizons. A report made in the game's settings (About > Report a problem)
+helps a lot.
 
 Not affiliated with or endorsed by Nintendo. Animal Crossing is a trademark of Nintendo. Only play a copy you own.
 
