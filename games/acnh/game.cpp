@@ -17,6 +17,7 @@
 namespace nx {
 
 void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
+void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull,
                                 "io.github.acnhrecomp", "private/acnh",
@@ -122,6 +123,8 @@ void game::after_init() {
     else log("acnh: main is not 3.0.3's: its memory budget table is left alone");
     if (b) bind_clears(*b);
     else log("acnh: main is not 3.0.3's: the clear-on-bind fix is left out");
+    if (b) play_report_wait_install(main_base());
+    else log("acnh: main is not 3.0.3's: the play report wait keeps its half-second sleeps");
     resource_sizes_install(*module_at(main_base()));
     mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
