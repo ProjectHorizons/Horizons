@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "save_storage.h"
+
 #if defined(NX_HAVE_ZLIB)
 #include <zlib.h>
 #endif
@@ -19,11 +21,6 @@ namespace nx::zip {
 inline bool fail(std::string* error, const std::string& why) {
     if (error) *error = why;
     return false;
-}
-
-inline std::string utf8(const std::filesystem::path& p) {
-    const auto s = p.u8string();
-    return std::string(s.begin(), s.end());
 }
 
 inline uint16_t rd16(const unsigned char* p) { return uint16_t(p[0] | p[1] << 8); }
@@ -75,7 +72,7 @@ inline bool safe_name(std::string& n) {
 // The central directory. Directory entries and macOS's __MACOSX/ are left out.
 inline bool list(const std::filesystem::path& zip, std::vector<Entry>& out, std::string* error) {
     std::ifstream f(zip, std::ios::binary);
-    if (!f) return fail(error, "cannot open " + utf8(zip));
+    if (!f) return fail(error, "cannot open " + save_storage::path_utf8(zip));
     f.seekg(0, std::ios::end);
     const uint64_t size = uint64_t(f.tellg());
     if (size < 22) return fail(error, "not a zip file");
