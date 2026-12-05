@@ -137,7 +137,14 @@ struct DriverConstants {
         uint32_t _pad_c;
     };
     uint8_t _unk_0[0x110];
-    Descriptor vertex_storage[16];    // Maxwell stage 0
+    union {
+        Descriptor vertex_storage[16];  // Maxwell stage 0
+        struct {
+            uint8_t _unk_110[0xf0];
+            uint32_t groups[3];  // the dispatch's group counts, gl_NumWorkGroups (sdk+4e57c0 stores them in c[0])
+            uint32_t _pad_20c;
+        } compute;  // compute's c[0] from 0x200 to 0x430 is uploaded with each dispatch (sdk+4e5988)
+    };
     Descriptor compute_uniforms[16];  // stage 1's place; compute reads its uniform blocks here, through storage buffers
     Descriptor compute_storage[16];   // stage 2's place
     uint8_t _unk_410[0x100];          // stage 3 (geometry)
@@ -146,6 +153,7 @@ struct DriverConstants {
     uint8_t _unk_614[0x9ec];
 };
 static_assert(offsetof(DriverConstants, vertex_storage) == 0x110);
+static_assert(offsetof(DriverConstants, compute.groups) == 0x200);
 static_assert(offsetof(DriverConstants, compute_uniforms) == 0x210);
 static_assert(offsetof(DriverConstants, compute_storage) == 0x310);
 static_assert(offsetof(DriverConstants, fragment_storage) == 0x510);

@@ -102,13 +102,14 @@ void dedup_invalidate(const uint8_t* p, uint64_t size) {
 }
 
 // c[0] (DriverConstants): the descriptors of what is bound, which compute shaders search to find the buffer an address
-// falls in (they write garbage with a zero table), and the maximum point size.
+// falls in (they write garbage with a zero table), a dispatch's group counts, and the maximum point size.
 std::array<uint8_t, 0x1000> driver_constants(ShaderStage stage, int st) {
     DriverConstants c0{};
     auto put = [](DriverConstants::Descriptor& d, const Range& r) {
         d = {.address = r.address, .size = uint32_t(std::min<uint64_t>(r.size, 0xFFFFFFFFu))};
     };
     if (stage == ShaderStage::Compute) {
+        std::memcpy(c0.compute.groups, (*g_state).dispatch_groups, sizeof c0.compute.groups);
         for (int n = 0; n < 16; n++) put(c0.compute_uniforms[n], (*g_state).uniforms[st][n]);
         for (int n = 0; n < 16; n++) put(c0.compute_storage[n], (*g_state).storage[st][n]);
     } else {

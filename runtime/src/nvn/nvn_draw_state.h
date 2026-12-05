@@ -23,6 +23,7 @@ struct State {
     uint64_t textures[kStages][32] = {};  // NVN texture handles by sampler binding
     uint64_t images[kStages][16] = {};    // NVN image handles by image binding (BindImage)
     uint64_t texture_pool = 0, sampler_pool = 0;
+    uint32_t dispatch_groups[3] = {};  // the dispatch being replayed: compute's c[0] carries them (DriverConstants)
     std::vector<VertexAttrib> attribs;
     std::vector<VertexStream> streams;
     BlendTarget blend[8];
