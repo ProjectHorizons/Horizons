@@ -82,6 +82,12 @@ Layout compute(CPU& c, uint64_t builder) {
     uint32_t levels = std::max<uint32_t>(1, uint32_t(driver(c, "nvnTextureBuilderGetLevels", {builder})));
     uint32_t samples = std::max<uint32_t>(1, uint32_t(driver(c, "nvnTextureBuilderGetSamples", {builder})));
     uint32_t stride = uint32_t(driver(c, "nvnTextureBuilderGetStride", {builder}));
+    // The driver's layout (sdk+4d0e50) gives a cube map 6 faces whatever its depth (sdk+4d0eb0; SetSize2D leaves
+    // depth 1), and a 1D array its height as layers, one row high (sdk+4d0ea4).
+    switch (uint32_t(driver(c, "nvnTextureBuilderGetTarget", {builder}))) {
+        case 8: depth = 6; break;
+        case 3: depth = height, height = 1; break;
+    }
     FormatInfo f = format_info(format);
     Layout l;
     if (stride) {  // linear (pitch) texture
