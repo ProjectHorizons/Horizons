@@ -13,10 +13,12 @@
 #include <string>
 #include <vector>
 
+#include "archive.h"
 #include "inputs.h"
 #include "nso.h"
 #include "romfs_pak.h"
 #include "spirv_pak.h"
+#include "test_archives.h"
 #include "test_inputs.h"
 
 using namespace nx::prepare;
@@ -768,6 +770,146 @@ static void test_spirv_pak() {
     }
 }
 
+// Every file of the archive's ACNH view unpacked under `d` (exefs/, romfs/, aoc/<title>/), as the preparation does.
+static bool unpack_all(Archive& a, const fs::path& d, std::string& err) {
+    for (const ArchiveFile& f : a.exefs)
+        if (!a.extract(f, s(d / "exefs" / f.path), err)) return false;
+    for (const ArchiveFile& f : a.romfs)
+        if (!a.extract(f, s(d / "romfs" / f.path), err)) return false;
+    for (const ArchiveAddon& ad : a.addons)
+        for (const ArchiveFile& f : ad.romfs)
+            if (!a.extract(f, s(d / "aoc" / std::to_string(ad.title_id & 0xFFF) / f.path), err)) return false;
+    return true;
+}
+
+static void test_archives() {
+    const fs::path src = g_tmp / "archive_src";
+    make_exefs(src / "old_exefs", "00112233445566778899AABBCCDDEEFF");
+    make_exefs(src / "exefs", g_ids["3.0.3"]);
+    make_romfs(src / "romfs");
+    const Tree old_exefs = load_tree(src / "old_exefs"), exefs = load_tree(src / "exefs"), base_rom = load_tree(src / "romfs");
+    Tree upd_rom;  // an update holds what changed: one file replaced, one added (and one big enough for several blocks)
+    upd_rom["Bcsv/file0.bin"] = pattern(77, 9);
+    upd_rom["Message/new.msbt"] = pattern(200000, 10);
+    Tree full_rom = base_rom;
+    for (const auto& [k, v] : upd_rom) full_rom[k] = v;
+    Tree hhp;
+    hhp["Model/hhp.bfres"] = pattern(500, 11);
+    const uint64_t hhp_title = 0x01006F80023273E8ull;
+    CHECK(is_archive("Game.NX") && is_archive("a.nup") && !is_archive("nx") && !is_archive("a.nsp"));
+    CHECK(!is_game_package("a.nx") && !is_game_package("a.nup"));
+
+    // NUP: base, update (overlay), add-on; raw and zstd.
+    for (bool z : {false, true}) {
+        const std::vector<TestPackage> pk = {
+            {0, kAcnhProgramId, 0, with_prefix(old_exefs, "exefs/")},
+            {1, kAcnhProgramId, 0x30003, with_prefix(upd_rom, "romfs/")},
+            {1, kAcnhProgramId, 0x30000, with_prefix(exefs, "exefs/")},  // older, yet the newest with an ExeFS
+            {2, hhp_title, 0, with_prefix(hhp, "romfs/")},
+            {0, 0x0100000000001000ull, 0, {{"romfs/x", {1}}}}};
+        Tree base = with_prefix(old_exefs, "exefs/");
+        for (const auto& [k, v] : with_prefix(base_rom, "romfs/")) base[k] = v;
+        std::vector<TestPackage> all = pk;
+        all[0].tree = base;
+        const fs::path f = g_tmp / (z ? "game_z.nup" : "game.nup");
+        write_file(f, make_nup(all, z));
+        std::string err;
+        std::unique_ptr<Archive> a = Archive::open(s(f), err);
+        CHECK(a && err.empty());
+        if (!a) {
+            std::printf("    %s\n", err.c_str());
+            continue;
+        }
+        CHECK(std::string(a->format) == "NUP" && a->has_base && a->updates == 2 && a->addons.size() == 1);
+        CHECK(a->other_titles.size() == 1 && a->romfs.size() == full_rom.size() && a->exefs.size() == exefs.size());
+        ProbeResult r = probe({s(f)}, quiet());
+        if (!r.ok) dump(r);
+        CHECK(r.ok && r.layout == Layout::Archive && r.archive == s(f) && r.version == "3.0.3");
+        CHECK(r.romfs.files == full_rom.size() && r.dlc.size() == 1 && r.dlc[0].index == kHappyHomeIndex);
+        CHECK(r.has("prepare.input.archive") && r.has("prepare.input.archive_others"));
+        CHECK(any_args(r, "prepare.dlc.named", {"Happy Home Paradise", "1", "500 bytes"}));
+        CHECK(std::string(dlc_name(300)) == "Pocket Camp Special Order Ticket" && dlc_name(2) == nullptr);
+        const fs::path out = g_tmp / (z ? "unpacked_z" : "unpacked");
+        CHECK(unpack_all(*a, out, err));
+        CHECK(load_tree(out / "exefs") == exefs && load_tree(out / "romfs") == full_rom);
+        CHECK(load_tree(out / "aoc" / "1000") == hhp);
+        ProbeResult u = probe({s(out)}, quiet());
+        if (!u.ok) dump(u);
+        CHECK(u.ok && u.version == "3.0.3" && u.dlc.size() == 1);
+        // A picked add-on folder of the same index beside it: two of one add-on.
+        CHECK(!probe({s(f), s(out / "aoc" / "1000")}, quiet()).ok);
+    }
+    // An NUP picked beside a folder; damaged ones.
+    CHECK(probe({s(g_tmp / "game.nup"), s(src / "romfs")}, quiet()).has("prepare.input.archive_alone"));
+    Bytes nup = read_all(g_tmp / "game.nup");
+    Bytes bad = nup;
+    bad[0x100] ^= 1;  // in the TOC
+    write_file(g_tmp / "bad_toc.nup", bad);
+    CHECK(probe({s(g_tmp / "bad_toc.nup")}, quiet()).has("prepare.input.archive_bad"));
+    write_file(g_tmp / "short.nup", Bytes(nup.begin(), nup.end() - 1));
+    CHECK(probe({s(g_tmp / "short.nup")}, quiet()).has("prepare.input.archive_bad"));
+    Tree base_only = with_prefix(exefs, "exefs/");
+    for (const auto& [k, v] : with_prefix(base_rom, "romfs/")) base_only[k] = v;
+    bad = make_nup({{0, kAcnhProgramId, 0, base_only}}, false);
+    bad[bad.size() - 1] ^= 1;  // the last file's bytes (a RomFS file): found when it is unpacked
+    write_file(g_tmp / "bad_data.nup", bad);
+    {
+        std::string err;
+        std::unique_ptr<Archive> a = Archive::open(s(g_tmp / "bad_data.nup"), err);
+        CHECK(a && !unpack_all(*a, g_tmp / "unpacked_bad", err) && err.find("SHA-256") != std::string::npos);
+    }
+    write_file(g_tmp / "other.nup", make_nup({{0, 0x0100000000001000ull, 0, with_prefix(exefs, "exefs/")}}, false));
+    CHECK(probe({s(g_tmp / "other.nup")}, quiet()).has("prepare.input.archive_no_game"));
+    write_text(g_tmp / "junk.nx", "not an archive at all");
+    CHECK(probe({s(g_tmp / "junk.nx")}, quiet()).has("prepare.input.archive_bad"));
+    for (const char* name : {"..\\..\\escape.bin", "C:escape.bin"}) {  // names that leave extract/ on Windows
+        Tree t = base_only;
+        t[std::string("romfs/") + name] = Bytes(4, 1);
+        write_file(g_tmp / "escape.nup", make_nup({{0, kAcnhProgramId, 0, t}}, false));
+        CHECK(probe({s(g_tmp / "escape.nup")}, quiet()).has("prepare.input.archive_bad"));
+        write_file(g_tmp / "escape.nx", make_nx(kAcnhProgramId, {{0, 0, 0, t}}, false));
+        CHECK(probe({s(g_tmp / "escape.nx")}, quiet()).has("prepare.input.archive_bad"));
+    }
+
+    // NX: complete snapshots (the update holds the whole tree), a DLC snapshot naming its title.
+    Tree upd = with_prefix(exefs, "exefs/");
+    for (const auto& [k, v] : with_prefix(full_rom, "romfs/")) upd[k] = v;
+    Tree old = with_prefix(old_exefs, "exefs/");
+    for (const auto& [k, v] : with_prefix(base_rom, "romfs/")) old[k] = v;
+    for (bool z : {false, true}) {
+        const fs::path f = g_tmp / (z ? "game_z.nx" : "game.nx");
+        write_file(f, make_nx(kAcnhProgramId, {{0, 0, 0, old}, {1, 0, 0x30003, upd}, {2, hhp_title, 0, with_prefix(hhp, "romfs/")}}, z));
+        ProbeResult r = probe({s(f)}, quiet());
+        if (!r.ok) dump(r);
+        CHECK(r.ok && r.layout == Layout::Archive && r.version == "3.0.3" && r.romfs.files == full_rom.size());
+        CHECK(r.dlc.size() == 1 && r.dlc[0].index == kHappyHomeIndex);
+        std::string err;
+        std::unique_ptr<Archive> a = Archive::open(s(f), err);
+        const fs::path out = g_tmp / (z ? "nx_unpacked_z" : "nx_unpacked");
+        CHECK(a && unpack_all(*a, out, err));
+        if (!err.empty()) std::printf("    %s\n", err.c_str());
+        CHECK(load_tree(out / "exefs") == exefs && load_tree(out / "romfs") == full_rom);
+        CHECK(load_tree(out / "aoc" / "1000") == hhp);
+    }
+    {  // the header's copy B when A is damaged; both damaged: refused
+        Bytes nx = read_all(g_tmp / "game.nx");
+        nx[20] ^= 1;
+        write_file(g_tmp / "slot_b.nx", nx);
+        CHECK(probe({s(g_tmp / "slot_b.nx")}, quiet()).ok);
+        nx[4096 + 20] ^= 1;
+        write_file(g_tmp / "no_slot.nx", nx);
+        CHECK(probe({s(g_tmp / "no_slot.nx")}, quiet()).has("prepare.input.archive_bad"));
+    }
+    // An NX of the packages themselves (NCAs at a snapshot's root): refused, never read.
+    // Its add-ons (NCAs too, no title in content_id) are not said one by one.
+    write_file(g_tmp / "nca.nx", make_nx(kAcnhProgramId, {{0, 0, 0, {{"0123456789abcdef0123456789abcdef.nca", {1, 2}}}},
+                                                           {2, 0, 0, {{"fedcba9876543210fedcba9876543210.nca", {3}}}}},
+                                         false));
+    ProbeResult r = probe({s(g_tmp / "nca.nx")}, quiet());
+    CHECK(!r.ok && r.has("prepare.input.archive_unreadable") && r.count(Severity::Error) == 1 && r.dlc.empty());
+    CHECK(!r.has("prepare.dlc.unknown_index") && !r.has("prepare.dlc.empty"));
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: prepare_io_test <source dir> [python]\n");
@@ -792,7 +934,7 @@ int main(int argc, char** argv) {
                  {"bad exefs", test_bad_exefs}, {"romfs problems", test_romfs_problems},
                  {"containers", test_containers}, {"layouts", test_layouts},
                  {"dlc", test_dlc},             {"romfs.pak", test_romfs_pak},
-                 {"spirv.pak", test_spirv_pak}};
+                 {"spirv.pak", test_spirv_pak}, {"nx and nup", test_archives}};
     for (auto& t : tests) {
         const int before = g_failed;
         std::printf("%s\n", t.name);

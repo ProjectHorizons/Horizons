@@ -33,6 +33,7 @@
 #include "gamelib.h"
 #include "nso.h"
 #include "prepare.h"
+#include "test_archives.h"
 #include "test_inputs.h"
 
 using namespace nx::prepare;
@@ -922,6 +923,51 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     write_text(arm / "new.part", "arm");
     CHECK(gl::install_library(s(lv), "android-arm64", s(arm / "new.part"), kId303, 0, err));
     CHECK(first_line(arm / "rev.txt") == "6" && !fs::exists(arm / "cpu.txt") && gl::library_x86_level(s(lv), "android-arm64") == 0);
+
+    std::puts("prepare (API): an NUP file of the game and its add-on, unpacked into the game folder");
+    {
+        Tree game = with_prefix(load_tree(in / "exefs"), "exefs/");
+        for (const auto& [k, v] : with_prefix(load_tree(in / "romfs"), "romfs/")) game[k] = v;
+        Tree addon;
+        for (const auto& [k, v] : load_tree(hhp))
+            if (!is_game_package(fs::path(k).filename().string())) addon["romfs/" + k] = v;
+        const fs::path nup = work / "in" / "ACNH.nup", outn = work / "out_nup";
+        write_file(nup, make_nup({{0, kAcnhProgramId, 0x30003, game}, {2, 0x01006F80023273E8ull, 0, addon}}, false));
+        prep::Options on = base_options(nup, outn, tool);
+        Run rn = run_prep(on);
+        CHECK(rn.last.rc == 0 && rn.last.version == "3.0.3");
+        CHECK(rn.log.find("unpacking ") != std::string::npos && rn.log.find("in place") != std::string::npos);
+        CHECK(tree(outn / "extract" / "romfs") == tree(in / "romfs") && !fs::exists(outn / "romfs.pak"));
+        CHECK(tree(outn / "aoc" / "1000") == tree(hhp));
+        CHECK(read_all(outn / "exefs" / "main") == read_all(in / "exefs" / "main"));
+        CHECK(fs::exists(outn / ".import" / "complete") && fs::exists(outn / "extract" / ".from_archive"));
+        CHECK(text(outn / "game.ini").find("version = 3.0.3\n") != std::string::npos);
+        rn = run_prep(on);  // again: not unpacked twice
+        CHECK(rn.last.rc == 0 && rn.log.find("before: kept") != std::string::npos);
+        on.out.clear();  // where to unpack it is not said: refused
+        CHECK(run_prep(on).last.rc == 2);
+        // a folder whose extract/ is the player's own: refused, left alone
+        const fs::path own = work / "out_nup_own";
+        write_text(own / "extract" / "romfs" / "mine.txt", "mine");
+        on.out = s(own);
+        CHECK(run_prep(on).last.rc == 2 && fs::exists(own / "extract" / "romfs" / "mine.txt"));
+        // an unpack cut short (marked, not finished): redone, not refused
+        fs::remove_all(outn);
+        write_text(outn / "extract" / ".from_archive", "unpacking\n");
+        write_text(outn / "extract" / "romfs" / "half.bin", "half");
+        on.out = s(outn);
+        rn = run_prep(on);
+        CHECK(rn.last.rc == 0 && rn.log.find("unpacking ") != std::string::npos);
+        CHECK(tree(outn / "extract" / "romfs") == tree(in / "romfs"));
+        // an add-on folder picked beside a game-only archive: kept after the unpack
+        const fs::path solo = work / "in" / "ACNH solo.nup", beside = work / "in" / "01006F80023273E8";
+        write_file(solo, make_nup({{0, kAcnhProgramId, 0x30003, game}}, false));
+        fs::copy(hhp, beside, fs::copy_options::recursive);
+        fs::remove(beside / "Model" / "leftover.nca");
+        prep::Options ob = base_options(solo, work / "out_nup_beside", tool);
+        ob.inputs.push_back(s(beside));
+        CHECK(run_prep(ob).last.rc == 0 && tree(work / "out_nup_beside" / "aoc" / "1000") == tree(hhp));
+    }
 
     std::vector<std::string> p;
     std::string bad;

@@ -10,8 +10,10 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/prepare_io/prepare_versions.inc"
      CONTENT "static const char kVersionsTxt[] = R\"nxv(@NX_PREPARE_VERSIONS@)nxv\";\n" @ONLY)
 
 add_library(nx_prepare_io STATIC
-    prepare/io/nso.cpp prepare/io/inputs.cpp prepare/io/pak.cpp prepare/io/romfs_pak.cpp prepare/io/spirv_pak.cpp)
+    prepare/io/nso.cpp prepare/io/inputs.cpp prepare/io/pak.cpp prepare/io/romfs_pak.cpp prepare/io/spirv_pak.cpp
+    prepare/io/archive.cpp)
 target_include_directories(nx_prepare_io PUBLIC prepare/io PRIVATE runtime/src "${CMAKE_BINARY_DIR}/prepare_io")
+target_link_libraries(nx_prepare_io PRIVATE libzstd_static)  # NX and NUP files (archive.h)
 target_compile_features(nx_prepare_io PUBLIC cxx_std_20)
 if(MSVC)
     target_compile_options(nx_prepare_io PRIVATE /utf-8)
@@ -24,6 +26,11 @@ if(nx_io_opts)
     list(REMOVE_ITEM nx_io_opts /arch:AVX2)
     set_target_properties(nx_prepare_io PROPERTIES COMPILE_OPTIONS "${nx_io_opts}")
 endif()
+get_target_property(nx_zstd_opts libzstd_static COMPILE_OPTIONS)  # the same for the zstd it reads NX and NUP with
+if(nx_zstd_opts)
+    list(REMOVE_ITEM nx_zstd_opts /arch:AVX2)
+    set_target_properties(libzstd_static PROPERTIES COMPILE_OPTIONS "${nx_zstd_opts}")
+endif()
 if(TARGET projecthorizons_launcher)
     target_link_libraries(projecthorizons_launcher PRIVATE nx_prepare_io)
 endif()
@@ -33,7 +40,7 @@ if(NX_TESTS)
     # the flat images with tools/nso2bin.py's (it needs Python's lz4), when Python is there.
     find_package(Python3 COMPONENTS Interpreter QUIET)
     add_executable(prepare_io_test prepare/io/prepare_io_test.cpp)
-    target_link_libraries(prepare_io_test PRIVATE nx_prepare_io)
+    target_link_libraries(prepare_io_test PRIVATE nx_prepare_io libzstd_static)
     target_include_directories(prepare_io_test PRIVATE runtime/src)
     add_test(NAME prepare_io_test COMMAND prepare_io_test "${CMAKE_SOURCE_DIR}" "$<$<BOOL:${Python3_FOUND}>:${Python3_EXECUTABLE}>")
 endif()

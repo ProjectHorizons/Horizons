@@ -12,6 +12,7 @@
 #include <set>
 #include <system_error>
 
+#include "archive.h"
 #include "io_util.h"
 #include "nso.h"
 
@@ -57,6 +58,15 @@ const Text kTexts[] = {
      "{} is a game package (NSP, XCI, NSZ, XCZ or NCA): Project Horizons never reads those and leaves it where it is. The "
      "game is prepared from the extracted ExeFS and RomFS only (to extract them: Ryujinx, right-click the game, "
      "Extract Data; yuzu or Eden, Dump RomFS, and Dump ExeFS in the debug settings)"},
+    {"prepare.input.archive", Severity::Info,
+     "{} ({}) holds the game ({}), {} update(s) and {} add-on(s): they are unpacked into the game folder"},
+    {"prepare.input.archive_bad", Severity::Error, "{} cannot be read as an NX or NUP file: {}"},
+    {"prepare.input.archive_no_game", Severity::Error,
+     "{} does not hold Animal Crossing: New Horizons (01006F8002326000) or an update of it"},
+    {"prepare.input.archive_unreadable", Severity::Error, "{}: {}"},
+    {"prepare.input.archive_others", Severity::Info, "{} also holds {} other title(s): left alone"},
+    {"prepare.input.archive_alone", Severity::Error,
+     "Pick the NX or NUP file {} on its own: it holds the ExeFS and the RomFS (add-on folders can be added beside it)"},
     {"prepare.input.layout", Severity::Error,
      "{} holds neither an ExeFS (main, sdk, subsdk0, main.npdm) nor a RomFS (Shader, Bcsv, ...), nor exefs and romfs "
      "folders"},
@@ -118,6 +128,7 @@ const Text kTexts[] = {
      "{} does not hold Happy Home Paradise's files directly (no Model folder), so it is not taken as the add-on (its "
      "files are not deleted). If the game folder has no other copy of it, pick the add-on's RomFS again"},
     {"prepare.dlc.summary", Severity::Info, "Add-on {}: {} files, {}"},
+    {"prepare.dlc.named", Severity::Info, "DLC {}: {} files, {}"},  // an add-on dlc_name() knows
 };
 
 std::string fill(const char* tmpl, const std::vector<std::string>& args) {
@@ -338,6 +349,17 @@ public:
             else
                 game.push_back(u8(s));
         }
+        for (const fs::path& p : game) {
+            std::error_code ec;
+            if (!is_archive(str(p.filename())) || !fs::is_regular_file(p, ec)) continue;
+            if (game.size() == 1) from_archive(p);
+            else add("prepare.input.archive_alone", {str(p.filename())}, str(p));
+            for (const auto& [d, index] : dlc) dlc_paths_.push_back({u8(d), index, false});
+            check_dlc();
+            archive_addons();
+            r_.ok = r_.count(Severity::Error) == 0;
+            return;
+        }
         bool picks_ok = true;
         for (const fs::path& p : game) picks_ok = check_pick(p) && picks_ok;
         if (game.empty()) add("prepare.input.no_exefs"), add("prepare.input.no_romfs");
@@ -449,6 +471,113 @@ private:
         romfs_ = ea ? b : a;
     }
 
+    // An NX or NUP file: what it holds, main's header and main.npdm, the RomFS's list; the files themselves are checked
+    // once the preparation has unpacked them.
+    void from_archive(const fs::path& p) {
+        const std::string name = str(p.filename()), ps = str(p);
+        std::string err;
+        archive_ = Archive::open(ps, err);
+        if (!archive_) return add("prepare.input.archive_bad", {name, err}, ps);
+        Archive& a = *archive_;
+        r_.layout = Layout::Archive;
+        r_.archive = ps;
+        if (!a.other_titles.empty())
+            add("prepare.input.archive_others", {name, std::to_string(a.other_titles.size())}, ps);
+        if (!a.has_game) return add("prepare.input.archive_no_game", {name}, ps);
+        if (!a.unreadable.empty()) return add("prepare.input.archive_unreadable", {name, a.unreadable}, ps);
+        add("prepare.input.archive", {name, a.format, a.has_base ? "base" : "no base", std::to_string(a.updates),
+                                      std::to_string(a.addons.size())}, ps);
+        r_.exefs = ps;
+        auto find = [&](const std::vector<ArchiveFile>& v, const char* n) -> const ArchiveFile* {
+            for (const ArchiveFile& f : v)
+                if (lower(f.path) == n) return &f;
+            return nullptr;
+        };
+        for (const char* m : kRequiredModules) {
+            const ArchiveFile* f = find(a.exefs, m);
+            if (!f) {
+                add("prepare.exefs.missing", {m}, ps);
+                continue;
+            }
+            ModuleInfo mi;
+            mi.name = m, mi.path = ps + "/exefs/" + f->path, mi.required = true, mi.file_size = f->size;
+            std::vector<uint8_t> head;
+            NsoHeader h;
+            if (!a.read_head(*f, kNsoHeaderSize, head, err)) {
+                add("prepare.exefs.corrupt", {m, err}, ps);
+            } else if (!parse_nso_header(head.data(), head.size(), h)) {
+                add("prepare.exefs.not_nso", {m}, ps);
+            } else {
+                mi.valid = true, mi.build_id = build_id_hex(h), mi.image_size = h.image_size();
+            }
+            r_.modules.push_back(mi);
+        }
+        if (const ArchiveFile* f = find(a.exefs, "main.npdm"); !f) {
+            add("prepare.exefs.npdm_missing", {}, ps);
+        } else {
+            std::vector<uint8_t> d;
+            if (!a.read_head(*f, 1 << 20, d, err)) add("prepare.exefs.corrupt", {"main.npdm", err}, ps);
+            else check_npdm(d, ps);
+        }
+        judge_version(ps);
+
+        RomfsInfo& info = r_.romfs;
+        info.path = ps;
+        std::set<std::string> top;
+        std::map<std::string, uint64_t> files;
+        for (const ArchiveFile& f : a.romfs) {
+            info.files++, info.bytes += f.size, info.empty_files += f.size == 0;
+            top.insert(f.path.substr(0, f.path.find('/')));
+            files[f.path] = f.size;
+        }
+        info.walked = true;
+        for (const char* d : kRequiredDirs)
+            if (!top.count(d)) info.missing_dirs.push_back(d);
+        judge_romfs(info.missing_dirs.size() == std::size(kRequiredDirs), [&](const char* k) {
+            auto it = files.find(k);
+            return it != files.end() && it->second > 0;
+        });
+    }
+
+    // The archive's add-ons, after those picked as folders (which win an index both have).
+    void dlc_summary(const DlcInfo& d) {
+        const char* name = dlc_name(d.index);
+        add(name ? "prepare.dlc.named" : "prepare.dlc.summary",
+            {name ? name : std::to_string(d.index), thousands(d.files), detail::human_size(d.bytes)}, d.path);
+    }
+
+    void archive_addons() {
+        if (!archive_ || !archive_->unreadable.empty()) return;  // said once (archive_unreadable): nothing to take
+        for (const ArchiveAddon& ad : archive_->addons) {
+            DlcInfo d;
+            d.path = r_.archive;
+            d.title_id = ad.title_id;
+            d.index = ad.title_id ? int(ad.title_id & 0xFFF) : -1;
+            for (const ArchiveFile& f : ad.romfs) d.files++, d.bytes += f.size;
+            if (d.index <= 0) {
+                add("prepare.dlc.unknown_index", {d.path}, d.path);
+                d.index = kHappyHomeIndex;
+            }
+            const std::string idx = std::to_string(d.index);
+            if (d.files == 0) {
+                add("prepare.dlc.empty", {d.path + " (" + idx + ")"}, d.path);
+                continue;
+            }
+            bool model = false;
+            for (const ArchiveFile& f : ad.romfs) model = model || f.path.compare(0, 6, "Model/") == 0;
+            if (d.index == kHappyHomeIndex && !model) {
+                add("prepare.dlc.no_model", {d.path}, d.path);
+                continue;
+            }
+            bool dup = false;
+            for (const DlcInfo& o : r_.dlc)
+                if (o.index == d.index) add("prepare.dlc.duplicate", {o.path, d.path, idx}, d.path), dup = true;
+            if (dup) continue;
+            dlc_summary(d);
+            r_.dlc.push_back(d);
+        }
+    }
+
     void module_problem(const ModuleInfo& m, const NsoStatus& st, bool required) {
         const std::string& n = m.name;
         if (!required) {
@@ -528,23 +657,31 @@ private:
         } else {
             r_.npdm = str(np);
             std::vector<uint8_t> d;
-            const bool read = read_file(r_.npdm, d, 1 << 20);
-            const uint32_t aci = d.size() >= 0x80 ? detail::rd32(d.data() + 0x70) : 0;
-            if (!read || d.size() < 0x80 || std::memcmp(d.data(), "META", 4) != 0 || uint64_t(aci) + 0x18 > d.size() ||
-                std::memcmp(d.data() + aci, "ACI0", 4) != 0) {
-                add("prepare.exefs.npdm_invalid", {}, r_.npdm);
-            } else {
-                r_.program_id = detail::rd64(d.data() + aci + 0x10);
-                if (r_.program_id != kAcnhProgramId) add("prepare.exefs.other_game", {hex16(r_.program_id)}, r_.npdm);
-            }
+            if (!read_file(r_.npdm, d, 1 << 20)) d.clear();
+            check_npdm(d, r_.npdm);
         }
-        // main's build id: the version.
+        judge_version(r_.modules.empty() ? std::string() : r_.modules[0].path);
+    }
+
+    // main.npdm's bytes (empty: unreadable): whose program this is.
+    void check_npdm(const std::vector<uint8_t>& d, const std::string& path) {
+        const uint32_t aci = d.size() >= 0x80 ? detail::rd32(d.data() + 0x70) : 0;
+        if (d.size() < 0x80 || std::memcmp(d.data(), "META", 4) != 0 || uint64_t(aci) + 0x18 > d.size() ||
+            std::memcmp(d.data() + aci, "ACI0", 4) != 0) {
+            add("prepare.exefs.npdm_invalid", {}, path);
+        } else {
+            r_.program_id = detail::rd64(d.data() + aci + 0x10);
+            if (r_.program_id != kAcnhProgramId) add("prepare.exefs.other_game", {hex16(r_.program_id)}, path);
+        }
+    }
+
+    // main's build id: the version.
+    void judge_version(const std::string& main_path) {
         for (const ModuleInfo& m : r_.modules)
             if (m.name == "main") r_.build_id = m.build_id;
         if (r_.build_id.empty()) return;
         for (const KnownVersion& v : known_versions(opt_.versions_text))
             if (v.build_id == r_.build_id) r_.version = v.version;
-        const std::string main_path = r_.modules.empty() ? std::string() : r_.modules[0].path;
         if (r_.version == kSupportedVersion)
             add("prepare.exefs.version", {r_.version}, main_path);
         else
@@ -717,8 +854,7 @@ private:
             } else {
                 by_index[d.index] = d.path;
                 if (own) own_index.insert(d.index);
-                add("prepare.dlc.summary", {std::to_string(d.index), thousands(d.files), detail::human_size(d.bytes)},
-                    d.path);
+                dlc_summary(d);
             }
             r_.dlc.push_back(d);
         }
@@ -735,6 +871,7 @@ private:
     };
     std::vector<Pick> dlc_paths_;
     std::set<std::string> checked_;  // folders whose top was checked for packages
+    std::unique_ptr<Archive> archive_;
 };
 
 }  // namespace
@@ -745,6 +882,7 @@ const char* layout_name(Layout l) {
         case Layout::EmulatorDump: return "emulator dump";
         case Layout::TwoPicks: return "two picks";
         case Layout::Mixed: return "mixed";
+        case Layout::Archive: return "archive";
         default: return "none";
     }
 }
@@ -800,6 +938,15 @@ int dlc_index_from_path(const std::string& path, uint64_t* title_id) {
         n.find_first_not_of("0123456789") == std::string::npos)
         return std::stoi(n);
     return -1;
+}
+
+const char* dlc_name(int index) {
+    switch (index) {
+        case 300: return "Pocket Camp Special Order Ticket";
+        case 301: return "Nook Inc. Silk Rug";
+        case kHappyHomeIndex: return "Happy Home Paradise";
+        default: return nullptr;
+    }
 }
 
 bool is_game_package(const std::string& name) {

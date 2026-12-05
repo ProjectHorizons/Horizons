@@ -703,5 +703,6 @@ public class Prepare extends Activity {
                 + "Model), por isso não é usada como o conteúdo adicional (os arquivos dela não são apagados). Se a pasta "
                 + "do jogo não tiver outra cópia dele, escolha de novo o RomFS do conteúdo adicional");
         PT.put("prepare.dlc.summary", "Conteúdo adicional {}: {} arquivos, {}");
+        PT.put("prepare.dlc.named", "DLC {}: {} arquivos, {}");
     }
 }
