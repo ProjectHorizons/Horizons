@@ -262,6 +262,10 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
             if (patch_instance_blocks(code, bindings, steps, nb, patched)) code.swap(patched);
             else log("nvn/vk: shader %s: instance blocks %x not patched", s->hash.c_str(), inst_binding);
         }
+        if (s->stage == ShaderStage::Vertex) {  // point sprites at the screen scale (nvn_spirv_point.cpp)
+            std::vector<uint32_t> patched;
+            if (patch_point_size_scale(code, patched)) code.swap(patched);
+        }
         if (s->stage == ShaderStage::Vertex) clip_z_module(s, code);  // NX_CLIP_Z_PATCH (nvn_spirv_clip.cpp)
         if (motion) {  // temporal AA's object motion vectors (nvn_spirv_motion.cpp)
             std::vector<uint32_t> patched;
