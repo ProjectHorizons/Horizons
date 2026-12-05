@@ -47,7 +47,7 @@ Ini& settings();  // launcher.ini (launcher_ini_path)
 // ---- paths (files.cpp) ----------------------------------------------------------------------------------------
 
 std::string launcher_ini_path();    // NX_LAUNCHER_INI, else the user's settings folder (SDL_GetPrefPath)
-std::string default_install_dir();  // ~/.local/share, ~/Library/Application Support, %LOCALAPPDATA% + /ACNHRecomp
+std::string default_install_dir();  // ~/.local/share, ~/Library/Application Support, %LOCALAPPDATA% + /ProjectHorizons
 std::string default_game_dir();     // where the launcher prepares the game folder unless told: <install dir>/Game
 std::string repo_root();            // the checkout holding tools/setup_acnh.py, "" if not found
 std::string human_size(uint64_t bytes);
@@ -80,7 +80,7 @@ struct FileCheck {
 // RomFS's Shader/ folder; for the package, a zip's magic; for an extraction, prepare/io's probe without reading the
 // executables whole or walking the RomFS. Nothing is decrypted or unpacked.
 FileCheck check_file(Kind kind, const std::string& path);
-// Whether the folder is a game folder prepared and finished (ACNHRecomp's preparation or ACNHRecomp-Importer's).
+// Whether the folder is a game folder prepared and finished (prepare/).
 bool is_prepared_folder(const std::string& path);
 // A text of the i18n tables with its "{}" filled from `args` in order; `english` when the key has no text (prepare/io's
 // findings carry their English sentence).
@@ -142,7 +142,7 @@ void update_cleanup();         // at start: what the last update renamed aside, 
 
 // The player beside the launcher (a release, whose game code comes from the game folder): its path, else "". x86-64:
 // acnh, or acnh_compat on a CPU without x86-64-v3 (files.cpp).
-std::string own_dir();        // the launcher's own folder (Contents/MacOS inside ACNHRecomp.app)
+std::string own_dir();        // the launcher's own folder (Contents/MacOS inside ProjectHorizons.app)
 std::string player_beside();
 
 // What a build holds: its game version (version.ini, "" if unknown) and the add-on content imported with it (aoc/).

@@ -16,7 +16,7 @@ if(NOT EXISTS "${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp")
     set(NX_LAUNCHER_IMGUI "${nx_imgui_SOURCE_DIR}")
 endif()
 
-add_executable(acnhrecomp_launcher WIN32
+add_executable(projecthorizons_launcher WIN32
     launcher/main.cpp launcher/pages.cpp launcher/files.cpp launcher/ini.cpp launcher/pipeline.cpp launcher/desktop.cpp
     launcher/cpu_check.cpp launcher/prepare_job.cpp
     runtime/src/ldn_lan.cpp
@@ -25,8 +25,8 @@ add_executable(acnhrecomp_launcher WIN32
     runtime/src/nextendo_http.cpp
     launcher/save_log_stub.cpp
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
-    $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/acnhrecomp.rc>
-    $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/acnhrecomp.manifest>
+    $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.rc>
+    $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.manifest>
     ${NX_LAUNCHER_IMGUI}/imgui.cpp ${NX_LAUNCHER_IMGUI}/imgui_draw.cpp ${NX_LAUNCHER_IMGUI}/imgui_tables.cpp
     ${NX_LAUNCHER_IMGUI}/imgui_widgets.cpp ${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdl3.cpp
     ${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
@@ -44,19 +44,20 @@ foreach(font Fredoka-600 Nunito-700 Lucide-launcher)
     file(WRITE "${NX_LAUNCHER_GEN}/${font}.tmp" "static const unsigned char ${var}[] = {${hex}};\n")
     configure_file("${NX_LAUNCHER_GEN}/${font}.tmp" "${NX_LAUNCHER_GEN}/${font}.inc" COPYONLY)
 endforeach()
-target_include_directories(acnhrecomp_launcher PRIVATE launcher runtime/src ${NX_LAUNCHER_IMGUI} ${NX_LAUNCHER_GEN})
+set_target_properties(projecthorizons_launcher PROPERTIES OUTPUT_NAME "Project Horizons Launcher")
+target_include_directories(projecthorizons_launcher PRIVATE launcher runtime/src ${NX_LAUNCHER_IMGUI} ${NX_LAUNCHER_GEN})
 # No /arch:AVX2 (the top CMakeLists.txt adds it on Windows) in the launcher and the libraries it links: on a CPU
 # without AVX2 it must start, and tell the player why the game cannot run (cpu_check.cpp), instead of crashing.
-foreach(t acnhrecomp_launcher nx_save_storage nx_mod_manager)
+foreach(t projecthorizons_launcher nx_save_storage nx_mod_manager)
     get_target_property(opts ${t} COMPILE_OPTIONS)
     if(opts)
         list(REMOVE_ITEM opts /arch:AVX2)
         set_target_properties(${t} PROPERTIES COMPILE_OPTIONS "${opts}")
     endif()
 endforeach()
-target_link_libraries(acnhrecomp_launcher PRIVATE SDL3::SDL3 Threads::Threads nx_save_storage nx_mod_manager)
+target_link_libraries(projecthorizons_launcher PRIVATE SDL3::SDL3 Threads::Threads nx_save_storage nx_mod_manager)
 if(WIN32)
-    target_link_libraries(acnhrecomp_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt)  # desktop + Nextendo PKCE
+    target_link_libraries(projecthorizons_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt)  # desktop + Nextendo PKCE
 endif()
 # A release build (.github/workflows/build.yml) names its version: git describe would give the previous tag when the
 # packages are built before the release's tag exists.
@@ -70,17 +71,17 @@ if(NOT NX_LAUNCHER_DESCRIBE)
     set(NX_LAUNCHER_DESCRIBE "dev")
 endif()
 # NX_LAUNCHER_SOURCE_DIR: where tools/setup_acnh.py is when the launcher runs from its build folder.
-target_compile_definitions(acnhrecomp_launcher PRIVATE NX_HAVE_SDL3 NX_LAUNCHER_UI NX_LAUNCHER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_definitions(projecthorizons_launcher PRIVATE NX_HAVE_SDL3 NX_LAUNCHER_UI NX_LAUNCHER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # Only on the files that show it, so a new commit recompiles those alone (CI's compiler cache, build.yml).
 set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/prepare_job.cpp APPEND PROPERTY
              COMPILE_DEFINITIONS NX_VERSION_STRING="${NX_LAUNCHER_DESCRIBE}")
 if(WIN32)
     # SDL3.dll next to the launcher, so it starts from a double click (as the game, CMakeLists.txt).
-    add_custom_command(TARGET acnhrecomp_launcher POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                       $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:acnhrecomp_launcher>)
+    add_custom_command(TARGET projecthorizons_launcher POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                       $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:projecthorizons_launcher>)
 endif()
 if(MSVC)
-    target_compile_options(acnhrecomp_launcher PRIVATE /utf-8)
-    target_compile_definitions(acnhrecomp_launcher PRIVATE _CRT_SECURE_NO_WARNINGS
+    target_compile_options(projecthorizons_launcher PRIVATE /utf-8)
+    target_compile_definitions(projecthorizons_launcher PRIVATE _CRT_SECURE_NO_WARNINGS
                                _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING)
 endif()

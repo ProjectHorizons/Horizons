@@ -19,7 +19,7 @@ struct ModInfo {
     std::string id;          // folder name under mods/
     bool enabled = false;    // listed in game.mods
     bool managed = false;    // ptbr / speedfix60 (bundled / settings-linked)
-    bool has_exefs = false;  // Atmosphere ExeFS present (or was, in the pack it came from); ignored by ACNHRecomp
+    bool has_exefs = false;  // Atmosphere ExeFS present (or was, in the pack it came from); ignored by Project Horizons
     bool has_romfs = false;    // RomFS files replaced as they are (LayeredFS)
     bool has_nookkit = false;  // NookKit JSON patches (romfs/NookKit/)
     bool has_luau = false;     // a script (main.luau, modkit/README.md)

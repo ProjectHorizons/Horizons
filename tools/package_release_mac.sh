@@ -1,12 +1,12 @@
 #!/bin/bash
 # The macOS release package: the launcher and the player (acnh, built with NX_GAME_FROM_FOLDER: no game code), with
 # what they need beside them so that nothing has to be installed: SDL3 (zlib), the Vulkan loader (Apache 2.0),
-# MoltenVK (Apache 2.0) and its driver file, libvpx (BSD), libvorbis and libogg (BSD), and "Start ACNHRecomp.command"
+# MoltenVK (Apache 2.0) and its driver file, libvpx (BSD), libvorbis and libogg (BSD), and "Start Project Horizons.command"
 # to double-click. The launcher prepares the game folder from the player's extracted ExeFS and RomFS
 # (prepare/README.md) with the tools in Contents/Resources/tools: zig (tools/fetch_zig.py) and the shader tool
 # (tools/build_shader_tool.py); acnh_prepare, its command line, is beside the launcher. The player plays that folder
 # (game/macos-arm64/).
-# usage: tools/package_release_mac.sh <version>      -> private/release/ACNHRecomp-<version>-macOS-arm64.zip
+# usage: tools/package_release_mac.sh <version>      -> private/release/ProjectHorizons-<version>-macOS-arm64.zip
 # needs: cmake, ninja, brew install sdl3 molten-vk vulkan-loader vulkan-headers libvpx libvorbis; python3, the .NET 10
 #        SDK (the shader tool, NativeAOT) and the network (zig from ziglang.org)
 cd "$(dirname "$0")/.." || exit 1
@@ -18,7 +18,7 @@ VER=${1:?usage: tools/package_release_mac.sh <version>}
 git diff --quiet HEAD -- || { echo "uncommitted changes: commit first (the package is made from HEAD)"; exit 1; }
 BREW=$(brew --prefix)
 BUILD=private/release/build-mac
-OUT=private/release/ACNHRecomp-$VER-macOS-arm64
+OUT=private/release/ProjectHorizons-$VER-macOS-arm64
 rm -rf "${OUT:?}" "$OUT.zip"
 mkdir -p "$OUT"
 
@@ -31,21 +31,20 @@ echo "== launcher and player"
 [ -f "$BUILD/CMakeCache.txt" ] ||
   cmake -S . -B "$BUILD" -G Ninja -DNX_GAME=acnh -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release \
         -DNX_GAME_FROM_FOLDER=ON -DCMAKE_PREFIX_PATH="$BREW" >/dev/null
-cmake --build "$BUILD" --target acnhrecomp_launcher acnh acnh_prepare
+cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
 
-R=$OUT/ACNHRecomp
-# ACNHRecomp.app (named Project Horizons in Info.plist; the file name stays, so a copy installed in Applications is
-# replaced, not doubled): the launcher is the app (its icon, Applications, the Dock); the player, acnh_prepare, the libraries
+R=$OUT/ProjectHorizons
+# ProjectHorizons.app (named Project Horizons in Info.plist): the launcher is the app (its icon, Applications, the Dock); the player, acnh_prepare, the libraries
 # and MoltenVK go beside it in Contents/MacOS, where the launcher (files.cpp own_dir) and the player
 # (platform_mac.cpp) look; MoltenVK's ICD file and the preparation's tools (zig's lib folder is thousands of headers
 # and sources, no code to sign one by one) in Contents/Resources (code only in MacOS, for the bundle's signature).
-APP=$R/ACNHRecomp.app
+APP=$R/ProjectHorizons.app
 M=$APP/Contents/MacOS
 mkdir -p "$M" "$APP/Contents/Resources"
-cp "$BUILD/acnhrecomp_launcher" "$M/ACNHRecomp Launcher"
+cp "$BUILD/Project Horizons Launcher" "$M/Project Horizons Launcher"
 cp "$BUILD/acnh" "$M/acnh"
 cp "$BUILD/acnh_prepare" "$M/acnh_prepare"
-cp assets/acnhrecomp.icns "$APP/Contents/Resources/acnhrecomp.icns"
+cp assets/projecthorizons.icns "$APP/Contents/Resources/projecthorizons.icns"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -53,9 +52,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>Project Horizons</string>
     <key>CFBundleDisplayName</key><string>Project Horizons</string>
-    <key>CFBundleIdentifier</key><string>io.github.acnhrecomp</string>
-    <key>CFBundleExecutable</key><string>ACNHRecomp Launcher</string>
-    <key>CFBundleIconFile</key><string>acnhrecomp</string>
+    <key>CFBundleIdentifier</key><string>io.github.projecthorizons</string>
+    <key>CFBundleExecutable</key><string>Project Horizons Launcher</string>
+    <key>CFBundleIconFile</key><string>projecthorizons</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VER#v}</string>
     <key>CFBundleVersion</key><string>${VER#v}</string>
@@ -99,7 +98,7 @@ notice "$BREW/opt/molten-vk/lib/libMoltenVK.dylib"
 chmod u+w "$M"/*.dylib
 install_name_tool -id "@executable_path/libvulkan.1.dylib" "$M/libvulkan.1.dylib"
 install_name_tool -id "@executable_path/libMoltenVK.dylib" "$M/libMoltenVK.dylib"
-for b in "$M/ACNHRecomp Launcher" "$M/acnh" "$M/acnh_prepare" "$M/libvulkan.1.dylib" "$M/libMoltenVK.dylib"; do
+for b in "$M/Project Horizons Launcher" "$M/acnh" "$M/acnh_prepare" "$M/libvulkan.1.dylib" "$M/libMoltenVK.dylib"; do
     bundle "$b"
 done
 cat > "$APP/Contents/Resources/MoltenVK_icd.json" <<'ICD'
@@ -133,30 +132,30 @@ done
 # Signing changed zig's size: sizes.txt, which the preparation checks, is written again ("zig changed": damaged).
 python3 tools/fetch_zig.py --sizes "$TOOLS/zig"
 codesign --force -s - "$APP"  # the bundle last: its seal covers the files above
-if otool -L "$M/acnh" "$M/ACNHRecomp Launcher" "$M/acnh_prepare" "$M"/*.dylib | grep -E "$BREW|/opt/homebrew|/usr/local"; then
+if otool -L "$M/acnh" "$M/Project Horizons Launcher" "$M/acnh_prepare" "$M"/*.dylib | grep -E "$BREW|/opt/homebrew|/usr/local"; then
   echo "a library still points at Homebrew"; exit 1
 fi
 # Every binary must load on the macOS the bundle declares (LSMinimumSystemVersion): Homebrew builds its libraries for
 # the runner's macOS, whatever MACOSX_DEPLOYMENT_TARGET says.
 MIN=${MACOSX_DEPLOYMENT_TARGET:-15.0}
-for f in "$M/acnh" "$M/ACNHRecomp Launcher" "$M/acnh_prepare" "$M"/*.dylib "$TOOLS/zig/zig" "$TOOLS/shaders/spirv_harness"; do
+for f in "$M/acnh" "$M/Project Horizons Launcher" "$M/acnh_prepare" "$M"/*.dylib "$TOOLS/zig/zig" "$TOOLS/shaders/spirv_harness"; do
   need=$(otool -l "$f" | awk '/LC_BUILD_VERSION/ {b = 1} b && $1 == "minos" {print $2; exit}')
   if [ -n "$need" ] && [ "$(printf '%s\n%s\n' "$need" "$MIN" | sort -V | tail -1)" != "$MIN" ]; then
     echo "$(basename "$f") needs macOS $need, newer than the declared $MIN"; exit 1
   fi
 done
 
-cat > "$R/Start ACNHRecomp.command" <<'CMD'
+cat > "$R/Start Project Horizons.command" <<'CMD'
 #!/bin/bash
-# Double-click the first time: frees ACNHRecomp.app of the download quarantine (macOS blocks unsigned downloaded
-# apps) and opens it. Afterwards ACNHRecomp.app opens by itself; its home page installs it in Applications.
+# Double-click the first time: frees ProjectHorizons.app of the download quarantine (macOS blocks unsigned downloaded
+# apps) and opens it. Afterwards ProjectHorizons.app opens by itself; its home page installs it in Applications.
 cd "$(dirname "$0")" || exit 1
 xattr -dr com.apple.quarantine . 2>/dev/null
-open ACNHRecomp.app
+open ProjectHorizons.app
 CMD
-chmod +x "$R/Start ACNHRecomp.command"
+chmod +x "$R/Start Project Horizons.command"
 cp recomplauncher.json "$R/recomplauncher.json"  # RecompLauncher sets the game up and starts it (README.md)
 tools/release_readme.sh "$R" macos "$VER" "$BUILD"
-(cd "$OUT" && ditto -c -k --sequesterRsrc --keepParent ACNHRecomp "../$(basename "$OUT").zip")
+(cd "$OUT" && ditto -c -k --sequesterRsrc --keepParent ProjectHorizons "../$(basename "$OUT").zip")
 rm -rf "${OUT:?}"
 ls -la "$OUT.zip"

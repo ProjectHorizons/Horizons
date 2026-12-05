@@ -1,6 +1,6 @@
 // The app's icon on its windows (computers): the taskbar's and the title bar's on Windows and Linux (X11), the Dock's
 // on macOS for the game started by the launcher. Wayland takes it from the .desktop file named after the app id.
-// From assets/acnhrecomp.png, as 128x128 RGBA (app_icon_rgba.inc).
+// From assets/projecthorizons.png, as 128x128 RGBA (app_icon_rgba.inc).
 #include <SDL3/SDL.h>
 
 namespace nx::plat {

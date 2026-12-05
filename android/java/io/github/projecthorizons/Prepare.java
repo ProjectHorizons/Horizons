@@ -1,12 +1,12 @@
 // The game folder prepared on the phone (prepare/README.md), from the folder Home was given: the ExeFS and RomFS the
 // player extracted from their own copy of the game with their emulator (never keys, NSP or XCI). Shows the check of
-// those files (PrepareNative.probe, its findings translated), the game folder it will write (by default "ACNH Recomp
-// Game" beside the extracted one, on shared storage: the app's own folders go when it is uninstalled), an optional
+// those files (PrepareNative.probe, its findings translated), the game folder it will write (by default "Project
+// Horizons Game" beside the extracted one, on shared storage: the app's own folders go when it is uninstalled), an optional
 // add-on folder and Start; then the stages, the progress and Cancel while PrepareService runs it, and Play once done.
 //
 // Intent extras: "source" the folder picked on Home; "out" a game folder to prepare again where it is (one prepared
 // for another version of the app). Opened with neither (the notification), it shows the preparation as it stands.
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import android.app.Activity;
 import android.app.NotificationManager;
@@ -37,11 +37,11 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static io.github.acnhrecomp.Screen.t;
+import static io.github.projecthorizons.Screen.t;
 
 public class Prepare extends Activity {
     private static final int PICK_OUT = 1, PICK_DLC = 2, ASK_NOTIFY = 3;
-    private static final String GAME_NAME = "ACNH Recomp Game";
+    private static final String GAME_NAME = "Project Horizons Game";
     private static final String[] STAGES = {"check", "exefs", "recompile", "shaders", "packs", "compile", "finish"};
 
     private SharedPreferences prefs;
@@ -136,8 +136,8 @@ public class Prepare extends Activity {
         }
     }
 
-    // "ACNH Recomp Game" beside the extracted folder (inside it when its parent cannot be written: the storage's top),
-    // or "ACNH Recomp Game 2", ... when one of that name holds other things.
+    // "Project Horizons Game" beside the extracted folder (inside it when its parent cannot be written: the storage's
+    // top), or "Project Horizons Game 2", ... when one of that name holds other things.
     static String defaultOut(File src) {
         File parent = src.getParentFile();
         return freeName(parent != null && parent.canWrite() ? parent : src);

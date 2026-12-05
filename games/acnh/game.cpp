@@ -20,7 +20,7 @@ void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
 void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull,
-                                "io.github.acnhrecomp", "private/acnh",
+                                "io.github.projecthorizons", "private/acnh",
                                 0 /* main.npdm: no system resource */,
                                 // guiTouchManager::update (main+31c3b60) moves every touch 15 up: the UI then hits
                                 // what the mouse points at.

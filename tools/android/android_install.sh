@@ -61,8 +61,8 @@ if [ $SAVE = 1 ]; then
   say "your save"
   [ -d private/acnh/user/device_save ] || fail "no save in private/acnh/user/device_save"
   card=$(adb shell 'for d in /storage/*; do case $d in */emulated|*/self) ;; *) echo $d; break;; esac; done' | tr -d '\r')
-  D=${card:-/sdcard}/Android/data/io.github.acnhrecomp/files
-  adb shell am force-stop io.github.acnhrecomp
+  D=${card:-/sdcard}/Android/data/io.github.projecthorizons/files
+  adb shell am force-stop io.github.projecthorizons
   if adb shell "[ -d $D/user/device_save ]"; then
     stamp=$(date +%Y%m%d-%H%M%S)
     adb shell "mv $D/user/device_save $D/user/device_save.before-$stamp"

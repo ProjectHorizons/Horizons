@@ -2,7 +2,7 @@
 // platform_android.cpp: its name ends in a lowercase ".so", sorted by the names' bytes). Nothing of Android is used
 // here: tests/DriverFileTest.java runs it on a PC. A phone's shared storage ignores case in names ("A.so" and "a.so" are
 // one file there) and the app's own folder does not, so this works on both without asking which one it is.
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import java.io.File;
 import java.io.RandomAccessFile;

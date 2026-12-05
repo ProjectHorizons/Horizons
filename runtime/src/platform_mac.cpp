@@ -947,7 +947,7 @@ int main(int argc, char** argv) {
     // A release package: the Vulkan loader and MoltenVK beside the player (tools/package_release_mac.sh), before any
     // installed ones. A VK_DRIVER_FILES or SDL_VULKAN_LIBRARY in the environment wins.
     if (const char* base = SDL_GetBasePath()) {
-        // Inside ACNHRecomp.app the libraries are in Contents/MacOS with the player, the ICD file in
+        // Inside ProjectHorizons.app the libraries are in Contents/MacOS with the player, the ICD file in
         // Contents/Resources (SDL's base there); in a plain folder both are beside the player.
         std::string dir = base;
         if (const size_t r = dir.rfind("/Contents/Resources/"); r != std::string::npos && r + 20 == dir.size())
@@ -958,8 +958,8 @@ int main(int argc, char** argv) {
             setenv("VK_DRIVER_FILES", icd.c_str(), 0);
         }
     }
-    // One app id with the launcher: Wayland and the taskbars find the icon in io.github.acnhrecomp.desktop.
-    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.acnhrecomp");
+    // One app id with the launcher: Wayland and the taskbars find the icon in io.github.projecthorizons.desktop.
+    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.projecthorizons");
     // Controllers while another window is in front: only when the player asks (F1 > Controls; off by default).
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, nx::config_get_bool("input.background", false) ? "1" : "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {

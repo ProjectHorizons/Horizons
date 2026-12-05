@@ -63,7 +63,7 @@ def tag_sf32(m):
 
 trc = tag_curv()
 tags = [
-    (b"desc", tag_mluc("BT.2100 PQ (ACNHRecomp screenshot)")),
+    (b"desc", tag_mluc("BT.2100 PQ (Project Horizons screenshot)")),
     (b"cprt", tag_mluc("No copyright, use freely")),
     (b"wtpt", tag_xyz(*D50)),
     (b"chad", tag_sf32(CHAD)),

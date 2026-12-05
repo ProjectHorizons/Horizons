@@ -8,7 +8,7 @@
 // libzig.so (zig for aarch64-linux) and libspirv_harness.so (the shader tool, NativeAOT for linux-bionic-arm64), in
 // the app's native library folder; zig's lib folder, assets/zig-lib.zip with its sizes.txt, goes to <files>/zig-lib
 // and zig's cache to <cache>/zig-cache (the app's own storage, off the FUSE of the shared one), removed once done.
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -33,11 +33,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-import static io.github.acnhrecomp.Screen.t;
+import static io.github.projecthorizons.Screen.t;
 
 public class PrepareService extends Service {
     static final int IDLE = 0, TOOLS = 1, RUNNING = 2, FINISHED = 3;
-    private static final String CHANNEL = "prepare", ACTION_CANCEL = "io.github.acnhrecomp.PREPARE_CANCEL";
+    private static final String CHANNEL = "prepare", ACTION_CANCEL = "io.github.projecthorizons.PREPARE_CANCEL";
     private static final int NOTE_RUNNING = 1, NOTE_DONE = 2;
 
     // What the Prepare screen shows: the phase, when it began, and once FINISHED how it ended: the last native status
@@ -97,7 +97,7 @@ public class PrepareService extends Service {
             return START_NOT_STICKY;
         }
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "acnhrecomp:prepare");
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "projecthorizons:prepare");
         wake.setReferenceCounted(false);
         wake.acquire();
         worker = new Thread(() -> run(request), "prepare");

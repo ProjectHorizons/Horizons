@@ -41,7 +41,7 @@ using namespace launcher;
 int main(int argc, char** argv) {
     launcher::update_cleanup();  // the files the last update renamed aside, now that they no longer run
     (void)argc, (void)argv;
-    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.acnhrecomp");
+    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.projecthorizons");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;

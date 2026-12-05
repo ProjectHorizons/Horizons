@@ -3,7 +3,7 @@
 // the RomFS of add-on content. probe() finds them in the folders picked and says everything that is wrong, before
 // anything is written.
 //
-// ACNHRecomp never reads NSP, XCI, NSZ, XCZ or NCA files and never uses console keys: such a file picked is refused
+// Project Horizons never reads NSP, XCI, NSZ, XCZ or NCA files and never uses console keys: such a file picked is refused
 // with the advice to extract the ExeFS and RomFS with the emulator; one lying in a folder picked (beside the extracted
 // ExeFS and RomFS, where players keep the game) is a warning, left alone, never opened and never packed. Nothing here
 // decrypts.

@@ -239,14 +239,14 @@ DISCORD = "https://discord.gg/BfkxwynZBM"  # help
 
 
 def from_importer(game):
-    """Whether the folder was prepared (and that finished): its game.ini's first line names ACNHRecomp (the launcher's
-    preparation, prepare/, or ACNHRecomp-Importer's) and .import/complete is there."""
+    """Whether the folder was prepared (and that finished): its game.ini's first line names Project Horizons (the
+    launcher's preparation, prepare/) and .import/complete is there."""
     try:
         with open(os.path.join(game, "game.ini"), encoding="utf-8", errors="replace") as f:
             first = f.readline()
     except OSError:
         return False
-    return "ACNHRecomp" in first and os.path.exists(os.path.join(game, ".import", "complete"))
+    return "Project Horizons" in first and os.path.exists(os.path.join(game, ".import", "complete"))
 
 
 def find_game(game):
@@ -671,7 +671,7 @@ def main():
                   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
                   "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"):
             if os.path.exists(f):
-                run([py, "tools/fonts/make_button_font.py", "--base", f, "--out", os.path.join(fonts, "shared_5.ttf")],
+                run([py, "tools/make_button_glyphs.py", "--shared-font", f, "--out", fonts],
                     log=os.path.join(logs, "button_font.log"))
                 break
     # ACNH draws its button prompts with its own ParkExt font (Font/ScalableFont.sarc.zs): a copy per controller
