@@ -14,7 +14,7 @@ set -e
 DIR=${1:?usage: tools/release_readme.sh <folder> windows|macos|linux}
 OS=${2:?usage: tools/release_readme.sh <folder> windows|macos|linux}
 case $OS in
-  windows) START='double-click "Start ACNHRecomp.bat" (or "ACNHRecomp Launcher.exe")'
+  windows) START='double-click "Start Project Horizons.bat" (or "Project Horizons Launcher.exe")'
            KEEP='"Add to desktop" on the launcher'"'"'s home page puts a shortcut with the icon on the desktop and in
    the Start menu.'
            NEEDS='Windows 10 or 11 (x64), a CPU with SSE4.2 (Intel Core 1st generation / AMD FX or newer)
@@ -22,15 +22,15 @@ case $OS in
            LIBS='SDL3 (zlib licence); the Microsoft Visual C++ runtime (vcruntime140, msvcp140: redistributable);
    AMD FidelityFX (amd_fidelityfx_*_vk.dll, MIT) and NVIDIA DLSS (nvngx_dlss.dll, NVIDIA DLSS SDK licence): see licenses\.'
            EOL=$'\r\n' ;;
-  macos)   START='double-click "Start ACNHRecomp.command" the first time (it lets macOS open ACNHRecomp.app, which
-   is not signed by Apple, and opens it). If macOS still refuses: right-click ACNHRecomp.app, choose Open, then
+  macos)   START='double-click "Start Project Horizons.command" the first time (it lets macOS open ProjectHorizons.app, which
+   is not signed by Apple, and opens it). If macOS still refuses: right-click ProjectHorizons.app, choose Open, then
    Open again (or System Settings > Privacy & Security > Open Anyway).'
-           KEEP='"Install in Applications" on the launcher'"'"'s home page copies ACNHRecomp.app into Applications and
+           KEEP='"Install in Applications" on the launcher'"'"'s home page copies ProjectHorizons.app into Applications and
    puts it on the desktop: from then on open it from Launchpad, Spotlight or the Dock.'
            NEEDS='a Mac with Apple Silicon (M1 or newer) and macOS 15 or newer.'
            LIBS='SDL3 (zlib licence), the Vulkan loader and MoltenVK (Apache 2.0), libvpx, libvorbis and libogg (BSD).'
            EOL=$'\n' ;;
-  linux)   START='run "./Start ACNHRecomp.sh" (or open it from your file manager).'
+  linux)   START='run "./Start Project Horizons.sh" (or open it from your file manager).'
            KEEP='"Add to desktop" on the launcher'"'"'s home page adds Project Horizons, with its icon, to the applications
    menu and to the desktop (keep this folder where it is: the shortcut points into it).'
            NEEDS='a 64-bit x86 PC (a CPU with SSE4.2: Intel Core 1st generation / AMD FX or newer), glibc 2.35 or newer (Ubuntu 22.04,
@@ -46,8 +46,8 @@ cat <<EOF
 Project Horizons $VERSION - New Horizons Recomp
 $(printf '%*s' $((35 + ${#VERSION})) '' | tr ' ' '=')
 
-A native PC port of Animal Crossing: New Horizons made by static recompilation (formerly
-ACNHRecomp: its files keep that name). This package contains NO part of the game: you need your own copy, with
+A native PC port of Animal Crossing: New Horizons made by static recompilation. This package
+contains NO part of the game: you need your own copy, with
 update 3.0.3, whose ExeFS and RomFS you extract yourself with your emulator.
 
 This is a work in progress made by fans. Expect bugs: graphical glitches, crashes, sound or input issues. Back up
@@ -67,7 +67,7 @@ your saves (the "user" folder inside your game folder) before playing.
    In the launcher, choose "Prepare the game from your extracted files", pick what you extracted and where the
    game folder goes (about 11 GB), and wait: it recompiles the game's code and compiles it for this computer, once.
    Then Play. Next time, the launcher remembers the folder (its home page: Play, Settings). A folder prepared
-   before, by Project Horizons or by ACNHRecomp-Importer, can be chosen as it is.
+   before can be chosen as it is.
 
 4. Keep it handy
    $KEEP

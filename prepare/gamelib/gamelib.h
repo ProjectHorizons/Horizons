@@ -4,7 +4,7 @@
 //   game/windows-x64/acnh_game.dll   game/linux-x64/libacnh_game.so   game/macos-arm64/libacnh_game.dylib
 //   game/android-arm64/libacnh_game.so
 // It holds no C++ runtime of its own: the few C++ runtime calls (the longjmp exception) and the C library come from
-// the player's process, so there is one unwinder and one C++ runtime in it. It is compiled against ACNHRecomp's own
+// the player's process, so there is one unwinder and one C++ runtime in it. It is compiled against Project Horizons' own
 // runtime headers (runtime/include/nx/*.h, runtime/src/game_abi.cpp), built in, and carries the ABI the player checks
 // (NX_GAME_ABI, from the top CMakeLists.txt): a library and a player of the same checkout always agree.
 //
@@ -30,7 +30,7 @@ struct Target {
     const char* name;      // "linux-x64": the folder under game/
     const char* triple;    // zig's -target
     const char* lib_name;  // the file the player loads
-    std::vector<std::string> cflags;  // the generated code's flags (ACNHRecomp's CMakeLists.txt, game_<module>);
+    std::vector<std::string> cflags;  // the generated code's flags (Project Horizons' CMakeLists.txt, game_<module>);
                                       // x86-64: -mcpu=x86_64_v3, or v2 by Options::x86_level
     std::vector<std::string> ldflags;
     std::vector<std::string> needed;  // libraries the player's process provides, as DT_NEEDED (Android)

@@ -13,7 +13,7 @@ static void expect(bool want, const char* url, const char* path = "") {
 
 int main() {
     const char* dl = "releases/download/";
-    const char* file = "https://github.com/ProjectHorizons/Horizons/releases/download/v1.0.0/ACNHRecomp-v1.0.0-linux-x64.tar.gz";
+    const char* file = "https://github.com/ProjectHorizons/Horizons/releases/download/v1.0.0/ProjectHorizons-v1.0.0-linux-x64.tar.gz";
     // the repository: the release's page and its files
     expect(true, "https://github.com/ProjectHorizons/Horizons/releases/tag/v1.0.0");
     expect(true, file, dl);
@@ -23,8 +23,8 @@ int main() {
     for (const char* path : {"", dl}) {
         expect(false, "", path);
         // upstream's repository, under both its names: its packages have the same names as ours
-        expect(false, "https://github.com/Nycolazs/ACNHRecomp/releases/download/v0.12.1/ACNHRecomp-v0.12.1-linux-x64.tar.gz", path);
-        expect(false, "https://github.com/Nycolazs/ProjectDodo/releases/download/v0.12.1/ACNHRecomp-v0.12.1-linux-x64.tar.gz", path);
+        expect(false, "https://github.com/Nycolazs/ACNHRecomp/releases/download/v0.12.1/ProjectHorizons-v0.12.1-linux-x64.tar.gz", path);
+        expect(false, "https://github.com/Nycolazs/ProjectDodo/releases/download/v0.12.1/ProjectHorizons-v0.12.1-linux-x64.tar.gz", path);
         expect(false, "https://github.com/Nycolazs/ProjectDodo/releases/tag/v0.12.1", path);
         // other owners and repositories, look-alikes, another case
         expect(false, "https://github.com/evil/Horizons/releases/download/v1/a.zip", path);

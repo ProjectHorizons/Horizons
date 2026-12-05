@@ -2,12 +2,11 @@
 //
 // add_to_desktop(): a shortcut to the launcher, with the app's icon, where a player starts programs:
 //  - Windows: "Project Horizons.lnk" on the desktop and in the Start menu (the icon is the executable's,
-//    assets/acnhrecomp.rc), in place of the Project Dodo.lnk and ACNHRecomp.lnk earlier releases made;
-//  - macOS: ACNHRecomp.app copied into Applications (/Applications, else ~/Applications), freed of the download
-//    quarantine, and an alias of it on the desktop ("Project Horizons"; the bundle keeps its file name, which
-//    installed copies and the release packages share; Info.plist names it Project Horizons);
-//  - Linux: io.github.acnhrecomp.desktop in the applications menu and on the desktop, its icon in the user's theme
-//    (acnhrecomp.png from the package). The game and the launcher take that app id, so Wayland finds the icon.
+//    assets/projecthorizons.rc);
+//  - macOS: ProjectHorizons.app copied into Applications (/Applications, else ~/Applications), freed of the download
+//    quarantine, and an alias of it on the desktop ("Project Horizons");
+//  - Linux: io.github.projecthorizons.desktop in the applications menu and on the desktop, its icon in the user's theme
+//    (projecthorizons.png from the package). The game and the launcher take that app id, so Wayland finds the icon.
 // Only what the launcher made is replaced or removed (shortcut.h); anything else under its name stays.
 // Update check: GitHub's latest release of the project, asked once per start (launcher.update_check = 0: never),
 // through curl (Windows 10+, macOS, Linux) on a thread of its own.
@@ -206,8 +205,7 @@ DesktopResult add_to_desktop() {
     for (const fs::path& place : {desktop, programs}) {
         if (place.empty()) continue;
         const fs::path lnk = place / L"" NX_PRODUCT_NAME ".lnk";
-        note(place_shortcut(lnk, {place / L"Project Dodo.lnk", place / L"ACNHRecomp.lnk"},
-                            [](const fs::path& p) { return is_our_shortcut(read_link(p)); },
+        note(place_shortcut(lnk, [](const fs::path& p) { return is_our_shortcut(read_link(p)); },
                             [&](const fs::path& p) { return make_link(p, exe) ? Placed::Made : Placed::Failed; }), lnk);
     }
     if (SUCCEEDED(init)) CoUninitialize();
@@ -215,13 +213,13 @@ DesktopResult add_to_desktop() {
     result.where = s8(desktop);
     return result;
 #elif defined(__APPLE__)
-    // dir is <bundle>/Contents/MacOS/: a release's ACNHRecomp.app.
+    // dir is <bundle>/Contents/MacOS/: a release's ProjectHorizons.app.
     fs::path bundle = dir.parent_path().parent_path().parent_path();
     if (dir.parent_path().filename() != "MacOS" || bundle.extension() != ".app") return {false, ""};
     fs::path apps = "/Applications";
     if (access(apps.c_str(), W_OK) != 0) apps = fs::path(std::getenv("HOME") ? std::getenv("HOME") : "") / "Applications";
     fs::create_directories(apps, ec);
-    const fs::path installed = apps / "ACNHRecomp.app";
+    const fs::path installed = apps / "ProjectHorizons.app";
     if (fs::weakly_canonical(installed, ec) != fs::weakly_canonical(bundle, ec)) {
         fs::remove_all(installed, ec);
         if (!run_ok({"/usr/bin/ditto", s8(bundle), s8(installed)})) return {false, ""};
@@ -235,24 +233,24 @@ DesktopResult add_to_desktop() {
     result.where = s8(installed);
     return result;
 #else
-    const fs::path launcher = dir / "ACNHRecomp Launcher", png = dir / "acnhrecomp.png";
+    const fs::path launcher = dir / "Project Horizons Launcher", png = dir / "projecthorizons.png";
     if (!fs::is_regular_file(launcher, ec)) return {false, ""};
     const fs::path share = home() / ".local" / "share";
     const fs::path icon_dir = share / "icons" / "hicolor" / "512x512" / "apps", apps = share / "applications";
     fs::create_directories(icon_dir, ec), fs::create_directories(apps, ec);
-    if (fs::is_regular_file(png, ec)) fs::copy_file(png, icon_dir / "io.github.acnhrecomp.png", fs::copy_options::overwrite_existing, ec);
+    if (fs::is_regular_file(png, ec)) fs::copy_file(png, icon_dir / "io.github.projecthorizons.png", fs::copy_options::overwrite_existing, ec);
     const std::string entry = desktop_entry(NX_PRODUCT_NAME, s8(dir / ""));
     auto ours = [](const fs::path& p) {  // a file, not a symlink (which would be written through)
         std::error_code e;
         return fs::symlink_status(p, e).type() == fs::file_type::regular && is_our_desktop_entry(read_all(p));
     };
     auto write = [&](const fs::path& p) { return publish_file(p, entry, ours); };
-    const fs::path app = apps / "io.github.acnhrecomp.desktop";
-    note(place_shortcut(app, {}, ours, write), app);
+    const fs::path app = apps / "io.github.projecthorizons.desktop";
+    note(place_shortcut(app, ours, write), app);
     const fs::path desktop = desktop_dir();
     if (fs::is_directory(desktop, ec)) {
-        const fs::path d = desktop / "io.github.acnhrecomp.desktop";
-        const Placed placed = place_shortcut(d, {}, ours, write);
+        const fs::path d = desktop / "io.github.projecthorizons.desktop";
+        const Placed placed = place_shortcut(d, ours, write);
         note(placed, d);
         if (placed == Placed::Made)
             run_ok({"gio", "set", s8(d), "metadata::trusted", "true"});  // GNOME: launchable, not text
@@ -299,11 +297,11 @@ fs::path make_work_dir();  // below: a new folder of this user's for downloads
 // This computer's package in a release (the names tools/package_release_*.sh give them).
 std::string package_name(const std::string& tag) {
 #if defined(_WIN32)
-    return "ACNHRecomp-" + tag + "-windows-x64.zip";
+    return "ProjectHorizons-" + tag + "-windows-x64.zip";
 #elif defined(__APPLE__)
-    return "ACNHRecomp-" + tag + "-macOS-arm64.zip";
+    return "ProjectHorizons-" + tag + "-macOS-arm64.zip";
 #else
-    return "ACNHRecomp-" + tag + "-linux-x64.tar.gz";
+    return "ProjectHorizons-" + tag + "-linux-x64.tar.gz";
 #endif
 }
 
@@ -338,7 +336,7 @@ void update_check_start() {
         const fs::path out = dir / "latest-release.json";
         std::string json;
         if (!dir.empty() && curl_ok({"--connect-timeout", "10", "--max-time", "20", "-H",
-                    "Accept: application/vnd.github+json", "-A", "ACNHRecomp-launcher", "-o", s8(out),
+                    "Accept: application/vnd.github+json", "-A", "ProjectHorizons-launcher", "-o", s8(out),
                     "https://api.github.com/repos/ProjectHorizons/Horizons/releases/latest"}))
             json = read_all(out);
         if (!dir.empty()) fs::remove_all(dir, ec);
@@ -375,7 +373,7 @@ void install_stage(UpdateStage s, const std::string& error = "") {
     g_install.stage = s, g_install.error = error;
 }
 
-// What an update replaces: the files of the launcher's folder (Linux, Windows), from the package's ACNHRecomp/. A Mac
+// What an update replaces: the files of the launcher's folder (Linux, Windows), from the package's ProjectHorizons/. A Mac
 // keeps the release page (update_can_install): a running bundle replaced in place, and macOS's App Management guard
 // on /Applications, are not tried yet.
 fs::path install_root() {
@@ -429,12 +427,12 @@ fs::path make_work_dir() {
     std::random_device rd;
     for (int i = 0; i < 8; i++) {
         char name[48];
-        std::snprintf(name, sizeof name, "acnhrecomp-update-%08x", unsigned(rd()));
+        std::snprintf(name, sizeof name, "projecthorizons-update-%08x", unsigned(rd()));
         if (fs::create_directory(base / name, ec) && !ec) return base / name;
     }
     return {};
 #else
-    std::string t = s8(base / "acnhrecomp-update-XXXXXX");
+    std::string t = s8(base / "projecthorizons-update-XXXXXX");
     return mkdtemp(t.data()) ? p8(t) : fs::path();
 #endif
 }
@@ -486,13 +484,13 @@ void install(UpdateInfo u) {
     g_relaunch = own_exe();
     install_stage(UpdateStage::Downloading);
     if (!curl_ok({"--connect-timeout", "15", "--speed-limit", "1024", "--speed-time", "60", "-A",
-                 "ACNHRecomp-launcher", "-o", s8(pkg), u.asset_url}))
+                 "ProjectHorizons-launcher", "-o", s8(pkg), u.asset_url}))
         return fail("download");
     install_stage(UpdateStage::Checking);
     if (file_sha256(pkg) != u.asset_sha256) return fail("checksum");
     install_stage(UpdateStage::Unpacking);
     const bool unpacked_ok = run_ok({"tar", "-xf", s8(pkg), "-C", s8(unpacked)});  // Windows 10+: bsdtar reads .zip
-    const fs::path top = unpacked / "ACNHRecomp";
+    const fs::path top = unpacked / "ProjectHorizons";
     if (!unpacked_ok || !fs::is_directory(top, ec)) return fail("unpack");
     install_stage(UpdateStage::Installing);
     // 1. Every new file copied beside its place as .update-new: stopping here harms nothing.

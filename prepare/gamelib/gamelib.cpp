@@ -59,7 +59,7 @@ std::string u8s(const fs::path& p) {
 
 namespace {
 
-// ACNHRecomp's runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h), runtime/src/game_abi.cpp and
+// Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h), runtime/src/game_abi.cpp and
 // cpu_model.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
@@ -541,7 +541,7 @@ unsigned default_jobs() {
 //         no machine scheduler and no vectorizers: about a third less compile time than -O2 for this code (the
 //         recompiled functions are big, straight and full of memory accesses through the guest's registers), with
 //         code as compact.
-//   -O2:  what ACNHRecomp's own build uses.  -O0: debugging only (about 8 times the code).
+//   -O2:  what Project Horizons' own build uses.  -O0: debugging only (about 8 times the code).
 std::vector<std::string> opt_flags(const std::string& opt) {
     if (opt == "fast")
         return {"-O2", "-Xclang", "-O1", "-mllvm", "-fast-isel=true", "-mllvm", "-enable-misched=false",
@@ -588,7 +588,7 @@ bool library_current(const std::string& out, const std::string& target, const st
     int rev = 1;  // libraries from before rev.txt
     std::ifstream(dir / "rev.txt") >> rev;
     if (rev < first_good_revision(t->name)) return false;
-    // built against other runtime headers: this ACNHRecomp's player would refuse it (game_folder.cpp)
+    // built against other runtime headers: this Project Horizons' player would refuse it (game_folder.cpp)
     std::string built_abi;
     std::ifstream(dir / "abi.txt") >> built_abi;
     if (built_abi != GL_GAME_ABI) return false;
@@ -652,7 +652,7 @@ std::string library_build_id(const std::string& out, const std::string& target) 
 }
 
 const std::vector<Target>& targets() {
-    // The flags of ACNHRecomp's CMakeLists.txt for each platform's game_<module> libraries
+    // The flags of Project Horizons' CMakeLists.txt for each platform's game_<module> libraries
     static const std::vector<Target> t = {
         {"linux-x64", "x86_64-linux-gnu.2.28", "libacnh_game.so",
          {"-mcpu=x86_64_v3", "-fPIC", "-fvisibility=hidden", "-ffp-contract=off"},

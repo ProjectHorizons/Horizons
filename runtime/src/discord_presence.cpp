@@ -272,9 +272,9 @@ std::string activity_json(const Settings& s, int64_t start) {
     return j;
 }
 
-// The project's emblem, which Discord fetches. At a commit: what the link shows doesn't change by itself.
+// The project's emblem, which Discord fetches (tools/make_emblem.py writes it).
 constexpr const char* kEmblem =
-    "https://raw.githubusercontent.com/Nycolazs/ProjectDodo/3ce6df04654b5ab2953f5d8773523cae9a178e23/assets/acnhrecomp.png";
+    "https://raw.githubusercontent.com/ProjectHorizons/Horizons/main/assets/projecthorizons.png";
 
 void presence_thread(Settings s) {
     const int64_t start = std::chrono::duration_cast<std::chrono::seconds>(

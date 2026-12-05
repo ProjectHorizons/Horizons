@@ -97,8 +97,8 @@ void update_refresh_hz();  // below, with display_refresh_hz
 
 bool sdl_start() {
     g_main_thread = std::this_thread::get_id();
-    // One app id with the launcher: Wayland and the taskbars find the icon in io.github.acnhrecomp.desktop.
-    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.acnhrecomp");
+    // One app id with the launcher: Wayland and the taskbars find the icon in io.github.projecthorizons.desktop.
+    SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.projecthorizons");
     // Controllers while another window is in front: only when the player asks (F1 > Controls; off by default).
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, nx::config_get_bool("input.background", false) ? "1" : "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {  // gamepads: sdl_main_loop

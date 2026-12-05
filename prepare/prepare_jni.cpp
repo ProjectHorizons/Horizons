@@ -1,5 +1,5 @@
 // libacnh_prepare.so: the game folder prepared on the phone itself (prepare.h), for the Android app's Prepare screen
-// and PrepareService (android/java/io/github/acnhrecomp/). A library of its own beside the player's libacnh.so, so
+// and PrepareService (android/java/io/github/projecthorizons/). A library of its own beside the player's libacnh.so, so
 // preparing loads neither the runtime nor a game. The tools are the APK's: libzig.so and libspirv_harness.so in the
 // app's native library folder (the only files Android lets an app run), zig's lib folder unpacked from the APK
 // (tools/android/build_android.sh).
@@ -181,7 +181,7 @@ void copy_log(Shared& s, const std::string& out) {
 
 }  // namespace
 
-extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_acnhrecomp_PrepareNative_nativeProbe(JNIEnv* env, jclass, jbyteArray req) {
+extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_projecthorizons_PrepareNative_nativeProbe(JNIEnv* env, jclass, jbyteArray req) {
     const Request r = parse(bytes_in(env, req));
     np::ProbeOptions po;
     po.dlc = r.dlc;
@@ -210,7 +210,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_acnhrecomp_PrepareNative_
     return bytes_out(env, j.done());
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_io_github_acnhrecomp_PrepareNative_nativeStart(JNIEnv* env, jclass, jbyteArray req) {
+extern "C" JNIEXPORT jboolean JNICALL Java_io_github_projecthorizons_PrepareNative_nativeStart(JNIEnv* env, jclass, jbyteArray req) {
     const Request r = parse(bytes_in(env, req));
     prep::Options o;
     o.inputs = r.inputs;
@@ -234,7 +234,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_io_github_acnhrecomp_PrepareNative_na
     return JNI_TRUE;
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_acnhrecomp_PrepareNative_nativeStatus(JNIEnv* env, jclass, jlong since) {
+extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_projecthorizons_PrepareNative_nativeStatus(JNIEnv* env, jclass, jlong since) {
     Shared& s = shared();
     std::lock_guard<std::mutex> l(s.m);
     const prep::Status st = prep::status();  // takes the lines written since the last call: kept here for all
@@ -285,4 +285,4 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_acnhrecomp_PrepareNative_
     return bytes_out(env, j.done());
 }
 
-extern "C" JNIEXPORT void JNICALL Java_io_github_acnhrecomp_PrepareNative_nativeCancel(JNIEnv*, jclass) { prep::cancel(); }
+extern "C" JNIEXPORT void JNICALL Java_io_github_projecthorizons_PrepareNative_nativeCancel(JNIEnv*, jclass) { prep::cancel(); }

@@ -229,7 +229,7 @@ bool open_sign_in(const std::string& url) {
             jobject intent = env->NewObject(ic, env->GetMethodID(ic, "<init>", "()V"));
             jobject pkg = env->CallObjectMethod(act, env->GetMethodID(actc, "getPackageName", "()Ljava/lang/String;"));
             env->CallObjectMethod(intent, env->GetMethodID(ic, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
-                                  pkg, env->NewStringUTF("io.github.acnhrecomp.SignIn"));
+                                  pkg, env->NewStringUTF("io.github.projecthorizons.SignIn"));
             env->CallObjectMethod(intent, env->GetMethodID(ic, "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
                                   env->NewStringUTF("url"), env->NewStringUTF(url.c_str()));
             // No FLAG_ACTIVITY_NEW_TASK: the screen goes on top of the game, in its task, and closing it returns there.
@@ -1101,7 +1101,7 @@ bool start_picker(const char* key, const std::string& value, const char* key2 = 
     jobject intent = env->NewObject(ic, env->GetMethodID(ic, "<init>", "()V"));
     jobject pkg = env->CallObjectMethod(act, env->GetMethodID(actc, "getPackageName", "()Ljava/lang/String;"));
     env->CallObjectMethod(intent, env->GetMethodID(ic, "setClassName", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
-                          pkg, env->NewStringUTF("io.github.acnhrecomp.Picker"));
+                          pkg, env->NewStringUTF("io.github.projecthorizons.Picker"));
     jmethodID put = env->GetMethodID(ic, "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;");
     env->CallObjectMethod(intent, put, env->NewStringUTF(key), env->NewStringUTF(value.c_str()));
     if (key2) env->CallObjectMethod(intent, put, env->NewStringUTF(key2), env->NewStringUTF(value2.c_str()));
@@ -1165,7 +1165,7 @@ void wifi_multicast(bool on) {
     jclass wc = env->GetObjectClass(wifi);
     jobject ml = env->CallObjectMethod(wifi, env->GetMethodID(wc, "createMulticastLock",
                                                               "(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;"),
-                                       env->NewStringUTF("acnhrecomp-local-play"));
+                                       env->NewStringUTF("projecthorizons-local-play"));
     if (env->ExceptionCheck() || !ml) {
         env->ExceptionClear();
         return;
@@ -1495,7 +1495,7 @@ jobject text_view(JNIEnv* env, jobject activity) {
     jobject loader = ok(get_loader) ? env->CallObjectMethod(activity, get_loader) : nullptr;
     jclass loaderc = ok(loader) ? env->FindClass("java/lang/ClassLoader") : nullptr;
     jmethodID load = ok(loaderc) ? env->GetMethodID(loaderc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;") : nullptr;
-    jstring name = ok(load) ? env->NewStringUTF("io.github.acnhrecomp.TextInput") : nullptr;
+    jstring name = ok(load) ? env->NewStringUTF("io.github.projecthorizons.TextInput") : nullptr;
     auto cls = static_cast<jclass>(ok(name) ? env->CallObjectMethod(loader, load, name) : nullptr);
     if (ok(cls)) {
         static const JNINativeMethod methods[] = {
@@ -1569,7 +1569,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_io_github_belmantegu_wonderrecomp_GameAc
 
 // The home screen (android/java/.../Home.java) checks the game folder the player picked with this before starting
 // the game: "" when lib<game>_game.so loads from it, else why not.
-extern "C" JNIEXPORT jstring JNICALL Java_io_github_acnhrecomp_Home_nativeLoadGame(JNIEnv* env, jclass, jstring folder,
+extern "C" JNIEXPORT jstring JNICALL Java_io_github_projecthorizons_Home_nativeLoadGame(JNIEnv* env, jclass, jstring folder,
                                                                                   jstring files) {
     auto str = [&](jstring js) {
         std::string out;
@@ -1588,7 +1588,7 @@ static void open_home(android_app* app, const std::string& why) {
     env->CallObjectMethod(intent, env->GetMethodID(intentc, "setClassName",
                                                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
                           env->NewStringUTF(nx::game::kInfo.android_package),
-                          env->NewStringUTF("io.github.acnhrecomp.Home"));
+                          env->NewStringUTF("io.github.projecthorizons.Home"));
     env->CallObjectMethod(intent, env->GetMethodID(intentc, "putExtra",
                                                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
                           env->NewStringUTF("error"), env->NewStringUTF(why.c_str()));

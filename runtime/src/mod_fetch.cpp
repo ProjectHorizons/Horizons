@@ -1,7 +1,7 @@
 // The two mods every player gets without doing anything (config.h mods_fetch): the pt-BR fan translation (mods/ptbr)
 // and the parameter files of tmouh's 60 FPS SpeedFix (mods/speedfix60, with the code the importer compiled into the
 // game). They come with the port: tools/bundle_mods.sh puts them in every package (beside the player, in
-// ACNHRecomp.app's Resources, in the APK's assets) with mods/bundle.txt, and the start copies them into the game
+// ProjectHorizons.app's Resources, in the APK's assets) with mods/bundle.txt, and the start copies them into the game
 // folder's mods/, where the runtime reads them.
 //
 // bundle.txt: its first line is the bundle's version, the other lines the files (paths under mods/). The game folder's
@@ -43,7 +43,7 @@ std::string u8(const fs::path& p) {
 }
 
 #if !defined(__ANDROID__)
-// Where the package keeps its mods/: beside the player, or Contents/Resources when it runs from ACNHRecomp.app.
+// Where the package keeps its mods/: beside the player, or Contents/Resources when it runs from ProjectHorizons.app.
 fs::path bundle_dir() {
     fs::path exe;
 #if defined(_WIN32)
