@@ -41,7 +41,7 @@ import static io.github.acnhrecomp.Screen.t;
 
 public class Prepare extends Activity {
     private static final int PICK_OUT = 1, PICK_DLC = 2, ASK_NOTIFY = 3;
-    private static final String GAME_NAME = "ACNH Recomp Game";
+    private static final String GAME_NAME = "Project Horizons Game";
     private static final String[] STAGES = {"check", "exefs", "recompile", "shaders", "packs", "compile", "finish"};
 
     private SharedPreferences prefs;
@@ -136,8 +136,8 @@ public class Prepare extends Activity {
         }
     }
 
-    // "ACNH Recomp Game" beside the extracted folder (inside it when its parent cannot be written: the storage's top),
-    // or "ACNH Recomp Game 2", ... when one of that name holds other things.
+    // "Project Horizons Game" beside the extracted folder (inside it when its parent cannot be written: the storage's
+    // top), or "Project Horizons Game 2", ... when one of that name holds other things.
     static String defaultOut(File src) {
         File parent = src.getParentFile();
         return freeName(parent != null && parent.canWrite() ? parent : src);

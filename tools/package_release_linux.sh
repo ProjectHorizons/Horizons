@@ -45,16 +45,16 @@ cmake --build "$BUILD-v2" --target acnh
 
 R=$OUT/ACNHRecomp
 mkdir -p "$R"
-cp "$BUILD/acnhrecomp_launcher" "$R/ACNHRecomp Launcher"
+cp "$BUILD/Project Horizons Launcher" "$R/Project Horizons Launcher"
 cp "$BUILD/acnh" "$R/acnh"
 cp "$BUILD-v2/acnh" "$R/acnh_compat"
 cp "$BUILD/acnh_prepare" "$R/acnh_prepare"
 cp assets/acnhrecomp.png "$R/acnhrecomp.png"  # the icon of the shortcut "Add to desktop" makes (launcher/desktop.cpp)
-strip "$R/ACNHRecomp Launcher" "$R/acnh" "$R/acnh_compat" "$R/acnh_prepare"
+strip "$R/Project Horizons Launcher" "$R/acnh" "$R/acnh_compat" "$R/acnh_prepare"
 # The libraries a stock system may lack (or have another version of), beside the executables: their sonames, found
 # through $ORIGIN. The C and C++ runtimes, X11 / Wayland, the Vulkan loader and the GPU driver stay the system's.
 for lib in libSDL3.so.0 libvpx.so libvorbis.so.0 libogg.so.0; do
-    path=$(ldd "$R/acnh" "$R/ACNHRecomp Launcher" | awk -v l="$lib" 'index($1, l) == 1 {print $3; exit}')
+    path=$(ldd "$R/acnh" "$R/Project Horizons Launcher" | awk -v l="$lib" 'index($1, l) == 1 {print $3; exit}')
     [ -f "$path" ] || { echo "$lib: not linked (ldd)"; exit 1; }
     cp -L "$path" "$R/$(basename "$path")"
     # Its licence (BSD; SDL3's zlib licence asks for none): Debian and Ubuntu packages have it in their copyright
@@ -64,8 +64,8 @@ for lib in libSDL3.so.0 libvpx.so libvorbis.so.0 libogg.so.0; do
     if [ -n "$pkg" ]; then tools/copy_notice.sh "$R/licenses" "${lib%%.so*}" required "/usr/share/doc/$pkg/copyright"
     else tools/copy_notice.sh "$R/licenses" "${lib%%.so*}" optional; fi
 done
-for f in "$R/acnh" "$R/acnh_compat" "$R/ACNHRecomp Launcher" "$R"/lib*.so*; do patchelf --set-rpath '$ORIGIN' "$f"; done
-echo "needs: $(objdump -T "$R/acnh" "$R/acnh_compat" "$R/ACNHRecomp Launcher" "$R/acnh_prepare" "$R"/lib*.so* | grep -o 'GLIBC_[0-9.]*\|GLIBCXX_[0-9.]*' |
+for f in "$R/acnh" "$R/acnh_compat" "$R/Project Horizons Launcher" "$R"/lib*.so*; do patchelf --set-rpath '$ORIGIN' "$f"; done
+echo "needs: $(objdump -T "$R/acnh" "$R/acnh_compat" "$R/Project Horizons Launcher" "$R/acnh_prepare" "$R"/lib*.so* | grep -o 'GLIBC_[0-9.]*\|GLIBCXX_[0-9.]*' |
                sort -uV | awk -F_ '{v[$1]=$0} END {print v["GLIBC"], v["GLIBCXX"]}')"
 
 echo "== the preparation's tools"
@@ -85,7 +85,7 @@ cat > "$R/Start ACNHRecomp.sh" <<'EOF'
 #!/bin/bash
 # Run it (or open it from the file manager): opens the launcher.
 cd "$(dirname "$0")" || exit 1
-exec "./ACNHRecomp Launcher" "$@"
+exec "./Project Horizons Launcher" "$@"
 EOF
 chmod +x "$R/Start ACNHRecomp.sh"
 # The pt-BR translation and the SpeedFix files, which the player copies into the game folder (mod_fetch.cpp).

@@ -14,7 +14,7 @@ set -e
 DIR=${1:?usage: tools/release_readme.sh <folder> windows|macos|linux}
 OS=${2:?usage: tools/release_readme.sh <folder> windows|macos|linux}
 case $OS in
-  windows) START='double-click "Start ACNHRecomp.bat" (or "ACNHRecomp Launcher.exe")'
+  windows) START='double-click "Start ACNHRecomp.bat" (or "Project Horizons Launcher.exe")'
            KEEP='"Add to desktop" on the launcher'"'"'s home page puts a shortcut with the icon on the desktop and in
    the Start menu.'
            NEEDS='Windows 10 or 11 (x64), a CPU with SSE4.2 (Intel Core 1st generation / AMD FX or newer)
@@ -67,7 +67,7 @@ your saves (the "user" folder inside your game folder) before playing.
    In the launcher, choose "Prepare the game from your extracted files", pick what you extracted and where the
    game folder goes (about 11 GB), and wait: it recompiles the game's code and compiles it for this computer, once.
    Then Play. Next time, the launcher remembers the folder (its home page: Play, Settings). A folder prepared
-   before, by Project Horizons or by ACNHRecomp-Importer, can be chosen as it is.
+   before can be chosen as it is.
 
 4. Keep it handy
    $KEEP

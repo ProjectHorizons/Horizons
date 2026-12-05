@@ -1972,7 +1972,7 @@ void prep_pick(int slot, const std::string& path) {
     settings().save();
     if (slot == kSlotPrepOut) {
         // A folder holding other things (Documents, a games folder): the game folder goes inside it.
-        g_prep.out = dir_has_other_things(path) ? path_join(path, "ACNHRecomp Game") : path;
+        g_prep.out = dir_has_other_things(path) ? path_join(path, "Project Horizons Game") : path;
         g_prep.in_place = false;
         return;
     }

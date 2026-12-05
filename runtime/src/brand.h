@@ -1,5 +1,5 @@
 // The project's name as players see it: Project Horizons, "New Horizons Recomp" (formerly ACNHRecomp). Shown text only:
-// window titles, dialogs, shortcuts, the bug report. The executables, the app id io.github.acnhrecomp, the data and
+// window titles, dialogs, shortcuts, the bug report, the launcher's file. The other executables, the app id io.github.acnhrecomp, the data and
 // config folders and the release assets keep their acnhrecomp names, so installed copies and saves keep working. The
 // launcher's updater takes releases from ProjectHorizons/Horizons alone (launcher/update_url.h).
 #pragma once

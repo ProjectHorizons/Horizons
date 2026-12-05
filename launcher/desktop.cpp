@@ -235,7 +235,7 @@ DesktopResult add_to_desktop() {
     result.where = s8(installed);
     return result;
 #else
-    const fs::path launcher = dir / "ACNHRecomp Launcher", png = dir / "acnhrecomp.png";
+    const fs::path launcher = dir / "Project Horizons Launcher", png = dir / "acnhrecomp.png";
     if (!fs::is_regular_file(launcher, ec)) return {false, ""};
     const fs::path share = home() / ".local" / "share";
     const fs::path icon_dir = share / "icons" / "hicolor" / "512x512" / "apps", apps = share / "applications";

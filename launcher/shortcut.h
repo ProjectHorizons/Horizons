@@ -29,17 +29,16 @@ struct ShortcutInfo {
     std::wstring target, arguments, description;
 };
 
-// A .lnk as every release has made them: to a launcher, in whichever folder (the player may have moved it since),
-// with no arguments.
+// A .lnk as every release has made them: to a launcher (ACNHRecomp Launcher.exe before), in whichever folder (the
+// player may have moved it since), with no arguments.
 inline bool is_our_shortcut(const ShortcutInfo& s) {
     if (!s.read || !s.arguments.empty()) return false;
     if (s.description != L"" NX_PRODUCT_NAME && s.description != L"Project Dodo" && s.description != L"ACNHRecomp")
         return false;
-    const std::wstring file = s.target.substr(s.target.find_last_of(L"\\/") + 1), exe = L"acnhrecomp launcher.exe";
-    if (file.size() != exe.size()) return false;
-    for (size_t k = 0; k < exe.size(); k++)  // Windows names: the case does not matter
-        if ((file[k] >= L'A' && file[k] <= L'Z' ? wchar_t(file[k] + 32) : file[k]) != exe[k]) return false;
-    return true;
+    std::wstring file = s.target.substr(s.target.find_last_of(L"\\/") + 1);
+    for (wchar_t& c : file)  // Windows names: the case does not matter
+        if (c >= L'A' && c <= L'Z') c = wchar_t(c + 32);
+    return file == L"project horizons launcher.exe" || file == L"acnhrecomp launcher.exe";
 }
 
 // A Mac's alias on the desktop: a symlink to exactly one of the two places the app is installed in.
@@ -50,11 +49,12 @@ inline bool is_our_alias(const std::filesystem::path& alias, const std::filesyst
                    (!home.empty() && to.native() == (home / "Applications" / "ACNHRecomp.app").native()));
 }
 
-// The Linux .desktop file for the launcher in `dir` (its folder, ending in '/').
-inline std::string desktop_entry(std::string_view name, const std::string& dir) {
+// The Linux .desktop file for the launcher `exe` in `dir` (its folder, ending in '/').
+inline std::string desktop_entry(std::string_view name, const std::string& dir,
+                                 std::string_view exe = NX_PRODUCT_NAME " Launcher") {
     return "[Desktop Entry]\nType=Application\nName=" + std::string(name) +
            "\nComment=Animal Crossing: New Horizons, recompiled\n"
-           "Exec=\"" + dir + "ACNHRecomp Launcher\"\nPath=" + dir + "\nIcon=io.github.acnhrecomp\nTerminal=false\n"
+           "Exec=\"" + dir + std::string(exe) + "\"\nPath=" + dir + "\nIcon=io.github.acnhrecomp\nTerminal=false\n"
            "Categories=Game;\nStartupWMClass=io.github.acnhrecomp\n";
 }
 
@@ -65,8 +65,10 @@ inline bool is_our_desktop_entry(const std::string& text) {
     const size_t at = text.find(key), end = at == std::string::npos ? at : text.find('\n', at + key.size());
     if (end == std::string::npos) return false;
     const std::string dir = text.substr(at + key.size(), end - at - key.size());
-    return text == desktop_entry(NX_PRODUCT_NAME, dir) || text == desktop_entry("Project Dodo", dir) ||
-           text == desktop_entry("ACNHRecomp", dir);
+    for (const char* name : {NX_PRODUCT_NAME, "Project Dodo", "ACNHRecomp"})
+        for (const char* exe : {NX_PRODUCT_NAME " Launcher", "ACNHRecomp Launcher"})  // the launcher's name before
+            if (text == desktop_entry(name, dir, exe)) return true;
+    return false;
 }
 
 // Taken: something is there that cannot be told to be the launcher's (another's, changed, or not readable); it stays.

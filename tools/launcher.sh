@@ -15,4 +15,4 @@ EXTRA=()
   cmake -S . -B "$BUILD" ${GEN[@]+"${GEN[@]}"} -DNX_GAME=acnh -DNX_GEN_DIR="$BUILD/no-gen" \
         -DCMAKE_BUILD_TYPE=Release ${EXTRA[@]+"${EXTRA[@]}"} >/dev/null
 cmake --build "$BUILD" --target acnhrecomp_launcher
-exec "$BUILD/acnhrecomp_launcher" "$@"
+exec "$BUILD/Project Horizons Launcher" "$@"

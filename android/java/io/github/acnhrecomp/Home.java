@@ -181,11 +181,11 @@ public class Home extends Activity {
                             + "isso mais rápido: o launcher do Project Horizons nele também prepara uma pasta para Android.");
         if (why.contains("cannot locate symbol"))  // a library from ACNHRecomp-Importer before 1.0.4 (no DT_NEEDED)
             return t("The app can't load the game in this folder. Usually it was prepared by an older "
-                            + "ACNHRecomp-Importer (before 1.0.4): prepare it again (on this phone, below, or on a "
+                            + "tool: prepare it again (on this phone, below, or on a "
                             + "computer), which keeps what was extracted and builds the library again. If it was "
                             + "prepared by something newer, update this app.\n\n" + why,
-                    "O app não consegue carregar o jogo desta pasta. Normalmente ela foi preparada por um "
-                            + "ACNHRecomp-Importer antigo (anterior ao 1.0.4): prepare de novo (neste celular, abaixo, "
+                    "O app não consegue carregar o jogo desta pasta. Normalmente ela foi preparada por uma "
+                            + "ferramenta antiga: prepare de novo (neste celular, abaixo, "
                             + "ou num computador), o que reaproveita o que foi extraído e refaz a biblioteca. Se foi "
                             + "preparada por algo mais novo, atualize este app.\n\n" + why);
         if (why.equals("restart"))

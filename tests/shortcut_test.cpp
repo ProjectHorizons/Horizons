@@ -39,6 +39,9 @@ static void windows_links() {
     CHECK(is_our_shortcut({true, exe, L"", L"Project Dodo"}));  // the name before
     CHECK(is_our_shortcut({true, L"D:\\old place\\ACNHRecomp Launcher.exe", L"", L"ACNHRecomp"}));  // moved since
     CHECK(is_our_shortcut({true, L"c:\\games\\acnhrecomp launcher.EXE", L"", L"Project Horizons"}));
+    CHECK(is_our_shortcut({true, L"C:\\Games\\Horizons\\Project Horizons Launcher.exe", L"", L"Project Horizons"}));
+    CHECK(is_our_shortcut({true, L"C:\\Games\\Horizons\\PROJECT HORIZONS LAUNCHER.exe", L"", L"ACNHRecomp"}));
+    CHECK(!is_our_shortcut({true, L"C:\\Games\\My Project Horizons Launcher.exe", L"", L"Project Horizons"}));
     // the player's own
     CHECK(!is_our_shortcut({true, exe, L"", L""}));
     CHECK(!is_our_shortcut({true, exe, L"", L"My island"}));
@@ -57,8 +60,12 @@ static void windows_links() {
 }
 
 static void desktop_entries() {
-    const std::string now = desktop_entry("Project Horizons", "/opt/dodo/"), old = desktop_entry("ACNHRecomp", "/home/a b/x/");
+    const std::string now = desktop_entry("Project Horizons", "/opt/dodo/"),
+                      old = desktop_entry("ACNHRecomp", "/home/a b/x/", "ACNHRecomp Launcher");
     CHECK(is_our_desktop_entry(now) && is_our_desktop_entry(old));
+    CHECK(now.find("Exec=\"/opt/dodo/Project Horizons Launcher\"\n") != std::string::npos);
+    CHECK(is_our_desktop_entry(desktop_entry("Project Horizons", "/opt/dodo/", "ACNHRecomp Launcher")));
+    CHECK(!is_our_desktop_entry(desktop_entry("Project Horizons", "/opt/dodo/", "acnh")));
     CHECK(is_our_desktop_entry(desktop_entry("Project Dodo", "/opt/dodo/")));  // the name before
     // 0.11.0's, as it wrote it
     CHECK(old == "[Desktop Entry]\nType=Application\nName=ACNHRecomp\nComment=Animal Crossing: New Horizons, recompiled\n"

@@ -70,7 +70,7 @@ cmake --build "$BUILD-v2" --target acnh
 
 R=$OUT/ACNHRecomp
 mkdir -p "$R"
-cp "$BUILD/acnhrecomp_launcher.exe" "$R/ACNHRecomp Launcher.exe"
+cp "$BUILD/Project Horizons Launcher.exe" "$R/Project Horizons Launcher.exe"
 cp "$BUILD/acnh.exe" "$R/acnh.exe"
 cp "$BUILD-v2/acnh.exe" "$R/acnh_compat.exe"
 cp "$BUILD/acnh_prepare.exe" "$R/acnh_prepare.exe"
@@ -90,7 +90,7 @@ for p in libvpx libvorbis libogg; do tools/copy_notice.sh "$R/licenses" $p optio
 CRT=$(ls -d "$(cygpath -u "$VCToolsRedistDir")"/x64/Microsoft.VC*.CRT | head -1)
 cp "$CRT"/vcruntime140*.dll "$CRT"/msvcp140*.dll "$R/"  # msvcp140_1 too (the player's <memory_resource>)
 # Each DLL the executables import is a system one or beside them.
-for exe in "$R/acnh.exe" "$R/acnh_compat.exe" "$R/ACNHRecomp Launcher.exe" "$R/acnh_prepare.exe"; do
+for exe in "$R/acnh.exe" "$R/acnh_compat.exe" "$R/Project Horizons Launcher.exe" "$R/acnh_prepare.exe"; do
     for dll in $(MSYS_NO_PATHCONV=1 dumpbin /nologo /dependents "$(cygpath -w "$exe")" | tr -d '\r' |
                  awk '/^ +[^ ]+\.(dll|DLL)$/ {print $1}'); do
         case "${dll,,}" in api-ms-win-*|kernel32.dll|user32.dll|shell32.dll|imm32.dll|winmm.dll|dxgi.dll|ole32.dll|\
@@ -110,7 +110,7 @@ mkdir -p "$R/tools"
 cp -a "$ZIG" "$R/tools/zig"
 env -u Platform -u PLATFORM "$PY" tools/build_shader_tool.py win-x64 "$R/tools/shaders"
 [ -f "$R/tools/zig/zig.exe" ] && [ -f "$R/tools/shaders/spirv_harness.exe" ] || { echo "the preparation's tools are missing"; exit 1; }
-printf '@echo off\r\nrem Double-click: opens the launcher, which prepares the game folder (or takes one prepared before).\r\ncd /d "%%~dp0"\r\nstart "" "ACNHRecomp Launcher.exe"\r\n' > "$R/Start ACNHRecomp.bat"
+printf '@echo off\r\nrem Double-click: opens the launcher, which prepares the game folder (or takes one prepared before).\r\ncd /d "%%~dp0"\r\nstart "" "Project Horizons Launcher.exe"\r\n' > "$R/Start ACNHRecomp.bat"
 # The pt-BR translation and the SpeedFix files, which the player copies into the game folder (mod_fetch.cpp).
 tools/bundle_mods.sh "$R"
 cp recomplauncher.json "$R/recomplauncher.json"  # RecompLauncher sets the game up and starts it (README.md)

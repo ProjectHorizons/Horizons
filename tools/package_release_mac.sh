@@ -42,7 +42,7 @@ R=$OUT/ACNHRecomp
 APP=$R/ACNHRecomp.app
 M=$APP/Contents/MacOS
 mkdir -p "$M" "$APP/Contents/Resources"
-cp "$BUILD/acnhrecomp_launcher" "$M/ACNHRecomp Launcher"
+cp "$BUILD/Project Horizons Launcher" "$M/Project Horizons Launcher"
 cp "$BUILD/acnh" "$M/acnh"
 cp "$BUILD/acnh_prepare" "$M/acnh_prepare"
 cp assets/acnhrecomp.icns "$APP/Contents/Resources/acnhrecomp.icns"
@@ -54,7 +54,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleName</key><string>Project Horizons</string>
     <key>CFBundleDisplayName</key><string>Project Horizons</string>
     <key>CFBundleIdentifier</key><string>io.github.acnhrecomp</string>
-    <key>CFBundleExecutable</key><string>ACNHRecomp Launcher</string>
+    <key>CFBundleExecutable</key><string>Project Horizons Launcher</string>
     <key>CFBundleIconFile</key><string>acnhrecomp</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>${VER#v}</string>
@@ -99,7 +99,7 @@ notice "$BREW/opt/molten-vk/lib/libMoltenVK.dylib"
 chmod u+w "$M"/*.dylib
 install_name_tool -id "@executable_path/libvulkan.1.dylib" "$M/libvulkan.1.dylib"
 install_name_tool -id "@executable_path/libMoltenVK.dylib" "$M/libMoltenVK.dylib"
-for b in "$M/ACNHRecomp Launcher" "$M/acnh" "$M/acnh_prepare" "$M/libvulkan.1.dylib" "$M/libMoltenVK.dylib"; do
+for b in "$M/Project Horizons Launcher" "$M/acnh" "$M/acnh_prepare" "$M/libvulkan.1.dylib" "$M/libMoltenVK.dylib"; do
     bundle "$b"
 done
 cat > "$APP/Contents/Resources/MoltenVK_icd.json" <<'ICD'
@@ -133,13 +133,13 @@ done
 # Signing changed zig's size: sizes.txt, which the preparation checks, is written again ("zig changed": damaged).
 python3 tools/fetch_zig.py --sizes "$TOOLS/zig"
 codesign --force -s - "$APP"  # the bundle last: its seal covers the files above
-if otool -L "$M/acnh" "$M/ACNHRecomp Launcher" "$M/acnh_prepare" "$M"/*.dylib | grep -E "$BREW|/opt/homebrew|/usr/local"; then
+if otool -L "$M/acnh" "$M/Project Horizons Launcher" "$M/acnh_prepare" "$M"/*.dylib | grep -E "$BREW|/opt/homebrew|/usr/local"; then
   echo "a library still points at Homebrew"; exit 1
 fi
 # Every binary must load on the macOS the bundle declares (LSMinimumSystemVersion): Homebrew builds its libraries for
 # the runner's macOS, whatever MACOSX_DEPLOYMENT_TARGET says.
 MIN=${MACOSX_DEPLOYMENT_TARGET:-15.0}
-for f in "$M/acnh" "$M/ACNHRecomp Launcher" "$M/acnh_prepare" "$M"/*.dylib "$TOOLS/zig/zig" "$TOOLS/shaders/spirv_harness"; do
+for f in "$M/acnh" "$M/Project Horizons Launcher" "$M/acnh_prepare" "$M"/*.dylib "$TOOLS/zig/zig" "$TOOLS/shaders/spirv_harness"; do
   need=$(otool -l "$f" | awk '/LC_BUILD_VERSION/ {b = 1} b && $1 == "minos" {print $2; exit}')
   if [ -n "$need" ] && [ "$(printf '%s\n%s\n' "$need" "$MIN" | sort -V | tail -1)" != "$MIN" ]; then
     echo "$(basename "$f") needs macOS $need, newer than the declared $MIN"; exit 1

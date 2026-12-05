@@ -11,7 +11,7 @@ ExeFS* on in the debugging settings. Any other version is refused. NSP, XCI and 
 The launcher's **Prepare the game from your extracted files** turns them into a game folder: it recompiles the game's
 code, converts the shaders and compiles the game for this computer (and, if you tick them, for other platforms,
 Android included). `acnh_prepare`, beside the launcher, does the same from the command line
-([prepare/README.md](../prepare/README.md)). Folders prepared by ACNHRecomp-Importer are accepted as they are.
+([prepare/README.md](../prepare/README.md)).
 
 | Path in the game folder | Contents |
 |---|---|
@@ -67,7 +67,7 @@ files keep the project's former name (`ACNHRecomp-<version>-...`) so older launc
 | `ACNHRecomp-<version>-android.apk` | Android 10+, Snapdragon ([docs/ANDROID.md](ANDROID.md)) |
 
 1. Unpack the package into a folder of your own.
-2. Start the launcher: `ACNHRecomp Launcher.exe` on Windows (SmartScreen: *More info* > *Run anyway*);
+2. Start the launcher: `Project Horizons Launcher.exe` on Windows (SmartScreen: *More info* > *Run anyway*);
    `Start ACNHRecomp.command` the first time on macOS (the app is not signed by Apple); `./Start ACNHRecomp.sh` on
    Linux.
 3. Choose **Prepare the game from your extracted files** (or a game folder prepared before). The game starts.

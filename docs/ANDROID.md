@@ -24,8 +24,8 @@ XCI are ever used.
    [releases](https://github.com/ProjectHorizons/Horizons/releases), open **Project Horizons**, choose *Choose the game folder*
    and pick that folder (the app asks once for access to all files).
 4. The app sees the extracted files and opens *Prepare the game*: their check (version 3.0.3, the RomFS whole, what
-   is wrong said there), the game folder it writes (`ACNH Recomp Game` beside the extracted one, another one chosen,
-   or the extracted folder itself, which saves the RomFS's 10 GB copy), the add-on's folder and the native 60 FPS.
+   is wrong said there), the game folder it writes (`Project Horizons Game` beside the extracted one, another one
+   chosen, or the extracted folder itself, which saves the RomFS's 10 GB copy), the add-on's folder and the native 60 FPS.
    *Start*.
 5. The preparation runs in the background with a notification (it has its own *Cancel*): it recompiles the game's
    code, converts the shaders, packs the RomFS and compiles the game's library for the phone with the zig the app
@@ -37,7 +37,6 @@ XCI are ever used.
 
 **A computer does it much faster**: Project Horizons's launcher, or `acnh_prepare GAME --out DIR --platforms
 android-arm64` (prepare/README.md), prepares a folder for Android; copy it to the phone and choose it in step 3.
-Folders ACNHRecomp-Importer prepared for Android (`game/android-arm64/`) are taken as they are.
 
 The rest of this page builds the app and the game folder from this repository instead.
 
