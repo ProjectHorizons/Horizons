@@ -1,0 +1,57 @@
+# "/build" commented on a pull request builds the packages of its last commit (build.yml), when the pull request's
+# author or someone who can write to the repository asks. It re-runs that commit's Build run, which builds only when
+# re-run: the build stays a pull_request run, with the pull request's own token and caches (a fork's: read-only).
+# Nothing of the pull request is checked out or run here. A new push needs /build again.
+name: Build command
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: write        # re-runs Build
+  pull-requests: write  # answers the comment
+
+jobs:
+  build:
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, '/build')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const comment = context.payload.comment;
+            if (comment.body.trim() !== '/build') return;
+            const pr = (await github.rest.pulls.get({owner, repo, pull_number: context.issue.number})).data;
+            const reply = body => github.rest.issues.createComment({owner, repo, issue_number: pr.number, body});
+            const react = content => github.rest.reactions.createForIssueComment({owner, repo, comment_id: comment.id,
+                                                                                  content});
+            if (comment.user.login !== pr.user.login) {
+              const {data} = await github.rest.repos.getCollaboratorPermissionLevel({owner, repo,
+                                                                                    username: comment.user.login})
+                .catch(() => ({data: {}}));  // not a collaborator
+              if (!['admin', 'maintain', 'write'].includes(data.permission)) {
+                await react('-1');
+                return reply('Only the pull request\'s author or someone who can write here can ask for a build.');
+              }
+            }
+            const sha = pr.head.sha;
+            // a push's run appears a few seconds after it; one that only changed files Build skips (its paths-ignore)
+            // never does
+            for (let wait = 0; ; wait++) {
+              const {data} = await github.rest.actions.listWorkflowRuns({owner, repo, workflow_id: 'build.yml',
+                                                                        event: 'pull_request', head_sha: sha,
+                                                                        per_page: 1});
+              const run = data.workflow_runs[0];
+              const short = sha.slice(0, 7);
+              if (!run && wait >= 3) return reply(`No Build run of ${short}: its changes are all files Build skips.`);
+              if (run?.status === 'completed') {
+                await github.rest.actions.reRunWorkflow({owner, repo, run_id: run.id});
+                return react('rocket');
+              }
+              if (run?.run_attempt > 1) return reply(`${short} is being built: ${run.html_url}`);
+              if (run && wait >= 18) return reply(`The Build run of ${short} has not finished: ${run.html_url}`);
+              await new Promise(r => setTimeout(r, 10000));  // not there yet, or its first run, which builds nothing
+            }

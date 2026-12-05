@@ -207,8 +207,13 @@ if(NX_TESTS AND NOT ANDROID)
         target_include_directories(save_kill_test PRIVATE runtime/include)
         target_link_libraries(save_kill_test PRIVATE nx_save_storage ${CMAKE_DL_LIBS})
         set_target_properties(save_kill_test PROPERTIES ENABLE_EXPORTS ON)  # libstdc++ calls its rename() and so on
-        add_test(NAME save_kill COMMAND save_kill_test)
-        set_tests_properties(save_kill PROPERTIES TIMEOUT 900)
+        # Four parts, run at once with ctest -j, with their saves in memory (tmpfs): it kills at the calls it counts
+        # itself, and a kill isn't a power cut, so a disk's fsync only costs time. On GitHub's runners: 160-540 s on
+        # disk, 50-120 s in memory, ~50 s in four parts.
+        foreach(_part RANGE 3)
+            add_test(NAME save_kill_${_part} COMMAND save_kill_test ${_part} 4)
+            set_tests_properties(save_kill_${_part} PROPERTIES TIMEOUT 900 ENVIRONMENT TMPDIR=/dev/shm)
+        endforeach()
     endif()
     add_executable(guest_path_test tests/guest_path_test.cpp)
     target_include_directories(guest_path_test PRIVATE runtime/src)
