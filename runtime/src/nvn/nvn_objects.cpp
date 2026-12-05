@@ -535,7 +535,8 @@ void write_texels(CPU& c, uint64_t row_stride, uint64_t image_stride) {
     ViewInfo v = read_view(c, c.x[1]);
     Texture::TexelWrite w;
     w.level = v.base_level;
-    w.x = uint32_t(region->x), w.y = uint32_t(region->y), w.z = uint32_t(region->z);
+    // The driver (sdk+4d2580) starts at the view's first layer, when it sets one, plus the region's z.
+    w.x = uint32_t(region->x), w.y = uint32_t(region->y), w.z = uint32_t(region->z) + v.min_layer;
     w.w = uint32_t(region->width), w.h = uint32_t(region->height), w.d = std::max(1u, uint32_t(region->depth));
     uint32_t bw = 1, bh = 1, bytes = 4;
     format_block(t->format, bw, bh, bytes);
