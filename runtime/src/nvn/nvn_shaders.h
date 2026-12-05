@@ -288,9 +288,11 @@ struct ShaderInfo {
 };
 
 // Builds a ShaderInfo from a code block, its control section and the SPIR-V words (no I/O). `resources` = the
-// block's results.tsv resources column, or null (storage buffer c[0] offsets then stay -1).
+// block's results.tsv resources column, or null (storage buffer c[0] offsets then stay -1). `hash`: the block's
+// shader_hash when the caller has it already, else it is computed.
 bool make_shader_info(const uint8_t* code, const uint8_t* control, std::vector<uint32_t> spirv,
-                      const std::string* resources, ShaderInfo& out, std::string* error = nullptr);
+                      const std::string* resources, ShaderInfo& out, std::string* error = nullptr,
+                      const std::string* hash = nullptr);
 // The shader's SPIR-V: kept in `spirv` only until shader_for has read what it needs, then read from its .spv.
 std::vector<uint32_t> shader_spirv(const ShaderInfo* s);
 
