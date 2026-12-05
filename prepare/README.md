@@ -10,6 +10,7 @@ acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [--platfor
              [--no-60fps] [--in-place] [--zig PATH] [--zig-lib DIR] [--shader-tool PATH] [--cache DIR] [--jobs N]
              [--x86-level v2|v3]
 acnh_prepare GAME --out DIR ...      GAME: one folder holding exefs/ and romfs/ (or an emulator's dump folder)
+acnh_prepare FILE.nup|FILE.nx --out DIR ...   one NX or NUP file (io/archive.h), unpacked into DIR/extract/
 ```
 
 The launcher runs the same stages (its Prepare page, `launcher/prepare_job.cpp`): the picks probed and their findings

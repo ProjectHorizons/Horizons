@@ -8,6 +8,11 @@ The **ExeFS and RomFS of your own copy with update 3.0.3**, extracted with your 
 game > *Extract Data* > *ExeFS*, and again > *RomFS*; in yuzu or Eden, right-click > *Dump RomFS* (Full), with *Dump
 ExeFS* on in the debugging settings. Any other version is refused. NSP, XCI and NCA files and keys are never read.
 
+An **NX** ([nxformat](https://github.com/fab918/nxformat)) or **NUP** ([nup](https://github.com/a55uka/nup)) file
+works too: both hold an already decrypted dump as plain files, and one file can hold the base game, its updates and
+its add-ons. The newest update in it is applied and its add-ons are taken; it is unpacked into the game folder's
+`extract/`, where its RomFS stays (no `romfs.pak` beside it). An NX that holds the NCA packages themselves is refused.
+
 The launcher's **Prepare the game from your extracted files** turns them into a game folder: it recompiles the game's
 code, converts the shaders and compiles the game for this computer (and, if you tick them, for other platforms,
 Android included). `acnh_prepare`, beside the launcher, does the same from the command line

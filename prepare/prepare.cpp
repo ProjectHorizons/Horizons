@@ -22,6 +22,7 @@
 #include <thread>
 
 #include "acnh_data.h"
+#include "archive.h"
 #include "gamelib.h"
 #include "io_util.h"
 #include "nso.h"
@@ -411,7 +412,8 @@ private:
         po.dlc_index = o_.dlc_index;
         r_ = np::probe(o_.inputs, po);
         // Before the probe's errors are looked at: what it misses may be what a swap cut short left renamed.
-        if (recover_add_ons(game_folder())) r_ = np::probe(o_.inputs, po);
+        if (r_.layout != np::Layout::Archive && recover_add_ons(game_folder())) r_ = np::probe(o_.inputs, po);
+        if (r_.layout == np::Layout::Archive && r_.ok) unpack_archive(po);
         {
             std::lock_guard<std::mutex> l(job().m);
             job().st.messages = r_.messages;
@@ -534,6 +536,73 @@ private:
             log("the game folder held another version of the game (" + previous_build_ + "): prepared again");
         }
         progress(1);
+    }
+
+    // An NX or NUP file picked: unpacked into the game folder's extract/ (exefs/, romfs/, aoc/<index>/), then that
+    // folder is the input, its RomFS used in place (no romfs.pak beside a second copy). Unpacked again only when the
+    // file is not the one extract/.from_archive names.
+    void unpack_archive(const np::ProbeOptions& po) {
+        if (o_.out.empty()) refuse("an NX or NUP file is unpacked into the game folder: choose where the game folder goes");
+        std::error_code ec;
+        const fs::path out = game_folder(), dest = out / "extract", mark = dest / ".from_archive";
+        const fs::path src = fs::absolute(u8(r_.archive), ec);
+        const std::string id = str(src) + "\n" + std::to_string(fs::file_size(src, ec)) + "\n" +
+                               std::to_string(fs::last_write_time(src, ec).time_since_epoch().count()) + "\n";
+        if (read_text(mark, 4096) == id) {
+            log("unpacked from " + str(src) + " before: kept");
+        } else {
+            if (fs::exists(dest, ec) && !fs::exists(mark, ec))
+                refuse(str(dest) + " holds files that were not unpacked from an NX or NUP file: move it out of " +
+                       str(out) + ", or prepare the game folder somewhere else");
+            if (fs::is_directory(out, ec) && !fs::is_empty(out, ec) && !fs::exists(out / "game.ini", ec) &&
+                !fs::exists(out / ".import", ec) && !fs::exists(dest, ec) && !only_the_players(out))
+                refuse(str(out) + " holds other things: choose an empty folder for the game (or one prepared before)");
+            std::string err;
+            std::unique_ptr<np::Archive> a = np::Archive::open(r_.archive, err);
+            if (!a) refuse(r_.archive + ": " + err);
+            struct Job {
+                const np::ArchiveFile* f;
+                fs::path to;
+            };
+            std::vector<Job> jobs;
+            uint64_t total = 0;
+            for (const np::ArchiveFile& f : a->exefs) jobs.push_back({&f, dest / "exefs" / u8(f.path)});
+            for (const np::ArchiveFile& f : a->romfs) jobs.push_back({&f, dest / "romfs" / u8(f.path)});
+            for (const np::ArchiveAddon& ad : a->addons) {
+                // the index the probe gave it: the title's, else Happy Home Paradise's
+                const int index = ad.title_id && (ad.title_id & 0xFFF) ? int(ad.title_id & 0xFFF) : np::kHappyHomeIndex;
+                for (const np::ArchiveFile& f : ad.romfs)
+                    jobs.push_back({&f, dest / "aoc" / std::to_string(index) / u8(f.path)});
+            }
+            for (const Job& j : jobs) total += j.f->size;
+            fs::create_directories(out, ec);
+            // the whole archive's content, then what the stages need (the RomFS stays where it is unpacked)
+            const uint64_t need = total + space_needed(r_, 1, true).need;
+            const fs::space_info sp = fs::space(out, ec);
+            if (!ec && sp.available != uintmax_t(-1) && sp.available < need)
+                refuse("not enough free space to unpack " + str(src.filename()) + " and prepare the game folder: " +
+                       np::detail::human_size(need) + " needed, " + np::detail::human_size(sp.available) + " free on " +
+                       str(out));
+            log("unpacking " + str(src) + " (" + np::detail::human_size(total) + ") into " + str(dest));
+            fs::remove_all(dest, ec);
+            if (ec) refuse("cannot empty " + str(dest) + ": " + ec.message());
+            uint64_t done = 0;
+            for (const Job& j : jobs) {
+                const std::string item = str(j.to.lexically_relative(dest));
+                progress(total ? double(done) / double(total) : 1, item);
+                if (!a->extract(*j.f, str(j.to), err, &cancel_, [&](uint64_t n) {
+                        if (n % (64u << 20) < (1u << 20)) progress(double(done + n) / double(total));
+                    })) {
+                    if (cancel_) throw Failure{4, "cancelled"};
+                    throw Failure{1, "unpacking " + str(src.filename()) + ": " + err};
+                }
+                done += j.f->size;
+            }
+            write_text_atomic(mark, id);
+        }
+        const std::vector<std::string> inputs{str(dest)};
+        r_ = np::probe(inputs, po);
+        if (recover_add_ons(game_folder())) r_ = np::probe(inputs, po);
     }
 
     // Whether the preparation made this folder of the game folder (gen/, spirv/): its mark, the recompile stage's

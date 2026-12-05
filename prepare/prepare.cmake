@@ -143,7 +143,7 @@ if(NX_TESTS AND NOT ANDROID)
 
     add_executable(fake_shader_tool "${NX_PREPARE_DIR}/fake_shader_tool.cpp")
     add_executable(prepare_e2e_test "${NX_PREPARE_DIR}/prepare_e2e_test.cpp")
-    target_link_libraries(prepare_e2e_test PRIVATE nx_prepare ${CMAKE_DL_LIBS})
+    target_link_libraries(prepare_e2e_test PRIVATE nx_prepare libzstd_static ${CMAKE_DL_LIBS})
     target_include_directories(prepare_e2e_test PRIVATE "${NX_PREPARE_ROOT}/runtime/include" "${NX_PREPARE_ROOT}/runtime/src")
     target_compile_definitions(prepare_e2e_test PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
     add_test(NAME prepare_e2e COMMAND prepare_e2e_test base "${NX_PREPARE_ROOT}" "${CMAKE_BINARY_DIR}/prepare_e2e"

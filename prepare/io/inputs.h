@@ -19,6 +19,9 @@
 //                 A pick of one of them whose parent holds the other (dump/01006F8002326000/romfs) finds it too.
 //   Mixed         one folder holding both (Ryujinx's ExeFS and RomFS extracted into the same folder): the ExeFS's
 //                 files are left out of the RomFS (RomfsInfo::exclude_root).
+//   Archive       one NX or NUP file (archive.h): an already decrypted dump of the game, its updates and add-ons in
+//                 one file, unpacked into the game folder by the preparation. Its ExeFS is checked by main's header
+//                 and main.npdm here; the whole of it once unpacked.
 #pragma once
 
 #include <cstdint>
@@ -42,7 +45,7 @@ struct Message {
     std::string path;  // the file or folder it is about, "" none
 };
 
-enum class Layout { None, Parent, EmulatorDump, TwoPicks, Mixed };
+enum class Layout { None, Parent, EmulatorDump, TwoPicks, Mixed, Archive };
 const char* layout_name(Layout l);
 
 struct ModuleInfo {
@@ -69,6 +72,11 @@ struct RomfsInfo {
 // 0.12.0 took it for add-on 1, so 1 (aoc/1, 01006F8002327001) is read as this one.
 inline constexpr int kHappyHomeIndex = 1000;
 
+// The name of ACNH's add-on of this index (its title 01006F8002327xxx's last three hex digits), nullptr when unknown:
+// Pocket Camp Special Order Ticket (300, 01006F800232712C), Nook Inc. Silk Rug (301, 01006F800232712D), Happy Home
+// Paradise (1000, 01006F80023273E8).
+const char* dlc_name(int index);
+
 struct DlcInfo {
     std::string path;   // the add-on's RomFS folder
     // aoc/<index>/ in the game folder: the player's choice (ProbeOptions::dlc_index), else from the path, else
@@ -82,6 +90,7 @@ struct ProbeResult {
     bool ok = false;  // no Error: the game folder can be prepared from this
     Layout layout = Layout::None;
     std::string exefs;  // the ExeFS folder
+    std::string archive;  // Layout::Archive: the NX or NUP file
     std::vector<ModuleInfo> modules;  // main, sdk, subsdk0 first, then the other subsdk* (and rtld) found
     std::string npdm;                 // main.npdm
     uint64_t program_id = 0;          // its ACI0's

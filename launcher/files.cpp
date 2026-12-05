@@ -14,6 +14,7 @@
 #include <sstream>
 
 #include "ini_file.h"
+#include "archive.h"
 #include "ini_key.h"
 #include "inputs.h"
 #include "ui/i18n.h"
@@ -304,7 +305,8 @@ FileCheck check_file(Kind kind, const std::string& path) {
         return std::memcmp(m, "PK\x03\x04", 4) == 0 ? ok(Status::Ok, trf("launcher.ok.zip", human_size(file_size(path))))
                                                     : ok(Status::Error, tr("launcher.err.zip"));
     }
-    if (!is_dir(path)) return ok(Status::Error, tr("launcher.err.not_folder"));
+    if (!is_dir(path) && !(kind == Kind::Extract && nx::prepare::is_archive(path)))
+        return ok(Status::Error, tr("launcher.err.not_folder"));
     if (kind == Kind::Extract) {  // what to prepare the game folder from: its first problem, else the version found
         nx::prepare::ProbeOptions po;
         po.verify_nso = false, po.walk_romfs = false;
@@ -344,6 +346,7 @@ bool classify_file(const std::string& path, Kind& kind) {
     GameFolder g;
     if (is_dir(path) && game_parts(path, g)) return kind = Kind::Game, true;
     if (ext(path) == ".zip") return kind = Kind::Mod, true;
+    if (nx::prepare::is_archive(path) && !is_dir(path)) return kind = Kind::Extract, true;
     return false;
 }
 
