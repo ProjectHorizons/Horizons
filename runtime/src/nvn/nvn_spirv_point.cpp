@@ -84,9 +84,12 @@ bool patch_point_size_scale(const std::vector<uint32_t>& in, std::vector<uint32_
         if (pointee != ptr_pointee.end() && pointee->second == block && index != constant.end() && index->second == member)
             point_ptrs.insert(w[2]);
     }
+    auto scaled = [&](const uint32_t* w) {  // a store of a point size, other than the translator's 1.0
+        auto k = constant.find(w[2]);
+        return point_ptrs.count(w[1]) && (k == constant.end() || k->second != 0x3f800000);
+    };
     int stores = 0;
-    for (const Inst& n : insts)
-        stores += n.op == OpStore && n.len >= 3 && point_ptrs.count(in[n.at + 1]) && !constant.count(in[n.at + 2]);
+    for (const Inst& n : insts) stores += n.op == OpStore && n.len >= 3 && scaled(&in[n.at]);
     if (!stores) return false;
 
     std::vector<uint32_t> globals;  // types and constants missing, before the first function
@@ -102,7 +105,7 @@ bool patch_point_size_scale(const std::vector<uint32_t>& in, std::vector<uint32_
     for (const Inst& n : insts) {
         const uint32_t* w = &in[n.at];
         if (n.at == first_function) out.insert(out.end(), globals.begin(), globals.end());
-        if (n.op == OpStore && n.len >= 3 && point_ptrs.count(w[1]) && !constant.count(w[2])) {
+        if (n.op == OpStore && n.len >= 3 && scaled(w)) {
             uint32_t p = bound++, s = bound++, r = bound++;
             out.insert(out.end(), {(6u << 16) | OpAccessChain, ptr_f32, p, support, c_member, c_zero});
             out.insert(out.end(), {(4u << 16) | OpLoad, f32, s, p});
