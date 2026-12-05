@@ -535,12 +535,12 @@ def main():
         print(f"add-on content: {sum(1 for e in os.scandir(aoc) if e.is_dir() and e.name.isdigit())}")
 
     # ---- mods: a zip with romfs/ at its root (or one folder holding it), extracted to <folder>/mods/<name>/ ---------
-    # Without --mod, a pt-BR translation package found in the game folder or in private/translations/ (the player's own
-    # copy: never in this repository) is installed as "ptbr" when it is newer than the one installed.
+    # Without --mod, a pt-BR translation package found in the game folder, in private/translations/ (the player's own
+    # copy) or shipped in assets/mods/ is installed as "ptbr" when it is newer than the one installed.
     if not a.mod:
         found = []
         game_src = open(src_file, encoding="utf-8").read().strip() if os.path.exists(src_file) else ""
-        for d in (game_src, os.path.join(ROOT, "private", "translations")):
+        for d in (game_src, os.path.join(ROOT, "private", "translations"), os.path.join(ROOT, "assets", "mods")):
             if d and os.path.isdir(d):
                 found += [os.path.join(d, f) for f in os.listdir(d) if f.lower().endswith(".zip") and "ptbr" in f.lower()]
         if found:

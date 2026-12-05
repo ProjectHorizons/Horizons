@@ -3,8 +3,8 @@
 ## Languages and mods
 
 The game's 14 languages are available, chosen from the system on *Automatic*. **Brazilian Portuguese** is a community
-fan translation, not part of this repository: releases copy it in at the first start; from a source build, install it
-with `python3 tools/setup_acnh.py --mod ptbr=<package>.zip`.
+fan translation by Paulo, shipped in `assets/mods/` with the author's permission: releases copy it in at the first
+start, and `tools/setup_acnh.py` installs it in a source build.
 
 - **RomFS mods** (LayeredFS): a folder or zip with a `romfs/` tree; the first enabled mod with a file at a path wins.
 - **NookKit JSON patch mods**: Message, Bcsv and Pack patches applied in memory when the game mounts its RomFS.
