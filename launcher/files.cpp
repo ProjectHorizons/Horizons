@@ -117,16 +117,16 @@ bool game_parts(const std::string& path, GameFolder& g) {
     return !g.exefs.empty() && !g.romfs.empty();
 }
 
-// Whether the folder was prepared for ACNHRecomp and that finished: its game.ini says so (ACNHRecomp's own preparation
-// from the game's extracted ExeFS and RomFS, prepare/prepare.cpp, or ACNHRecomp-Importer's: its first line names
-// ACNHRecomp) and .import/complete is there.
+// Whether the folder was prepared for Project Horizons and that finished: its game.ini says so (the preparation from
+// the game's extracted ExeFS and RomFS, prepare/prepare.cpp: its first line names Project Horizons) and
+// .import/complete is there.
 bool prepared_folder(const std::string& path) {
     std::error_code ec;
     fs::path d = u8(path);
     std::ifstream f(d / "game.ini");
     std::string first;
     std::getline(f, first);
-    return first.find("ACNHRecomp") != std::string::npos && fs::exists(d / ".import" / "complete", ec);
+    return first.find("Project Horizons") != std::string::npos && fs::exists(d / ".import" / "complete", ec);
 }
 
 // main's build id (hex), "" when the file is not an NSO.
@@ -197,23 +197,23 @@ Ini& settings() {
 std::string launcher_ini_path() {
     if (std::string p = env("NX_LAUNCHER_INI"); !p.empty()) return p;  // tests
     std::string dir;
-    if (char* pref = SDL_GetPrefPath("", "ACNHRecomp")) {
+    if (char* pref = SDL_GetPrefPath("", "ProjectHorizons")) {
         dir = pref;
         SDL_free(pref);
     }
-    if (dir.empty()) dir = home() + "/.ACNHRecomp/";
+    if (dir.empty()) dir = home() + "/.ProjectHorizons/";
     return dir + "launcher.ini";
 }
 
 std::string default_install_dir() {
 #if defined(_WIN32)
     std::string base = env("LOCALAPPDATA");
-    return (base.empty() ? home() + "\\AppData\\Local" : base) + "\\ACNHRecomp";
+    return (base.empty() ? home() + "\\AppData\\Local" : base) + "\\ProjectHorizons";
 #elif defined(__APPLE__)
-    return home() + "/Library/Application Support/ACNHRecomp";
+    return home() + "/Library/Application Support/ProjectHorizons";
 #else
     std::string base = env("XDG_DATA_HOME");
-    return (base.empty() ? home() + "/.local/share" : base) + "/ACNHRecomp";
+    return (base.empty() ? home() + "/.local/share" : base) + "/ProjectHorizons";
 #endif
 }
 
@@ -445,7 +445,7 @@ BuildContents build_contents(const std::string& data) {
         size_t eq = l.find('=');
         if (eq != std::string::npos && trim(l.substr(0, eq)) == "version") c.version = trim(l.substr(eq + 1));
     }
-    // A prepared game folder (ACNHRecomp's or ACNHRecomp-Importer's): its game.ini has main's build id
+    // A prepared game folder: its game.ini has main's build id
     if (c.version.empty()) {
         std::ifstream gi(u8(data + "/game.ini"));
         for (std::string l; std::getline(gi, l);) {
@@ -471,7 +471,7 @@ BuildContents build_contents(const std::string& data) {
 }
 
 // The player beside the launcher (a release: the game's code comes from the game folder), "" when there is none.
-// The folder the launcher's executable is in (SDL names Contents/Resources inside ACNHRecomp.app; the player and the
+// The folder the launcher's executable is in (SDL names Contents/Resources inside ProjectHorizons.app; the player and the
 // libraries are in Contents/MacOS with it).
 std::string own_dir() {
     const char* base = SDL_GetBasePath();

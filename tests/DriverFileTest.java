@@ -1,6 +1,6 @@
 // The import of a GPU driver (android/java DriverFile), on storage that minds case in names and on storage that does
-// not. Run by ctest (driver_file) where there is a JDK: java -cp <classes> io.github.acnhrecomp.DriverFileTest <folder>
-package io.github.acnhrecomp;
+// not. Run by ctest (driver_file) where there is a JDK: java -cp <classes> io.github.projecthorizons.DriverFileTest <folder>
+package io.github.projecthorizons;
 
 import java.io.File;
 import java.io.RandomAccessFile;

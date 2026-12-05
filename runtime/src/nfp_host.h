@@ -25,7 +25,7 @@ constexpr uint32_t kVirtualNpadId = 0;
 constexpr uint64_t kVirtualDeviceHandle = kVirtualNpadId;
 
 // Loads an NTAG215 Amiibo .bin dump. The NFP reader uses its clear UID/model ID; encrypted settings and app data are
-// not consumed by ACNHRecomp.
+// not consumed by Project Horizons.
 bool load_tag_file(const std::string& path, std::string* err = nullptr);
 void clear_tag();
 

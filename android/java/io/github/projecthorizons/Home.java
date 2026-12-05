@@ -1,11 +1,11 @@
 // The app's first screen: asks for the game folder, checks it and starts the game (android.app.NativeActivity,
 // lib<game>.so). The APK holds no game: the folder is one prepared from the player's own copy, on the phone itself
-// (Prepare.java, from the ExeFS and RomFS they extracted with their emulator), by ACNHRecomp on a computer or by
-// ACNHRecomp-Importer (game/android-arm64/libacnh_game.so, romfs.pak, spirv.pak, ...; docs/ANDROID.md). A folder
+// (Prepare.java, from the ExeFS and RomFS they extracted with their emulator), by Project Horizons on a computer
+// (game/android-arm64/libacnh_game.so, romfs.pak, spirv.pak, ...; docs/ANDROID.md). A folder
 // holding exefs/ and romfs/ that is no game folder yet opens Prepare. The folder chosen is kept in
 // <files>/data_root.txt, which platform_android.cpp reads; next time the game starts right away. The launcher icon's
 // shortcut "Change game folder" (res/xml/shortcuts.xml) asks again.
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -29,7 +29,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import static io.github.acnhrecomp.Screen.t;
+import static io.github.projecthorizons.Screen.t;
 
 public class Home extends Activity {
     // What this phone's processor lacks ("" when nothing): the app is built for armv8.2-a+crypto, and its atomic
@@ -181,11 +181,11 @@ public class Home extends Activity {
                             + "isso mais rápido: o launcher do Project Horizons nele também prepara uma pasta para Android.");
         if (why.contains("cannot locate symbol"))  // a library from ACNHRecomp-Importer before 1.0.4 (no DT_NEEDED)
             return t("The app can't load the game in this folder. Usually it was prepared by an older "
-                            + "ACNHRecomp-Importer (before 1.0.4): prepare it again (on this phone, below, or on a "
+                            + "tool: prepare it again (on this phone, below, or on a "
                             + "computer), which keeps what was extracted and builds the library again. If it was "
                             + "prepared by something newer, update this app.\n\n" + why,
-                    "O app não consegue carregar o jogo desta pasta. Normalmente ela foi preparada por um "
-                            + "ACNHRecomp-Importer antigo (anterior ao 1.0.4): prepare de novo (neste celular, abaixo, "
+                    "O app não consegue carregar o jogo desta pasta. Normalmente ela foi preparada por uma "
+                            + "ferramenta antiga: prepare de novo (neste celular, abaixo, "
                             + "ou num computador), o que reaproveita o que foi extraído e refaz a biblioteca. Se foi "
                             + "preparada por algo mais novo, atualize este app.\n\n" + why);
         if (why.equals("restart"))

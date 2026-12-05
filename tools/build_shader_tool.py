@@ -8,7 +8,7 @@ needed where it runs). It is run as
 Taken from ACNHRecomp-Importer v1.0.7 (tools/build_shader_tool.py, MIT, same author), building this checkout's
 harness instead of a separate one.
 
-usage: build_shader_tool.py <rid> <dest folder> [ACNHRecomp checkout (default: this one)]
+usage: build_shader_tool.py <rid> <dest folder> [Project Horizons checkout (default: this one)]
   rid: linux-x64, win-x64, osx-arm64, linux-bionic-arm64 (Android: the NDK's clang on PATH, ANDROID_NDK_ROOT set)
 Needs the .NET 10 SDK. Nothing of Ryubing is downloaded: the translator is third_party/ryubing's DLLs.
 """

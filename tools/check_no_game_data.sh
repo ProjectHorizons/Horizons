@@ -21,7 +21,7 @@ while IFS= read -r f; do
   esac
   case "$lf" in
     android/res/mipmap-*/*.png) continue ;;  # the launcher icon (the emblem, tools/make_emblem.py)
-    assets/acnhrecomp.png|assets/acnhrecomp.ico|assets/acnhrecomp.icns) continue ;;  # the same
+    assets/projecthorizons.png|assets/projecthorizons.ico|assets/projecthorizons.icns) continue ;;  # the same
   esac
   if [ "$(head -c 8000 "$f" | LC_ALL=C tr -d '\000' | wc -c)" -ne "$(head -c 8000 "$f" | wc -c)" ]; then
     echo "BLOCKED (binary content): $f"; bad=1; continue

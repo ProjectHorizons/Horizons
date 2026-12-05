@@ -138,11 +138,11 @@ void write_bytes_atomic(const fs::path& p, const std::vector<uint8_t>& b) {
 // The mark of a folder the preparation made in the game folder and replaces, empties and deletes as it goes (gen/,
 // spirv/). It touches no such folder it did not make: in place, the folder of an extraction may be tools/setup_acnh.py's
 // data folder, whose gen/ is a developer's NX_GEN_DIR and whose spirv/ its shaders.
-const char* const kOwnMark = ".acnhrecomp_prepare";
+const char* const kOwnMark = ".projecthorizons_prepare";
 void mark_own(const fs::path& dir) {
     std::error_code ec;
     if (!fs::exists(dir / kOwnMark, ec))
-        write_text_atomic(dir / kOwnMark, "made by ACNHRecomp's preparation (prepare/), which deletes or replaces what is in it\n");
+        write_text_atomic(dir / kOwnMark, "made by Project Horizons' preparation (prepare/), which deletes or replaces what is in it\n");
 }
 
 // A file copied as <to>.part, then renamed; `tick` after each MiB.
@@ -267,7 +267,7 @@ std::string speedfix_for(const std::string& build_id) {
     return it == rc::acnh_data().end() ? "" : it->second;
 }
 
-// The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in ACNHRecomp (games/acnh/...).
+// The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in Project Horizons (games/acnh/...).
 void hooks_for(const std::string& build_id, std::string& text, std::string& repo_path) {
     std::istringstream in(rc::acnh_data().at("versions.txt"));
     std::string ln;
@@ -538,14 +538,14 @@ private:
 
     // Whether the preparation made this folder of the game folder (gen/, spirv/): its mark, the recompile stage's
     // gen/recomp_source.txt (this preparation's or ACNHRecomp-Importer's), or a folder a preparation finished before
-    // (game.ini naming ACNHRecomp, .import/: the Importer's and this one's before the mark).
+    // (game.ini naming Project Horizons, .import/: this one's before the mark).
     bool made_here(const fs::path& dir) const {
         std::error_code ec;
         if (fs::exists(dir / kOwnMark, ec)) return true;
         if (dir.filename() == "gen" && fs::exists(dir / "recomp_source.txt", ec)) return true;
         std::string first = read_text(out_ / "game.ini", 400);
         first = first.substr(0, first.find('\n'));
-        return first.find("ACNHRecomp") != std::string::npos && fs::is_directory(out_ / ".import", ec);
+        return first.find("Project Horizons") != std::string::npos && fs::is_directory(out_ / ".import", ec);
     }
 
     // The build id of the main the folder's romfs.pak or shaders were made for: .import/<what>.build_id, written with
@@ -613,13 +613,13 @@ private:
     }
 
     // ---- Recompile ----
-    // The game's code as C++ (ACNHRecomp's recompile stage): gen/{sdk,subsdk0,main}, with the profile.txt and
+    // The game's code as C++ (the recompile stage): gen/{sdk,subsdk0,main}, with the profile.txt and
     // recomp_source.txt that tools/setup_acnh.py checks before using it.
     int recompile_all(bool with_variant, bool main_only) {
         stage(Stage::Recompile, "main");
         std::string hooks_text, hooks_path;
         hooks_for(build_id_, hooks_text, hooks_path);
-        // The native 60 FPS: main gets a second body for every function the SpeedFix changes (ACNHRecomp plays it
+        // The native 60 FPS: main gets a second body for every function the SpeedFix changes (Project Horizons plays it
         // when its frame rate is 60; at 30 it runs the game's own code)
         const std::string speedfix = with_variant && !hooks_path.empty() ? speedfix_for(build_id_) : "";
         const fs::path speedfix_file = gen_ / "speedfix_main.pchtxt";
@@ -674,7 +674,7 @@ private:
     }
 
     // ---- Shaders ----
-    // The shaders, from the RomFS and main to SPIR-V (ACNHRecomp's shader stage, its translator built native):
+    // The shaders, from the RomFS and main to SPIR-V (the shader stage, its translator built native):
     // spirv/<hash>.spv, results.tsv, summary.txt.
     void shaders() {
         stage(Stage::Shaders);
@@ -1068,13 +1068,13 @@ private:
                 index_ += "romfs\t" + std::to_string(size) + "\t-\t" + base + "/" + generic(rel) + "\n";
         }
         write_text_atomic(out_ / ".import" / "index.tsv", index_);
-        std::string ini = "# ACNHRecomp game folder, prepared by ACNHRecomp from the game's own extracted ExeFS and RomFS\n";
+        std::string ini = "# Project Horizons game folder, prepared from the game's own extracted ExeFS and RomFS\n";
         ini += std::string("title = ") + kTitle + "\n";
         if (!version_.empty()) ini += "version = " + version_ + "\n";
         ini += "build_id = " + build_id_ + "\n";
         write_text_atomic(out_ / "game.ini", ini);
         uint64_t files = in_place_ ? r_.romfs.files : pak_count(out_ / "romfs.pak");
-        write_text_atomic(out_ / ".import" / "complete", "ACNHRecomp prepare " + build_id_ + "\n" + std::to_string(files) +
+        write_text_atomic(out_ / ".import" / "complete", "Project Horizons prepare " + build_id_ + "\n" + std::to_string(files) +
                                                             " romfs files" + (in_place_ ? " (in place)" : " (romfs.pak)") + "\n");
         std::string libs;
         for (const auto& t : targets_)

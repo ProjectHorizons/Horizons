@@ -1,9 +1,8 @@
 // The game folders prepare_e2e_test wrote, checked by the launcher's own code (launcher/files.cpp) as a player's
 // release checks them: the folder's parts and executables (check_file), that it was prepared and finished
-// (prepared_folder: game.ini's first line names ACNHRecomp, .import/complete), the version and add-ons it holds
+// (prepared_folder: game.ini's first line names Project Horizons, .import/complete), the version and add-ons it holds
 // (build_contents), and, with the player beside this test in the build folder, the game's library for this computer
-// (find_build). A folder from ACNHRecomp-Importer passes the same way; one prepared by neither does not, and is told
-// as one to prepare (FileCheck::unprepared). The synthetic extraction it was prepared from is found and checked as
+// (find_build). One prepared by something else does not pass, and is told as one to prepare (FileCheck::unprepared). The synthetic extraction it was prepared from is found and checked as
 // what to prepare from (Kind::Extract). Run again with NX_CPU_LEVEL=2, as on a PC without AVX2.
 //   prepare_launcher_test <folder without a library> [<folder with this computer's library> [<extraction>]]
 #include <cstdio>
@@ -98,16 +97,14 @@ int main(int argc, char** argv) {
         }
     }
 
-    // The same folder written by ACNHRecomp-Importer: accepted too. By neither, or unfinished: refused.
+    // The same folder written by another tool, or unfinished: refused.
     const fs::path copy = fs::path(folder).parent_path() / "launcher_copy";
     copy_tree(folder, copy);
     set_first_line(copy / "game.ini", "# Written by ACNHRecomp-Importer: what this game folder holds.");
-    CHECK(check_file(Kind::Game, copy.string()).status == Status::Ok);
-    set_first_line(copy / "game.ini", "# some other tool");
     CHECK(check_file(Kind::Game, copy.string()).status == Status::Error);
     CHECK(check_file(Kind::Game, copy.string()).unprepared);
     if (!player.empty()) CHECK(std::string(find_build(copy.string(), b)) == "launcher.err.game_unprepared");
-    set_first_line(copy / "game.ini", "# ACNHRecomp game folder");
+    set_first_line(copy / "game.ini", "# Project Horizons game folder");
     fs::remove(copy / ".import" / "complete");
     CHECK(check_file(Kind::Game, copy.string()).status == Status::Error);
     fs::remove_all(copy);

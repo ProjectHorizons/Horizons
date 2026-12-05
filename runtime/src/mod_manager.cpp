@@ -94,7 +94,7 @@ const char* nookkit_kind(const std::string& json) {
 bool ends_with_json(const std::string& s) { return s.size() > 5 && lower(s.substr(s.size() - 5)) == ".json"; }
 
 // A pack whose only code is NookKit's runtime (Skyline in exefs/, NookKit's own plugins in romfs/skyline/plugins/)
-// and which has JSON patches for it: ACNHRecomp applies the patches itself, so there is no ExeFS to warn about.
+// and which has JSON patches for it: Project Horizons applies the patches itself, so there is no ExeFS to warn about.
 // `files` are '/' separated, relative to the pack (the folder that holds romfs/).
 bool exefs_is_nookkit(const std::vector<std::string>& files) {
     bool patches = false;
@@ -648,7 +648,7 @@ std::vector<ModInfo> list_mods(const std::string& data_root) {
         if (m.has_luau) read_luau(it->path(), m);
         m.enabled = enabled_set.count(id) != 0;
         m.managed = is_managed(id);
-        // Bundled mods ship their ExeFS for the console; ACNHRecomp has it built in (speedfix60: the recompiled
+        // Bundled mods ship their ExeFS for the console; Project Horizons has it built in (speedfix60: the recompiled
         // variant), so nothing of theirs is unsupported.
         m.has_exefs = !m.managed && (dir_has_exefs(it->path()) || fs::exists(it->path() / kExefsMark, ec));
         // What the RomFS holds: NookKit's patches, other files (Skyline's plugins are neither: never loaded).

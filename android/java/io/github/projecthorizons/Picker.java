@@ -6,7 +6,7 @@
 // "error:<why>", or "" when cancelled); with "file" (a path in the app's own folder) and "out" it asks for a file (the
 // Amiibo .bin) and copies it there, as the game cannot open the picker's content:// address ("ok:<its name>",
 // "error:<why>", or "").
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import android.app.Activity;
 import android.content.Intent;

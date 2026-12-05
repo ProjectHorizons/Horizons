@@ -274,7 +274,7 @@ static void check_folder(const fs::path& in, const fs::path& out, bool in_place,
     CHECK(spirv_keys(out / "spirv.pak") == std::set<std::string>({"0123456789abcdef", "fedcba9876543210", "results.tsv"}));
     CHECK(!fs::exists(out / "spirv" / "0123456789abcdef.spv") && fs::exists(out / "spirv" / "summary.txt"));
     // game.ini and .import/: what launcher/files.cpp's prepared_folder() and nextendo.cpp read
-    CHECK(first_line(out / "game.ini").find("ACNHRecomp") != std::string::npos);
+    CHECK(first_line(out / "game.ini").find("Project Horizons") != std::string::npos);
     CHECK(text(out / "game.ini").find(std::string("build_id = ") + kId303 + "\n") != std::string::npos);
     CHECK(text(out / "game.ini").find("version = 3.0.3\n") != std::string::npos);
     CHECK(fs::exists(out / ".import" / "complete"));
@@ -444,8 +444,8 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(r.last.rc == 2 && r.last.error.find("was not made") != std::string::npos);
     CHECK(text(dev / "gen" / "main" / "table.cpp") == "// a developer's NX_GEN_DIR\n");
     // a folder prepared before keeps its spirv/ (the mark, or game.ini and .import/ for one from before it)
-    CHECK(fs::exists(out1 / "spirv" / ".acnhrecomp_prepare"));
-    fs::remove(out1 / "spirv" / ".acnhrecomp_prepare");
+    CHECK(fs::exists(out1 / "spirv" / ".projecthorizons_prepare"));
+    fs::remove(out1 / "spirv" / ".projecthorizons_prepare");
     r = run_prep(o);
     CHECK(r.last.rc == 0 && r.log.find("shaders: converted before, kept") != std::string::npos);
 

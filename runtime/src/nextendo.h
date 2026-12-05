@@ -62,7 +62,7 @@ bool signed_in();
 
 // ---- OAuth / API ----------------------------------------------------------------------------------------------
 
-std::string client_id();   // env / override / config / built-in ACNHRecomp app id
+std::string client_id();   // env / override / config / built-in Project Horizons app id
 std::string api_base();    // NEXTENDO_API or https://nextendo.network
 std::string auth_base();   // NEXTENDO_AUTH or api_base(); browser /oauth/authorize host
 std::string server_ip();   // NEXTENDO_SERVER_IP or 51.178.29.194

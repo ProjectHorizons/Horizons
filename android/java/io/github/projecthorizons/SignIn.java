@@ -4,7 +4,7 @@
 // loads in a WebView, its redirect loads here too (res/xml/network_security_config.xml allows plain HTTP to 127.0.0.1
 // and nowhere else), the game's listener answers it, and the screen closes. Cancel, or Back on the first page, ends the sign-in as a
 // refusal does: the redirect address with error=access_denied, which the listener takes as "cancelled".
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import android.app.Activity;
 import android.content.Intent;

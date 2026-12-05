@@ -15,7 +15,7 @@ namespace launcher {
 bool prepare_built();
 
 // The tools beside the launcher, as a release carries them: tools/zig/zig and tools/shaders/spirv_harness (.exe on
-// Windows; in ACNHRecomp.app, Contents/Resources/tools/), or zig/ and shaders/ (a build folder). "" when not found.
+// Windows; in ProjectHorizons.app, Contents/Resources/tools/), or zig/ and shaders/ (a build folder). "" when not found.
 // NX_LAUNCHER_ZIG and NX_LAUNCHER_SHADER_TOOL (tests) name others.
 struct PrepareTools {
     std::string zig, shader_tool;

@@ -610,7 +610,7 @@ bool signed_in() {
     return g_account.signed_in && !g_account.access_token.empty();
 }
 
-// ACNHRecomp's registered public PKCE app on Nextendo Network.
+// Project Horizons' registered public PKCE app on Nextendo Network.
 constexpr const char* kDefaultClientId = "nxc_VitBlLeTlp-C";
 
 std::string client_id() {

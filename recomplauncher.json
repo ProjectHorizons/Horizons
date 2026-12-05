@@ -32,7 +32,7 @@
     "program": [
       "acnh_prepare.exe",
       "acnh_prepare",
-      "ACNHRecomp.app/Contents/MacOS/acnh_prepare"
+      "ProjectHorizons.app/Contents/MacOS/acnh_prepare"
     ],
     "args": [
       "{input:game}",
@@ -52,7 +52,7 @@
     "program": [
       "acnh.exe",
       "acnh",
-      "ACNHRecomp.app/Contents/MacOS/acnh"
+      "ProjectHorizons.app/Contents/MacOS/acnh"
     ],
     "env": {
       "NX_DATA_ROOT": "{data}/game",

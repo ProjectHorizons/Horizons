@@ -239,14 +239,14 @@ DISCORD = "https://discord.gg/BfkxwynZBM"  # help
 
 
 def from_importer(game):
-    """Whether the folder was prepared (and that finished): its game.ini's first line names ACNHRecomp (the launcher's
-    preparation, prepare/, or ACNHRecomp-Importer's) and .import/complete is there."""
+    """Whether the folder was prepared (and that finished): its game.ini's first line names Project Horizons (the
+    launcher's preparation, prepare/) and .import/complete is there."""
     try:
         with open(os.path.join(game, "game.ini"), encoding="utf-8", errors="replace") as f:
             first = f.readline()
     except OSError:
         return False
-    return "ACNHRecomp" in first and os.path.exists(os.path.join(game, ".import", "complete"))
+    return "Project Horizons" in first and os.path.exists(os.path.join(game, ".import", "complete"))
 
 
 def find_game(game):

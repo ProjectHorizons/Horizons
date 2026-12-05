@@ -1,5 +1,5 @@
 // The ExeFS's executables (NSO) as the game folder needs them: the header, the build id, LZ4 block decompression, the
-// SHA-256 of each segment, and the flat image ACNHRecomp's loader reads as analysis/<module>.bin (runtime/src/loader.cpp,
+// SHA-256 of each segment, and the flat image Project Horizons' loader reads as analysis/<module>.bin (runtime/src/loader.cpp,
 // tools/nso2bin.py). An NSO of an extracted ExeFS is plain: nothing here decrypts.
 //
 // Format: "NSO0", u32 version, u32 reserved, u32 flags (bits 0-2: text/ro/data LZ4-compressed, bits 3-5: their SHA-256

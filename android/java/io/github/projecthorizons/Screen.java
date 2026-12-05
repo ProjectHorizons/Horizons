@@ -1,6 +1,6 @@
 // The look of the app's own screens (Home, Prepare): a sheet of paper on the island's sky, the title, plain text and
 // round buttons, and the language they speak (English, or Brazilian Portuguese on a phone set to Portuguese).
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import android.app.Activity;
 import android.content.Context;
