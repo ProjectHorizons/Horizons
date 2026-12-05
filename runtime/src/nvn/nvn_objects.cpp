@@ -315,18 +315,13 @@ void TextureInitialize(CPU& c) {  // NVNboolean (NVNtexture*, const NVNtextureBu
         std::lock_guard lk(objects_lock());
         pool_textures()[t.pool].insert(guest);
     }
-    // A packaged texture was tiled offline, with a block height often one step below the default. The getter
-    // (sdk+4d0640) writes the game's NVNpackagedTextureLayout, 12 bits of the builder's +0x54, to its second argument
-    // and returns whether one was set. In 3.0.3 only main+37c1340 sets one. What those bits mean is not traced yet, so
-    // the block height is a fit: the smallest power of two >= rows * 3 / 32, at most 16 GOBs.
+    // A packaged (BNTX) texture was tiled offline, often with a block height one step below the default. main+24d150
+    // sets its NVNpackagedTextureLayout from the BRTI's texture layout (+0x34) when the BRTI is packaged; the getter
+    // (sdk+4d0640) writes it back and returns whether one was set. Its low nibble is the block height's log2 in GOBs:
+    // the driver puts it where its own default (sdk+5025e0) puts that log2 (sdk+4d10c8).
     auto* layout = as<uint32_t>(scratch(c, 4));
-    if (driver(c, "nvnTextureBuilderGetPackagedTextureLayout", {builder, uint64_t(layout)}) & 0xf) {
-        uint32_t bw = 1, bh = 1, bytes = 0;
-        format_block(t.format, bw, bh, bytes);
-        uint32_t rows = (t.height + bh - 1) / bh, h = 1;
-        while (h * 32 < rows * 3 && h < 16) h <<= 1;
-        t.block_height_gobs = h;
-    }
+    if (driver(c, "nvnTextureBuilderGetPackagedTextureLayout", {builder, uint64_t(layout)}) & 0xf)
+        t.block_height_gobs = 1u << (*layout & 0xf);
 
     // Swizzle: single-channel textures are often read through it (a font atlas in R8 read as alpha = R); without
     // it Vulkan returns alpha 1 and the text shaders cover the screen.
