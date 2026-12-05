@@ -82,16 +82,15 @@ MemoryPool* pool_at_gpu(uint64_t gpu, uint64_t* offset) {
 ViewInfo read_view(CPU& c, uint64_t view) {
     ViewInfo v;
     if (!view) return v;
-    uint64_t tmp = scratch(c, 16);
+    auto* out = as<uint32_t>(scratch(c, 16));
+    auto at = [&](int k) { return uint64_t(out + k); };
     // Each getter returns whether the view sets that property.
-    if (driver(c, "nvnTextureViewGetLevels", {view, tmp, tmp + 4}) & 1)
-        v.base_level = ld<uint32_t>(tmp), v.levels = ld<uint32_t>(tmp + 4);
-    if (driver(c, "nvnTextureViewGetLayers", {view, tmp, tmp + 4}) & 1)
-        v.min_layer = ld<uint32_t>(tmp), v.layers = ld<uint32_t>(tmp + 4);
-    for (int k = 0; k < 4; k++) st<uint32_t>(tmp + 4 * k, 2u + k);
-    if (driver(c, "nvnTextureViewGetSwizzle", {view, tmp, tmp + 4, tmp + 8, tmp + 12}) & 1)
-        for (int k = 0; k < 4; k++) v.swizzle |= std::min<uint32_t>(ld<uint32_t>(tmp + 4 * k), 5) << (8 * k);
-    if (driver(c, "nvnTextureViewGetFormat", {view, tmp}) & 1) v.format = ld<uint32_t>(tmp);
+    if (driver(c, "nvnTextureViewGetLevels", {view, at(0), at(1)}) & 1) v.base_level = out[0], v.levels = out[1];
+    if (driver(c, "nvnTextureViewGetLayers", {view, at(0), at(1)}) & 1) v.min_layer = out[0], v.layers = out[1];
+    for (int k = 0; k < 4; k++) out[k] = 2u + k;
+    if (driver(c, "nvnTextureViewGetSwizzle", {view, at(0), at(1), at(2), at(3)}) & 1)
+        for (int k = 0; k < 4; k++) v.swizzle |= std::min<uint32_t>(out[k], 5) << (8 * k);
+    if (driver(c, "nvnTextureViewGetFormat", {view, at(0)}) & 1) v.format = out[0];
     return v;
 }
 
@@ -332,10 +331,11 @@ void TextureInitialize(CPU& c) {  // NVNboolean (NVNtexture*, const NVNtextureBu
     // Swizzle: single-channel textures are often read through it (a font atlas in R8 read as alpha = R); without
     // it Vulkan returns alpha 1 and the text shaders cover the screen.
     {
-        uint64_t tmp = scratch(c, 16);
-        for (int k = 0; k < 4; k++) st<uint32_t>(tmp + 4 * k, 2u + k);
-        driver(c, "nvnTextureBuilderGetSwizzle", {builder, tmp, tmp + 4, tmp + 8, tmp + 12});
-        for (int k = 0; k < 4; k++) t.swizzle[k] = uint8_t(std::min<uint32_t>(ld<uint32_t>(tmp + 4 * k), 5));
+        auto* out = as<uint32_t>(scratch(c, 16));
+        for (int k = 0; k < 4; k++) out[k] = 2u + k;
+        driver(c, "nvnTextureBuilderGetSwizzle",
+               {builder, uint64_t(out), uint64_t(out + 1), uint64_t(out + 2), uint64_t(out + 3)});
+        for (int k = 0; k < 4; k++) t.swizzle[k] = uint8_t(std::min<uint32_t>(out[k], 5));
     }
     if (auto* p = get<MemoryPool>(t.pool)) {
         t.memory = pool_host(*p, t.offset);
