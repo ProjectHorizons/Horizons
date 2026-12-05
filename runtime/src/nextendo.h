@@ -39,7 +39,7 @@ void set_data_root(const std::string& path);  // launcher: build data folder (ac
 void set_mode_override(const std::string& mode);  // "nextendo" / "local" / "" to clear (launcher Ini)
 void set_client_id_override(const std::string& id);  // launcher before OAuth
 
-Mode mode();  // online.mode: nextendo (default), rustendo or local
+Mode mode();  // online.mode: rustendo (default), nextendo or local
 bool is_nextendo();
 bool is_local();
 bool version_ok_for_nextendo();  // game build reports 3.0.3
