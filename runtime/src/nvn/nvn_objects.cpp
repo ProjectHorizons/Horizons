@@ -315,12 +315,12 @@ void TextureInitialize(CPU& c) {  // NVNboolean (NVNtexture*, const NVNtextureBu
         std::lock_guard lk(objects_lock());
         pool_textures()[t.pool].insert(guest);
     }
-    // Packaged (BNTX) textures were tiled offline with a block height often one step below the default. The layout
-    // the builder returns does not carry it (it reads 1), so it only says "packaged", and the block height is a fit to
-    // BNTX textures: the smallest power of two >= rows * 3 / 32, at most 16 GOBs.
-    uint64_t layout = driver(c, "nvnTextureBuilderGetPackagedTextureLayout", {builder});
-    if (layout >= kModuleBase && layout < kKernelBase + kKernelSize) layout = ld<uint64_t>(layout);
-    if (layout) {
+    // A packaged texture was tiled offline, with a block height often one step below the default. The getter
+    // (sdk+4d0640) writes the game's NVNpackagedTextureLayout, 12 bits of the builder's +0x54, to its second argument
+    // and returns whether one was set. In 3.0.3 only main+37c1340 sets one. What those bits mean is not traced yet, so
+    // the block height is a fit: the smallest power of two >= rows * 3 / 32, at most 16 GOBs.
+    auto* layout = as<uint32_t>(scratch(c, 4));
+    if (driver(c, "nvnTextureBuilderGetPackagedTextureLayout", {builder, uint64_t(layout)}) & 0xf) {
         uint32_t bw = 1, bh = 1, bytes = 0;
         format_block(t.format, bw, bh, bytes);
         uint32_t rows = (t.height + bh - 1) / bh, h = 1;
