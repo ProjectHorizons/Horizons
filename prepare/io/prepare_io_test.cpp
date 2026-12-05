@@ -862,6 +862,14 @@ static void test_archives() {
     CHECK(probe({s(g_tmp / "other.nup")}, quiet()).has("prepare.input.archive_no_game"));
     write_text(g_tmp / "junk.nx", "not an archive at all");
     CHECK(probe({s(g_tmp / "junk.nx")}, quiet()).has("prepare.input.archive_bad"));
+    for (const char* name : {"..\\..\\escape.bin", "C:escape.bin"}) {  // names that leave extract/ on Windows
+        Tree t = base_only;
+        t[std::string("romfs/") + name] = Bytes(4, 1);
+        write_file(g_tmp / "escape.nup", make_nup({{0, kAcnhProgramId, 0, t}}, false));
+        CHECK(probe({s(g_tmp / "escape.nup")}, quiet()).has("prepare.input.archive_bad"));
+        write_file(g_tmp / "escape.nx", make_nx(kAcnhProgramId, {{0, 0, 0, t}}, false));
+        CHECK(probe({s(g_tmp / "escape.nx")}, quiet()).has("prepare.input.archive_bad"));
+    }
 
     // NX: complete snapshots (the update holds the whole tree), a DLC snapshot naming its title.
     Tree upd = with_prefix(exefs, "exefs/");

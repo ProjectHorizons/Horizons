@@ -951,6 +951,22 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
         write_text(own / "extract" / "romfs" / "mine.txt", "mine");
         on.out = s(own);
         CHECK(run_prep(on).last.rc == 2 && fs::exists(own / "extract" / "romfs" / "mine.txt"));
+        // an unpack cut short (marked, not finished): redone, not refused
+        fs::remove_all(outn);
+        write_text(outn / "extract" / ".from_archive", "unpacking\n");
+        write_text(outn / "extract" / "romfs" / "half.bin", "half");
+        on.out = s(outn);
+        rn = run_prep(on);
+        CHECK(rn.last.rc == 0 && rn.log.find("unpacking ") != std::string::npos);
+        CHECK(tree(outn / "extract" / "romfs") == tree(in / "romfs"));
+        // an add-on folder picked beside a game-only archive: kept after the unpack
+        const fs::path solo = work / "in" / "ACNH solo.nup", beside = work / "in" / "01006F80023273E8";
+        write_file(solo, make_nup({{0, kAcnhProgramId, 0x30003, game}}, false));
+        fs::copy(hhp, beside, fs::copy_options::recursive);
+        fs::remove(beside / "Model" / "leftover.nca");
+        prep::Options ob = base_options(solo, work / "out_nup_beside", tool);
+        ob.inputs.push_back(s(beside));
+        CHECK(run_prep(ob).last.rc == 0 && tree(work / "out_nup_beside" / "aoc" / "1000") == tree(hhp));
     }
 
     std::vector<std::string> p;

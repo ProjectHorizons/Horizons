@@ -588,6 +588,9 @@ private:
             log("unpacking " + str(src) + " (" + np::detail::human_size(total) + ") into " + str(dest));
             fs::remove_all(dest, ec);
             if (ec) refuse("cannot empty " + str(dest) + ": " + ec.message());
+            // Marked as ours before the first file and matching no archive until the last: an unpack cut short is
+            // redone on the next run instead of being taken for someone else's files.
+            write_text_atomic(mark, "unpacking\n");
             uint64_t done = 0;
             for (const Job& j : jobs) {
                 const std::string item = str(j.to.lexically_relative(dest));
@@ -602,7 +605,10 @@ private:
             }
             write_text_atomic(mark, id);
         }
-        const std::vector<std::string> inputs{str(dest)};
+        // the unpacked game in the archive's place; the probe let only add-on folders be picked beside it
+        std::vector<std::string> inputs{str(dest)};
+        for (const std::string& s : o_.inputs)
+            if (!np::is_archive(str(u8(s).filename()))) inputs.push_back(s);
         r_ = np::probe(inputs, po);
         if (recover_add_ons(game_folder())) r_ = np::probe(inputs, po);
     }

@@ -22,6 +22,12 @@ namespace {
 constexpr uint64_t kAocBase = kAcnhProgramId + 0x1000;  // add-ons: 01006F8002327xxx
 constexpr int kMaxDepth = 64;
 
+// A name that stays inside the folder it is unpacked into on every system: no separator ('\\' too, for Windows), no
+// drive or stream (':'), no NUL, not '.' or '..'.
+bool plain_name(const std::string& n) {
+    return !n.empty() && n != "." && n != ".." && n.find_first_of(std::string("/\\:\0", 4)) == std::string::npos;
+}
+
 // The picked file, read at offsets.
 struct In {
     FILE* f = nullptr;
@@ -211,7 +217,7 @@ private:
     bool name(uint32_t off, uint32_t len, std::string& out) const {
         if (len == 0 || !in_range(off, len, pool_size_)) return false;
         out.assign(reinterpret_cast<const char*>(toc_.data() + pool_ + off), len);
-        return out.find('/') == std::string::npos && out != "." && out != ".." && out.find('\0') == std::string::npos;
+        return plain_name(out);
     }
     bool walk(uint64_t dir, const std::string& prefix, std::vector<ArchiveFile>& out, int depth, std::string& error) {
         if (dir >= dirs_ || depth > kMaxDepth) return error = "its table of contents is damaged (a folder)", false;
@@ -410,7 +416,7 @@ private:
             const uint64_t off = rd64(e), len = rd32(e + 8);
             if (len == 0 || !in_range(off, len, man_.size())) return error = "its manifest is damaged (a name)", false;
             std::string n(reinterpret_cast<const char*>(man_.data() + off), size_t(len));
-            if (n.find('/') != std::string::npos || n.find('\0') != std::string::npos || n == "." || n == "..")
+            if (!plain_name(n))
                 return error = "its manifest is damaged (a name)", false;
             out.push_back({std::move(n), i});
         }
