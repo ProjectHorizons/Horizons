@@ -72,7 +72,7 @@ your saves (the "user" folder inside your game folder) before playing.
 4. Keep it handy
    $KEEP
 
-Brazilian Portuguese and 60 FPS: the first start downloads the pt-BR fan translation and the files of the 60 FPS
+Brazilian Portuguese and 60 FPS: the first start copies the pt-BR fan translation and the files of the 60 FPS
 SpeedFix into your game folder (a few seconds, checked before use). Portuguese is then in the game's languages,
 and the game runs at 60 FPS at its normal speed. Without internet it starts normally and tries again the next day.
 
