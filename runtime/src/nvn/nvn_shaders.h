@@ -127,6 +127,31 @@ struct NvnMeaning {
     bool default_bank = false;  // texture handle bank given by the translator as "the texture bank" (-1), i.e. c[2]
 };
 
+// c[0], the NVN driver's constants, as far as the game's shaders read them (their c[0] loads in spirv/results.tsv and
+// the SPIR-V). nvnCommandBufferBindStorageBuffer (sdk+4dcd70) writes a graphics stage's descriptor n at
+// 0x110 + 0x100 * Maxwell stage + 0x10 * n: the stage table at sdk+916550, in 16-byte units.
+struct DriverConstants {
+    struct Descriptor {
+        uint64_t address;
+        uint32_t size;
+        uint32_t _pad_c;
+    };
+    uint8_t _unk_0[0x110];
+    Descriptor vertex_storage[16];    // Maxwell stage 0
+    Descriptor compute_uniforms[16];  // stage 1's place; compute reads its uniform blocks here, through storage buffers
+    Descriptor compute_storage[16];   // stage 2's place
+    uint8_t _unk_410[0x100];          // stage 3 (geometry)
+    Descriptor fragment_storage[16];  // stage 4
+    float max_point_size;             // read by vertex shaders; the 64 written is not traced to the driver
+    uint8_t _unk_614[0x9ec];
+};
+static_assert(offsetof(DriverConstants, vertex_storage) == 0x110);
+static_assert(offsetof(DriverConstants, compute_uniforms) == 0x210);
+static_assert(offsetof(DriverConstants, compute_storage) == 0x310);
+static_assert(offsetof(DriverConstants, fragment_storage) == 0x510);
+static_assert(offsetof(DriverConstants, max_point_size) == 0x610);
+static_assert(sizeof(DriverConstants) == 0x1000);
+
 struct DescriptorBinding {
     uint32_t set = 0, binding = 0;
     DescriptorType type = DescriptorType::UniformBuffer;
