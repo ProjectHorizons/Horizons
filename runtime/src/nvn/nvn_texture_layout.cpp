@@ -101,7 +101,7 @@ Layout compute(CPU& c, uint64_t builder) {
     uint32_t bh0 = default_block_height_gobs(div_up(height, f.block_h));
     auto* packaged = as<uint32_t>(scratch(c, 4));
     if (driver(c, "nvnTextureBuilderGetPackagedTextureLayout", {builder, uint64_t(packaged)}) & 0xf)
-        bh0 = 1u << std::min(*packaged & 0xf, 5u);  // at most 32 GOBs
+        bh0 = packaged_block_height_gobs(*packaged);
     for (uint32_t level = 0; level < levels; level++) {
         uint32_t w = std::max(1u, width >> level), h = std::max(1u, height >> level);
         uint32_t cols = div_up(w, f.block_w), rows = div_up(h, f.block_h);

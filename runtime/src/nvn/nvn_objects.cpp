@@ -8,6 +8,7 @@
 #include <set>
 
 #include "nvn.h"
+#include "nvn_tiling.h"
 #include "nvn_ultrawide.h"
 #include "platform.h"
 
@@ -321,7 +322,7 @@ void TextureInitialize(CPU& c) {  // NVNboolean (NVNtexture*, const NVNtextureBu
     // the driver puts it where its own default (sdk+5025e0) puts that log2 (sdk+4d10c8).
     auto* layout = as<uint32_t>(scratch(c, 4));
     if (driver(c, "nvnTextureBuilderGetPackagedTextureLayout", {builder, uint64_t(layout)}) & 0xf)
-        t.block_height_gobs = 1u << (*layout & 0xf);
+        t.block_height_gobs = packaged_block_height_gobs(*layout);
 
     // Swizzle: single-channel textures are often read through it (a font atlas in R8 read as alpha = R); without
     // it Vulkan returns alpha 1 and the text shaders cover the screen.
