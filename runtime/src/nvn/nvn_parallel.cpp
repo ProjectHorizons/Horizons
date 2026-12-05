@@ -17,7 +17,6 @@
 #endif
 #include <mutex>
 #include <thread>
-#include <unordered_set>
 #include <vector>
 
 #include "nvn_draw_state.h"
@@ -177,9 +176,8 @@ struct Job {
     size_t from = 0, to = 0;  // flat commands
     State state;              // the NVN state at `from`
     Targets st;
-    // The conditional render enables that came out off (render_condition), decided in order by the walk before the job
-    // is handed out.
-    std::unordered_set<const Cmd*> skip;
+    // Its conditional render enables' outcomes in order (render_condition), decided by the walk before it is handed out.
+    std::vector<bool> render_on;
     VkCommandBuffer cb = VK_NULL_HANDLE;
     bool bailed = false;
 };
@@ -225,7 +223,7 @@ void run_job(Job& j, int w) {
     const uint64_t t0 = plat::monotonic_ns(), c0 = thread_cpu_ns();
     (*t_parallel_worker) = true, (*t_bail) = false;
     (*t_worker_slot) = g_slot, (*t_worker_index) = w;
-    (*t_plan_off) = &j.skip;
+    (*t_planned_render) = {&j.render_on, 0};
     const bool worker_thread = replay_slot() != 0;
     static PerThread<uint64_t> submit_seen_pt;
     auto& submit_seen = *submit_seen_pt;
@@ -252,7 +250,7 @@ void run_job(Job& j, int w) {
         g_pstats.worker_cpu_ns.fetch_add(thread_cpu_ns() - c0, std::memory_order_relaxed);
     }
     (*t_parallel_worker) = false, (*t_bail) = false;
-    (*t_plan_off) = nullptr;
+    (*t_planned_render) = {};
 }
 
 void take_jobs(int w) {
@@ -335,7 +333,7 @@ void walk_state(Targets& st, size_t k) {
             break;
         case Cmd::SetRenderEnable:
             draw_command(none, c, *g_flat[k].list, st);
-            if (c.a[0] && !(*replay::g_state).render_enable) g_jobs.back().skip.insert(&c);
+            if (c.a[0]) g_jobs.back().render_on.push_back((*replay::g_state).render_enable);
             break;
         default: draw_command(none, c, *g_flat[k].list, st); break;  // state; ReportCounter writes its counter
     }
@@ -413,12 +411,12 @@ bool run_region(VkCommandBuffer& cb, Targets& st, size_t a, size_t b, uint64_t d
         const uint64_t b0 = plat::monotonic_ns();
         (*replay::g_state) = j.state;
         Targets jst = j.st;
-        (*t_plan_off) = &j.skip;  // the plan's decisions
+        (*t_planned_render) = {&j.render_on, 0};  // the plan's decisions
         cb = frame_cb(cb);
         draw_begin_worker(false);  // a new command buffer: nothing bound in it yet
         for (size_t k = j.from; k < j.to; k++) replay_flat(cb, jst, k);
         draw_end_rendering(cb, 0);
-        (*t_plan_off) = nullptr;
+        (*t_planned_render) = {};
         cb = frame_cut(cb);
         g_pstats.bail_ns += plat::monotonic_ns() - b0;
     }

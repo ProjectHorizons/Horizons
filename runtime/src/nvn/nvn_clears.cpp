@@ -8,7 +8,6 @@
 // pass as a fullscreen draw with that write mask (nvn_mask_clear.cpp). NX_CLEARS_SCISSOR=1: also clipped to the
 // scissor (vkCmdClearAttachments on its rectangle; off by default, see draw_clear). NX_CLEARS_NO_MASK=1: all-channel
 // clears (bisecting).
-#include <unordered_set>
 #include <algorithm>
 #include <cstdlib>
 #include <cstdio>
@@ -199,12 +198,12 @@ void clears_log() {
 // Clears run inside the render pass of the current targets (vkCmdClearAttachments), or become the loadOps of the
 // next one (above): on MoltenVK a transfer clear between passes is a Metal encoder of its own and makes the next pass
 // reload its targets. Depth and stencil clears honour the call's masks.
-PerThread<const std::unordered_set<const Cmd*>*> t_plan_off;
+PerThread<PlannedRender> t_planned_render;
 
 // A conditional SetRenderEnable (nvn_binds.cpp) read where the replay is. A parallel replay worker takes the decision
 // the plan made in order (walk_state): the reports after it may be written already.
 bool render_condition(const Cmd& c) {
-    if ((*t_plan_off)) return !(*t_plan_off)->count(&c);
+    if (PlannedRender& p = *t_planned_render; p.on) return p.next < p.on->size() ? (*p.on)[p.next++] : true;
     const uint8_t* p = replay::guest_bytes(c.a[0]);
     if (!p) return true;
     uint64_t v[3];
