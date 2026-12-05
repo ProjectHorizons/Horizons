@@ -177,13 +177,15 @@ struct Job {
     size_t from = 0, to = 0;  // flat commands
     State state;              // the NVN state at `from`
     Targets st;
+    // Its decisions taken in order by the walk, all of them before it is handed out: clear-on-bind clears to skip
+    // (clear_once_plan), conditional render enables that came out off (render_condition).
+    std::unordered_set<const Cmd*> skip;
     VkCommandBuffer cb = VK_NULL_HANDLE;
     bool bailed = false;
 };
 
 std::vector<Flat> g_flat;
 std::vector<Job> g_jobs;
-std::unordered_set<const Cmd*> g_skip;  // the region's clear-on-bind clears to skip (clear_once_plan)
 void* g_slot = nullptr;
 uint64_t g_mark = 0, g_serial = 0;
 
@@ -223,7 +225,7 @@ void run_job(Job& j, int w) {
     const uint64_t t0 = plat::monotonic_ns(), c0 = thread_cpu_ns();
     (*t_parallel_worker) = true, (*t_bail) = false;
     (*t_worker_slot) = g_slot, (*t_worker_index) = w;
-    (*t_clear_once_skip) = &g_skip;
+    (*t_clear_once_skip) = &j.skip;
     const bool worker_thread = replay_slot() != 0;
     static PerThread<uint64_t> submit_seen_pt;
     auto& submit_seen = *submit_seen_pt;
@@ -324,7 +326,7 @@ void walk_state(Targets& st, size_t k) {
         case Cmd::DrawElements: break;
         case Cmd::ClearColor:
         case Cmd::ClearDepthStencil:
-            if ((c.mask & kClearOnce) && clear_once_plan(st, c)) g_skip.insert(&c);
+            if ((c.mask & kClearOnce) && clear_once_plan(st, c)) g_jobs.back().skip.insert(&c);
             break;
         case Cmd::SetRenderTargets:
             replay_cmd(none, st, c, *g_flat[k].list);
@@ -332,6 +334,10 @@ void walk_state(Targets& st, size_t k) {
             for (uint32_t t = 0; t < st.color_count; t++)
                 if (st.colors[t]) image_of(st.colors[t]);
             if (st.depth) image_of(st.depth);
+            break;
+        case Cmd::SetRenderEnable:
+            draw_command(none, c, *g_flat[k].list, st);
+            if (c.a[0] && !(*replay::g_state).render_enable) g_jobs.back().skip.insert(&c);
             break;
         default: draw_command(none, c, *g_flat[k].list, st); break;  // state; ReportCounter writes its counter
     }
@@ -351,7 +357,7 @@ bool run_region(VkCommandBuffer& cb, Targets& st, size_t a, size_t b, uint64_t d
     static const uint64_t per_chunk = std::getenv("NX_PARALLEL_CHUNK") ? std::strtoull(std::getenv("NX_PARALLEL_CHUNK"), nullptr, 10) : 96;
     const uint64_t chunks = std::clamp<uint64_t>(draws / std::max<uint64_t>(per_chunk, 16), uint64_t(threads), 64);
     const uint64_t per = (draws + chunks - 1) / chunks;
-    g_jobs.clear(), g_skip.clear();
+    g_jobs.clear();
     g_jobs.reserve(chunks + 1);  // never reallocated while the workers read it
     g_slot = frame_current_slot();
     g_mark = replay_tls().mark, g_serial = replay_tls().serial;
@@ -409,7 +415,7 @@ bool run_region(VkCommandBuffer& cb, Targets& st, size_t a, size_t b, uint64_t d
         const uint64_t b0 = plat::monotonic_ns();
         (*replay::g_state) = j.state;
         Targets jst = j.st;
-        (*t_clear_once_skip) = &g_skip;  // the plan's clear-on-bind decisions
+        (*t_clear_once_skip) = &j.skip;  // the plan's decisions
         cb = frame_cb(cb);
         draw_begin_worker(false);  // a new command buffer: nothing bound in it yet
         for (size_t k = j.from; k < j.to; k++) replay_flat(cb, jst, k);

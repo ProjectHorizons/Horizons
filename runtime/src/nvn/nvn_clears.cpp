@@ -214,6 +214,17 @@ bool clear_once_repeat(const GpuImage* img, bool color) {
 
 PerThread<const std::unordered_set<const Cmd*>*> t_clear_once_skip;
 
+// A conditional SetRenderEnable (nvn_binds.cpp) read where the replay is. A parallel replay worker takes the decision
+// the plan made in order (walk_state): the reports after it may be written already.
+bool render_condition(const Cmd& c) {
+    if ((*t_clear_once_skip)) return !(*t_clear_once_skip)->count(&c);
+    const uint8_t* p = replay::guest_bytes(c.a[0]);
+    if (!p) return true;
+    uint64_t v[3];
+    std::memcpy(v, p, sizeof v);
+    return (v[0] == v[2]) == (c.n == 0);
+}
+
 // For the parallel replay's plan: the clear-on-bind's decision, taken in order (true: skipped).
 bool clear_once_plan(const Targets& t, const Cmd& c) {
     bool color = c.op == Cmd::ClearColor;
@@ -231,6 +242,7 @@ void draw_clear(VkCommandBuffer cb, const Targets& t, const Cmd& c) {
     GpuImage* img = guest ? image_of(guest) : nullptr;
     if (!img || color != (img->aspect == VK_IMAGE_ASPECT_COLOR_BIT)) return;
     if (color && !(c.mask & 0xF)) return;  // no channel enabled
+    if (!(*replay::g_state).render_enable) return;  // SetRenderEnable gates clears as it does draws
     if (c.mask & kClearOnce) {  // a clear-on-bind: the first of this image (and aspect) in the frame only
         // A parallel replay worker (or the replay thread redoing a chunk a worker gave up): decided in order by the
         // replay thread when it planned the chunk.

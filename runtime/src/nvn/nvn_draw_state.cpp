@@ -40,7 +40,7 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
             if (c.i[0] >= 0 && c.i[0] < kStages && c.i[1] >= 0 && c.i[1] < 16) s.images[c.i[0]][c.i[1]] = c.a[0];
             break;
         case Cmd::DispatchCompute: dispatch_call(cb, c); break;
-        case Cmd::SetRenderEnable: s.render_enable = c.n != 0; break;
+        case Cmd::SetRenderEnable: s.render_enable = c.a[0] ? render_condition(c) : c.n != 0; break;
         case Cmd::SetScissor:
             std::memcpy(s.scissor, c.i, sizeof s.scissor), s.has_scissor = true;
             break;
@@ -141,7 +141,9 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
                 // NX_FAKE_GPU_TIME=1: every report of a submit carries the submit's start (a GPU with no cost):
                 // the game picks its present interval from the timings it measures (bisecting its 30 fps mode).
                 static const bool fake = std::getenv("NX_FAKE_GPU_TIME") != nullptr;
-                CounterData v{.counter = ++reports, .timestamp = fake ? submit_start_ns() : plat::monotonic_ns()};
+                // The timestamps (types 0 and 0x10) carry a counter of 0: the driver's semaphore payload (sdk+4ee220).
+                uint64_t counter = c.n == 0 || c.n == 0x10 ? 0 : ++reports;
+                CounterData v{.counter = counter, .timestamp = fake ? submit_start_ns() : plat::monotonic_ns()};
                 std::memcpy(p, &v, sizeof v);
                 dedup_invalidate(p, sizeof v);
                 written_cpu_write(p, sizeof v);
