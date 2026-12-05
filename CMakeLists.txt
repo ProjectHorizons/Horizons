@@ -4,7 +4,7 @@ if(WIN32)
     # Compiler arguments through response files: Bitdefender stalls each compiler process whose command line has
     # vcpkg's installed/<triplet>/include.
     set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
-    enable_language(RC)  # assets/acnhrecomp.rc: the executables' icon
+    enable_language(RC)  # assets/projecthorizons.rc: the executables' icon
     # clang-cl + Ninja uses cmake_llvm_rc (preprocess via clang-cl, then rc.exe). That path breaks here
     # ("Empty resource compilation command", literal -I SOURCE_DIR). Compile .rc with rc.exe instead.
     function(nx_add_windows_rc target rc_relpath)
@@ -14,14 +14,14 @@ if(WIN32)
         set(_rc "${CMAKE_SOURCE_DIR}/${rc_relpath}")
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             set(_rc_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir/assets")
-            set(_rc_res "${_rc_dir}/acnhrecomp.rc.res")
+            set(_rc_res "${_rc_dir}/projecthorizons.rc.res")
             file(MAKE_DIRECTORY "${_rc_dir}")
             add_custom_command(
                 OUTPUT "${_rc_res}"
                 COMMAND "${CMAKE_RC_COMPILER}" /nologo /fo "${_rc_res}" "${_rc}"
                 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/assets"
-                DEPENDS "${_rc}" "${CMAKE_SOURCE_DIR}/assets/acnhrecomp.ico"
-                COMMENT "Building RC object acnhrecomp.rc.res"
+                DEPENDS "${_rc}" "${CMAKE_SOURCE_DIR}/assets/projecthorizons.ico"
+                COMMENT "Building RC object projecthorizons.rc.res"
                 VERBATIM)
             target_sources(${target} PRIVATE "${_rc_res}")
         else()
@@ -259,10 +259,10 @@ if(NX_TESTS AND NOT ANDROID)
         set(_driver_classes "${CMAKE_BINARY_DIR}/driver_file_classes")
         file(MAKE_DIRECTORY "${_driver_classes}")
         add_test(NAME driver_file_build COMMAND "${NX_JAVAC}" -encoding UTF-8 -nowarn -d "${_driver_classes}"
-                 "${CMAKE_SOURCE_DIR}/android/java/io/github/acnhrecomp/DriverFile.java"
+                 "${CMAKE_SOURCE_DIR}/android/java/io/github/projecthorizons/DriverFile.java"
                  "${CMAKE_SOURCE_DIR}/tests/DriverFileTest.java")
         add_test(NAME driver_file COMMAND "${NX_JAVA}" -cp "${_driver_classes}"
-                 io.github.acnhrecomp.DriverFileTest "${CMAKE_BINARY_DIR}")
+                 io.github.projecthorizons.DriverFileTest "${CMAKE_BINARY_DIR}")
         set_tests_properties(driver_file_build PROPERTIES FIXTURES_SETUP driver_file_classes)
         set_tests_properties(driver_file PROPERTIES FIXTURES_REQUIRED driver_file_classes)
     endif()
@@ -360,8 +360,8 @@ string(SHA1 NX_GAME_ABI "${NX_ABI_TEXT}")
 string(SUBSTRING "${NX_GAME_ABI}" 0 12 NX_GAME_ABI)
 
 # The launcher (launcher/): the program a player opens first. It has no game code, so it builds from a plain
-# checkout (cmake --build <dir> --target acnhrecomp_launcher) and leaves the game's targets as they are.
-option(NX_LAUNCHER "Build the first-run launcher (acnhrecomp_launcher)" ON)
+# checkout (cmake --build <dir> --target projecthorizons_launcher) and leaves the game's targets as they are.
+option(NX_LAUNCHER "Build the first-run launcher (projecthorizons_launcher)" ON)
 if(NX_LAUNCHER AND NOT ANDROID)
     include(launcher/launcher.cmake)
     include(prepare/io/io.cmake)  # preparing the game folder: the player's ExeFS and RomFS, the packs
@@ -706,8 +706,8 @@ else()
     find_package(SDL3 REQUIRED CONFIG)
     find_path(NX_VULKAN_INCLUDE vulkan/vulkan.h HINTS "${NX_VULKAN_SDK}/Include")
     add_executable(${NX_GAME} ${NX_RUNTIME_SOURCES} runtime/src/platform_win.cpp runtime/src/platform_sdl.cpp
-                   runtime/src/app_icon.cpp assets/acnhrecomp.manifest runtime/src/memguard_win.cpp)
-    nx_add_windows_rc(${NX_GAME} assets/acnhrecomp.rc)
+                   runtime/src/app_icon.cpp assets/projecthorizons.manifest runtime/src/memguard_win.cpp)
+    nx_add_windows_rc(${NX_GAME} assets/projecthorizons.rc)
     # Parsing these again took most of the runtime's compile time. Each file still includes what it uses: the other
     # platforms build without this.
     target_precompile_headers(${NX_GAME} PRIVATE

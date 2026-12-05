@@ -20,7 +20,7 @@ XCI are ever used.
    debug settings), into one folder as `exefs/` and `romfs/`; the add-on (Happy Home Paradise), extracted the same
    way, as `aoc/1000/` beside them or picked on the phone.
 2. Copy that folder to the phone (about 11 GB; e.g. to `ACNH` on the memory card).
-3. Install `ACNHRecomp-<version>-android.apk` from the
+3. Install `ProjectHorizons-<version>-android.apk` from the
    [releases](https://github.com/ProjectHorizons/Horizons/releases), open **Project Horizons**, choose *Choose the game folder*
    and pick that folder (the app asks once for access to all files).
 4. The app sees the extracted files and opens *Prepare the game*: their check (version 3.0.3, the RomFS whole, what
@@ -69,7 +69,7 @@ tools/android/android_install.sh --save      # --save: also your computer's save
 
 It builds the app and `libacnh_game.so` (the first build compiles the whole game: 30-60 min), installs the app and
 copies the game folder to the phone: the app's folder on the memory card when there is one
-(`Android/data/io.github.acnhrecomp/files`), else the phone's own storage. The copy can be interrupted and run
+(`Android/data/io.github.projecthorizons/files`), else the phone's own storage. The copy can be interrupted and run
 again: it resumes, and later runs re-send only what changed (the phone's own settings are kept).
 
 Or step by step:
@@ -111,7 +111,7 @@ The pt-BR translation: install it on the computer as for the desktop version (th
 To continue the island you play on the computer, copy its save to the phone (with the game closed on both):
 
 ```sh
-D=/storage/<card>/Android/data/io.github.acnhrecomp/files   # adb shell ls /storage to find <card>
+D=/storage/<card>/Android/data/io.github.projecthorizons/files   # adb shell ls /storage to find <card>
 adb push private/acnh/user/device_save "$D/user/"
 adb push private/acnh/users.txt "$D/"
 ```
@@ -235,7 +235,7 @@ the game for lack of memory can look like a driver that ends it; the game's own 
 - **The home screen says the folder has no prepared game**: it lacks `libacnh_game.so` or `analysis/main.bin`, and
   the extracted `exefs/` and `romfs/` too: pick the folder that has them, or run `tools/android/push_android.sh` again.
 - **The preparation on the phone stopped**: its screen says why; the whole log is `.import/prepare.log` in the game
-  folder (or `Android/data/io.github.acnhrecomp/files/prepare.log`), and `adb logcat -s acnh_prepare` shows it live.
+  folder (or `Android/data/io.github.projecthorizons/files/prepare.log`), and `adb logcat -s acnh_prepare` shows it live.
 - **The game freezes and closes with "GPU hang" in `nx.log`**: put `NX_GPU_CHECKPOINTS=1` in `config.txt` (a little
   slower) and do the same thing again. The `checkpoints:` lines at the end of `nx.log` then say which work the GPU
   never finished: send that file.

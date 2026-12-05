@@ -56,19 +56,18 @@ shader translator is not downloaded: its three DLLs are in `third_party/ryubing/
 
 ### Release packages
 
-The [releases](https://github.com/ProjectHorizons/Horizons/releases) hold no part of the game and need no compiler. The
-files keep the project's former name (`ACNHRecomp-<version>-...`) so older launchers find their updates.
+The [releases](https://github.com/ProjectHorizons/Horizons/releases) hold no part of the game and need no compiler.
 
 | File | System |
 |---|---|
-| `ACNHRecomp-<version>-windows-x64.zip` | Windows 10/11 x64 |
-| `ACNHRecomp-<version>-macOS-arm64.zip` | macOS 15+, Apple Silicon |
-| `ACNHRecomp-<version>-linux-x64.tar.gz` | Linux x86-64, glibc 2.35+ |
-| `ACNHRecomp-<version>-android.apk` | Android 10+, Snapdragon ([docs/ANDROID.md](ANDROID.md)) |
+| `ProjectHorizons-<version>-windows-x64.zip` | Windows 10/11 x64 |
+| `ProjectHorizons-<version>-macOS-arm64.zip` | macOS 15+, Apple Silicon |
+| `ProjectHorizons-<version>-linux-x64.tar.gz` | Linux x86-64, glibc 2.35+ |
+| `ProjectHorizons-<version>-android.apk` | Android 10+, Snapdragon ([docs/ANDROID.md](ANDROID.md)) |
 
 1. Unpack the package into a folder of your own.
 2. Start the launcher: `Project Horizons Launcher.exe` on Windows (SmartScreen: *More info* > *Run anyway*);
-   `Start ACNHRecomp.command` the first time on macOS (the app is not signed by Apple); `./Start ACNHRecomp.sh` on
+   `Start Project Horizons.command` the first time on macOS (the app is not signed by Apple); `./Start Project Horizons.sh` on
    Linux.
 3. Choose **Prepare the game from your extracted files** (or a game folder prepared before). The game starts.
 4. The home page's **Add to desktop** (Windows, Linux) or **Install in Applications** (macOS) makes a shortcut.
@@ -83,7 +82,7 @@ a game folder of its own, so export your island from the old one first.
 ### From the repository
 
 ```sh
-git clone <this repository> ACNHRecomp && cd ACNHRecomp
+git clone <this repository> Horizons && cd Horizons
 tools/launcher.sh                                   # builds and opens the launcher, which runs the setup for you
 python3 tools/setup_acnh.py --game ~/ACNH-game      # or the setup alone (Windows: py tools\setup_acnh.py ...)
 ```

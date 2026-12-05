@@ -124,7 +124,7 @@ void make_network(const ldn::NetworkConfig& cfg, const ldn::SecurityConfig& sec,
     uint8_t r[8];
     random_bytes(r, 8);
     char ssid[33];
-    std::snprintf(ssid, sizeof ssid, "ACNHRecomp%02x%02x%02x%02x", r[0], r[1], r[2], r[3]);
+    std::snprintf(ssid, sizeof ssid, "ProjectHorizons%02x%02x%02x%02x", r[0], r[1], r[2], r[3]);
     common.ssid.length = uint8_t(std::strlen(ssid));
     std::memcpy(common.ssid.name, ssid, std::strlen(ssid));
     common.channel = cfg.channel ? cfg.channel : 6;

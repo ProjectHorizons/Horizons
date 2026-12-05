@@ -36,7 +36,7 @@ ACNHRecomp-Importer v1.0.7 (`src/nxcore_api.cpp`): its stages after the extracti
 | Shaders | the shader tool: `spirv_harness --prepare <romfs> analysis/main.bin --out .import/shaders_extracted --spirv spirv --jobs N --no-val`; kept only when converted for this main (`.import/shaders.build_id`; a folder from before it: `game.ini`'s build id, when it was complete), else `spirv/` and `spirv.pak` are made again |
 | Packs | `romfs.pak` from the player's RomFS (packages left out; not with `--in-place`; kept when packed for this main, `.import/romfs.pak.build_id`, from a RomFS of the same files), `aoc/<index>/` copies of the add-ons, `spirv.pak` (the packed `.spv` then go; `spirv/summary.txt` and `results.tsv` stay). The folder's own `romfs.pak` as the RomFS is refused when packed for another main (a change of version cut short) |
 | Compile | `game/<platform>/` for each platform chosen (`gamelib/`); if it fails with the variant, main again without it and every platform again, except when the toolchain itself is at fault; a library of a platform not chosen, built from another main, is removed; then `gen/` goes |
-| Finish | `game.ini` (first line names ACNHRecomp; `title`, `version`, `build_id`), `.import/index.tsv` (the loose files: the RomFS in place, the add-ons) and `.import/complete` (a stage that replaces what a finished folder holds, an add-on, `romfs.pak`, the shaders, takes it away first) |
+| Finish | `game.ini` (first line names Project Horizons; `title`, `version`, `build_id`), `.import/index.tsv` (the loose files: the RomFS in place, the add-ons) and `.import/complete` (a stage that replaces what a finished folder holds, an add-on, `romfs.pak`, the shaders, takes it away first) |
 
 `--in-place` (taken on its own when the RomFS already is the game folder's `romfs/`): the RomFS stays loose where it
 is, as the game folder's `romfs/` or `extract/romfs/`; `--out` defaults to the folder holding it. An add-on whose
@@ -48,11 +48,11 @@ replaces is kept as `aoc/<n>.old`);
 there is one (`tools/make_fake_gen.py`'s stand-in).
 
 The stages overwrite and delete `gen/` and `spirv/`, so a game folder (in place or not) whose `gen/` or `spirv/` the
-preparation did not make is refused: they carry its mark (`.acnhrecomp_prepare`), or `gen/recomp_source.txt`, or are in
-a folder a preparation finished before (`game.ini` naming ACNHRecomp, `.import/`). `tools/setup_acnh.py`'s data folder
+preparation did not make is refused: they carry its mark (`.projecthorizons_prepare`), or `gen/recomp_source.txt`, or are in
+a folder a preparation finished before (`game.ini` naming Project Horizons, `.import/`). `tools/setup_acnh.py`'s data folder
 (`extract/romfs/` and a `gen/` that is `NX_GEN_DIR`) is such a folder.
 
-The folder is the one ACNHRecomp-Importer wrote, played the same way: the launcher's `prepared_folder()` takes both
+The launcher's `prepared_folder()` takes the folder
 (`launcher/files.cpp`), the player loads `game/<platform>/` (`runtime/src/game_folder.cpp`), `analysis/` (`loader.cpp`),
 `romfs.pak` or `romfs/` and `aoc/<n>/` (`hle_fs.cpp`), `spirv.pak` (`nvn_shaders.cpp`).
 
@@ -80,18 +80,18 @@ From the Importer's `src/gamelib/` (its runtime copies were identical to `runtim
 
 - zig 0.17.0: `tools/fetch_zig.py <host> <dest>` (x86_64-linux, aarch64-linux, x86_64-windows, aarch64-macos), checked
   against ziglang.org's SHA-256 and trimmed to the four targets (about 335 MB, 12,000 files). The release carries it
-  as `tools/zig/` beside the launcher and `acnh_prepare` (in ACNHRecomp.app: `Contents/Resources/tools/zig/`; Android:
+  as `tools/zig/` beside the launcher and `acnh_prepare` (in ProjectHorizons.app: `Contents/Resources/tools/zig/`; Android:
   `libzig.so` in the APK's native libraries, `--android` trimming its lib folder to the phone's own platform, about
   75 MB, unpacked from the APK's `assets/zig-lib.zip` with its `sizes.txt`: `--zig-lib`).
 - The shader tool: `tools/build_shader_tool.py <rid> <dest>` builds `tools/shader_tool` NativeAOT (one
   executable of about 5 MB, no .NET needed where it runs; .NET 10 SDK to build it), carried as `tools/shaders/`
-  (in ACNHRecomp.app: `Contents/Resources/tools/shaders/`; Android: `linux-bionic-arm64`, `libspirv_harness.so` in the
+  (in ProjectHorizons.app: `Contents/Resources/tools/shaders/`; Android: `linux-bionic-arm64`, `libspirv_harness.so` in the
   APK). `tools/package_release_*.sh` put both there.
 
 ## On Android (`prepare_jni.cpp`)
 
 The app prepares the game folder on the phone itself: `libacnh_prepare.so` (`nx_prepare_jni`, apart from the
-player's `libacnh.so`) gives `android/java/io/github/acnhrecomp/PrepareNative.java` the probe, `prep::start`,
+player's `libacnh.so`) gives `android/java/io/github/projecthorizons/PrepareNative.java` the probe, `prep::start`,
 `status` (with the log lines numbered, so the screen and the notification both read them) and `cancel`, as UTF-8
 requests and JSON answers. `Prepare.java` is the screen (the check translated, the game folder, the add-on, the
 stages), `PrepareService.java` the foreground service that runs it (wake lock, notification, the tools made ready);
@@ -137,7 +137,7 @@ reused. Change it whenever a change here changes the generated code.
   running, on Linux) and the same folder then prepared to its end; a recompile of the synthetic modules failing and
   tried without the variant first.
 - `prepare_launcher`: those folders through `launcher/files.cpp` (`check_file`, `build_contents`, and `find_build`
-  with the player beside it in the build folder); an Importer folder still accepted, others refused and told as one
+  with the player beside it in the build folder); a folder from another tool refused and told as one
   to prepare; the synthetic extraction checked and found as what to prepare from (`Kind::Extract`).
 - The launcher's pages, by hand: `NX_LAUNCHER_PAGE=prepare|preparing|choose` with `NX_LAUNCHER_PREPARE_IN`, `_DLC`,
   `_OUT`, `NX_LAUNCHER_PICK`, `NX_LAUNCHER_SHADER_TOOL=<build>/fake_shader_tool`, `NX_PREPARE_SKIP_RECOMP=1` (a

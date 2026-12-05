@@ -55,7 +55,7 @@ packages = {p: text(f"tools/package_release_{p}.sh") for p in ("linux", "win", "
 for name, sh in packages.items():
     check('cp recomplauncher.json "$R/recomplauncher.json"' in sh, f"package {name}: recomplauncher.json")
 for part, program in (("start", "acnh"), ("prepare", "acnh_prepare")):
-    check(m[part]["program"] == [program + ".exe", program, "ACNHRecomp.app/Contents/MacOS/" + program], part)
+    check(m[part]["program"] == [program + ".exe", program, "ProjectHorizons.app/Contents/MacOS/" + program], part)
     check(f'"$R/{program}.exe"' in packages["win"] and f'"$R/{program}"' in packages["linux"], f"{part}: packaged")
     check(f'"$M/{program}"' in packages["mac"], f"{part}: in the app")
 # The folder as NX_DATA_ROOT, which the player reads on every system (Windows' takes no argument).

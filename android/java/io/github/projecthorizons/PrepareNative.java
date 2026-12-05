@@ -1,7 +1,7 @@
 // The game folder's preparation on the phone: libacnh_prepare.so (prepare/prepare_jni.cpp, the stages of
 // prepare/prepare.h), apart from the player's libacnh.so. Text in and out as UTF-8: a request is "key=value" lines
 // (input=, dlc=, out=, in_place=1, platforms=, fps60=, zig=, zig_lib=, shader_tool=, cache=, log=), the answers JSON.
-package io.github.acnhrecomp;
+package io.github.projecthorizons;
 
 import org.json.JSONObject;
 

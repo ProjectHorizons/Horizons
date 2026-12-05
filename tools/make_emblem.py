@@ -7,8 +7,8 @@ draw the same shapes (theme_emblem, runtime/src/ui/theme.cpp), from runtime/src/
 The icons come from assets/icons/roundedIcon.png and circularIcon.png (draw); the shapes below still make the
 logo SVGs and emblem.inc.
 
-Writes assets/acnhrecomp.png (Linux, Discord Rich Presence), .ico (Windows, assets/acnhrecomp.rc), .icns (macOS,
-ACNHRecomp.app), assets/logo.svg and logo-dark.svg (README.md), runtime/src/app_icon_rgba.inc (the windows' icon,
+Writes assets/projecthorizons.png (Linux, Discord Rich Presence), .ico (Windows, assets/projecthorizons.rc), .icns (macOS,
+ProjectHorizons.app), assets/logo.svg and logo-dark.svg (README.md), runtime/src/app_icon_rgba.inc (the windows' icon,
 app_icon.cpp), runtime/src/ui/emblem.inc and android/res/mipmap-*/ic_launcher*.png.
 The logo's name (tools/emblem_name.txt) is Noto Sans Bold (SIL Open Font License 1.1), as outlines at 170 px: "Project"
 from (500, 225) on the first line, "Dodo" from (500, 405) on the second. Other words need another viewBox in logo().
@@ -192,10 +192,10 @@ def icns():
 
 def main():
     os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-    draw(512).save('assets/acnhrecomp.png', optimize=True)
+    draw(512).save('assets/projecthorizons.png', optimize=True)
     sizes = [16, 24, 32, 48, 64, 128, 256]
-    draw(256).save('assets/acnhrecomp.ico', sizes=[(s, s) for s in sizes], append_images=[draw(s) for s in sizes[:-1]])
-    with open('assets/acnhrecomp.icns', 'wb') as f:
+    draw(256).save('assets/projecthorizons.ico', sizes=[(s, s) for s in sizes], append_images=[draw(s) for s in sizes[:-1]])
+    with open('assets/projecthorizons.icns', 'wb') as f:
         f.write(icns())
     for name, colors in (('logo', (TILE, RUST)), ('logo-dark', (CREAM, CORAL))):
         with open(f'assets/{name}.svg', 'w') as f:

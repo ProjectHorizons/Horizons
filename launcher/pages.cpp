@@ -395,7 +395,7 @@ void recheck_files() {
 
 void refresh_save_profiles();
 
-// The game folder's library was built for another ACNHRecomp (the player would refuse it): prepared again first.
+// The game folder's library was built for another Project Horizons (the player would refuse it): prepared again first.
 bool g_build_stale = false;
 
 void set_build(const std::string& folder, bool remember) {
@@ -1170,7 +1170,7 @@ void go_files() {
 }
 
 // A release: the player is beside the launcher and plays a prepared game folder. Two ways in: prepare it here from the
-// ExeFS and RomFS extracted with an emulator, or choose one prepared before (by ACNHRecomp or ACNHRecomp-Importer).
+// ExeFS and RomFS extracted with an emulator, or choose one prepared before.
 void page_welcome_play() {
     heading(tr("launcher.welcome.title"), tr("launcher.welcome.text"));
     const bool can_prepare = prepare_built();
@@ -2020,7 +2020,7 @@ void prep_open(const std::vector<std::string>& inputs, const std::string& out, b
 }
 
 // A folder chosen as the game folder that is not one yet (a release): the files of a game the player extracted are
-// prepared where they are; a folder prepared without this computer's code (or for another ACNHRecomp) is prepared
+// prepared where they are; a folder prepared without this computer's code (or for another Project Horizons) is prepared
 // again, keeping what is right. False when it is neither (the reason is then said as before).
 bool prep_offer(const std::string& folder) {
     if (!prepare_built() || !is_dir(folder)) return false;
@@ -3644,7 +3644,7 @@ void page_home() {
     if (setup_supported() && !player)
         acts.push_back({"##rebuild", kIconHammer, kOrange, tr("launcher.home.rebuild"),
                         tr(can_rebuild ? "launcher.home.rebuild.desc" : "launcher.home.rebuild.unavailable"), can_rebuild, 1});
-    // The game folder's code built for another ACNHRecomp, or not for this computer: prepared again here, keeping the
+    // The game folder's code built for another Project Horizons, or not for this computer: prepared again here, keeping the
     // rest (prepare/README.md: run again on the same folder).
     const std::string folder = settings().get("launcher.build");
     const bool again = player && prepare_built() && is_prepared_folder(folder) &&

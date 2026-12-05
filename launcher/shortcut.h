@@ -1,11 +1,9 @@
-// Which shortcuts "Add to desktop" (desktop.cpp) may replace or remove: only those the launcher made itself, under its
-// name today (Project Horizons) or the ones it had before (Project Dodo; ACNHRecomp until 0.11.0), told by what they
-// hold and never by their file name. Anything else under those names is the player's: it stays, and the launcher says
-// so.
+// Which shortcuts "Add to desktop" (desktop.cpp) may replace: only those the launcher made itself, under its name
+// (Project Horizons), told by what they hold and never by their file name. Anything else under that name is the
+// player's: it stays, and the launcher says so.
 #pragma once
 
 #include <filesystem>
-#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -29,73 +27,62 @@ struct ShortcutInfo {
     std::wstring target, arguments, description;
 };
 
-// A .lnk as every release has made them: to a launcher (ACNHRecomp Launcher.exe before), in whichever folder (the
-// player may have moved it since), with no arguments.
+// A .lnk as the launcher makes them: to a launcher, in whichever folder (the player may have moved it since), with no
+// arguments.
 inline bool is_our_shortcut(const ShortcutInfo& s) {
-    if (!s.read || !s.arguments.empty()) return false;
-    if (s.description != L"" NX_PRODUCT_NAME && s.description != L"Project Dodo" && s.description != L"ACNHRecomp")
-        return false;
+    if (!s.read || !s.arguments.empty() || s.description != L"" NX_PRODUCT_NAME) return false;
     std::wstring file = s.target.substr(s.target.find_last_of(L"\\/") + 1);
     for (wchar_t& c : file)  // Windows names: the case does not matter
         if (c >= L'A' && c <= L'Z') c = wchar_t(c + 32);
-    return file == L"project horizons launcher.exe" || file == L"acnhrecomp launcher.exe";
+    return file == L"project horizons launcher.exe";
 }
 
 // A Mac's alias on the desktop: a symlink to exactly one of the two places the app is installed in.
 inline bool is_our_alias(const std::filesystem::path& alias, const std::filesystem::path& home) {
     std::error_code ec;
     const std::filesystem::path to = std::filesystem::read_symlink(alias, ec);  // an error for anything but a symlink
-    return !ec && (to.native() == std::filesystem::path("/Applications/ACNHRecomp.app").native() ||
-                   (!home.empty() && to.native() == (home / "Applications" / "ACNHRecomp.app").native()));
+    return !ec && (to.native() == std::filesystem::path("/Applications/ProjectHorizons.app").native() ||
+                   (!home.empty() && to.native() == (home / "Applications" / "ProjectHorizons.app").native()));
 }
 
-// The Linux .desktop file for the launcher `exe` in `dir` (its folder, ending in '/').
-inline std::string desktop_entry(std::string_view name, const std::string& dir,
-                                 std::string_view exe = NX_PRODUCT_NAME " Launcher") {
+// The Linux .desktop file for the launcher in `dir` (its folder, ending in '/').
+inline std::string desktop_entry(std::string_view name, const std::string& dir) {
     return "[Desktop Entry]\nType=Application\nName=" + std::string(name) +
            "\nComment=Animal Crossing: New Horizons, recompiled\n"
-           "Exec=\"" + dir + std::string(exe) + "\"\nPath=" + dir + "\nIcon=io.github.acnhrecomp\nTerminal=false\n"
-           "Categories=Game;\nStartupWMClass=io.github.acnhrecomp\n";
+           "Exec=\"" + dir + NX_PRODUCT_NAME " Launcher\"\nPath=" + dir + "\nIcon=io.github.projecthorizons\n"
+           "Terminal=false\nCategories=Game;\nStartupWMClass=io.github.projecthorizons\n";
 }
 
-// Whether a .desktop file's text is one of those, whole, for whichever folder: one the player changed (an option or
+// Whether a .desktop file's text is that one, whole, for whichever folder: one the player changed (an option or
 // a variable before the program, another icon) is not.
 inline bool is_our_desktop_entry(const std::string& text) {
     const std::string_view key = "\nPath=";
     const size_t at = text.find(key), end = at == std::string::npos ? at : text.find('\n', at + key.size());
     if (end == std::string::npos) return false;
     const std::string dir = text.substr(at + key.size(), end - at - key.size());
-    for (const char* name : {NX_PRODUCT_NAME, "Project Dodo", "ACNHRecomp"})
-        for (const char* exe : {NX_PRODUCT_NAME " Launcher", "ACNHRecomp Launcher"})  // the launcher's name before
-            if (text == desktop_entry(name, dir, exe)) return true;
-    return false;
+    return text == desktop_entry(NX_PRODUCT_NAME, dir);
 }
 
 // Taken: something is there that cannot be told to be the launcher's (another's, changed, or not readable); it stays.
 // Failed: anything else, also when it cannot be told whether something is there.
 enum class Placed { Made, Taken, Failed };
 
-// Makes the shortcut `now`, then removes `old` (those under the former names, {} for none) beside it. ours(path):
-// whether the launcher made what is there; make(path), a Placed: makes it, replacing one of ours. Unless it is Made
-// nothing is changed. Each of `old` goes only once `now` is made, and only if ours.
+// Makes the shortcut `now`. ours(path): whether the launcher made what is there; make(path), a Placed: makes it,
+// replacing one of ours. Unless it is Made nothing is changed.
 template <class Ours, class Make>
-Placed place_shortcut(const std::filesystem::path& now, std::initializer_list<std::filesystem::path> old, Ours ours,
-                      Make make) {
+Placed place_shortcut(const std::filesystem::path& now, Ours ours, Make make) {
     std::error_code ec;
     const std::filesystem::file_type there = std::filesystem::symlink_status(now, ec).type();
     if (there == std::filesystem::file_type::none) return Placed::Failed;  // an error: no access to the folder, ...
     if (there != std::filesystem::file_type::not_found && !ours(now)) return Placed::Taken;
-    if (const Placed made = make(now); made != Placed::Made) return made;
-    for (const std::filesystem::path& o : old)
-        if (ours(o)) std::filesystem::remove(o, ec);
-    return Placed::Made;
+    return make(now);
 }
 
 // The alias of the installed app on a Mac's desktop, in `desktop`.
 inline Placed place_alias(const std::filesystem::path& desktop, const std::filesystem::path& installed,
                           const std::filesystem::path& home) {
     return place_shortcut(
-        desktop / NX_PRODUCT_NAME, {desktop / "Project Dodo", desktop / "ACNHRecomp"},
+        desktop / NX_PRODUCT_NAME,
         [&](const std::filesystem::path& p) { return is_our_alias(p, home); },
         [&](const std::filesystem::path& p) {
             std::error_code ec;

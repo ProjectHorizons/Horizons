@@ -1,4 +1,4 @@
-// The game folder prepared by ACNHRecomp itself, from the ExeFS and RomFS the player extracted from their own copy of
+// The game folder prepared by Project Horizons itself, from the ExeFS and RomFS the player extracted from their own copy of
 // Animal Crossing: New Horizons 3.0.3 (no keys, no NSP or XCI, nothing decrypted): one job on a worker thread, which
 // the launcher (or acnh_prepare, prepare_cli.cpp) starts, polls and may cancel.
 //
@@ -8,9 +8,8 @@
 //   Shaders    spirv/: the game's shaders to SPIR-V (the shader tool: tools/shader_tool, built native)
 //   Packs      romfs.pak from the player's RomFS (unless in place), aoc/<index>/ for add-ons, spirv.pak
 //   Compile    game/<platform>/: the game's library for each platform chosen (gamelib/, with zig); gen/ goes after
-//   Finish     game.ini (its first line names ACNHRecomp) and .import/complete: launcher/files.cpp's prepared_folder()
+//   Finish     game.ini (its first line names Project Horizons) and .import/complete: launcher/files.cpp's prepared_folder()
 //
-// The folder is the one ACNHRecomp-Importer wrote, played the same way (README "The game folder", prepare/README.md).
 // Run again on the same folder, what is already right is kept: the libraries built from this main for this runtime,
 // romfs.pak, the shaders. Plain C++ and the OS's process calls: it builds for Android as for the desktop (the tools
 // are then the APK's libzig.so and libspirv_harness.so, run from the app's native library folder).

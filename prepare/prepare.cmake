@@ -11,7 +11,7 @@ endif()
 set(NX_PREPARE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 get_filename_component(NX_PREPARE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)  # the repository
 
-# What the game's library is compiled against, built into nx_gamelib (gamelib_data.inc): ACNHRecomp's own runtime
+# What the game's library is compiled against, built into nx_gamelib (gamelib_data.inc): Project Horizons' own runtime
 # headers and game_abi.cpp, the same files the player is built from, so the library's NX_GAME_ABI is the player's.
 # In pieces of 8000 characters: MSVC takes no single string literal over 16380 bytes (adjacent ones are joined).
 function(nx_embed out_var)  # nx_embed(<var> <name> <file> [<name> <file>]...)
@@ -98,9 +98,9 @@ else()
     endif()
     set(NX_PREPARE_TARGETS nx_gamelib nx_prepare acnh_prepare)
     # The launcher prepares the game folder itself (launcher/prepare_job.cpp): the stages on their worker thread.
-    if(TARGET acnhrecomp_launcher)
-        target_link_libraries(acnhrecomp_launcher PRIVATE nx_prepare)
-        target_compile_definitions(acnhrecomp_launcher PRIVATE NX_LAUNCHER_PREPARE)
+    if(TARGET projecthorizons_launcher)
+        target_link_libraries(projecthorizons_launcher PRIVATE nx_prepare)
+        target_compile_definitions(projecthorizons_launcher PRIVATE NX_LAUNCHER_PREPARE)
     endif()
 endif()
 
@@ -153,7 +153,7 @@ if(NX_TESTS AND NOT ANDROID)
              $<TARGET_FILE:fake_shader_tool> "${NX_PREPARE_ZIG_DIR}" "${Python3_EXECUTABLE}" "${NX_ZIG_HOST}")
     set_tests_properties(prepare_e2e_zig PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 RUN_SERIAL ON)
 
-    if(TARGET acnhrecomp_launcher)  # SDL3 found: launcher/files.cpp builds
+    if(TARGET projecthorizons_launcher)  # SDL3 found: launcher/files.cpp builds
         add_executable(prepare_launcher_test "${NX_PREPARE_DIR}/prepare_launcher_test.cpp"
                        "${NX_PREPARE_ROOT}/launcher/files.cpp" "${NX_PREPARE_ROOT}/runtime/src/ui/i18n.cpp")
         target_include_directories(prepare_launcher_test PRIVATE "${NX_PREPARE_ROOT}/launcher" "${NX_PREPARE_ROOT}/runtime/src")
