@@ -11,11 +11,11 @@ namespace nx {
 
 namespace {
 
-// nvnDeviceGetInteger(const NVNdevice*, NVNdeviceInfo pname, int* value).
-// Read out of the SDK 16.2 driver (sdk+451090: a jump table over pname 0..0x62, constants inline or from a second
-// table at sdk+440c80). 0, 1 are the API version (driver_api_version asks the game's own driver first). The
-// "provisional" ones are fields the real nvnDeviceInitialize fills in its device struct; their values are placeholders
-// until that init is read.
+// nvnDeviceGetInteger(const NVNdevice*, NVNdeviceInfo pname, int* value), as 3.0.3's driver answers it: sdk+4c61d0,
+// a jump table over pname 0..0x62, its constants from sdk+4b5f30. 0, 1 are the API version (driver_api_version asks
+// the driver first). The "provisional" ones are fields of the driver's device that its init (sdk+4c5330) copies from
+// NvRmGpuDeviceGetInfo, the GPU's own report through nvdrv: no game file holds them, so they stay placeholders until a
+// console's are dumped.
 const std::map<uint32_t, int32_t> kDeviceInfo = {
     {0, 0x37},
     {1, 0xf},
