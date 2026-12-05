@@ -265,7 +265,7 @@ struct ShaderInfo {
     // can also be bound in place (code GPU address + const_offset, 0x100-aligned). The SPIR-V declares every c[k] as
     // vec4[4096]; bind at least const_size rounded up to 16.
     std::vector<uint8_t> constants;
-    uint32_t local_size[3] = {1, 1, 1};  // compute: from control +0x748 (equals the SPIR-V's LocalSize)
+    uint32_t local_size[3] = {1, 1, 1};  // compute: ShaderControlSection::local_size (equals the SPIR-V's LocalSize)
     // dynamic_uniform_bindings and written_storage_bindings (nvn_spirv_patch.cpp), computed when the runtime cache
     // loads the shader so the replay has no lookup per draw. Unknown: computed on use.
     bool masks_known = false;

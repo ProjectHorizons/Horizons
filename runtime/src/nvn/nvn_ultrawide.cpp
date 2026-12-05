@@ -469,7 +469,8 @@ bool readable(uint64_t object, uint64_t size) {
 }
 
 bool is_projection(uint64_t object) {
-    return readable(object, 0xC0) && uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kProjectionVtable;
+    return readable(object, sizeof(sead::PerspectiveProjection)) &&
+           uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kProjectionVtable;
 }
 
 // Whether a projection is the 3D UI layer's (c3D_UI: the design editor's easel) or a copy the game made of it, whose
@@ -640,7 +641,8 @@ struct Ortho {
 std::unordered_map<uint64_t, Ortho> g_orthos;  // under g_cam_lock
 
 bool is_ortho(uint64_t object) {
-    return readable(object, 0xC0) && uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kOrthoVtable;
+    return readable(object, sizeof(sead::OrthoProjection)) &&
+           uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kOrthoVtable;
 }
 
 // One ortho projection for the wanted k (under g_cam_lock).
@@ -712,7 +714,8 @@ void uw_cameras(uint64_t present) {
                 std::fclose(fp);
                 std::remove(path.c_str());
                 const uint64_t pv = kModuleBase + kProjectionVtable, ov = kModuleBase + kOrthoVtable;
-                for (uint64_t a = kHeapBase; a + 0xC0 <= kHeapBase + heap_size(); a += 8) {
+                const uint64_t end = kHeapBase + heap_size() - sizeof(sead::PerspectiveProjection);
+                for (uint64_t a = kHeapBase; a <= end; a += 8) {
                     const uint64_t v = *reinterpret_cast<const uint64_t*>(a);
                     if (v != pv && v != ov) continue;
                     // An ortho's bounds print where a perspective's fovy, sin, cos and tan do.
