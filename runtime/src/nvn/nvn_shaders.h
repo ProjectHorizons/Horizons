@@ -149,7 +149,7 @@ struct DriverConstants {
     Descriptor compute_storage[16];   // stage 2's place
     uint8_t _unk_410[0x100];          // stage 3 (geometry)
     Descriptor fragment_storage[16];  // stage 4
-    float max_point_size;             // read by vertex shaders; the 64 written is not traced to the driver
+    float max_point_size;             // vertex shaders clamp gl_PointSize to it; sdk+4e9018 writes 2047.9375
     uint8_t _unk_614[0x9ec];
 };
 static_assert(offsetof(DriverConstants, vertex_storage) == 0x110);

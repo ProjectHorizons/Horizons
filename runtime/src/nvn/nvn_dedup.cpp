@@ -115,7 +115,7 @@ std::array<uint8_t, 0x1000> driver_constants(ShaderStage stage, int st) {
     } else {
         auto& storage = stage == ShaderStage::Fragment ? c0.fragment_storage : c0.vertex_storage;
         for (int n = 0; n < 16; n++) put(storage[n], (*g_state).storage[st][n]);
-        c0.max_point_size = 64.0f;
+        c0.max_point_size = 2047.9375f;
     }
     std::array<uint8_t, 0x1000> out;
     std::memcpy(out.data(), &c0, sizeof c0);
