@@ -546,8 +546,10 @@ private:
         std::error_code ec;
         const fs::path out = game_folder(), dest = out / "extract", mark = dest / ".from_archive";
         const fs::path src = fs::absolute(u8(r_.archive), ec);
+        // libc++ counts file times in __int128, which std::to_string has no overload for.
+        const long long mtime = fs::last_write_time(src, ec).time_since_epoch().count();
         const std::string id = str(src) + "\n" + std::to_string(fs::file_size(src, ec)) + "\n" +
-                               std::to_string(fs::last_write_time(src, ec).time_since_epoch().count()) + "\n";
+                               std::to_string(mtime) + "\n";
         if (read_text(mark, 4096) == id) {
             log("unpacked from " + str(src) + " before: kept");
         } else {
