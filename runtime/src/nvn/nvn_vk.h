@@ -470,9 +470,8 @@ inline bool worker_bail(const char* why = "other") {
     g_bail_reason.store(why, std::memory_order_relaxed);
     return true;
 }
-// nvn_clears.cpp: a worker's clear-on-bind decisions (the clears to skip), taken by the replay thread's plan.
-extern PerThread<const std::unordered_set<const Cmd*>*> t_clear_once_skip;
-bool clear_once_plan(const Targets& t, const Cmd& c);
+// nvn_clears.cpp: a worker's conditional render enables that came out off, decided by the replay thread's plan.
+extern PerThread<const std::unordered_set<const Cmd*>*> t_plan_off;
 std::recursive_mutex& cache_mutex();  // nvn_pipeline.cpp: views, layouts, samplers, pipelines
 
 namespace replay {

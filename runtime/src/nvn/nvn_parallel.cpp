@@ -177,8 +177,8 @@ struct Job {
     size_t from = 0, to = 0;  // flat commands
     State state;              // the NVN state at `from`
     Targets st;
-    // Its decisions taken in order by the walk, all of them before it is handed out: clear-on-bind clears to skip
-    // (clear_once_plan), conditional render enables that came out off (render_condition).
+    // The conditional render enables that came out off (render_condition), decided in order by the walk before the job
+    // is handed out.
     std::unordered_set<const Cmd*> skip;
     VkCommandBuffer cb = VK_NULL_HANDLE;
     bool bailed = false;
@@ -225,7 +225,7 @@ void run_job(Job& j, int w) {
     const uint64_t t0 = plat::monotonic_ns(), c0 = thread_cpu_ns();
     (*t_parallel_worker) = true, (*t_bail) = false;
     (*t_worker_slot) = g_slot, (*t_worker_index) = w;
-    (*t_clear_once_skip) = &j.skip;
+    (*t_plan_off) = &j.skip;
     const bool worker_thread = replay_slot() != 0;
     static PerThread<uint64_t> submit_seen_pt;
     auto& submit_seen = *submit_seen_pt;
@@ -252,7 +252,7 @@ void run_job(Job& j, int w) {
         g_pstats.worker_cpu_ns.fetch_add(thread_cpu_ns() - c0, std::memory_order_relaxed);
     }
     (*t_parallel_worker) = false, (*t_bail) = false;
-    (*t_clear_once_skip) = nullptr;
+    (*t_plan_off) = nullptr;
 }
 
 void take_jobs(int w) {
@@ -317,7 +317,7 @@ void replay_flat(VkCommandBuffer& cb, Targets& st, size_t k) {
     replay_cmd(cb, st, *g_flat[k].cmd, *g_flat[k].list);
 }
 
-// The state commands of [from, to) applied without drawing; the clear-on-bind decisions taken; counters written.
+// The state commands of [from, to) applied without drawing; the conditional render decisions taken; counters written.
 void walk_state(Targets& st, size_t k) {
     const Cmd& c = *g_flat[k].cmd;
     VkCommandBuffer none = VK_NULL_HANDLE;
@@ -325,9 +325,7 @@ void walk_state(Targets& st, size_t k) {
         case Cmd::DrawArrays:
         case Cmd::DrawElements: break;
         case Cmd::ClearColor:
-        case Cmd::ClearDepthStencil:
-            if ((c.mask & kClearOnce) && clear_once_plan(st, c)) g_jobs.back().skip.insert(&c);
-            break;
+        case Cmd::ClearDepthStencil: break;
         case Cmd::SetRenderTargets:
             replay_cmd(none, st, c, *g_flat[k].list);
             // Their images made now, in order: a worker may not make one.
@@ -415,12 +413,12 @@ bool run_region(VkCommandBuffer& cb, Targets& st, size_t a, size_t b, uint64_t d
         const uint64_t b0 = plat::monotonic_ns();
         (*replay::g_state) = j.state;
         Targets jst = j.st;
-        (*t_clear_once_skip) = &j.skip;  // the plan's decisions
+        (*t_plan_off) = &j.skip;  // the plan's decisions
         cb = frame_cb(cb);
         draw_begin_worker(false);  // a new command buffer: nothing bound in it yet
         for (size_t k = j.from; k < j.to; k++) replay_flat(cb, jst, k);
         draw_end_rendering(cb, 0);
-        (*t_clear_once_skip) = nullptr;
+        (*t_plan_off) = nullptr;
         cb = frame_cut(cb);
         g_pstats.bail_ns += plat::monotonic_ns() - b0;
     }
