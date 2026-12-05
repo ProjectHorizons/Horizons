@@ -2,8 +2,8 @@
 
 The game folder's preparation, inside Project Horizons: from the player's extracted ExeFS and RomFS, Project Horizons recompiles
 the modules, converts the shaders, compiles the game's library with a bundled zig and writes the game folder, with no
-ACNHRecomp-Importer and never keys, NSP or XCI (nothing here decrypts; a package lying beside the extracted files is
-said and left alone).
+ACNHRecomp-Importer. NSP and XCI files are read only when picked, with the player's prod.keys and title.keys
+(`io/package.cpp`); a package lying beside the extracted files is said and left alone.
 
 ```
 acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [--platforms this|all|linux-x64,windows-x64,macos-arm64,android-arm64]
@@ -11,6 +11,8 @@ acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [--platfor
              [--x86-level v2|v3]
 acnh_prepare GAME --out DIR ...      GAME: one folder holding exefs/ and romfs/ (or an emulator's dump folder)
 acnh_prepare FILE.nup|FILE.nx --out DIR ...   one NX or NUP file (io/archive.h), unpacked into DIR/extract/
+acnh_prepare FILE.nsp|FILE.xci... [--dlc FILE.nsp]... --prod-keys FILE [--title-keys FILE] --out DIR ...
+                                     the base game, update 3.0.3 and add-ons, decrypted and unpacked the same way
 ```
 
 The launcher runs the same stages (its Prepare page, `launcher/prepare_job.cpp`): the picks probed and their findings

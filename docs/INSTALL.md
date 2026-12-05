@@ -6,12 +6,17 @@
 
 The **ExeFS and RomFS of your own copy with update 3.0.3**, extracted with your emulator: in Ryujinx, right-click the
 game > *Extract Data* > *ExeFS*, and again > *RomFS*; in yuzu or Eden, right-click > *Dump RomFS* (Full), with *Dump
-ExeFS* on in the debugging settings. Any other version is refused. NSP, XCI and NCA files and keys are never read.
+ExeFS* on in the debugging settings. Any other version is refused.
 
 An **NX** ([nxformat](https://github.com/fab918/nxformat)) or **NUP** ([nup](https://github.com/a55uka/nup)) file
 works too: both hold an already decrypted dump as plain files, and one file can hold the base game, its updates and
 its add-ons. The newest update in it is applied and its add-ons are taken; it is unpacked into the game folder's
 `extract/`, where its RomFS stays (no `romfs.pak` beside it). An NX that holds the NCA packages themselves is refused.
+
+Your **NSP or XCI files** work too, with the keys dumped from your own console (Lockpick_RCM): first your `prod.keys`
+and, unless each NSP carries its ticket, your `title.keys`; then the base game, update 3.0.3 and, if you have them, the
+add-ons (Happy Home Paradise). They are decrypted in Project Horizons and unpacked into the game folder's `extract/`
+like an NX file; the keys are only read, never copied.
 
 The launcher's **Prepare the game from your extracted files** turns them into a game folder: it recompiles the game's
 code, converts the shaders and compiles the game for this computer (and, if you tick them, for other platforms,

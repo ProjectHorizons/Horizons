@@ -38,7 +38,8 @@ const char* const kRequiredDirs[] = {"Bcsv", "Effect", "Font", "Layout", "Messag
 // Files whose name the project knows, each read at boot: missing or empty, the RomFS is not whole.
 const char* const kKeyFiles[] = {"Shader/Park_UBER_All.Nin_NX_NVN.szs", "System/GSys/gsys_resource.Nin_NX_NVN.release.szs",
                                  "Pack/StaticParam.pack", "Font/ScalableFont.sarc.zs", "Movie/OpeningMovie.webm"};
-// Game packages: never read (no keys, no decryption here). ".xc0": the first part of a split XCI.
+// Game packages: never read from a folder picked; NSP and XCI picked themselves are (archive.h). ".xc0": the first
+// part of a split XCI.
 const char* const kContainerExts[] = {".nsp", ".xci", ".xc0", ".nsz", ".xcz", ".nca"};
 
 struct Text {
@@ -51,9 +52,9 @@ const Text kTexts[] = {
     {"prepare.input.missing", Severity::Error, "{} does not exist"},
     {"prepare.input.not_folder", Severity::Error, "{} is a file: pick the folder your emulator extracted into"},
     {"prepare.input.container", Severity::Error,
-     "{} is a game package (NSP, XCI, NSZ, XCZ or NCA). Project Horizons does not read those: extract the ExeFS and RomFS "
-     "with your emulator (Ryujinx: right-click the game, Extract Data; yuzu or Eden: Dump RomFS, and Dump ExeFS in "
-     "the debug settings), then pick the folders it wrote"},
+     "{} is a game package Project Horizons does not read (NSZ, XCZ, a part of a split XCI, or an NCA): pick the NSP "
+     "or XCI itself with your keys, or extract the ExeFS and RomFS with your emulator (Ryujinx: right-click the game, "
+     "Extract Data; yuzu or Eden: Dump RomFS, and Dump ExeFS in the debug settings), then pick the folders it wrote"},
     {"prepare.input.container_ignored", Severity::Warning,
      "{} is a game package (NSP, XCI, NSZ, XCZ or NCA): Project Horizons never reads those and leaves it where it is. The "
      "game is prepared from the extracted ExeFS and RomFS only (to extract them: Ryujinx, right-click the game, "
@@ -65,6 +66,14 @@ const Text kTexts[] = {
      "{} does not hold Animal Crossing: New Horizons (01006F8002326000) or an update of it"},
     {"prepare.input.archive_unreadable", Severity::Error, "{}: {}"},
     {"prepare.input.archive_others", Severity::Info, "{} also holds {} other title(s): left alone"},
+    {"prepare.input.keys_missing", Severity::Error,
+     "NSP and XCI files are encrypted: choose your prod.keys and title.keys first (dumped from your own Switch with "
+     "Lockpick_RCM)"},
+    {"prepare.input.package_bad", Severity::Error, "The NSP and XCI files cannot be read: {}"},
+    {"prepare.input.package", Severity::Info, "{}: {}"},  // what one NSP or XCI file holds
+    {"prepare.input.package_alone", Severity::Error,
+     "{} is neither an NSP nor an XCI file: pick the NSP and XCI files on their own (folders, NX and NUP files are "
+     "prepared on their own)"},
     {"prepare.input.archive_alone", Severity::Error,
      "Pick the NX or NUP file {} on its own: it holds the ExeFS and the RomFS (add-on folders can be added beside it)"},
     {"prepare.input.layout", Severity::Error,
@@ -349,10 +358,26 @@ public:
             else
                 game.push_back(u8(s));
         }
+        std::vector<std::string> packages;  // the NSP and XCI files picked, add-ons' too: one archive
+        for (const fs::path& p : game)
+            if (is_package(str(p.filename()))) packages.push_back(str(p));
+        for (const auto& [d, index] : dlc)
+            if (is_package(str(u8(d).filename()))) packages.push_back(d);
+        if (!packages.empty()) {
+            for (const fs::path& p : game)
+                if (!is_package(str(p.filename()))) add("prepare.input.package_alone", {str(p.filename())}, str(p));
+            for (const auto& [d, index] : dlc)
+                if (!is_package(str(u8(d).filename()))) dlc_paths_.push_back({u8(d), index, false});
+            from_archive(packages);
+            check_dlc();
+            archive_addons();
+            r_.ok = r_.count(Severity::Error) == 0;
+            return;
+        }
         for (const fs::path& p : game) {
             std::error_code ec;
             if (!is_archive(str(p.filename())) || !fs::is_regular_file(p, ec)) continue;
-            if (game.size() == 1) from_archive(p);
+            if (game.size() == 1) from_archive({str(p)});
             else add("prepare.input.archive_alone", {str(p.filename())}, str(p));
             for (const auto& [d, index] : dlc) dlc_paths_.push_back({u8(d), index, false});
             check_dlc();
@@ -471,16 +496,22 @@ private:
         romfs_ = ea ? b : a;
     }
 
-    // An NX or NUP file: what it holds, main's header and main.npdm, the RomFS's list; the files themselves are checked
-    // once the preparation has unpacked them.
-    void from_archive(const fs::path& p) {
-        const std::string name = str(p.filename()), ps = str(p);
+    // An NX or NUP file, or NSP and XCI files: what it holds, main's header and main.npdm, the RomFS's list; the files
+    // themselves are checked once the preparation has unpacked them.
+    void from_archive(const std::vector<std::string>& picked) {
+        const std::string ps = picked[0];
+        const std::string name = picked.size() == 1 ? str(u8(ps).filename()) : std::to_string(picked.size()) + " files";
+        const bool packages = is_package(ps);
+        if (packages && (opt_.prod_keys.empty() || opt_.title_keys.empty())) return add("prepare.input.keys_missing", {}, ps);
         std::string err;
-        archive_ = Archive::open(ps, err);
+        archive_ = open_archive(picked, opt_.prod_keys, opt_.title_keys, err);
+        if (!archive_ && packages) return add("prepare.input.package_bad", {err}, ps);
         if (!archive_) return add("prepare.input.archive_bad", {name, err}, ps);
         Archive& a = *archive_;
         r_.layout = Layout::Archive;
         r_.archive = ps;
+        r_.archive_files = picked;
+        for (const auto& [f, what] : a.parts) add("prepare.input.package", {str(u8(f).filename()), what}, f);
         if (!a.other_titles.empty())
             add("prepare.input.archive_others", {name, std::to_string(a.other_titles.size())}, ps);
         if (!a.has_game) return add("prepare.input.archive_no_game", {name}, ps);
@@ -550,7 +581,7 @@ private:
         if (!archive_ || !archive_->unreadable.empty()) return;  // said once (archive_unreadable): nothing to take
         for (const ArchiveAddon& ad : archive_->addons) {
             DlcInfo d;
-            d.path = r_.archive;
+            d.path = ad.from.empty() ? r_.archive : ad.from;
             d.title_id = ad.title_id;
             d.index = ad.title_id ? int(ad.title_id & 0xFFF) : -1;
             for (const ArchiveFile& f : ad.romfs) d.files++, d.bytes += f.size;

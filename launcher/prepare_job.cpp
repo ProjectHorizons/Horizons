@@ -132,6 +132,7 @@ struct ProbeJob {
     bool thread_busy = false;
     bool pending = false;  // a request the thread has not taken yet
     std::vector<std::string> inputs, dlc;
+    std::string prod_keys, title_keys;
     int requested = 0, answered = 0;
     nx::prepare::ProbeResult result;
 };
@@ -144,6 +145,7 @@ void probe_loop() {
     ProbeJob& j = probe_job();
     for (;;) {
         std::vector<std::string> inputs, dlc;
+        nx::prepare::ProbeOptions po;
         int serial = 0;
         {
             std::lock_guard lk(j.m);
@@ -152,9 +154,9 @@ void probe_loop() {
                 return;
             }
             inputs = j.inputs, dlc = j.dlc, serial = j.requested;
+            po.prod_keys = j.prod_keys, po.title_keys = j.title_keys;
             j.pending = false;
         }
-        nx::prepare::ProbeOptions po;
         po.dlc = dlc;
         nx::prepare::ProbeResult r = nx::prepare::probe(inputs, po);
         std::lock_guard lk(j.m);
@@ -164,10 +166,11 @@ void probe_loop() {
 
 }  // namespace
 
-void probe_start(const std::vector<std::string>& inputs, const std::vector<std::string>& dlc) {
+void probe_start(const std::vector<std::string>& inputs, const std::vector<std::string>& dlc,
+                 const std::string& prod_keys, const std::string& title_keys) {
     ProbeJob& j = probe_job();
     std::lock_guard lk(j.m);
-    j.inputs = inputs, j.dlc = dlc;
+    j.inputs = inputs, j.dlc = dlc, j.prod_keys = prod_keys, j.title_keys = title_keys;
     j.requested++;
     j.pending = true;
     if (!j.thread_busy) {
@@ -223,6 +226,7 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     prep::Options o;
     o.inputs = a.inputs;
     o.dlc = a.dlc;
+    o.probe.prod_keys = a.prod_keys, o.probe.title_keys = a.title_keys;
     o.out = a.out;
     o.platforms = a.platforms;
     o.variant_60fps = a.variant_60fps;
@@ -244,6 +248,7 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     std::string what;
     for (const std::string& i : a.inputs) what += " \"" + i + "\"";
     for (const std::string& d : a.dlc) what += " --dlc \"" + d + "\"";
+    if (!a.prod_keys.empty()) what += " --prod-keys \"" + a.prod_keys + "\" --title-keys \"" + a.title_keys + "\"";
     add_line("Project Horizons " NX_VERSION_STRING ": preparing" + what +
              (a.in_place ? std::string(" --in-place") : " --out \"" + a.out + "\"") +
              (a.variant_60fps ? "" : " --no-60fps"));
