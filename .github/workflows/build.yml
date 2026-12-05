@@ -3,8 +3,9 @@
 # ziglang.org checked against its SHA-256, and tools/shaders, the shader tool built here with .NET NativeAOT) with
 # acnh_prepare; nothing of the game. One per system, each built on the oldest one it should run on (about 100 MB
 # each, far under GitHub's 2 GB per release file). Run from the Actions tab (Build > Run workflow); each package is an
-# artifact of the run. Each pull request is built too, and pr-artifacts.yml comments the packages on it. A compiler
-# cache (ccache) and vcpkg's binary cache keep what the last run compiled.
+# artifact of the run. A pull request is built when asked (/build: build-command.yml), and pr-artifacts.yml comments the
+# packages on it. A compiler cache (ccache) and vcpkg's binary cache keep what the last run compiled; the daily run on
+# the default branch saves the caches every pull request's build restores.
 name: Build
 
 on:
@@ -14,6 +15,8 @@ on:
         description: "Version in the package names (empty: the commit's short hash)"
         required: false
         default: ""
+  schedule:
+    - cron: "23 4 * * *"
   pull_request:
     paths-ignore: ["docs/**", "**.md", "android/**", "tests/**", ".github/labeler.yml"]
 
@@ -33,6 +36,8 @@ env:
 jobs:
   version:
     name: Version
+    # A pull request's run builds nothing until /build re-runs it (build-command.yml).
+    if: github.event_name != 'pull_request' || github.run_attempt > 1
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}

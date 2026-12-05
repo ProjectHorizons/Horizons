@@ -15,7 +15,10 @@ permissions:
 
 jobs:
   comment:
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    # a pull request's first run builds nothing (build.yml): only a re-run, by /build, has packages
+    if: >-
+      github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt > 1
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:

@@ -247,6 +247,9 @@ static std::string save_in(const fs::path& dir) {
 
 static std::map<std::string, std::pair<int, std::string>> g_bad;  // what, how often, and where first
 static long g_runs = 0;
+// Part `g_part` of `g_parts` (ctest runs them at once): each kill point, in turn, is one part's.
+static int g_part = 0, g_parts = 1, g_next = 0;
+static bool mine() { return g_next++ % g_parts == g_part; }
 
 struct Case {
     std::string name;
@@ -447,7 +450,8 @@ static bool start_game(const Case& c, const std::string& where, int at, Kind kin
     return std::atoi(r.text.c_str()) > fails;
 }
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3) g_part = std::atoi(argv[1]), g_parts = std::atoi(argv[2]);
     g_root = fs::temp_directory_path() / ("nx_save_kill_" + std::to_string(getpid()));
     g_data_root = g_root.string();
     const fs::path from = g_root.string() + ".from", older = g_root.string() + ".older";
@@ -554,6 +558,7 @@ int main() {
         const int n = calls(Kind::Change), q = calls(Kind::Read);
         changes += n, reads += q;
         for (int at = 0; at < n; at++) {
+            if (!mine()) continue;
             const std::string call = "change " + std::to_string(at);
             for (const Kind kind : {Kind::Change, Kind::Read})
                 for (const int error : {EIO, EACCES})
@@ -581,7 +586,7 @@ int main() {
                 if (full || error == (at % 2 ? EACCES : EIO)) try_once(c, call + " fails: " + std::strerror(error), Mode::Fail, Kind::Change, at, error, false);
         }
         for (int at = 0; at < q; at += full ? 1 : 7)
-            try_once(c, "read " + std::to_string(at) + " fails", Mode::Fail, Kind::Read, at, EIO, false);
+            if (mine()) try_once(c, "read " + std::to_string(at) + " fails", Mode::Fail, Kind::Read, at, EIO, false);
     }
     std::error_code ec;
     for (const fs::path& p : {g_root, from, older}) fs::remove_all(p, ec);

@@ -1,0 +1,53 @@
+# The unit tests that need no game data (NX_TESTS: CMakeLists.txt, prepare/prepare.cmake) on each pull request, on
+# Linux; the tests that need the game's files are not registered without them. Daily on the default branch too, so
+# each pull request's run restores the compiler cache (ccache) that run saved.
+name: Tests
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * *"
+  pull_request:
+    paths-ignore: ["docs/**", "**.md", ".github/labeler.yml"]
+
+permissions:
+  contents: read
+
+concurrency:  # a pull request pushed again cancels the run of what it had
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tools
+        run: |
+          sudo apt-get install -y --no-install-recommends ninja-build
+          # modkit's gen_types: capstone (as tools/setup_acnh.py installs it) and lz4
+          pip install --user --break-system-packages -q capstone==5.0.7 lz4
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: tests-${{ github.job }}
+          max-size: 500M
+          evict-old-files: job  # keeps what this run used
+      # prepare_e2e_zig's zig (tools/fetch_zig.py, checked against its SHA-256): without the network the test is skipped
+      - uses: actions/cache@v6
+        with:
+          path: build/zig
+          key: zig-tests-${{ hashFiles('tools/fetch_zig.py') }}
+      - name: Build
+        env:
+          CC: clang
+          CXX: clang++
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNX_GAME=acnh -DNX_GEN_DIR="$PWD/build/no-gen" \
+                -DNX_TESTS=ON
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build -j --output-on-failure
