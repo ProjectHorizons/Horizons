@@ -297,7 +297,7 @@ void ReportCounter(CPU& c) {
 }
 
 // Our GPU timestamps are host nanoseconds: the conversions are identities.
-void GetTimestampInNanoseconds(CPU& c) { c.x[0] = c.x[1] ? ld<uint64_t>(c.x[1] + 8) : 0; }  // (device, counterData*)
+void GetTimestampInNanoseconds(CPU& c) { c.x[0] = c.x[1] ? as<CounterData>(c.x[1])->timestamp : 0; }  // (device, data*)
 void GetCurrentTimestampInNanoseconds(CPU& c) { c.x[0] = plat::monotonic_ns(); }
 
 

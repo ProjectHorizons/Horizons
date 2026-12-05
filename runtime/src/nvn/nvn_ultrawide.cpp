@@ -439,6 +439,7 @@ void uw_scan(uint64_t present) {
 // (shadow and cube-map views) is left alone; a field of view the game changes is followed.
 namespace {
 constexpr uint64_t kProjectionVtable = 0x4a65608;  // sead::PerspectiveProjection's vptr (main+)
+constexpr uint64_t kLayerRenderer = 0x59e9268;     // agl::lyr::Renderer::sInstance (main+)
 struct Camera {
     bool skip = false;                     // not widened (see projection_update)
     uint32_t aspect_set = 0, fov_set = 0;  // what was written last
@@ -472,9 +473,9 @@ bool is_projection(uint64_t object) {
 }
 
 // Whether a projection is the 3D UI layer's (c3D_UI: the design editor's easel) or a copy the game made of it, whose
-// near, far and field of view are the same. The game keeps the renderer at main+59e9268 (3.0.3).
+// near, far and field of view are the same.
 bool is_ui_projection(const sead::PerspectiveProjection* p) {
-    const auto* renderer = *as<agl::lyr::Renderer*>(kModuleBase + 0x59e9268);
+    const auto* renderer = *as<agl::lyr::Renderer*>(kModuleBase + kLayerRenderer);
     if (!readable(uint64_t(renderer), sizeof *renderer) || renderer->layer_capacity < 3) return false;
 
     if (!readable(uint64_t(renderer->layers), 3 * sizeof renderer->layers[0])) return false;
