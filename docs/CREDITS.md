@@ -36,4 +36,4 @@ Projects used or learned from:
   [IconFontCppHeaders](https://github.com/juliettef/IconFontCppHeaders) (zlib). See [docs/UI_DESIGN.md](UI_DESIGN.md).
 - [LASRecomp](https://github.com/peiikai/LASRecomp), [SwitchRecomp](https://github.com/bgyss/SwitchRecomp) and
   [uDPR](https://github.com/shatter9652/uDPR), studied before starting.
-- The authors of the Brazilian Portuguese fan translation, which this project can load but does not distribute.
+- Paulo, author of the Brazilian Portuguese fan translation, which this project ships with the author's permission.

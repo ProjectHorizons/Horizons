@@ -105,7 +105,7 @@ If the app was updated and the folder was prepared by an older version, the home
 `tools/android/android_install.sh` again (it rebuilds `libacnh_game.so` for the new app).
 
 The pt-BR translation: install it on the computer as for the desktop version (the setup installs a
-`*ptbr*.zip` found in the game folder or `private/translations/`); `push_android.sh` sends `mods/` with it.
+`*ptbr*.zip` found in the game folder, `private/translations/` or `assets/mods/`); `push_android.sh` sends `mods/` with it.
 
 ### Your save
 

@@ -113,11 +113,11 @@ std::string auto_empty(const std::string& v) { return v == "auto" ? "" : v; }
 std::string off_empty(const std::string& v) { return v == "off" ? "" : v; }
 std::string game_empty(const std::string& v) { return v == "game" ? "" : v; }
 
-// pt-BR is not a console language: the fan translation replaces the European Spanish files, so the console
-// language becomes "es" and the translation's files are layered over the RomFS (hle_fs.cpp, game.mods).
+// pt-BR is not a console language: the fan translation replaces the American English files, so the console
+// language becomes "en-US" and the translation's files are layered over the RomFS (hle_fs.cpp, game.mods).
 std::string game_language(const std::string& v) {
     if (v.empty() || v == "auto") return "";
-    if (v == "pt-BR") return "es";
+    if (v == "pt-BR") return "en-US";
     return v;
 }
 std::string handheld(const std::string& v) { return v == "handheld" ? "1" : "0"; }
