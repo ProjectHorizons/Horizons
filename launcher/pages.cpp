@@ -1826,6 +1826,47 @@ void log_view(float height, const std::vector<std::string>& lines = g_log) {
     ImGui::PopStyleColor();
 }
 
+// Stop drawn in the page (under the steps) this frame: the actions line leaves it out.
+bool g_stop_in_page = false;
+
+// The build's and the preparation's progress. In landscape the steps at the left with Stop under them, and at the right
+// the progress bar, the time and the log as tall as the steps; stacked when narrow, Stop in the actions line.
+void progress_layout(float fraction, bool failed, const std::string& times, const std::function<void()>& steps,
+                     const std::vector<std::string>& lines, bool running) {
+    const float avail = ImGui::GetContentRegionAvail().x;
+    g_stop_in_page = false;
+    if (g_portrait || avail <= S(780)) {
+        progress_bar(fraction, failed);
+        text_small(times.c_str());
+        ImGui::Dummy(ImVec2(0, S(2)));
+        steps();
+        section_line(tr("launcher.build.details"));
+        log_view(std::max(S(200), ImGui::GetContentRegionAvail().y - S(4) - actions_height()), lines);
+        return;
+    }
+    const float left = std::min(S(400), avail * 0.42f);
+    ImGui::BeginGroup();
+    ImGui::BeginChild("##left", ImVec2(left, 0), ImGuiChildFlags_AutoResizeY);
+    steps();
+    ImGui::EndChild();
+    const float steps_bottom = ImGui::GetItemRectMax().y;
+    if (running) {
+        const char* stop = tr("launcher.stop");
+        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (left - button_width(stop)) * 0.5f));
+        if (button(stop, kDanger)) g_confirm_stop = true;
+        g_stop_in_page = true;
+    }
+    ImGui::EndGroup();
+    ImGui::SameLine(0, S(16));
+    ImGui::BeginGroup();
+    progress_bar(fraction, failed);
+    text_small(times.c_str());
+    title_line(tr("launcher.build.details"));
+    log_view(std::max(S(120), steps_bottom - ImGui::GetCursorScreenPos().y), lines);
+    ImGui::EndGroup();
+}
+
 void page_build() {
     SetupState s = setup_state();
     setup_lines(g_log.size(), g_log);
@@ -1843,28 +1884,9 @@ void page_build() {
         heading(tr("launcher.build.stopped_title"), tr("launcher.build.cancelled"));
     else
         heading(tr("launcher.build.title"), tr("launcher.build.text"));
-    progress_bar(setup_progress(s), failed);
     std::string times = trf("launcher.build.elapsed", clock_text(s.elapsed));
     if (s.running && s.eta >= 0) times += "   ·   " + trf("launcher.build.eta", clock_text(s.eta));
-    text_small(times.c_str());
-    ImGui::Dummy(ImVec2(0, S(2)));
-    // Stages and log side by side, or stacked when narrow; the log under its heading ("Details").
-    float avail = ImGui::GetContentRegionAvail().x;
-    if (!g_portrait && avail > S(780)) {
-        float left = std::min(S(400), avail * 0.42f);
-        ImGui::BeginChild("##left", ImVec2(left, 0), ImGuiChildFlags_AutoResizeY);
-        stage_list(s, failed);
-        ImGui::EndChild();
-        ImGui::SameLine(0, S(16));
-        ImGui::BeginGroup();
-        title_line(tr("launcher.build.details"));
-        log_view(std::max(S(160), ImGui::GetContentRegionAvail().y - S(4) - actions_height()));
-        ImGui::EndGroup();
-    } else {
-        stage_list(s, failed);
-        section_line(tr("launcher.build.details"));
-        log_view(std::max(S(200), ImGui::GetContentRegionAvail().y - S(4) - actions_height()));
-    }
+    progress_layout(setup_progress(s), failed, times, [&] { stage_list(s, failed); }, g_log, s.running);
 }
 
 std::string log_text(const std::vector<std::string>& lines = g_log) {
@@ -1875,6 +1897,7 @@ std::string log_text(const std::vector<std::string>& lines = g_log) {
 
 void actions_build() {
     SetupState s = setup_state();
+    if (s.running && g_stop_in_page) return;  // Stop is under the steps: no line
     actions_line();
     if (s.running) {
         align_right({tr("launcher.stop")});
@@ -2503,9 +2526,6 @@ void page_preparing() {
         heading(tr("launcher.prep.stopped_title"), tr("launcher.prep.cancelled"));
     else
         heading(tr("launcher.prep.running_title"), tr("launcher.prep.running_text"));
-    progress_bar(float(s.overall), failed);
-    text_small(trf("launcher.build.elapsed", clock_text(s.elapsed)).c_str());
-    ImGui::Dummy(ImVec2(0, S(2)));
     if (failed) {  // what went wrong: the check's findings translated, else the stage's own words
         std::vector<const nx::prepare::Message*> errors;
         for (const nx::prepare::Message& m : s.messages)
@@ -2524,25 +2544,12 @@ void page_preparing() {
         ImGui::PopStyleColor();
         ImGui::Dummy(ImVec2(0, S(2)));
     }
-    const float avail = ImGui::GetContentRegionAvail().x;
-    if (!g_portrait && avail > S(780)) {
-        const float left = std::min(S(400), avail * 0.42f);
-        ImGui::BeginChild("##left", ImVec2(left, 0), ImGuiChildFlags_AutoResizeY);
-        prep_stage_list(s, failed);
-        ImGui::EndChild();
-        ImGui::SameLine(0, S(16));
-        ImGui::BeginGroup();
-        title_line(tr("launcher.build.details"));
-        log_view(std::max(S(160), ImGui::GetContentRegionAvail().y - S(4) - actions_height()), g_prep_log);
-        ImGui::EndGroup();
-    } else {
-        prep_stage_list(s, failed);
-        section_line(tr("launcher.build.details"));
-        log_view(std::max(S(200), ImGui::GetContentRegionAvail().y - S(4) - actions_height()), g_prep_log);
-    }
+    progress_layout(float(s.overall), failed, trf("launcher.build.elapsed", clock_text(s.elapsed)),
+                    [&] { prep_stage_list(s, failed); }, g_prep_log, s.running);
 }
 
 void actions_preparing() {
+    if (prepare_running() && g_stop_in_page) return;  // Stop is under the steps: no line
     actions_line();
     if (prepare_running()) {
         align_right({tr("launcher.stop")});
@@ -4366,9 +4373,11 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     g_footer.clear();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
     // A page that overflows by a few pixels only (rounding, the buttons' lip) does not scroll: the wheel would move
-    // the page by that much with nothing to see. Its overflow from the last frame.
+    // the page by that much with nothing to see. It grows by them instead, into the 33 px over the footer, so its end
+    // is not cut. Its overflow from the last frame.
     static float overflow[int(Page::Count)] = {};
     const bool still = overflow[int(g_page)] < S(12);
+    const float grow = still ? overflow[int(g_page)] : 0;
     // As the settings screen's page: one column as wide as the reference's (853 px), centred, at least 80 px from the
     // sides; its rows reach setting_line's inset past the text on either side (setting_line). Home, its two panels side by side,
     // takes the whole width.
@@ -4378,7 +4387,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         const float pad = std::max(S(24), (w - list_w) * 0.5f) - ImGui::GetStyle().WindowPadding.x + S(26.67f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, 0));
     }
-    ImGui::BeginChild("##page", ImVec2(0, std::max(S(40), footer_top - footer_extra - ImGui::GetCursorScreenPos().y)),
+    ImGui::BeginChild("##page", ImVec2(0, std::max(S(40), footer_top - footer_extra + grow - ImGui::GetCursorScreenPos().y)),
                       ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding,
                       still ? ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None);
     ImGui::PopStyleVar();
@@ -4417,7 +4426,10 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     }
     static const char* scroll = std::getenv("NX_LAUNCHER_SCROLL");  // tests: 0..1 of the page's scroll range
     if (scroll) ImGui::SetScrollY(ImGui::GetScrollMaxY() * float(std::atof(scroll)));
-    overflow[pi] = ImGui::GetScrollMaxY();
+    {  // against the page's height without `grow`: else growing would undo itself the next frame
+        const ImGuiWindow* page = ImGui::GetCurrentWindow();
+        overflow[pi] = std::max(0.0f, page->DC.CursorMaxPos.y - page->DC.CursorStartPos.y - (page->InnerRect.GetHeight() - grow));
+    }
     ImGui::EndChild();
     g_nav_section = 2;
     footer_extra = footer(in, guide_y, footer_top, connected);
