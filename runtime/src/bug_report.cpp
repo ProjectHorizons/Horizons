@@ -145,7 +145,7 @@ std::string write_bug_report(std::string& error) {
     char stamp[32];
     std::time_t t = std::time(nullptr);
     std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", std::localtime(&t));
-    fs::path dir = destination() / (std::string("ACNH-Recomp-report-") + stamp);
+    fs::path dir = destination() / (std::string("ProjectHorizons-report-") + stamp);
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec) return error = ec.message(), "";
