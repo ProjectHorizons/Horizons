@@ -11,5 +11,5 @@ start, and `tools/setup_acnh.py` installs it in a source build.
 - **Luau mods** ([modkit](../modkit/README.md)): a folder or zip with a `main.luau`. A script can do anything the game
   can, so it stays off until you turn it on.
 
-Import, enable, order and delete mods from the launcher's **Mods** pill; the choice is stored as `game.mods`. A mod
+Import, enable, order and delete mods from the **Mods** row on the launcher's Home; the choice is stored as `game.mods`. A mod
 needs no ResourceSizeTable: file sizes are worked out from the files themselves (`games/acnh/resource_sizes.cpp`).
