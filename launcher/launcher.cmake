@@ -46,6 +46,7 @@ foreach(font Fredoka-600 Nunito-700 Lucide-launcher)
 endforeach()
 set_target_properties(projecthorizons_launcher PROPERTIES OUTPUT_NAME "Project Horizons Launcher")
 target_include_directories(projecthorizons_launcher PRIVATE launcher runtime/src ${NX_LAUNCHER_IMGUI} ${NX_LAUNCHER_GEN})
+nx_ui_icons(projecthorizons_launcher "${NX_LAUNCHER_GEN}")
 # No /arch:AVX2 (the top CMakeLists.txt adds it on Windows) in the launcher and the libraries it links: on a CPU
 # without AVX2 it must start, and tell the player why the game cannot run (cpu_check.cpp), instead of crashing.
 foreach(t projecthorizons_launcher nx_save_storage nx_mod_manager)

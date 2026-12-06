@@ -60,11 +60,8 @@ void amiibo_importer_poll() {
 }
 
 void settings_page_amiibo(float scale) {
-    ImGui::TextWrapped("%s", tr("amiibo.desc"));
-    ImGui::Spacing();
-
     float bw = std::min(ImGui::GetContentRegionAvail().x, 320.0f * scale);
-    ImGui::SeparatorText(tr("amiibo.tag_section"));
+    hz_subheading(tr("amiibo.tag_section"), scale);
     ImGui::TextWrapped("%s", tr("amiibo.tag_hint"));
     ImGui::Spacing();
 

@@ -336,7 +336,7 @@ void barrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageLayou
 float g_font_scale = 0;
 std::string g_font_lang;
 ImFont* g_font_body = nullptr;
-ImFont* g_font_title = nullptr;
+ThemeFonts g_fonts;  // all of them, for the settings screen
 
 void build_fonts(float scale) {
     // The Importer's fonts and Lucide's icons, compiled in; a font of the player's choice (fonts/ui.ttf) still takes
@@ -348,7 +348,7 @@ void build_fonts(float scale) {
                              int(sizeof kFredoka_600));
     theme_set_embedded_icons(kLucide_launcher, int(sizeof kLucide_launcher));
     ThemeFonts f = theme_build_fonts(scale, user_font);
-    g_font_body = f.body, g_font_title = f.title;
+    g_font_body = f.body, g_fonts = f;
     g_font_scale = scale, g_font_lang = ui_language();
     unsigned char* px = nullptr;
     int w = 0, h = 0;
@@ -563,10 +563,12 @@ void rotate_draw_data(ImDrawData* dd, int r, float uw, float uh) {
 }
 }  // namespace
 
-// The mods' windows (modkit): over the game, mouse only, as the HDR panel
+// The mods' windows (modkit): over the game, mouse only, as the HDR panel; their parts as the settings screen's.
 static std::string mods_label(const char* label, const char* id) { return std::string(label) + "###" + id; }
+static float g_mods_scale = 1.0f;  // the overlay's, for the callbacks (plain functions: nothing captured)
 
-static void mods_draw() {
+static void mods_draw(float scale) {
+    g_mods_scale = scale;
     mk_ui ui{};
     ui.begin = [](void*, const char* title, const char* id) {
         ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, ImGui::GetIO().DisplaySize.y * 0.8f));
@@ -574,13 +576,28 @@ static void mods_draw() {
     };
     ui.end = [](void*) { ImGui::End(); };
     ui.text = [](void*, const char* text) { ImGui::TextUnformatted(text); };
-    ui.button = [](void*, const char* label, const char* id) { return int(ImGui::Button(mods_label(label, id).c_str())); };
+    ui.button = [](void*, const char* label, const char* id) { return int(theme_button(mods_label(label, id).c_str())); };
+    // A switch, its label after it: a click flips it
     ui.checkbox = [](void*, const char* label, const char* id, int value) {
-        bool on = value != 0;
-        return int(ImGui::Checkbox(mods_label(label, id).c_str(), &on));
+        const float s = g_mods_scale, h = ImGui::GetFrameHeight();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::PushID(id);
+        const bool clicked = ImGui::InvisibleButton("##switch", ImVec2(hz_switch_width(s), h));
+        ImGui::PopID();
+        hz_switch(ImGui::GetWindowDrawList(), p, ImVec2(p.x + hz_switch_width(s), p.y + h), value != 0, s);
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        return int(clicked);
     };
-    ui.section = [](void*, const char* label, const char* id) { return int(ImGui::TreeNode(mods_label(label, id).c_str())); };
-    ui.end_section = [](void*) { ImGui::TreePop(); };
+    // Folds what is in it, its content indented under it while open (end_section comes only then)
+    ui.section = [](void*, const char* label, const char* id) {
+        bool* open = ImGui::GetStateStorage()->GetBoolRef(ImGui::GetID(id), false);
+        hz_fold_heading(id, label, open, ImGui::GetFont(), ImGui::GetFontSize(), 0.0f, g_mods_scale);
+        if (*open) ImGui::Indent(), ImGui::PushID(id);  // its own ID scope, as TreeNode gave it
+        return int(*open);
+    };
+    ui.end_section = [](void*) { ImGui::PopID(), ImGui::Unindent(); };
     ui.input = [](void*, const char* label, const char* id, char* text, size_t size) {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16);
         return int(ImGui::InputText(mods_label(label, id).c_str(), text, size));
@@ -588,7 +605,7 @@ static void mods_draw() {
     ui.number = [](void*, const char* label, const char* id, double* value, double step, int whole) {
         ImGui::PushID(id);
         ImGui::PushItemFlag(ImGuiItemFlags_ButtonRepeat, true);
-        bool changed = ImGui::Button("-");
+        bool changed = theme_button("-");
         if (changed) *value -= step;
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
@@ -598,7 +615,7 @@ static void mods_draw() {
         else
             changed |= ImGui::DragScalar("##value", ImGuiDataType_Double, value, float(step), nullptr, nullptr, "%.3f");
         ImGui::SameLine();
-        if (ImGui::Button("+")) *value += step, changed = true;
+        if (theme_button("+")) *value += step, changed = true;
         ImGui::PopItemFlag();
         ImGui::SameLine();
         ImGui::TextUnformatted(label);
@@ -661,14 +678,14 @@ void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D ex
     ImGui::PushFont(g_font_body);
     if (g_visible) {
         float opening = std::clamp(std::chrono::duration<float>(now - opened_at).count() / 0.22f, 0.0f, 1.0f);
-        if (!settings_draw(scale, g_font_title, opening)) g_visible = false;  // closed from the screen
+        if (!settings_draw(scale, g_fonts, opening)) g_visible = false;  // closed from the screen
 #if defined(__ANDROID__)
         if (g_visible) typing_preview(scale);
 #endif
     } else {
         if (hint) settings_hint(scale, hint_t);
         if (g_hdr_panel) hdr_panel_draw(scale);
-        if (mods) mods_draw();
+        if (mods) mods_draw(scale);
     }
     if (notice) {  // a pill at the top centre, fading out over its last half second
         std::string text;
@@ -946,6 +963,12 @@ bool ui_pad(uint64_t buttons, int32_t lx, int32_t ly, uint64_t own_keys) {
     if (sx > 0) buttons |= 1ull << 14;
     if (sy < 0) buttons |= 1ull << 15;
     if (sy > 0) buttons |= 1ull << 13;
+    // What was held when + and - toggled the screen stays out until let go: else the next frame sends them as fresh
+    // presses (- asking to quit as the screen opens).
+    static uint64_t combo = 0;
+    if (toggled) combo = buttons;
+    combo &= buttons;
+    buttons &= ~combo;
     if (!g_visible || toggled) buttons = 0;
     static uint64_t sent = 0;
     pressed = buttons & ~sent;

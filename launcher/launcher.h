@@ -2,7 +2,7 @@
 //
 // A release (the player beside it) prepares the game folder from the ExeFS and RomFS the player extracted from their
 // own copy with their emulator (prepare/, prepare_job.h), or takes a folder prepared before, and starts the game. From
-// a checkout it can also ask for a game folder and the optional pt-BR translation, check what this computer has, run
+// a checkout it can also ask for a game folder, check what this computer has, run
 // tools/setup_acnh.py as a child process and follow its stages, then start the game it built. It holds no game code,
 // no keys and reads no game container (NSP, XCI, NCA).
 //
@@ -20,8 +20,11 @@
 #include <utility>
 #include <vector>
 
-struct ImFont;
 struct SDL_Window;
+
+namespace nx::ui {
+struct ThemeFonts;
+}
 
 namespace nx::plat {
 void set_window_icon(SDL_Window* window);  // runtime/src/app_icon.cpp
@@ -32,9 +35,9 @@ namespace launcher {
 // ---- pages (pages.cpp) ----------------------------------------------------------------------------------------
 
 void pages_init(SDL_Window* window);
-void pages_style(float scale);  // the launcher's colours over theme_apply_style's (the island notice board of the Importer)
 // One frame of the current page inside an ImGui frame; false once the launcher should exit (the game started).
-bool pages_draw(float scale, ImFont* title, ImFont* icons);  // icons: Lucide (nullptr: the drawn ones)
+// fonts.icons: Lucide (nullptr: the drawn ones).
+bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts);
 void pages_drop(const std::string& path, float x, float y);  // a file dropped on the window, at x, y
 void pages_drag(bool over, float x, float y);                // files dragged over the window (or no longer)
 void pages_close_requested();                                // the window's close button (asks first while it builds)
@@ -64,10 +67,9 @@ bool is_dir(const std::string& path);
 
 // ---- the player's files (files.cpp) ---------------------------------------------------------------------------
 
-// The game folder (prepared: game.ini, exefs/, romfs.pak or romfs/, aoc/ for add-on content), the optional pt-BR
-// translation package, and the files the player extracted with their emulator to prepare the game folder from (an
-// ExeFS and a RomFS: prepare/io/inputs.h).
-enum class Kind { Game, Mod, Extract };
+// The game folder (prepared: game.ini, exefs/, romfs.pak or romfs/, aoc/ for add-on content), and the files the player
+// extracted with their emulator to prepare the game folder from (an ExeFS and a RomFS: prepare/io/inputs.h).
+enum class Kind { Game, Extract };
 enum class Status { Empty, Ok, Warning, Error };  // Warning: usable, but not everything works
 
 struct FileCheck {
@@ -91,7 +93,6 @@ bool classify_file(const std::string& path, Kind& kind);
 struct Found {
     std::string path;
     Kind kind;
-    uint64_t size;
     FileCheck check;
 };
 // The game folders, packages or extractions in the user's Downloads, Desktop and Documents (a few folders deep), the
@@ -172,7 +173,7 @@ enum Stage { kStageTools, kStageGame, kStageMods, kStageRecompile, kStageShaders
              kStageCount };
 
 struct SetupArgs {
-    std::string game, ptbr_zip, install_dir;  // game: "" on a rebuild (the install folder links to it already)
+    std::string game, install_dir;  // game: "" on a rebuild (the install folder links to it already)
 };
 
 struct SetupState {

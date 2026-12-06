@@ -6,9 +6,10 @@
 //
 // Tests: NX_LAUNCHER_SIZE=WxH (window size), NX_LAUNCHER_LANG=<code>, NX_LAUNCHER_PAGE=<page> (pages.cpp),
 // NX_LAUNCHER_SHOT=<file.bmp> (saves the window after NX_LAUNCHER_SHOT_AFTER seconds, default 1, and exits),
+// NX_LAUNCHER_MOUSE=x,y (the pointer held there, window pixels),
 // NX_LAUNCHER_INI=<file> (another launcher.ini), NX_LAUNCHER_SCRIPT=<script> (runs in place of setup_acnh.py),
-// NX_LAUNCHER_SCROLL=<0..1> (the page scrolled that far), NX_LAUNCHER_SEARCH=keys|base|update|dlc|ptbr (that card
-// of the files page searched); NX_LAUNCHER_PAGE=prepare|preparing with NX_LAUNCHER_PREPARE_IN / _DLC / _OUT (the
+// NX_LAUNCHER_SCROLL=<0..1> (the page scrolled that far), NX_LAUNCHER_SEARCH=game (the files page's
+// card searched); NX_LAUNCHER_PAGE=prepare|preparing with NX_LAUNCHER_PREPARE_IN / _DLC / _OUT (the
 // picks; "preparing" starts at once), NX_LAUNCHER_PAGE=choose with NX_LAUNCHER_PICK (that folder chosen as the
 // game folder), NX_LAUNCHER_ZIG and NX_LAUNCHER_SHADER_TOOL (the tools), NX_PREPARE_SKIP_RECOMP=1
 // (prepare.h: no recompile, synthetic modules).
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include "imgui.h"
@@ -123,18 +125,19 @@ int main(int argc, char** argv) {
             fonts = nx::ui::theme_build_fonts(scale * density, "");
             io.FontGlobalScale = 1.0f / density;
             nx::ui::theme_apply_style(scale);
-            pages_style(scale);
             font_scale = scale * density, font_lang = nx::ui::ui_language();
         }
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
+        if (static const char* m = std::getenv("NX_LAUNCHER_MOUSE"); m && std::strchr(m, ','))  // tests: the pointer there
+            io.AddMousePosEvent(float(std::atof(m)), float(std::atof(std::strchr(m, ',') + 1)));
         ImGui::NewFrame();
         ImGui::PushFont(fonts.body);
-        run = pages_draw(scale, fonts.title, fonts.icons);
+        run = pages_draw(scale, fonts);
         ImGui::PopFont();
         ImGui::Render();
         SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
-        SDL_SetRenderDrawColor(renderer, 251, 244, 220, 255);
+        SDL_SetRenderDrawColor(renderer, 20, 40, 60, 255);  // under the card, which covers the window
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         if (shot && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > shot_after) {

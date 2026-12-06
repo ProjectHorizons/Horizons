@@ -226,7 +226,6 @@ bool setup_start(const SetupArgs& a, std::string& error) {
         if (!v.empty()) args.push_back(name), args.push_back(wide(v));
     };
     opt(L"--game", a.game);
-    if (!a.ptbr_zip.empty()) opt(L"--mod", "ptbr=" + a.ptbr_zip);
     std::wstring cmd;
     for (const std::wstring& s : args) cmd += (cmd.empty() ? L"" : L" ") + quote(s);
 
@@ -302,7 +301,6 @@ bool setup_start(const SetupArgs& a, std::string& error) {
         if (!v.empty()) args.push_back(name), args.push_back(v);
     };
     opt("--game", a.game);
-    if (!a.ptbr_zip.empty()) opt("--mod", "ptbr=" + a.ptbr_zip);
 
     std::error_code ec;
     std::filesystem::create_directories(utf8_path(a.install_dir + "/logs"), ec);

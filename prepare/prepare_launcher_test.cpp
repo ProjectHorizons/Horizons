@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
     FileCheck c = check_file(Kind::Game, folder);
     std::printf("check_file: %d %s\n", int(c.status), c.text.c_str());
     CHECK(c.status == Status::Ok && c.text.find("3.0.3") != std::string::npos);
-    Kind k = Kind::Mod;
+    Kind k = Kind::Extract;
     CHECK(classify_file(folder, k) && k == Kind::Game);
     BuildContents bc = build_contents(folder);
     CHECK(bc.version == "3.0.3" && bc.addons.size() == 1 && bc.addons[0].index == 1000 && bc.addons[0].files == 2);
