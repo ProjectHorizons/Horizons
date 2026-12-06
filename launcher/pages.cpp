@@ -1868,7 +1868,11 @@ void progress_layout(float fraction, bool failed, const std::string& times, cons
     text_small(times.c_str());
     title_line(tr("launcher.build.details"));
     log_view(std::max(S(120), steps_bottom - ImGui::GetCursorScreenPos().y), lines);
+    // its dashes reach 13.33 px past the text: in by that, they span the column, not the gap beside it
+    const float column_x = ImGui::GetCursorPosX();
+    ImGui::SetCursorPosX(column_x + S(13.33f));
     ImGui::EndGroup();
+    ImGui::SetCursorPosX(column_x);
 }
 
 void page_build() {
