@@ -107,13 +107,13 @@ So the icons read the same size on every page.
 | Audio | `kIconNote`: an eighth note |
 | Controls | `kIconController`: a pad with its d-pad and buttons cut out |
 | Online | `kIconSignal`: a dot with two waves |
-| Mods (only when mods are loaded) | `kIconHammer`: a hammer |
+| Mods (only when mods are loaded; also the launcher's Mods row and window) | `kIconPuzzle`: a jigsaw piece |
 | About | `kIconInfo`: a disc with an i cut out |
 | The launcher's Home | `kIconHouse`: a house, its door cut out |
 | The launcher's Settings | `kIconGear`: a gear, its hub cut out |
 | The launcher's Online, Credits | `kIconSignal`, `kIconInfo` |
 | The setup's steps | `kIconFolder` (files), `kIconBox` (install), `kIconHammer` (build, prepare), `kIconPlay` (play) |
-| The launcher's rows, cards and marks | `kIconHouse`, `kIconPuzzle`, `kIconBox`, `kIconMonitorDown`, `kIconFolder`, `kIconLeaf`, `kIconRefresh`, `kIconKey`, `kIconCheck`, `kIconCross`, `kIconWarning`, `kIconTrash` |
+| The launcher's rows, cards and marks | `kIconHouse`, `kIconBox`, `kIconMonitorDown`, `kIconFolder`, `kIconLeaf`, `kIconRefresh`, `kIconKey`, `kIconCheck`, `kIconCross`, `kIconWarning`, `kIconTrash` |
 | A direction in text (the d-pad's keys on Controls) | `kIconArrow`: an arrow pointing up, turned by `hz_icon`'s `turns`; as tall as the text's capitals, centred on them, a space after the word |
 
 A new solid icon is a new picture in the same style (filled, readable at 43 px, placed by the rule above) and an entry

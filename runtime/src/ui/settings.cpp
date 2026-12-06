@@ -79,7 +79,7 @@ struct Page {
 };
 const Page kPages[kPageCount] = {{"tab.game", kIconLeaf},         {"tab.video", kIconScreen},
                                  {"tab.audio", kIconNote},        {"tab.controls", kIconController},
-                                 {"tab.online", kIconSignal},     {"tab.mods", kIconHammer},
+                                 {"tab.online", kIconSignal},     {"tab.mods", kIconPuzzle},
                                  {"tab.about", kIconInfo}};
 
 std::vector<int> visible_pages() {
