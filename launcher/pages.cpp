@@ -2014,7 +2014,7 @@ FileCheck prep_out_check() {
 // What the prepare page lacks before Prepare can start; nullptr when it can.
 const char* prep_not_ready() {
     if (!prepare_tools().problem.empty()) return tr("launcher.prep.why.tools");
-    if (g_prep_packages && (g_prep.prod_keys.empty() || g_prep.title_keys.empty())) return tr("launcher.prep.why.keys");
+    if (g_prep_packages && g_prep.prod_keys.empty()) return tr("launcher.prep.why.keys");
     if (g_prep.inputs.empty())
         return tr(g_prep_packages  ? "launcher.prep.why.packages"
                   : g_prep_archive ? "launcher.prep.why.archive"
@@ -2250,11 +2250,10 @@ const char* prep_tr(const char* extract, const char* archive, const char* packag
     return tr(g_prep_packages ? packages : g_prep_archive ? archive : extract);
 }
 
-// NSP and XCI files: the player's prod.keys and title.keys, the first step.
+// NSP and XCI files: the player's prod.keys (and title.keys, which only files with no ticket need), the first step.
 void prep_keys_card() {
-    const bool both = !g_prep.prod_keys.empty() && !g_prep.title_keys.empty();
     file_card({"##prepkeys", kSlotPrepKeys, nx::ui::kIconKey, tr("launcher.prep.keys"), tr("launcher.prep.keys.desc"), true,
-               false}, both ? Status::Ok : Status::Empty, [&](float w) {
+               false}, g_prep.prod_keys.empty() ? Status::Empty : Status::Ok, [&](float w) {
         Item prod{g_prep.prod_keys, {Status::Ok, tr("launcher.prep.keys.prod")}};
         if (file_row("prod", prod, false, tr("launcher.prep.keys.prod.empty"), true, w)) {
             g_prep.prod_keys.clear(), settings().set("prepare.prod_keys", ""), settings().save();
@@ -2312,7 +2311,7 @@ void page_prepare() {
 
     if (g_prep_packages) prep_keys_card();
     // NSP and XCI files once the keys are there
-    const bool no_keys = g_prep_packages && (g_prep.prod_keys.empty() || g_prep.title_keys.empty());
+    const bool no_keys = g_prep_packages && g_prep.prod_keys.empty();
     ImGui::BeginDisabled(no_keys);
     const FileCard game_card =
         g_prep_packages  ? FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconBox, tr("launcher.prep.packages.card"),

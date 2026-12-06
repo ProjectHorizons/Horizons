@@ -67,8 +67,9 @@ const Text kTexts[] = {
     {"prepare.input.archive_unreadable", Severity::Error, "{}: {}"},
     {"prepare.input.archive_others", Severity::Info, "{} also holds {} other title(s): left alone"},
     {"prepare.input.keys_missing", Severity::Error,
-     "NSP and XCI files are encrypted: choose your prod.keys and title.keys first (dumped from your own Switch with "
-     "Lockpick_RCM)"},
+     "NSP and XCI files are encrypted: choose your prod.keys first (dumped from your own Switch with Lockpick_RCM)"},
+    {"prepare.input.title_keys_missing", Severity::Error,
+     "{}: its title key is in no ticket of the files picked: choose your title.keys too (dumped with Lockpick_RCM)"},
     {"prepare.input.package_bad", Severity::Error, "The NSP and XCI files cannot be read: {}"},
     {"prepare.input.package", Severity::Info, "{}: {}"},  // what one NSP or XCI file holds
     {"prepare.input.package_alone", Severity::Error,
@@ -502,9 +503,19 @@ private:
         const std::string ps = picked[0];
         const std::string name = picked.size() == 1 ? str(u8(ps).filename()) : std::to_string(picked.size()) + " files";
         const bool packages = is_package(ps);
-        if (packages && (opt_.prod_keys.empty() || opt_.title_keys.empty())) return add("prepare.input.keys_missing", {}, ps);
+        if (packages && opt_.prod_keys.empty()) return add("prepare.input.keys_missing", {}, ps);
         std::string err;
-        archive_ = open_archive(picked, opt_.prod_keys, opt_.title_keys, err);
+        std::vector<std::string> keyless;
+        archive_ = open_archive(picked, opt_.prod_keys, opt_.title_keys, err, &keyless);
+        if (!archive_ && !keyless.empty()) {
+            for (const std::string& f : keyless) {
+                const auto p = std::find_if(picked.begin(), picked.end(), [&](const std::string& s) {
+                    return str(u8(s).filename()) == f;
+                });
+                add("prepare.input.title_keys_missing", {f}, p != picked.end() ? *p : ps);
+            }
+            return;
+        }
         if (!archive_ && packages) return add("prepare.input.package_bad", {err}, ps);
         if (!archive_) return add("prepare.input.archive_bad", {name, err}, ps);
         Archive& a = *archive_;

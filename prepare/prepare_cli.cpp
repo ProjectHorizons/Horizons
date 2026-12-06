@@ -66,7 +66,7 @@ const char* kUsage =
     "                      updates and add-ons), unpacked into --out's extract/; or .nsp and .xci files (the base\n"
     "                      game, update 3.0.3 and add-ons, also as --dlc), decrypted with --prod-keys and --title-keys\n"
     "  --prod-keys FILE    your prod.keys (Lockpick_RCM), to read NSP and XCI files\n"
-    "  --title-keys FILE   your title.keys, to read NSP and XCI files\n"
+    "  --title-keys FILE   your title.keys, for an NSP or XCI file with no ticket\n"
     "  --exefs DIR         the extracted ExeFS (main, sdk, subsdk0, main.npdm)\n"
     "  --romfs DIR         the extracted RomFS (Shader/, Bcsv/, ...)\n"
     "  --dlc DIR[:index]   add-on content's RomFS (Happy Home Paradise: index 1000, the default when its folder's name\n"

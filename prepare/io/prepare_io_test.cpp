@@ -987,10 +987,21 @@ static void test_packages() {
     o.prod_keys = s(g_tmp / "wrong.keys");
     ProbeResult r = probe(both, o);
     CHECK(!r.ok && r.has("prepare.input.package_bad") && r.find("prepare.input.package_bad")->text.find("header_key") != std::string::npos);
+    // title.keys only for a file with no ticket of its title key, which is named: the update here, not the base
     o = keyed();
-    o.title_keys = s(g_tmp / "empty.keys");
+    o.title_keys = "";
     r = probe(both, o);
-    CHECK(!r.ok && r.has("prepare.input.package_bad") && r.find("prepare.input.package_bad")->text.find("title key") != std::string::npos);
+    CHECK(!r.ok && r.has("prepare.input.title_keys_missing") && !r.has("prepare.input.package_bad"));
+    CHECK(any_args(r, "prepare.input.title_keys_missing", {"update.nsp"}) &&
+          !any_args(r, "prepare.input.title_keys_missing", {"base.nsp"}));
+    o.title_keys = s(g_tmp / "empty.keys");
+    CHECK(probe(both, o).has("prepare.input.title_keys_missing"));
+    write_file(g_tmp / "update_tik.nsp", make_pfs0({{"0b.nca", upd_nca}, {"0c.cnmt.nca", meta_nca},
+                                                    {test_hex(upd_rights.data(), 16) + ".tik", make_ticket(k, upd_rights, upd_key)}}));
+    o.title_keys = "";
+    r = probe({s(g_tmp / "base.nsp"), s(g_tmp / "update_tik.nsp")}, o);
+    if (!r.ok) dump(r);
+    CHECK(r.ok && r.version == "3.0.3");
     o.title_keys = s(g_tmp / "prod.keys");  // not a title.keys
     CHECK(probe(both, o).has("prepare.input.package_bad"));
     r = probe({s(g_tmp / "update.nsp")}, keyed());
@@ -998,6 +1009,17 @@ static void test_packages() {
     r = probe({s(g_tmp / "base.nsp")}, keyed());
     CHECK(!r.ok && r.layout == Layout::Archive && r.version != "3.0.3");
     CHECK(probe({s(g_tmp / "base.nsp"), s(src / "romfs")}, keyed()).has("prepare.input.package_alone"));
+    // names that would leave extract/: an ExeFS one, and a RomFS one with Windows' separator
+    Tree bad_exefs = old_exefs, bad_rom = base_rom;
+    bad_exefs["../escape.bin"] = Bytes(4, 1);
+    bad_rom["..\\..\\escape.bin"] = Bytes(4, 1);
+    for (const bool rom : {false, true}) {
+        const Bytes nca = make_nca({0, kAcnhProgramId, {}, {pfs0_section(rom ? old_exefs : bad_exefs),
+                                                            romfs_section(make_romfs_image(rom ? bad_rom : base_rom))}},
+                                   k, base_key);
+        write_file(g_tmp / "escape.nsp", make_pfs0({{"0a.nca", nca}}));
+        CHECK(probe({s(g_tmp / "escape.nsp")}, keyed()).has("prepare.input.package_bad"));
+    }
 }
 
 int main(int argc, char** argv) {

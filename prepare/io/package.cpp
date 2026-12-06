@@ -492,7 +492,9 @@ bool partition(Storage& s, uint64_t at, bool hfs, std::vector<Entry>& out, std::
             return error = "a damaged partition", false;
         const char* n = reinterpret_cast<const char*>(t.data() + count * es + name);
         const void* z = std::memchr(n, 0, size_t(strs - name));
-        out.push_back({std::string(n, z ? static_cast<const char*>(z) - n : size_t(strs - name)), data + off, size});
+        std::string s(n, z ? static_cast<const char*>(z) - n : size_t(strs - name));
+        if (!plain_name(s)) return error = "a damaged partition", false;
+        out.push_back({std::move(s), data + off, size});
     }
     return true;
 }
@@ -514,7 +516,7 @@ bool romfs_files(Storage& s, uint64_t at, uint64_t size, std::vector<Entry>& out
         const uint64_t len = rd32(t.data() + e + fixed - 4);
         if (!in_range(e + fixed, len, t.size())) return false;
         n.assign(reinterpret_cast<const char*>(t.data() + e + fixed), size_t(len));
-        return n.find('/') == std::string::npos && n.find('\0') == std::string::npos && n != "." && n != "..";
+        return plain_name(n);
     };
     size_t steps = 0;  // a loop in the tables ends here
     std::function<bool(uint32_t, const std::string&, int)> walk = [&](uint32_t d, const std::string& prefix, int depth) {
@@ -546,6 +548,9 @@ struct Meta {  // a .cnmt: whose content, which version, what kind
 
 class Packages : public Archive {
 public:
+    // The files whose NCAs have a rights id with no title key (in title.keys or a ticket of any file picked).
+    std::vector<std::string> keyless;
+
     // `k` gains the title keys of the tickets in the files.
     bool load(const std::vector<std::string>& paths, Keys& k, std::string& error) {
         struct Program {
@@ -553,9 +558,16 @@ public:
             uint32_t version;
             std::string file;
         };
+        struct Top {
+            std::string path, file;
+            std::shared_ptr<FileStorage> in;
+            std::vector<Entry> entries;
+        };
         std::vector<Program> bases, upds;
         std::vector<std::pair<Nca, std::string>> aoc;
+        std::vector<Top> tops;
         bool nsp = false, xci = false;
+        // every file's tickets first: a title key may be in any of them
         for (const std::string& path : paths) {
             const std::string file = str(u8(path).filename());
             auto in = std::make_shared<FileStorage>();
@@ -578,7 +590,6 @@ public:
             } else {
                 return error = file + " is neither an NSP (PFS0) nor an XCI (HEAD)", false;
             }
-            // tickets first: their title keys serve the NCAs beside them
             for (const Entry& e : top) {
                 if (lower(e.name).size() < 4 || lower(e.name).compare(e.name.size() - 4, 4, ".tik") != 0) continue;
                 uint8_t t[0x2C0];
@@ -588,6 +599,12 @@ public:
                 std::memcpy(r.data(), t + 0x2A0, 16), std::memcpy(key.data(), t + 0x180, 16);
                 k.title.emplace(r, key);
             }
+            tops.push_back({path, file, std::move(in), std::move(top)});
+        }
+        for (const Top& tp : tops) {
+            const std::string &path = tp.path, &file = tp.file;
+            const std::vector<Entry>& top = tp.entries;
+            const std::shared_ptr<FileStorage>& in = tp.in;
             std::vector<Meta> metas;
             std::vector<Nca> programs, data;
             std::vector<std::string> said;
@@ -602,6 +619,12 @@ public:
                 if (!game && !addon) {
                     if (std::find(other_titles.begin(), other_titles.end(), n.title) == other_titles.end())
                         other_titles.push_back(n.title), said.push_back("another title (" + hex16(n.title) + ")");
+                    continue;
+                }
+                Key rights;
+                std::memcpy(rights.data(), n.h.data() + 0x230, 16);
+                if (std::any_of(rights.begin(), rights.end(), [](uint8_t b) { return b != 0; }) && !k.title.count(rights)) {
+                    if (std::find(keyless.begin(), keyless.end(), file) == keyless.end()) keyless.push_back(file);
                     continue;
                 }
                 if (n.type == kMeta) {
@@ -638,6 +661,11 @@ public:
             std::string what;
             for (const std::string& s : said) what += (what.empty() ? "" : ", ") + s;
             parts.push_back({path, what.empty() ? "nothing of this game" : what});
+        }
+        if (!keyless.empty()) {
+            std::string list;
+            for (const std::string& f : keyless) list += (list.empty() ? "" : ", ") + f;
+            return error = list + ": no title key in title.keys (nor in a ticket of the files picked)", false;
         }
         format = nsp && xci ? "NSP, XCI" : xci ? "XCI" : "NSP";
 
@@ -749,11 +777,15 @@ bool is_package(const std::string& name) {
 }
 
 std::unique_ptr<Archive> open_packages(const std::vector<std::string>& paths, const std::string& prod_keys,
-                                       const std::string& title_keys, std::string& error) {
+                                       const std::string& title_keys, std::string& error,
+                                       std::vector<std::string>* keyless) {
     Keys k;
     if (!load_keys(prod_keys, title_keys, k, error)) return nullptr;
     auto a = std::make_unique<Packages>();
-    if (!a->load(paths, k, error)) return nullptr;
+    if (!a->load(paths, k, error)) {
+        if (keyless) *keyless = a->keyless;
+        return nullptr;
+    }
     return a;
 }
 

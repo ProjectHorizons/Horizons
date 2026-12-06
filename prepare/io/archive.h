@@ -77,14 +77,21 @@ protected:
 // .nsp or .xci (any case).
 bool is_package(const std::string& name);
 
+// A name that stays inside the folder it is unpacked into on every system: no separator ('\\' too, for Windows), no
+// drive or stream (':'), no NUL, not '.' or '..'.
+bool plain_name(const std::string& n);
+
 // NSP and XCI files, decrypted with the keys in `prod_keys` (header_key, key_area_key_application_XX, titlekek_XX) and
-// `title_keys` (rights id = title key; a common ticket in the package serves too). nullptr, with `error` in English,
-// when a file is no NSP or XCI, is damaged, or a key is missing or wrong.
+// `title_keys` (rights id = title key), which may be "": a common ticket in the files picked serves too, and an NCA
+// with no rights id uses its key area. nullptr, with `error` in English, when a file is no NSP or XCI, is damaged, or
+// a key is missing or wrong; `keyless` then gets the files whose title key is nowhere.
 std::unique_ptr<Archive> open_packages(const std::vector<std::string>& paths, const std::string& prod_keys,
-                                       const std::string& title_keys, std::string& error);
+                                       const std::string& title_keys, std::string& error,
+                                       std::vector<std::string>* keyless = nullptr);
 
 // What the player picked as one archive: an NX or NUP file, or NSP and XCI files with their keys.
 std::unique_ptr<Archive> open_archive(const std::vector<std::string>& paths, const std::string& prod_keys,
-                                      const std::string& title_keys, std::string& error);
+                                      const std::string& title_keys, std::string& error,
+                                      std::vector<std::string>* keyless = nullptr);
 
 }  // namespace nx::prepare

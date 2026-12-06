@@ -2,8 +2,8 @@
 
 The game folder's preparation, inside Project Horizons: from the player's extracted ExeFS and RomFS, Project Horizons recompiles
 the modules, converts the shaders, compiles the game's library with a bundled zig and writes the game folder, with no
-ACNHRecomp-Importer. NSP and XCI files are read only when picked, with the player's prod.keys and title.keys
-(`io/package.cpp`); a package lying beside the extracted files is said and left alone.
+ACNHRecomp-Importer. NSP and XCI files are read only when picked, with the player's prod.keys (and title.keys
+for a file with no ticket; `io/package.cpp`); a package lying beside the extracted files is said and left alone.
 
 ```
 acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [--platforms this|all|linux-x64,windows-x64,macos-arm64,android-arm64]
