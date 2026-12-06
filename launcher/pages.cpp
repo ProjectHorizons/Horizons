@@ -1811,7 +1811,11 @@ void log_view(float height, const std::vector<std::string>& lines = g_log) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kInk));
     ImGui::BeginChild("##log", ImVec2(0, height), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::PushStyleColor(ImGuiCol_Text, col4(kSand));
+    // Corners no rounder than the scrollbars are thick: a rounder one leaves their ends outside it (ImGui insets the
+    // grab 3 px at most, not by the window's rounding).
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, ImGui::GetStyle().ScrollbarSize * 0.5f);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(S(8), S(2)));
+    ImGui::PopStyleVar();
     ImGui::SetWindowFontScale(0.78f);
     bool follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4;
     ImGuiListClipper clip;
