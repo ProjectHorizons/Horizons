@@ -302,7 +302,7 @@ void row(const char* label, const char* desc, const std::function<void(float wid
     // The row's height is known once its name and note are laid out, after the control: last frame's centres it.
     // By ID, not GetFloatRef: the control adds keys of its own to the storage, which moves the refs.
     ImGuiStorage* st = ImGui::GetStateStorage();
-    const ImGuiID h_id = ImGui::GetID("##h"), hover_id = ImGui::GetID("##hover");
+    const ImGuiID h_id = ImGui::GetID("##h"), hover_id = ImGui::GetID("##hover"), ctrl_id = ImGui::GetID("##ctrl");
     const float last_h = st->GetFloat(h_id, pitch);
     g_row_hover = st->GetBool(hover_id) && !hz_nav_driving();
     ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -311,6 +311,7 @@ void row(const char* label, const char* desc, const std::function<void(float wid
     split.SetCurrentChannel(dl, 1);
     ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
     const float fs = f->FontSize, fh = ImGui::GetFrameHeight();
+    const float last_ctrl_h = st->GetFloat(ctrl_id, fh);  // a control of two items stacked (Friends: code, Send)
     const char* name = tr(label);
     g_row_key.clear();
     g_row_focus = false;
@@ -325,10 +326,12 @@ void row(const char* label, const char* desc, const std::function<void(float wid
         bottom = p.y + 6.0f * s + ns.y;
     }
     ImGui::SetCursorScreenPos(narrow ? ImVec2(p.x + inset, bottom + 8.0f * s)
-                                     : ImVec2(p.x + avail - inset - ctrl_w, std::round(p.y + (last_h - fh) * 0.5f)));
+                                     : ImVec2(p.x + avail - inset - ctrl_w, std::round(p.y + (last_h - last_ctrl_h) * 0.5f)));
+    const float ctrl_top = ImGui::GetCursorScreenPos().y;
     ImGui::SetNextItemWidth(ctrl_w);
     control(ctrl_w);
     const float ctrl_bottom = ImGui::GetItemRectMax().y;
+    st->SetFloat(ctrl_id, ctrl_bottom - ctrl_top);
     const bool restart = !g_row_key.empty() && needs_restart(g_row_key) && changed_since_start(g_row_key);
     const float note_h = restart ? nf->CalcTextSizeA(note_fs, FLT_MAX, 0, note).y : 0;
     float h;
@@ -339,7 +342,7 @@ void row(const char* label, const char* desc, const std::function<void(float wid
         const float text_w = avail - inset * 2 - (g_value_w >= 0 ? g_value_w : ctrl_w) - 24.0f * s;
         const ImVec2 ns = f->CalcTextSizeA(fs, FLT_MAX, text_w, name);
         const float block = ns.y + (restart ? note_h - 2.0f * s : 0);
-        h = std::max({pitch, block + 12.0f * s, ctrl_bottom - ImGui::GetItemRectMin().y + 12.0f * s});
+        h = std::max({pitch, block + 12.0f * s, ctrl_bottom - ctrl_top + 12.0f * s});
         const float y = p.y + (h - block) * 0.5f;
         dl->AddText(f, fs, ImVec2(p.x + inset, std::round(y)), kHzText, name, nullptr, text_w);
         if (restart) dl->AddText(nf, note_fs, ImVec2(p.x + inset, std::round(y + ns.y - 2.0f * s)),
@@ -907,6 +910,8 @@ void page_friends() {
             ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
         ImGui::InputTextWithHint("##friend_code", "SW-0000-0000-0000", code, sizeof code);
         page_nav_item();
+        // under the code, in the value's column (the next line would start at the page's left edge)
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + ImGui::GetStyle().ItemSpacing.y));
         if (theme_button(tr("online.friends.send"), ImVec2(w, 0)) && code[0] && !g_friend_action.busy) {
             const std::string c = code;
             friend_action([c](std::string& m) { return nxo::send_friend_request(c, m); }, "online.friends.sent");
