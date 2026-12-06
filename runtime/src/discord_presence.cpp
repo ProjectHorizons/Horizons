@@ -358,7 +358,7 @@ void discord_presence_start() {
     return;  // no Discord desktop app to talk to: the thread would retry its pipe forever (the toggle is hidden too)
 #endif
     Settings s;
-    s.client_id = config_get("discord.client_id", "1578181248260505620");  // the ACNHRecomp Discord application
+    s.client_id = config_get("discord.client_id", "1578181248260505620");  // the Project Horizons Discord application
     if (s.client_id.empty()) return;
     s.island = config_get("discord.island");  // else the save's landname.dat (island_name)
     s.large_image = config_get("discord.large_image", kEmblem);
