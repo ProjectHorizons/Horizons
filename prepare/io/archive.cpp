@@ -17,16 +17,14 @@ namespace nx::prepare {
 
 using namespace detail;
 
+bool plain_name(const std::string& n) {
+    return !n.empty() && n != "." && n != ".." && n.find_first_of(std::string("/\\:\0", 4)) == std::string::npos;
+}
+
 namespace {
 
 constexpr uint64_t kAocBase = kAcnhProgramId + 0x1000;  // add-ons: 01006F8002327xxx
 constexpr int kMaxDepth = 64;
-
-// A name that stays inside the folder it is unpacked into on every system: no separator ('\\' too, for Windows), no
-// drive or stream (':'), no NUL, not '.' or '..'.
-bool plain_name(const std::string& n) {
-    return !n.empty() && n != "." && n != ".." && n.find_first_of(std::string("/\\:\0", 4)) == std::string::npos;
-}
 
 // The picked file, read at offsets.
 struct In {
@@ -482,6 +480,13 @@ std::unique_ptr<Archive> Archive::open(const std::string& path, std::string& err
     return error = "neither an NX archive (NXAR) nor an NUP container (NUP)", nullptr;
 }
 
+std::unique_ptr<Archive> open_archive(const std::vector<std::string>& paths, const std::string& prod_keys,
+                                      const std::string& title_keys, std::string& error,
+                                      std::vector<std::string>* keyless) {
+    if (paths.size() == 1 && is_archive(paths[0])) return Archive::open(paths[0], error);
+    return open_packages(paths, prod_keys, title_keys, error, keyless);
+}
+
 bool Archive::read_head(const ArchiveFile& f, size_t n, std::vector<uint8_t>& out, std::string& error) {
     out.clear();
     return stream(f, [&](const uint8_t* p, size_t k) {
@@ -514,7 +519,7 @@ bool Archive::extract(const ArchiveFile& f, const std::string& to, std::string& 
     if (ok && stopped) error = "cancelled";
     else if (ok && !wrote) error = "cannot write " + to + " (is the disk full?)";
     else if (ok && done != f.size) error = f.path + ": damaged (cut short)";
-    else if (ok && std::memcmp(d, f.sha256, 32) != 0) error = f.path + ": damaged (its SHA-256 is not the one recorded)";
+    else if (ok && f.has_sha256 && std::memcmp(d, f.sha256, 32) != 0) error = f.path + ": damaged (its SHA-256 is not the one recorded)";
     else if (ok) return true;
     fs::remove(p, ec);
     return false;

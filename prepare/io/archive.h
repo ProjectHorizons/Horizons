@@ -10,6 +10,10 @@
 //   NUP  an update holds what its updates/<version>/ folder held (tools/nup/nup/pack.py): the RomFS is the base's
 //        shadowed by each update's paths in version order (SPEC Appendix A); the ExeFS the newest that has one.
 // Each file's SHA-256 (NX content_sha256, NUP sha256) is checked as it is read.
+//
+// Or the game as Nintendo packs it (package.cpp): NSP and XCI files, encrypted, read with the player's own prod.keys
+// and title.keys. The files picked together are one archive: the base game, an update (its RomFS a patch of the
+// base's, BKTR) and add-ons, in any number of files.
 #pragma once
 
 #include <atomic>
@@ -17,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nx::prepare {
@@ -29,11 +34,13 @@ struct ArchiveFile {
     uint64_t size = 0;
     uint64_t ref = 0;  // the format's file record
     uint8_t sha256[32] = {};
+    bool has_sha256 = true;  // NSP and XCI files record none per file
 };
 
 struct ArchiveAddon {
     uint64_t title_id = 0;
     std::vector<ArchiveFile> romfs;
+    std::string from;  // the NSP or XCI file it is in ("" the one archive)
 };
 
 class Archive {
@@ -42,7 +49,7 @@ public:
     static std::unique_ptr<Archive> open(const std::string& path, std::string& error);
     virtual ~Archive() = default;
 
-    const char* format = "";  // "NX", "NUP"
+    const char* format = "";  // "NX", "NUP", "NSP", "XCI", "NSP, XCI"
     bool has_game = false;    // ACNH's base or an update of it
     bool has_base = false;
     uint32_t base_version = 0, update_version = 0;  // the title versions; update_version 0: none
@@ -51,6 +58,8 @@ public:
     std::vector<ArchiveAddon> addons;
     std::vector<uint64_t> other_titles;  // what else it holds, left alone
     std::string unreadable;              // why ACNH's trees cannot be taken ("" fine): an NX of NCAs
+    // NSP and XCI: what each file picked was found to hold, in English ("base game", "update 3.0.3", ...).
+    std::vector<std::pair<std::string, std::string>> parts;
 
     // The first `n` bytes of `f` (all of it when shorter), not checked against its SHA-256.
     bool read_head(const ArchiveFile& f, size_t n, std::vector<uint8_t>& out, std::string& error);
@@ -64,5 +73,25 @@ protected:
     using Sink = std::function<bool(const uint8_t*, size_t)>;
     virtual bool stream(const ArchiveFile& f, const Sink& sink, std::string& error) = 0;
 };
+
+// .nsp or .xci (any case).
+bool is_package(const std::string& name);
+
+// A name that stays inside the folder it is unpacked into on every system: no separator ('\\' too, for Windows), no
+// drive or stream (':'), no NUL, not '.' or '..'.
+bool plain_name(const std::string& n);
+
+// NSP and XCI files, decrypted with the keys in `prod_keys` (header_key, key_area_key_application_XX, titlekek_XX) and
+// `title_keys` (rights id = title key), which may be "": a common ticket in the files picked serves too, and an NCA
+// with no rights id uses its key area. nullptr, with `error` in English, when a file is no NSP or XCI, is damaged, or
+// a key is missing or wrong; `keyless` then gets the files whose title key is nowhere.
+std::unique_ptr<Archive> open_packages(const std::vector<std::string>& paths, const std::string& prod_keys,
+                                       const std::string& title_keys, std::string& error,
+                                       std::vector<std::string>* keyless = nullptr);
+
+// What the player picked as one archive: an NX or NUP file, or NSP and XCI files with their keys.
+std::unique_ptr<Archive> open_archive(const std::vector<std::string>& paths, const std::string& prod_keys,
+                                      const std::string& title_keys, std::string& error,
+                                      std::vector<std::string>* keyless = nullptr);
 
 }  // namespace nx::prepare

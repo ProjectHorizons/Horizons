@@ -3,10 +3,10 @@
 // the RomFS of add-on content. probe() finds them in the folders picked and says everything that is wrong, before
 // anything is written.
 //
-// Project Horizons never reads NSP, XCI, NSZ, XCZ or NCA files and never uses console keys: such a file picked is refused
-// with the advice to extract the ExeFS and RomFS with the emulator; one lying in a folder picked (beside the extracted
-// ExeFS and RomFS, where players keep the game) is a warning, left alone, never opened and never packed. Nothing here
-// decrypts.
+// NSP and XCI files picked on their own are read with the player's prod.keys and title.keys (Layout::Archive). NSZ, XCZ
+// and NCA files are never read: such a file picked is refused with the advice to extract the ExeFS and RomFS with the
+// emulator; a package lying in a folder picked (beside the extracted ExeFS and RomFS, where players keep the game) is
+// a warning, left alone, never opened and never packed.
 //
 // Layouts accepted:
 //   Parent        one folder holding exefs/ and romfs/ (any case; or extract/romfs/), and aoc/<index>/ for add-ons;
@@ -20,8 +20,10 @@
 //   Mixed         one folder holding both (Ryujinx's ExeFS and RomFS extracted into the same folder): the ExeFS's
 //                 files are left out of the RomFS (RomfsInfo::exclude_root).
 //   Archive       one NX or NUP file (archive.h): an already decrypted dump of the game, its updates and add-ons in
-//                 one file, unpacked into the game folder by the preparation. Its ExeFS is checked by main's header
-//                 and main.npdm here; the whole of it once unpacked.
+//                 one file; or NSP and XCI files (the base game, its update, add-ons), decrypted with the player's
+//                 keys (ProbeOptions::prod_keys, title_keys; add-ons may be picked as dlc too). Unpacked into the game
+//                 folder by the preparation. Its ExeFS is checked by main's header and main.npdm here; the whole of it
+//                 once unpacked.
 #pragma once
 
 #include <cstdint>
@@ -90,7 +92,8 @@ struct ProbeResult {
     bool ok = false;  // no Error: the game folder can be prepared from this
     Layout layout = Layout::None;
     std::string exefs;  // the ExeFS folder
-    std::string archive;  // Layout::Archive: the NX or NUP file
+    std::string archive;  // Layout::Archive: the NX or NUP file, or the first NSP or XCI file
+    std::vector<std::string> archive_files;  // Layout::Archive: every file of it (archive.h open_archive)
     std::vector<ModuleInfo> modules;  // main, sdk, subsdk0 first, then the other subsdk* (and rtld) found
     std::string npdm;                 // main.npdm
     uint64_t program_id = 0;          // its ACI0's
@@ -115,6 +118,7 @@ struct ProbeOptions {
     uint64_t expect_files = 93000;
     uint64_t expect_bytes = 9400000000ull;
     std::string versions_text;  // games/acnh/versions.txt's text; "" the copy built into the library
+    std::string prod_keys, title_keys;  // NSP and XCI files: the player's keys files (Lockpick_RCM's)
 };
 
 // `paths`: what the player picked, one folder (a parent, a dump folder, or one holding everything) or two (the ExeFS
@@ -127,7 +131,8 @@ struct KnownVersion {
 };
 std::vector<KnownVersion> known_versions(const std::string& text = "");
 
-// Whether a file's name is a game package's (.nsp, .xci, .xc0, .nsz, .xcz, .nca, any case): never read.
+// Whether a file's name is a game package's (.nsp, .xci, .xc0, .nsz, .xcz, .nca, any case): never read in a folder
+// picked; .nsp and .xci picked themselves are (archive.h is_package).
 bool is_game_package(const std::string& name);
 
 // The add-on index a path names: the last three hex digits of a 01006F8002327xxx title id in the folder's name (or

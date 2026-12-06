@@ -284,8 +284,9 @@ std::string g_toast;
 double g_toast_until = 0;
 
 // The cards files are given to: the files page's (the game folder, the pt-BR package) and the prepare page's (the
-// extraction, add-on content, the game folder to write). slot_target() is the file dialog of each.
-enum Slot { kSlotGame, kSlotMod, kSlotPrepGame, kSlotPrepDlc, kSlotPrepOut, kSlotCount };
+// keys of NSP and XCI files, the extraction, add-on content, the game folder to write). slot_target() is the file
+// dialog of each.
+enum Slot { kSlotGame, kSlotMod, kSlotPrepKeys, kSlotPrepGame, kSlotPrepDlc, kSlotPrepOut, kSlotCount };
 struct SlotState {
     bool open = false;         // the search's results shown
     std::vector<Found> found;  // its results
@@ -296,17 +297,20 @@ bool g_dragging = false;  // files dragged over the window: the card under g_dra
 ImVec2 g_drag_pos;
 ImVec2 g_page_min, g_page_max;  // the visible part of the page (it scrolls)
 
-// The prepare page takes one NX or NUP file (chosen on the source page) rather than extracted folders.
-bool g_prep_archive = false;
+// The prepare page takes one NX or NUP file (chosen on the source page) rather than extracted folders; or NSP and XCI
+// files, after the player's keys.
+bool g_prep_archive = false, g_prep_packages = false;
 
 // File dialogs answer on their own time (and maybe on another thread): queued here, applied in the frame.
 enum Target { kPickGame, kPickMod, kPickInstall, kPickBuild, kPickSaveImport, kPickModImportFolder, kPickModImportZip,
-              kPickPrepGame, kPickPrepDlc, kPickPrepOut, kPickPrepArchive };
+              kPickPrepGame, kPickPrepDlc, kPickPrepOut, kPickPrepArchive, kPickPrepKeys, kPickPrepPackage,
+              kPickPrepPackageDlc };
 Target slot_target(int slot) {
     switch (slot) {
         case kSlotMod: return kPickMod;
-        case kSlotPrepGame: return g_prep_archive ? kPickPrepArchive : kPickPrepGame;
-        case kSlotPrepDlc: return kPickPrepDlc;
+        case kSlotPrepKeys: return kPickPrepKeys;
+        case kSlotPrepGame: return g_prep_packages ? kPickPrepPackage : g_prep_archive ? kPickPrepArchive : kPickPrepGame;
+        case kSlotPrepDlc: return g_prep_packages ? kPickPrepPackageDlc : kPickPrepDlc;
         case kSlotPrepOut: return kPickPrepOut;
         default: return kPickGame;
     }
@@ -336,7 +340,8 @@ bool g_quit_after_stop = false;
 // The preparation of the game folder (prepare and preparing pages): what the player picked, and the probe's answer.
 struct PrepPicks {
     std::vector<std::string> inputs;  // one folder (holding the ExeFS and the RomFS) or two (the ExeFS, the RomFS)
-    std::vector<std::string> dlc;     // add-on content's RomFS folders
+    std::vector<std::string> dlc;     // add-on content's RomFS folders (or NSP and XCI files)
+    std::string prod_keys, title_keys;  // NSP and XCI files: the player's keys
     std::string out;                  // the game folder to write
     bool in_place = false;            // the extraction folder becomes the game folder (its RomFS stays loose there)
     bool fps60 = true;
@@ -460,6 +465,8 @@ void pick(Target t) {
     // A mod: a .zip, or one NookKit JSON patch (mod_manager.cpp).
     static const SDL_DialogFileFilter mod[] = {{"Mod (.zip, NookKit .json)", "zip;json"}, {"*", "*"}};
     static const SDL_DialogFileFilter archive[] = {{"NX, NUP", "nx;nup"}, {"*", "*"}};
+    static const SDL_DialogFileFilter packages[] = {{"NSP, XCI", "nsp;xci"}, {"*", "*"}};
+    static const SDL_DialogFileFilter keys[] = {{"prod.keys, title.keys", "keys;txt"}, {"*", "*"}};
     // The folder of the last file chosen, else Downloads.
     static std::string last;
     last = settings().get("files.last_dir");
@@ -485,6 +492,9 @@ void pick(Target t) {
         case kPickPrepGame:
         case kPickPrepDlc: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
         case kPickPrepArchive: SDL_ShowOpenFileDialog(on_picked, user, g_window, archive, 2, where, false); break;
+        case kPickPrepKeys: SDL_ShowOpenFileDialog(on_picked, user, g_window, keys, 2, where, true); break;
+        case kPickPrepPackage:
+        case kPickPrepPackageDlc: SDL_ShowOpenFileDialog(on_picked, user, g_window, packages, 2, where, true); break;
         case kPickPrepOut: {
             static std::string out_dir;
             out_dir = parent_dir(g_prep.out);
@@ -510,7 +520,7 @@ Kind slot_kind(int slot, const std::string&) {
 int slot_at(ImVec2 p) {
     int lo = kSlotGame, hi = kSlotMod;
     if (g_page == Page::Prepare)
-        lo = kSlotPrepGame, hi = kSlotPrepOut;
+        lo = kSlotPrepKeys, hi = kSlotPrepOut;
     else if (g_page != Page::Files)
         return -1;
     for (int k = lo; k <= hi; k++) {
@@ -596,6 +606,15 @@ void apply_picks() {
             case kPickPrepArchive: prep_pick(kSlotPrepGame, first); break;
             case kPickPrepDlc: prep_pick(kSlotPrepDlc, first); break;
             case kPickPrepOut: prep_pick(kSlotPrepOut, first); break;
+            case kPickPrepKeys:  // several files at once (prod.keys and title.keys, the base game and its update)
+            case kPickPrepPackage:
+            case kPickPrepPackageDlc: {
+                const int slot = p.target == kPickPrepKeys ? kSlotPrepKeys
+                                 : p.target == kPickPrepPackage ? kSlotPrepGame
+                                                                : kSlotPrepDlc;
+                for (const std::string& path : p.paths) prep_pick(slot, path);
+                break;
+            }
             default:  // a card
                 use_file(slot_kind(p.target, first), first);
         }
@@ -1157,7 +1176,7 @@ void go_source() {
 
 // Where the player's game files come from: one NX or NUP file (a decrypted dump that may hold the updates and add-ons
 // too), prepared on the prepare page; or the ExeFS and RomFS extracted with an emulator, prepared there too in a
-// release, given on the files page in a checkout.
+// release, given on the files page in a checkout; or the NSP and XCI files themselves, with the player's keys.
 void page_source() {
     steps(0);
     heading(tr("launcher.source.title"), tr("launcher.source.text"));
@@ -1179,6 +1198,13 @@ void page_source() {
         g_prep_back = Page::Source;
         prep_open({}, "", false);
     };
+    Card packages{nx::ui::kIconKey, kPurple, tr("launcher.source.packages"), tr("launcher.source.packages.desc"), missing,
+                  can && prepare_built()};
+    auto open_packages = [] {
+        g_prep_back = Page::Source;
+        prep_open({}, "", false);
+        g_prep_packages = true;
+    };
     float avail = ImGui::GetContentRegionAvail().x, gap = S(20);
     if (g_portrait) {
         if (card("##archive", archive, ImVec2(avail, card_height(archive, avail)))) open_archive();
@@ -1191,6 +1217,8 @@ void page_source() {
         ImGui::SameLine(0, gap);
         if (card("##extract", extract, ImVec2(w, h))) open_extract();
     }
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (card("##packages", packages, ImVec2(avail, card_height(packages, avail)))) open_packages();
     ImGui::Dummy(ImVec2(0, S(6)));
     text_small(tr("launcher.welcome.extract"));
     if (button(tr("launcher.help.discord"), kBlue)) SDL_OpenURL(kDiscordUrl);
@@ -1917,7 +1945,9 @@ int message_dlc(const nx::prepare::Message& m) {
 
 void prep_probe() {
     g_prep.probed = false;
-    if (!g_prep.inputs.empty()) probe_start(g_prep.inputs, g_prep.dlc);
+    if (g_prep.inputs.empty()) return;
+    if (g_prep_packages) probe_start(g_prep.inputs, g_prep.dlc, g_prep.prod_keys, g_prep.title_keys);
+    else probe_start(g_prep.inputs, g_prep.dlc);
 }
 
 void prep_poll() {
@@ -1984,7 +2014,11 @@ FileCheck prep_out_check() {
 // What the prepare page lacks before Prepare can start; nullptr when it can.
 const char* prep_not_ready() {
     if (!prepare_tools().problem.empty()) return tr("launcher.prep.why.tools");
-    if (g_prep.inputs.empty()) return tr(g_prep_archive ? "launcher.prep.why.archive" : "launcher.prep.why.game");
+    if (g_prep_packages && g_prep.prod_keys.empty()) return tr("launcher.prep.why.keys");
+    if (g_prep.inputs.empty())
+        return tr(g_prep_packages  ? "launcher.prep.why.packages"
+                  : g_prep_archive ? "launcher.prep.why.archive"
+                                   : "launcher.prep.why.game");
     if (!g_prep.probed) return tr("launcher.prep.checking");
     if (!g_prep.probe.ok) return tr("launcher.prep.why.fix");
     const Status out = prep_out_check().status;
@@ -2003,8 +2037,21 @@ void prep_pick(int slot, const std::string& path) {
         g_prep.in_place = false;
         return;
     }
-    if (slot == kSlotPrepDlc) {
+    if (slot == kSlotPrepKeys) {
+        // prod.keys names header_key; title.keys holds rights ids only
+        std::string head(1 << 16, '\0');
+        size_t got = 0;
+        if (SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb")) got = SDL_ReadIO(io, head.data(), head.size()), SDL_CloseIO(io);
+        head.resize(got);
+        const bool prod = lower_text(head).find("header_key") != std::string::npos;
+        (prod ? g_prep.prod_keys : g_prep.title_keys) = path;
+        settings().set(prod ? "prepare.prod_keys" : "prepare.title_keys", path);
+        settings().save();
+    } else if (slot == kSlotPrepDlc) {
         if (std::find(g_prep.dlc.begin(), g_prep.dlc.end(), path) == g_prep.dlc.end()) g_prep.dlc.push_back(path);
+    } else if (g_prep_packages) {  // the base game, its update: together
+        if (std::find(g_prep.inputs.begin(), g_prep.inputs.end(), path) == g_prep.inputs.end()) g_prep.inputs.push_back(path);
+        g_slot[kSlotPrepGame].open = false;
     } else {
         // A second folder joins the first when the first is one half only (an ExeFS, or a RomFS); else it replaces it.
         bool join = false;
@@ -2027,6 +2074,10 @@ void prep_pick(int slot, const std::string& path) {
 void prep_open(const std::vector<std::string>& inputs, const std::string& out, bool in_place) {
     Ini& s = settings();
     g_prep_archive = inputs.size() == 1 && nx::prepare::is_archive(inputs[0]);
+    g_prep_packages = !inputs.empty() && nx::prepare::is_package(inputs[0]);
+    g_prep.prod_keys = s.get("prepare.prod_keys"), g_prep.title_keys = s.get("prepare.title_keys");
+    if (!is_file(g_prep.prod_keys)) g_prep.prod_keys.clear();
+    if (!is_file(g_prep.title_keys)) g_prep.title_keys.clear();
     g_prep.inputs = inputs;
     g_prep.dlc.clear();
     g_prep.in_place = in_place;
@@ -2040,7 +2091,7 @@ void prep_open(const std::vector<std::string>& inputs, const std::string& out, b
         if (b > a) g_prep.extra.push_back(extra.substr(a, b - a));
         a = b + 1;
     }
-    for (int k = kSlotPrepGame; k <= kSlotPrepOut; k++) g_slot[k].open = false;
+    for (int k = kSlotPrepKeys; k <= kSlotPrepOut; k++) g_slot[k].open = false;
     g_prep_flow = true;
     g_banner.clear();
     prepare_tools(true);  // again: the player may have put them back
@@ -2072,6 +2123,7 @@ void prep_start() {
     PrepareArgs a;
     a.inputs = g_prep.inputs;
     a.dlc = g_prep.dlc;
+    if (g_prep_packages) a.prod_keys = g_prep.prod_keys, a.title_keys = g_prep.title_keys;
     bool here = false;
     a.out = prep_out_dir(&here);
     a.in_place = g_prep.in_place && here;
@@ -2122,7 +2174,10 @@ void message_row(const nx::prepare::Message& m, float w) {
 // What a picked folder was found to be: the ExeFS, the RomFS, both, or neither.
 const char* prep_role(const std::string& in) {
     const nx::prepare::ProbeResult& r = g_prep.probe;
-    if (r.layout == nx::prepare::Layout::Archive && r.archive == in) return tr("launcher.prep.role.archive");
+    if (r.layout == nx::prepare::Layout::Archive && r.archive == in && !g_prep_packages)
+        return tr("launcher.prep.role.archive");
+    for (const nx::prepare::Message& m : r.messages)  // an NSP or XCI file: what it holds (English, as the reader says)
+        if (m.key == "prepare.input.package" && m.path == in && m.args.size() == 2) return m.args[1].c_str();
     const bool ex = !r.exefs.empty() && path_within(r.exefs, in);
     const bool ro = !r.romfs.path.empty() && path_within(r.romfs.path, in);
     if (ex && ro) return tr("launcher.prep.role.both");
@@ -2190,11 +2245,34 @@ void prep_options_card() {
     ImGui::PopStyleColor();
 }
 
+// The prepare page's text of this key for the files it takes: extracted folders, an NX or NUP file, NSP and XCI files.
+const char* prep_tr(const char* extract, const char* archive, const char* packages) {
+    return tr(g_prep_packages ? packages : g_prep_archive ? archive : extract);
+}
+
+// NSP and XCI files: the player's prod.keys (and title.keys, which only files with no ticket need), the first step.
+void prep_keys_card() {
+    file_card({"##prepkeys", kSlotPrepKeys, nx::ui::kIconKey, tr("launcher.prep.keys"), tr("launcher.prep.keys.desc"), true,
+               false}, g_prep.prod_keys.empty() ? Status::Empty : Status::Ok, [&](float w) {
+        Item prod{g_prep.prod_keys, {Status::Ok, tr("launcher.prep.keys.prod")}};
+        if (file_row("prod", prod, false, tr("launcher.prep.keys.prod.empty"), true, w)) {
+            g_prep.prod_keys.clear(), settings().set("prepare.prod_keys", ""), settings().save();
+            prep_probe();
+        }
+        Item title{g_prep.title_keys, {Status::Ok, tr("launcher.prep.keys.title")}};
+        if (file_row("title", title, false, tr("launcher.prep.keys.title.empty"), true, w)) {
+            g_prep.title_keys.clear(), settings().set("prepare.title_keys", ""), settings().save();
+            prep_probe();
+        }
+    });
+    ImGui::Dummy(ImVec2(0, S(2)));
+}
+
 void page_prepare() {
     prep_poll();
     steps(0);
-    heading(tr(g_prep_archive ? "launcher.prep.archive.title" : "launcher.prep.title"),
-            tr(g_prep_archive ? "launcher.prep.archive.text" : "launcher.prep.text"));
+    heading(prep_tr("launcher.prep.title", "launcher.prep.archive.title", "launcher.prep.packages.title"),
+            prep_tr("launcher.prep.text", "launcher.prep.archive.text", "launcher.prep.packages.text"));
     g_page_min = ImGui::GetWindowPos();
     g_page_max = ImVec2(g_page_min.x + ImGui::GetWindowSize().x, g_page_min.y + ImGui::GetWindowSize().y);
     if (const PrepareTools& t = prepare_tools(); !t.problem.empty()) {
@@ -2221,7 +2299,8 @@ void page_prepare() {
                 dlc_st[size_t(d)] = std::max(dlc_st[size_t(d)], severity_status(m.severity));
             } else {
                 game_st = std::max(game_st, severity_status(m.severity));
-                if (m.key != "prepare.input.found") game_msgs.push_back(&m);  // the rows say which is which
+                // the rows say which is which
+                if (m.key != "prepare.input.found" && m.key != "prepare.input.package") game_msgs.push_back(&m);
             }
         }
     // what stops the preparation first, then what is only said
@@ -2230,20 +2309,30 @@ void page_prepare() {
     });
     if (g_prep.probed && !g_prep.inputs.empty() && game_st == Status::Empty) game_st = Status::Ok;
 
+    if (g_prep_packages) prep_keys_card();
+    // NSP and XCI files once the keys are there
+    const bool no_keys = g_prep_packages && g_prep.prod_keys.empty();
+    ImGui::BeginDisabled(no_keys);
     const FileCard game_card =
-        g_prep_archive ? FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconBox, tr("launcher.prep.archive.card"),
-                                  tr("launcher.prep.archive.card.desc"), true, false}
-                       : FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconLeaf, tr("launcher.prep.game"),
-                                  tr("launcher.prep.game.desc"), true};
+        g_prep_packages  ? FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconBox, tr("launcher.prep.packages.card"),
+                                    tr("launcher.prep.packages.card.desc"), true, false}
+        : g_prep_archive ? FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconBox, tr("launcher.prep.archive.card"),
+                                    tr("launcher.prep.archive.card.desc"), true, false}
+                         : FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconLeaf, tr("launcher.prep.game"),
+                                    tr("launcher.prep.game.desc"), true};
     file_card(game_card, game_st, [&](float w) {
         if (g_prep.inputs.empty())
             file_row("none", Item(), false,
-                     tr(g_prep_archive ? "launcher.prep.archive.empty" : "launcher.prep.game.empty"), true, w);
+                     prep_tr("launcher.prep.game.empty", "launcher.prep.archive.empty", "launcher.prep.packages.empty"),
+                     true, w);
         for (size_t k = 0; k < g_prep.inputs.size(); k++) {
             Item it{g_prep.inputs[k], {}};
             const char* role = probing ? tr("launcher.prep.checking") : prep_role(it.path);
             it.check = {probing ? Status::Empty : role == tr("launcher.prep.role.none") ? Status::Error : game_st, role};
-            if (file_row(k == 0 ? "in0" : "in1", it, false, "", true, w)) {
+            ImGui::PushID(int(k));
+            const bool cleared = file_row(k == 0 ? "in0" : "in1", it, false, "", true, w);
+            ImGui::PopID();
+            if (cleared) {
                 g_prep.inputs.erase(g_prep.inputs.begin() + long(k));
                 prep_probe();
                 break;
@@ -2266,14 +2355,20 @@ void page_prepare() {
     if (!g_prep_archive) {  // in file mode the add-ons come from the file
         Status all_dlc = Status::Empty;
         for (Status s : dlc_st) all_dlc = std::max(all_dlc, s == Status::Empty && g_prep.probed ? Status::Ok : s);
-        file_card({"##prepdlc", kSlotPrepDlc, nx::ui::kIconHouse, tr("launcher.prep.dlc"), tr("launcher.prep.dlc.desc"),
-                   false, false}, all_dlc, [&](float w) {
-            if (g_prep.dlc.empty()) file_row("none", Item(), false, tr("launcher.prep.dlc.empty"), false, w);
+        file_card({"##prepdlc", kSlotPrepDlc, nx::ui::kIconHouse, tr("launcher.prep.dlc"),
+                   prep_tr("launcher.prep.dlc.desc", "launcher.prep.dlc.desc", "launcher.prep.packages.dlc.desc"), false,
+                   false}, all_dlc, [&](float w) {
+            if (g_prep.dlc.empty())
+                file_row("none", Item(), false,
+                         prep_tr("launcher.prep.dlc.empty", "launcher.prep.dlc.empty", "launcher.prep.packages.dlc.empty"),
+                         false, w);
             for (size_t k = 0; k < g_prep.dlc.size(); k++) {
                 ImGui::PushID(int(k));
                 Item it{g_prep.dlc[k], {}};
                 // its row says its first error, else what it holds (prepare.dlc.summary, .named); the other findings follow
-                std::vector<const nx::prepare::Message*> ms = dlc_msgs[k];
+                std::vector<const nx::prepare::Message*> ms;
+                for (const nx::prepare::Message* m : dlc_msgs[k])  // what the file holds: said by its add-on's summary
+                    if (m->key != "prepare.input.package") ms.push_back(m);
                 auto rank = [](const nx::prepare::Message* m) {
                     if (m->severity == nx::prepare::Severity::Error) return 0;
                     return m->key == "prepare.dlc.summary" || m->key == "prepare.dlc.named" ? 1 : 2;
@@ -2300,10 +2395,11 @@ void page_prepare() {
         });
         ImGui::Dummy(ImVec2(0, S(2)));
     }
+    ImGui::EndDisabled();
 
     const FileCheck oc = prep_out_check();
     file_card({"##prepout", kSlotPrepOut, nx::ui::kIconFolder, tr("launcher.prep.out"),
-               tr(g_prep_archive ? "launcher.prep.archive.out.desc" : "launcher.prep.out.desc"),
+               prep_tr("launcher.prep.out.desc", "launcher.prep.archive.out.desc", "launcher.prep.archive.out.desc"),
                true, false}, oc.status, [&](float w) {
         Item it{prep_out_dir(), oc};
         if (file_row("out", it, false, tr("launcher.prep.out.empty"), true, w))
@@ -2321,7 +2417,7 @@ void page_prepare() {
     ImGui::Dummy(ImVec2(0, S(2)));
     prep_options_card();
     ImGui::Dummy(ImVec2(0, S(4)));
-    text_small(tr(g_prep_archive ? "launcher.prep.archive.how" : "launcher.prep.how"));
+    text_small(prep_tr("launcher.prep.how", "launcher.prep.archive.how", "launcher.prep.packages.how"));
     if (g_portrait) {
         ImGui::Dummy(ImVec2(0, S(2)));
         text_small(tr("launcher.welcome.legal"));
@@ -4337,9 +4433,11 @@ void pages_drop(const std::string& path, float x, float y) {
     // files (or an add-on's, by its folder's name), in a release a folder is the game folder (prepared first when it
     // is not yet), else a game folder to the files page and another folder is taken for a build folder.
     int slot = slot_at(ImVec2(x, y));
-    if (slot >= kSlotPrepGame) return prep_pick(slot, path);
+    if (slot >= kSlotPrepKeys) return prep_pick(slot, path);
     if (g_page == Page::Prepare) {
         const bool addon = nx::prepare::dlc_index_from_path(path) >= 0 && !g_prep.inputs.empty();
+        const std::string ext = lower_text(file_name(path));
+        if (g_prep_packages && (ext.ends_with(".keys") || ext.ends_with(".txt"))) return prep_pick(kSlotPrepKeys, path);
         return prep_pick(addon ? kSlotPrepDlc : kSlotPrepGame, path);
     }
     if (!player_beside().empty() && is_dir(path) && (g_page == Page::Welcome || g_page == Page::Home))

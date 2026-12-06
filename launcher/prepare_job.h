@@ -41,8 +41,9 @@ bool prepare_library_stale(const std::string& folder);
 
 // ---- the probe of the picks, on its own thread ----------------------------------------------------------------
 
-// A newer request replaces one not started yet; the result of an older one is dropped.
-void probe_start(const std::vector<std::string>& inputs, const std::vector<std::string>& dlc);
+// A newer request replaces one not started yet; the result of an older one is dropped. The keys: NSP and XCI files'.
+void probe_start(const std::vector<std::string>& inputs, const std::vector<std::string>& dlc,
+                 const std::string& prod_keys = "", const std::string& title_keys = "");
 bool probe_busy();  // a request not answered yet
 // The answer to the last request, once there: true (and `out` filled) when it is newer than `serial`.
 bool probe_poll(int& serial, nx::prepare::ProbeResult& out);
@@ -51,6 +52,7 @@ bool probe_poll(int& serial, nx::prepare::ProbeResult& out);
 
 struct PrepareArgs {
     std::vector<std::string> inputs, dlc;
+    std::string prod_keys, title_keys;   // NSP and XCI files: the player's keys
     std::string out;                     // the game folder ("" with in_place: the folder holding the RomFS)
     std::vector<std::string> platforms;  // empty: this computer's
     bool variant_60fps = true, in_place = false;

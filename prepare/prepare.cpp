@@ -538,29 +538,34 @@ private:
         progress(1);
     }
 
-    // An NX or NUP file picked: unpacked into the game folder's extract/ (exefs/, romfs/, aoc/<index>/), then that
-    // folder is the input, its RomFS used in place (no romfs.pak beside a second copy). Unpacked again only when the
-    // file is not the one extract/.from_archive names.
+    // An NX or NUP file picked (or NSP and XCI files, decrypted with the player's keys): unpacked into the game
+    // folder's extract/ (exefs/, romfs/, aoc/<index>/), then that folder is the input, its RomFS used in place (no
+    // romfs.pak beside a second copy). Unpacked again only when the files are not the ones extract/.from_archive
+    // names.
     void unpack_archive(const np::ProbeOptions& po) {
-        if (o_.out.empty()) refuse("an NX or NUP file is unpacked into the game folder: choose where the game folder goes");
+        if (o_.out.empty())
+            refuse("NX, NUP, NSP and XCI files are unpacked into the game folder: choose where the game folder goes");
         std::error_code ec;
         const fs::path out = game_folder(), dest = out / "extract", mark = dest / ".from_archive";
         const fs::path src = fs::absolute(u8(r_.archive), ec);
-        // libc++ counts file times in __int128, which std::to_string has no overload for.
-        const long long mtime = fs::last_write_time(src, ec).time_since_epoch().count();
-        const std::string id = str(src) + "\n" + std::to_string(fs::file_size(src, ec)) + "\n" +
-                               std::to_string(mtime) + "\n";
-        if (read_text(mark, 4096) == id) {
+        std::string id;
+        for (const std::string& f : r_.archive_files) {
+            const fs::path p = fs::absolute(u8(f), ec);
+            // libc++ counts file times in __int128, which std::to_string has no overload for.
+            const long long mtime = fs::last_write_time(p, ec).time_since_epoch().count();
+            id += str(p) + "\n" + std::to_string(fs::file_size(p, ec)) + "\n" + std::to_string(mtime) + "\n";
+        }
+        if (read_text(mark, 1 << 20) == id) {
             log("unpacked from " + str(src) + " before: kept");
         } else {
             if (fs::exists(dest, ec) && !fs::exists(mark, ec))
-                refuse(str(dest) + " holds files that were not unpacked from an NX or NUP file: move it out of " +
+                refuse(str(dest) + " holds files that were not unpacked from game files: move it out of " +
                        str(out) + ", or prepare the game folder somewhere else");
             if (fs::is_directory(out, ec) && !fs::is_empty(out, ec) && !fs::exists(out / "game.ini", ec) &&
                 !fs::exists(out / ".import", ec) && !fs::exists(dest, ec) && !only_the_players(out))
                 refuse(str(out) + " holds other things: choose an empty folder for the game (or one prepared before)");
             std::string err;
-            std::unique_ptr<np::Archive> a = np::Archive::open(r_.archive, err);
+            std::unique_ptr<np::Archive> a = np::open_archive(r_.archive_files, po.prod_keys, po.title_keys, err);
             if (!a) refuse(r_.archive + ": " + err);
             struct Job {
                 const np::ArchiveFile* f;
@@ -608,9 +613,14 @@ private:
         // the unpacked game in the archive's place; the probe let only add-on folders be picked beside it
         std::vector<std::string> inputs{str(dest)};
         for (const std::string& s : o_.inputs)
-            if (!np::is_archive(str(u8(s).filename()))) inputs.push_back(s);
-        r_ = np::probe(inputs, po);
-        if (recover_add_ons(game_folder())) r_ = np::probe(inputs, po);
+            if (!np::is_archive(str(u8(s).filename())) && !np::is_package(s)) inputs.push_back(s);
+        np::ProbeOptions unpacked = po;  // the add-ons picked as NSP or XCI files are in extract/aoc/ now
+        unpacked.dlc.clear(), unpacked.dlc_index.clear();
+        for (size_t i = 0; i < po.dlc.size(); i++)
+            if (!np::is_package(po.dlc[i]))
+                unpacked.dlc.push_back(po.dlc[i]), unpacked.dlc_index.push_back(i < po.dlc_index.size() ? po.dlc_index[i] : -1);
+        r_ = np::probe(inputs, unpacked);
+        if (recover_add_ons(game_folder())) r_ = np::probe(inputs, unpacked);
     }
 
     // Whether the preparation made this folder of the game folder (gen/, spirv/): its mark, the recompile stage's

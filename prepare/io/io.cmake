@@ -1,7 +1,7 @@
 # nx_prepare_io (prepare/io/): the input side of preparing the game folder, included by the top CMakeLists.txt. What
 # the player gives (an ExeFS and a RomFS extracted with their emulator, inputs.h), the executables read and made flat
-# images (nso.h), and the packs (romfs_pak.h, spirv_pak.h). Plain C++20 and stdio, no game data, no keys: it builds for
-# Android as for the desktop.
+# images (nso.h), and the packs (romfs_pak.h, spirv_pak.h). Plain C++20 and stdio, no game data: it builds for Android
+# as for the desktop. NSP and XCI files are decrypted with the keys the player gives (package.cpp, Mbed TLS's AES).
 
 # games/acnh/versions.txt into the library (the known build ids of main), rewritten only when it changes.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/games/acnh/versions.txt")
@@ -11,9 +11,9 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/prepare_io/prepare_versions.inc"
 
 add_library(nx_prepare_io STATIC
     prepare/io/nso.cpp prepare/io/inputs.cpp prepare/io/pak.cpp prepare/io/romfs_pak.cpp prepare/io/spirv_pak.cpp
-    prepare/io/archive.cpp)
+    prepare/io/archive.cpp prepare/io/package.cpp)
 target_include_directories(nx_prepare_io PUBLIC prepare/io PRIVATE runtime/src "${CMAKE_BINARY_DIR}/prepare_io")
-target_link_libraries(nx_prepare_io PRIVATE libzstd_static)  # NX and NUP files (archive.h)
+target_link_libraries(nx_prepare_io PRIVATE libzstd_static mbedcrypto)  # NX and NUP files; NSP and XCI (archive.h)
 target_compile_features(nx_prepare_io PUBLIC cxx_std_20)
 if(MSVC)
     target_compile_options(nx_prepare_io PRIVATE /utf-8)
@@ -26,11 +26,13 @@ if(nx_io_opts)
     list(REMOVE_ITEM nx_io_opts /arch:AVX2)
     set_target_properties(nx_prepare_io PROPERTIES COMPILE_OPTIONS "${nx_io_opts}")
 endif()
-get_target_property(nx_zstd_opts libzstd_static COMPILE_OPTIONS)  # the same for the zstd it reads NX and NUP with
-if(nx_zstd_opts)
-    list(REMOVE_ITEM nx_zstd_opts /arch:AVX2)
-    set_target_properties(libzstd_static PROPERTIES COMPILE_OPTIONS "${nx_zstd_opts}")
-endif()
+foreach(t libzstd_static mbedcrypto)  # the same for the zstd it reads NX and NUP with, and the AES of NSP and XCI
+    get_target_property(nx_dep_opts ${t} COMPILE_OPTIONS)
+    if(nx_dep_opts)
+        list(REMOVE_ITEM nx_dep_opts /arch:AVX2)
+        set_target_properties(${t} PROPERTIES COMPILE_OPTIONS "${nx_dep_opts}")
+    endif()
+endforeach()
 if(TARGET projecthorizons_launcher)
     target_link_libraries(projecthorizons_launcher PRIVATE nx_prepare_io)
 endif()
@@ -40,7 +42,7 @@ if(NX_TESTS)
     # the flat images with tools/nso2bin.py's (it needs Python's lz4), when Python is there.
     find_package(Python3 COMPONENTS Interpreter QUIET)
     add_executable(prepare_io_test prepare/io/prepare_io_test.cpp)
-    target_link_libraries(prepare_io_test PRIVATE nx_prepare_io libzstd_static)
+    target_link_libraries(prepare_io_test PRIVATE nx_prepare_io libzstd_static mbedcrypto)
     target_include_directories(prepare_io_test PRIVATE runtime/src)
     add_test(NAME prepare_io_test COMMAND prepare_io_test "${CMAKE_SOURCE_DIR}" "$<$<BOOL:${Python3_FOUND}>:${Python3_EXECUTABLE}>")
 endif()

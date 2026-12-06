@@ -20,6 +20,7 @@
 #include "spirv_pak.h"
 #include "test_archives.h"
 #include "test_inputs.h"
+#include "test_packages.h"
 
 using namespace nx::prepare;
 using namespace nx::prepare::test;
@@ -284,11 +285,13 @@ static void test_containers() {
     CHECK(!r.has("prepare.input.container"));
     fs::remove(d / "Animal Crossing [01006F8002326000].NSP");
     CHECK(probe({s(d)}, quiet()).ok && !probe({s(d)}, quiet()).has("prepare.input.container_ignored"));
-    // A package picked itself: refused, with the advice to extract it.
-    write_text(g_tmp / "game.xci", "HEAD");
-    r = probe({s(g_tmp / "game.xci")}, quiet());
-    CHECK(!r.ok && args_are(r, "prepare.input.container", {"game.xci"}));
+    // A package this does not read picked itself: refused, with the advice to extract it. An XCI: the keys first.
+    write_text(g_tmp / "game.nsz", "PFS0");
+    r = probe({s(g_tmp / "game.nsz")}, quiet());
+    CHECK(!r.ok && args_are(r, "prepare.input.container", {"game.nsz"}));
     CHECK(r.find("prepare.input.container")->text.find("extract the ExeFS and RomFS with your emulator") != std::string::npos);
+    write_text(g_tmp / "game.xci", "HEAD");
+    CHECK(probe({s(g_tmp / "game.xci")}, quiet()).has("prepare.input.keys_missing"));
     // One in the RomFS, a split XCI's first part in the ExeFS, an NCA folder (yuzu's registered/): said, never counted
     // nor packed.
     write_text(d / "romfs" / "Model" / "deep" / "x.nca", "NCA3");
@@ -910,6 +913,115 @@ static void test_archives() {
     CHECK(!r.has("prepare.dlc.unknown_index") && !r.has("prepare.dlc.empty"));
 }
 
+// NSP and XCI files with made-up keys: a base game (an NSP, or an XCI), its update (an ExeFS, and a RomFS patching the
+// base's: BKTR), an add-on whose title key is its ticket's.
+static void test_packages() {
+    const fs::path src = g_tmp / "package_src";
+    make_exefs(src / "old_exefs", "00112233445566778899AABBCCDDEEFF");
+    make_exefs(src / "exefs", g_ids["3.0.3"]);
+    make_romfs(src / "romfs");
+    const Tree old_exefs = load_tree(src / "old_exefs"), exefs = load_tree(src / "exefs"), base_rom = load_tree(src / "romfs");
+    Tree full_rom = base_rom;
+    full_rom["Bcsv/file0.bin"] = pattern(77, 9);
+    full_rom["Message/new.msbt"] = pattern(200000, 10);
+    Tree hhp;
+    hhp["Model/hhp.bfres"] = pattern(500, 11);
+    const uint64_t hhp_title = 0x01006F80023273E8ull, upd_title = kAcnhProgramId + 0x800;
+    CHECK(is_package("A.NSP") && is_package("b.xci") && !is_package("c.nsz") && !is_package("nsp"));
+
+    const TestKeys k = test_keys();
+    uint8_t base_key[16], upd_key[16], dlc_key[16];
+    for (int i = 0; i < 16; i++) base_key[i] = uint8_t(i + 1), upd_key[i] = uint8_t(0x40 + i), dlc_key[i] = uint8_t(0x80 + i);
+    Bytes upd_rights(16), dlc_rights(16);  // the title, big-endian, then the key generation (0)
+    for (int i = 0; i < 8; i++) upd_rights[i] = uint8_t(upd_title >> (56 - 8 * i)), dlc_rights[i] = uint8_t(hhp_title >> (56 - 8 * i));
+    const Bytes base_img = make_romfs_image(base_rom), full_img = make_romfs_image(full_rom);
+    const Bytes base_nca = make_nca({0, kAcnhProgramId, {}, {pfs0_section(old_exefs), romfs_section(base_img)}}, k, base_key);
+    const Bytes upd_nca = make_nca({0, kAcnhProgramId, upd_rights, {pfs0_section(exefs), bktr_section(base_img, full_img)}}, k,
+                                   upd_key);
+    const Bytes meta_nca = make_nca({1, upd_title, {}, {cnmt_section(upd_title, 196611, 0x81)}}, k, base_key);
+    const Bytes dlc_nca = make_nca({5, hhp_title, dlc_rights, {romfs_section(make_romfs_image(hhp))}}, k, dlc_key);
+    write_file(g_tmp / "base.nsp", make_pfs0({{"0a.nca", base_nca}}));
+    write_file(g_tmp / "base.xci", make_xci({{"0a.nca", base_nca}}));
+    write_file(g_tmp / "update.nsp", make_pfs0({{"0b.nca", upd_nca}, {"0c.cnmt.nca", meta_nca}}));
+    write_file(g_tmp / "hhp.nsp",
+               make_pfs0({{"0d.nca", dlc_nca}, {test_hex(dlc_rights.data(), 16) + ".tik", make_ticket(k, dlc_rights, dlc_key)}}));
+    auto prod = [&](const TestKeys& t) {
+        return "; made up\nheader_key = " + test_hex(t.header, 32) + "\nkey_area_key_application_00 = " +
+               test_hex(t.kak, 16) + "\nTITLEKEK_00 = " + test_hex(t.kek, 16) + "\nmaster_key_00 = " + std::string(32, '0') + "\n";
+    };
+    write_text(g_tmp / "prod.keys", "\xEF\xBB\xBF" + prod(k));
+    write_text(g_tmp / "title.keys", test_hex(upd_rights.data(), 16) + " = " + test_hex(ecb_encrypt(k.kek, upd_key).data(), 16) + "\r\n");
+    write_text(g_tmp / "empty.keys", "");
+    auto keyed = [&]() {
+        ProbeOptions o = quiet();
+        o.prod_keys = s(g_tmp / "prod.keys"), o.title_keys = s(g_tmp / "title.keys");
+        return o;
+    };
+
+    for (const char* base : {"base.nsp", "base.xci"}) {
+        ProbeOptions o = keyed();
+        o.dlc = {s(g_tmp / "hhp.nsp")};
+        ProbeResult r = probe({s(g_tmp / base), s(g_tmp / "update.nsp")}, o);
+        if (!r.ok) dump(r);
+        CHECK(r.ok && r.layout == Layout::Archive && r.version == "3.0.3" && r.romfs.files == full_rom.size());
+        CHECK(r.archive_files.size() == 3 && r.dlc.size() == 1 && r.dlc[0].index == kHappyHomeIndex);
+        CHECK(r.dlc.size() == 1 && r.dlc[0].path == s(g_tmp / "hhp.nsp"));
+        CHECK(any_args(r, "prepare.input.package", {"update.nsp", "update (version 196611)"}));
+        CHECK(any_args(r, "prepare.input.package", {"hhp.nsp", "add-on 1000 (Happy Home Paradise)"}));
+        std::string err;
+        std::unique_ptr<Archive> a = open_archive(r.archive_files, o.prod_keys, o.title_keys, err);
+        const fs::path out = g_tmp / (std::string("pkg_") + base);
+        CHECK(a && std::string(a->format) == (base[5] == 'x' ? "NSP, XCI" : "NSP") && unpack_all(*a, out, err));
+        if (!err.empty()) std::printf("    %s\n", err.c_str());
+        CHECK(load_tree(out / "exefs") == exefs && load_tree(out / "romfs") == full_rom);
+        CHECK(load_tree(out / "aoc" / "1000") == hhp);
+    }
+    // No keys; a wrong header_key; no title key for the update; the update alone; the base alone (not 3.0.3); a folder
+    // beside them.
+    const std::vector<std::string> both = {s(g_tmp / "base.nsp"), s(g_tmp / "update.nsp")};
+    CHECK(probe(both, quiet()).has("prepare.input.keys_missing"));
+    TestKeys wrong = k;
+    wrong.header[0] ^= 1;
+    write_text(g_tmp / "wrong.keys", prod(wrong));
+    ProbeOptions o = keyed();
+    o.prod_keys = s(g_tmp / "wrong.keys");
+    ProbeResult r = probe(both, o);
+    CHECK(!r.ok && r.has("prepare.input.package_bad") && r.find("prepare.input.package_bad")->text.find("header_key") != std::string::npos);
+    // title.keys only for a file with no ticket of its title key, which is named: the update here, not the base
+    o = keyed();
+    o.title_keys = "";
+    r = probe(both, o);
+    CHECK(!r.ok && r.has("prepare.input.title_keys_missing") && !r.has("prepare.input.package_bad"));
+    CHECK(any_args(r, "prepare.input.title_keys_missing", {"update.nsp"}) &&
+          !any_args(r, "prepare.input.title_keys_missing", {"base.nsp"}));
+    o.title_keys = s(g_tmp / "empty.keys");
+    CHECK(probe(both, o).has("prepare.input.title_keys_missing"));
+    write_file(g_tmp / "update_tik.nsp", make_pfs0({{"0b.nca", upd_nca}, {"0c.cnmt.nca", meta_nca},
+                                                    {test_hex(upd_rights.data(), 16) + ".tik", make_ticket(k, upd_rights, upd_key)}}));
+    o.title_keys = "";
+    r = probe({s(g_tmp / "base.nsp"), s(g_tmp / "update_tik.nsp")}, o);
+    if (!r.ok) dump(r);
+    CHECK(r.ok && r.version == "3.0.3");
+    o.title_keys = s(g_tmp / "prod.keys");  // not a title.keys
+    CHECK(probe(both, o).has("prepare.input.package_bad"));
+    r = probe({s(g_tmp / "update.nsp")}, keyed());
+    CHECK(!r.ok && r.has("prepare.input.archive_unreadable"));
+    r = probe({s(g_tmp / "base.nsp")}, keyed());
+    CHECK(!r.ok && r.layout == Layout::Archive && r.version != "3.0.3");
+    CHECK(probe({s(g_tmp / "base.nsp"), s(src / "romfs")}, keyed()).has("prepare.input.package_alone"));
+    // names that would leave extract/: an ExeFS one, and a RomFS one with Windows' separator
+    Tree bad_exefs = old_exefs, bad_rom = base_rom;
+    bad_exefs["../escape.bin"] = Bytes(4, 1);
+    bad_rom["..\\..\\escape.bin"] = Bytes(4, 1);
+    for (const bool rom : {false, true}) {
+        const Bytes nca = make_nca({0, kAcnhProgramId, {}, {pfs0_section(rom ? old_exefs : bad_exefs),
+                                                            romfs_section(make_romfs_image(rom ? bad_rom : base_rom))}},
+                                   k, base_key);
+        write_file(g_tmp / "escape.nsp", make_pfs0({{"0a.nca", nca}}));
+        CHECK(probe({s(g_tmp / "escape.nsp")}, keyed()).has("prepare.input.package_bad"));
+    }
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: prepare_io_test <source dir> [python]\n");
@@ -934,7 +1046,8 @@ int main(int argc, char** argv) {
                  {"bad exefs", test_bad_exefs}, {"romfs problems", test_romfs_problems},
                  {"containers", test_containers}, {"layouts", test_layouts},
                  {"dlc", test_dlc},             {"romfs.pak", test_romfs_pak},
-                 {"spirv.pak", test_spirv_pak}, {"nx and nup", test_archives}};
+                 {"spirv.pak", test_spirv_pak}, {"nx and nup", test_archives},
+                 {"nsp and xci", test_packages}};
     for (auto& t : tests) {
         const int before = g_failed;
         std::printf("%s\n", t.name);

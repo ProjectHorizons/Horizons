@@ -1,6 +1,7 @@
 // acnh_prepare: the game folder prepared from a terminal (prepare.h), the stages' progress printed as they go.
 //   acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [options]
-//   acnh_prepare GAME [--out DIR] ...   (GAME: one folder holding exefs/ and romfs/, or an emulator's dump folder)
+//   acnh_prepare GAME [--out DIR] ...   (GAME: one folder holding exefs/ and romfs/, or an emulator's dump folder;
+//                                        or NX, NUP, NSP and XCI files)
 //   acnh_prepare --out DIR ...          (DIR prepared before: prepared again from what it holds)
 // Exit code 0 when the folder is ready; 2 refused (the files, the folder, the space, the tools), 1 a stage failed,
 // 4 cancelled (Ctrl+C), 64 a wrong command line.
@@ -39,6 +40,7 @@
 #endif
 #endif
 
+#include "archive.h"
 #include "args_utf8.h"
 #include "gamelib.h"
 #include "io_util.h"
@@ -57,11 +59,14 @@ const char* kUsage =
     "\n"
     "Prepares the game folder Project Horizons plays, from the ExeFS and RomFS you extracted from your own copy of Animal\n"
     "Crossing: New Horizons with update 3.0.3 (Ryujinx: right-click the game, Extract Data; yuzu or Eden: Dump RomFS,\n"
-    "and Dump ExeFS in the debug settings). No keys, and no NSP, XCI or NCA file is ever read.\n"
+    "and Dump ExeFS in the debug settings), or from its NSP or XCI files with your own keys.\n"
     "\n"
     "  GAME                one folder holding exefs/ and romfs/ (or an emulator's dump folder); two folders: the\n"
     "                      ExeFS and the RomFS, in either order; or one .nx or .nup file (a decrypted dump with its\n"
-    "                      updates and add-ons), unpacked into --out's extract/\n"
+    "                      updates and add-ons), unpacked into --out's extract/; or .nsp and .xci files (the base\n"
+    "                      game, update 3.0.3 and add-ons, also as --dlc), decrypted with --prod-keys and --title-keys\n"
+    "  --prod-keys FILE    your prod.keys (Lockpick_RCM), to read NSP and XCI files\n"
+    "  --title-keys FILE   your title.keys, for an NSP or XCI file with no ticket\n"
     "  --exefs DIR         the extracted ExeFS (main, sdk, subsdk0, main.npdm)\n"
     "  --romfs DIR         the extracted RomFS (Shader/, Bcsv/, ...)\n"
     "  --dlc DIR[:index]   add-on content's RomFS (Happy Home Paradise: index 1000, the default when its folder's name\n"
@@ -227,6 +232,10 @@ int main(int argc_, char** argv_) {
             }
             o.dlc.push_back(v);
             o.dlc_index.push_back(index);
+        } else if (a == "--prod-keys") {
+            o.probe.prod_keys = value();
+        } else if (a == "--title-keys") {
+            o.probe.title_keys = value();
         } else if (a == "--out") {
             o.out = value();
         } else if (a == "--platforms") {
@@ -277,7 +286,8 @@ int main(int argc_, char** argv_) {
         }
     }
     if (o.inputs.empty()) usage_error("no game files given");
-    if (o.inputs.size() > 2) usage_error("one folder (holding exefs/ and romfs/) or two (the ExeFS, the RomFS)");
+    if (o.inputs.size() > 2 && !nx::prepare::is_package(o.inputs[0]))
+        usage_error("one folder (holding exefs/ and romfs/) or two (the ExeFS, the RomFS)");
     if (o.out.empty() && !o.in_place) usage_error("--out DIR: where the game folder goes (or --in-place)");
     std::string bad;
     if (!prep::parse_platforms(platforms, o.platforms, bad)) usage_error("no such platform: " + bad);
