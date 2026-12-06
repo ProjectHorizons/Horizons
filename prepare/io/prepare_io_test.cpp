@@ -281,15 +281,15 @@ static void test_containers() {
     if (!r.ok) dump(r);
     CHECK(r.ok && args_are(r, "prepare.input.container_ignored", {"Animal Crossing [01006F8002326000].NSP"}));
     CHECK(r.find("prepare.input.container_ignored")->severity == Severity::Warning);
-    CHECK(r.find("prepare.input.container_ignored")->text.find("never reads") != std::string::npos);
+    CHECK(r.find("prepare.input.container_ignored")->text.find("not used here") != std::string::npos);
     CHECK(!r.has("prepare.input.container"));
     fs::remove(d / "Animal Crossing [01006F8002326000].NSP");
     CHECK(probe({s(d)}, quiet()).ok && !probe({s(d)}, quiet()).has("prepare.input.container_ignored"));
-    // A package this does not read picked itself: refused, with the advice to extract it. An XCI: the keys first.
+    // A package this does not read picked itself: refused, with the advice to pick an NSP or XCI. An XCI: the keys first.
     write_text(g_tmp / "game.nsz", "PFS0");
     r = probe({s(g_tmp / "game.nsz")}, quiet());
     CHECK(!r.ok && args_are(r, "prepare.input.container", {"game.nsz"}));
-    CHECK(r.find("prepare.input.container")->text.find("extract the ExeFS and RomFS with your emulator") != std::string::npos);
+    CHECK(r.find("prepare.input.container")->text.find("pick the NSP or XCI itself with your keys") != std::string::npos);
     write_text(g_tmp / "game.xci", "HEAD");
     CHECK(probe({s(g_tmp / "game.xci")}, quiet()).has("prepare.input.keys_missing"));
     // One in the RomFS, a split XCI's first part in the ExeFS, an NCA folder (yuzu's registered/): said, never counted
