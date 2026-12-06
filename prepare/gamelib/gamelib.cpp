@@ -560,9 +560,11 @@ const char* const kToolchainFault = "the toolchain files the preparation carries
 
 // The revision written beside each library (rev.txt), the Importer's numbering continued. A library below
 // first_good_revision is built again: raise both when the recompiler or the hooks change the generated code (6: main
-// 3.0.3's amiibo camp gate hooks, games/acnh/hooks.txt).
-constexpr int kRevision = 6;
-static int first_good_revision(const std::string&) { return 6; }
+// 3.0.3's amiibo camp gate hooks, games/acnh/hooks.txt; 7: the arm64 targets without RCPC).
+constexpr int kRevision = 7;
+static int first_good_revision(const std::string& target) {
+    return target == "android-arm64" || target == "macos-arm64" ? 7 : 6;
+}
 
 static bool x86_target(const Target& t) { return std::string(t.triple).rfind("x86_64", 0) == 0; }
 
@@ -658,8 +660,10 @@ const std::vector<Target>& targets() {
          {"-mcpu=x86_64_v3", "-fPIC", "-fvisibility=hidden", "-ffp-contract=off"},
          {"-shared", "-nostdlib++", "-Wl,--allow-shlib-undefined"},
          {}},
+        // No RCPC: with it, clang lowers cpu.h's acquire loads (guest LDAR) to LDAPR, which may be ordered before an
+        // earlier STLR to another address; LDAR may not
         {"android-arm64", "aarch64-linux-musl", "libacnh_game.so",
-         {"-mcpu=cortex_a76", "-fPIC", "-fvisibility=hidden", "-fno-semantic-interposition"},
+         {"-mcpu=cortex_a76-rcpc", "-fPIC", "-fvisibility=hidden", "-fno-semantic-interposition"},
          // --no-as-needed: the stubs define nothing, so --as-needed would drop every DT_NEEDED entry and Android's
          // linker would find neither libc++_shared.so's symbols nor the runtime's ("cannot locate symbol")
          {"-shared", "-nostdlib", "-Wl,--allow-shlib-undefined", "-Wl,-z,max-page-size=16384", "-Wl,--no-as-needed"},
@@ -671,7 +675,8 @@ const std::vector<Target>& targets() {
          {"-shared"},
          {}},
         {"macos-arm64", "aarch64-macos.11.0", "libacnh_game.dylib",
-         {"-mcpu=apple_m1", "-fPIC", "-fvisibility=hidden"},
+         // zig adds RCPC back for apple_m1-rcpc (its v8.3a+ base implies it); clang's own feature list does not
+         {"-mcpu=apple_m1", "-Xclang", "-target-feature", "-Xclang", "-rcpc", "-fPIC", "-fvisibility=hidden"},
          {"-shared", "-nostdlib++", "-Wl,-undefined,dynamic_lookup"},
          {}},
     };
