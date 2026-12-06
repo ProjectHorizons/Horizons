@@ -1223,8 +1223,8 @@ void page_source() {
 
 // A release: the player is beside the launcher and plays a prepared game folder. Two ways in: prepare it here from the
 // player's game files (page_source), or choose one prepared before.
-void page_welcome_play() {
-    heading(tr("launcher.welcome.title"), tr("launcher.welcome.text"));
+void page_welcome_play(const char* title, const char* text) {
+    heading(title, text);
     const bool can_prepare = prepare_built();
     // why it cannot be used: a build without the preparation (one with the game's code, CMakeLists.txt), or its tools
     // missing from the release
@@ -1254,9 +1254,11 @@ void page_welcome_play() {
     language_row();
 }
 
-void page_welcome() {
-    if (!player_beside().empty()) return page_welcome_play();
-    heading(tr("launcher.welcome.title"), tr("launcher.welcome.text"));
+// `title` and `text`: Home's when its build is gone (page_home), else the welcome's.
+void page_welcome(const char* title = nullptr, const char* text = nullptr) {
+    if (!title) title = tr("launcher.welcome.title"), text = tr("launcher.welcome.text");
+    if (!player_beside().empty()) return page_welcome_play(title, text);
+    heading(title, text);
     Card setup{nx::ui::kIconLeaf, kOk, tr("launcher.welcome.setup"), tr("launcher.welcome.setup.desc"),
                setup_supported() ? nullptr : tr("launcher.welcome.windows"), setup_supported()};
     Card existing{nx::ui::kIconFolder, kBlue, tr("launcher.welcome.existing"), tr("launcher.welcome.existing.desc"),
@@ -1809,13 +1811,13 @@ void stage_list(const SetupState& s, bool failed) {
 // The setup's (or the preparation's) output, following the end unless scrolled up.
 void log_view(float height, const std::vector<std::string>& lines = g_log) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kInk));
-    ImGui::BeginChild("##log", ImVec2(0, height), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::PushStyleColor(ImGuiCol_Text, col4(kSand));
     // Corners no rounder than the scrollbars are thick: a rounder one leaves their ends outside it (ImGui insets the
     // grab 3 px at most, not by the window's rounding).
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, ImGui::GetStyle().ScrollbarSize * 0.5f);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(S(8), S(2)));
+    ImGui::BeginChild("##log", ImVec2(0, height), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::PopStyleVar();
+    ImGui::PushStyleColor(ImGuiCol_Text, col4(kSand));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(S(8), S(2)));
     ImGui::SetWindowFontScale(0.78f);
     bool follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4;
     ImGuiListClipper clip;
@@ -1866,13 +1868,13 @@ void progress_layout(float fraction, bool failed, const std::string& times, cons
     ImGui::BeginGroup();
     progress_bar(fraction, failed);
     text_small(times.c_str());
-    title_line(tr("launcher.build.details"));
-    log_view(std::max(S(120), steps_bottom - ImGui::GetCursorScreenPos().y), lines);
     // its dashes reach 13.33 px past the text: in by that, they span the column, not the gap beside it
     const float column_x = ImGui::GetCursorPosX();
     ImGui::SetCursorPosX(column_x + S(13.33f));
-    ImGui::EndGroup();
+    title_line(tr("launcher.build.details"));
     ImGui::SetCursorPosX(column_x);
+    log_view(std::max(S(120), steps_bottom - ImGui::GetCursorScreenPos().y), lines);
+    ImGui::EndGroup();
 }
 
 void page_build() {
@@ -3594,12 +3596,6 @@ void update_notice() {
 // the list of the other actions at the right; stacked when narrow.
 void page_home() {
     const bool valid = *g_build_problem == 0;
-    if (!valid) {
-        heading(tr("launcher.home.title_missing"),
-                trf("launcher.home.missing", tr(g_build_problem)).c_str());
-    } else if (!g_banner.empty()) {
-        heading("", "");
-    }
     // Rebuild (or Prepare again), the islands, mods and add-ons, Desktop, Change build folder, Set up again; Settings,
     // Online and Credits are the header's tabs.
     const bool can_rebuild = valid && setup_supported() &&
@@ -3625,6 +3621,15 @@ void page_home() {
     const bool again = player && prepare_built() && is_prepared_folder(folder) &&
                        ((valid && g_build_stale) || std::strcmp(g_build_problem, "launcher.reason.no_game_lib") == 0 ||
                         std::strcmp(g_build_problem, "launcher.reason.cpu_game_lib") == 0);
+    if (!valid) {
+        const std::string why = trf("launcher.home.missing", tr(g_build_problem));
+        // Nothing to play: the first run's choices (prepare it, or choose another folder), unless preparing the same
+        // folder again mends it
+        if (!again) return page_welcome(tr("launcher.home.title_missing"), why.c_str());
+        heading(tr("launcher.home.title_missing"), why.c_str());
+    } else if (!g_banner.empty()) {
+        heading("", "");
+    }
     if (again)
         acts.push_back({"##again", nx::ui::kIconRefresh, kOk, tr("launcher.home.prepare_again"),
                         tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"), true, 5});
@@ -4391,7 +4396,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     // takes the whole width.
     {
         const float w = in.max.x - in.min.x;
-        const float list_w = g_page == Page::Home ? w : std::min(S(853.33f), w - 2 * S(80));
+        const bool panels = g_page == Page::Home && *g_build_problem == 0;  // without a build Home is the Welcome's
+        const float list_w = panels ? w : std::min(S(853.33f), w - 2 * S(80));
         const float pad = std::max(S(24), (w - list_w) * 0.5f) - ImGui::GetStyle().WindowPadding.x + S(26.67f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, 0));
     }

@@ -170,9 +170,12 @@ header's edge. The launcher's pages use the same column and spacing (its first h
 bars reach 26.7 px past the text, as F1's); Home, its
 island panel and action list side by side, takes the whole width. Home's list is rows as the settings rows
 (`home_row`): a tinted icon disc, the name, what it holds now dimmed at the right (the island in play, the mods on, the
-add-ons), the focus bar under the lit one and its explanation in the footer. A page's own buttons (Next, Start, Retry,
-Stop) sit in a line at its end, a note on why one is off at the left, as F1 puts its buttons in the page; the
-footer only says what the keys do. The Mods window's rows light as rows too, each with an `hz_switch`.
+add-ons), the focus bar under the lit one and its explanation in the footer. Without a game folder to play, Home is
+the Welcome page's choices under "Build not found", in the column. A page's own buttons (Next, Start, Retry) sit in a
+line at its end, a note on why one is off at the left, as F1 puts its buttons in the page; the footer only says what
+the keys do. Build and Preparing put their steps at the left with Stop under them, and at the right the progress bar,
+the time and the log as tall as the steps; the log's corners no rounder than its scrollbars are thick. A page that
+overflows by a few pixels grows into the space over the footer instead of scrolling. The Mods window's rows light as rows too, each with an `hz_switch`.
 
 **Row** (`row` in `settings.cpp`; the catalogue's row): 53.3 px apart.
 
