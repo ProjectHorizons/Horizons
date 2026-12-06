@@ -165,19 +165,30 @@ void nav_move(int dx, int dy, int only_section = -1) {
         }
     }
     const ImVec2 from = current->rect.GetCenter();
+    auto same_row = [](const ImRect& a, const ImRect& b) {
+        const float overlap = std::min(a.Max.y, b.Max.y) - std::max(a.Min.y, b.Min.y);
+        return overlap >= 0.5f * std::min(a.GetHeight(), b.GetHeight());
+    };
+    auto ahead = [&](const NavItem& item) {
+        if (item.id == current->id || (only_section >= 0 && item.section != only_section)) return false;
+        const ImVec2 to = item.rect.GetCenter();
+        return (dx ? (to.x - from.x) * dx : (to.y - from.y) * dy) > 1.0f && same_row(current->rect, item.rect) == (dx != 0);
+    };
+    // Up / down: the nearest row first, then its item nearest across, so a row off to the side (the platform chips
+    // under a right-aligned button) is not skipped for one straight below it further down.
+    const NavItem* row = nullptr;
+    if (dy)
+        for (const NavItem& item : g_nav_items)
+            if (ahead(item) && (!row || (item.rect.GetCenter().y - row->rect.GetCenter().y) * dy < 0)) row = &item;
     const NavItem* best = nullptr;
     float best_score = FLT_MAX;
     for (const NavItem& item : g_nav_items) {
-        if (item.id == current->id || (only_section >= 0 && item.section != only_section)) continue;
+        if (!ahead(item) || (row && !same_row(row->rect, item.rect))) continue;
         const ImVec2 to = item.rect.GetCenter();
         const float forward = dx ? (to.x - from.x) * dx : (to.y - from.y) * dy;
-        if (forward <= 1.0f) continue;
-        const float overlap = std::min(current->rect.Max.y, item.rect.Max.y) - std::max(current->rect.Min.y, item.rect.Min.y);
-        const bool same_row = overlap >= 0.5f * std::min(current->rect.GetHeight(), item.rect.GetHeight());
-        if ((dx && !same_row) || (dy && same_row)) continue;
         const float side = dx ? std::max(0.0f, std::max(current->rect.Min.y - item.rect.Max.y, item.rect.Min.y - current->rect.Max.y))
                               : std::max(0.0f, std::max(current->rect.Min.x - item.rect.Max.x, item.rect.Min.x - current->rect.Max.x));
-        const float score = forward + side * 2.0f;
+        const float score = dy ? side + std::fabs(to.x - from.x) * 0.01f : forward + side * 2.0f;
         if (score < best_score) best = &item, best_score = score;
     }
     if (best) nav_focus(*best);
