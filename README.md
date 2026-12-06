@@ -59,6 +59,24 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
   ([docs/LOCAL_PLAY.md](docs/LOCAL_PLAY.md)).
 - **amiibo** through a virtual reader, **DLC** from the game folder's `aoc/`, the island clock from the computer's.
 
+**Online services compared:**
+
+| Service | Rustendo | Nextendo Online |
+| --- | :---: | :---: |
+| Account sign-in | ✅ | ✅ |
+| Dodo & Friend visits | ✅ | ✅ |
+| Design uploads & browsing | ✅ User uploads plus 18,000+ imported designs¹ | ✅ User uploads only |
+| Dream visits & uploading | ✅ | ✅ |
+| Slumber islands | ✅ | ❌ Not offered by Nextendo² |
+| Cloud saving | ✅ | ❌ Not offered by Nextendo² |
+| Friend postcards | ✅ | ✅ |
+| Happy Home Network sharing and visiting | ✅ | ✅ |
+
+¹ Imported from the ACNH Pattern Dump Index and, in collaboration with ACPatterns, from ACPatterns.
+
+² The Nextendo Online servers do not provide these services; Project Horizons supports them and they work with
+Rustendo.
+
 ## Status
 
 A work in progress. The CPU recompilation (about 19 million instructions, none unhandled) and the shaders (6,200+
