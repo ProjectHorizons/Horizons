@@ -623,7 +623,7 @@ PerThread<uint64_t> g_fast_hits, g_fast_misses;
 // ring, bound once over the whole run, and the vertex module reads instance k's copies (nvn_spirv_instance.cpp).
 // Instances are drawn in order, as the draws were. Guest memory stays as it was through the run: no upload was
 // invalidated (an inline uniform update) since its first draw.
-// NX_DRAW_MERGE=0: off (on by default on Android and Windows).
+// NX_DRAW_MERGE=0: off (on by default on Android, Linux and Windows).
 // Not while temporal AA keeps object motion: that is pushed per draw.
 constexpr uint32_t kMergeMax = 256;  // instances a run
 struct Merge {
@@ -663,7 +663,7 @@ PerThread<uint64_t[20]> g_merge_why;  // NX_MERGE_WHY: why fast draws did not ex
 bool merge_on() {
     static const bool on = [] {
         const char* e = std::getenv("NX_DRAW_MERGE");
-#if defined(__ANDROID__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32)  // __linux__: Android too
         if (!e) return !parallel_replay_on();
 #endif
         return e && e[0] == '1' && !parallel_replay_on();
