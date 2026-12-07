@@ -243,7 +243,7 @@ inline bool live_files() {
     return on;
 }
 // Debugging files polled while the game runs (trace_cmds, trace_draws, skip_fs, uw_nosqueeze, uw_trace, uw_cams,
-// uw_probe): some are checked every few thousand draws, hundreds of file opens a second. Only with NX_DEBUG_FILES=1.
+// uw_probe, uw_cover): some are checked every few thousand draws, hundreds of file opens a second. Only with NX_DEBUG_FILES=1.
 inline bool debug_files() {
     static const bool on = std::getenv("NX_DEBUG_FILES") && std::getenv("NX_DEBUG_FILES")[0] == '1';
     return on;
