@@ -376,6 +376,8 @@ target_include_directories(nx_mod_manager PUBLIC ${CMAKE_SOURCE_DIR}/runtime/src
 target_link_libraries(nx_mod_manager PUBLIC nx_save_storage)
 if(WIN32)
     set(ZLIB_USE_STATIC_LIBS ON)  # vcpkg's static zlib: the launcher ships no zlib1.dll
+    # zlib 1.4's static library is (lib)zs.lib, a name FindZLIB looks for only from CMake 4.2 (CI's is older).
+    find_library(ZLIB_LIBRARY_RELEASE NAMES zs libzs)
 endif()
 find_package(ZLIB QUIET)
 if(ZLIB_FOUND)
