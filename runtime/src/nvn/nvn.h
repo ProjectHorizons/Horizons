@@ -381,6 +381,7 @@ struct Cmd {
 };
 
 struct CmdList {
+    ~CmdList();  // gives cmds to the next recording (nvn_cmd.cpp)
     std::vector<Cmd> cmds;
     std::vector<std::vector<uint8_t>> blobs;
     uint64_t handle = 0;     // its NVNcommandHandle

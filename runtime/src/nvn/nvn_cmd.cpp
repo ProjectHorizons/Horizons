@@ -28,6 +28,33 @@ std::shared_ptr<CmdList> peek_list(uint64_t handle);
 
 namespace {
 
+// The command vectors of dropped lists, for the next recordings: the game records its lists again every frame, and
+// growing a fresh vector each time (copies, and new pages to fault in) was ~8% of the game thread on the island.
+// Leaked: lists are dropped until the process ends.
+struct SpareCmds {
+    std::mutex lock;
+    std::vector<std::vector<Cmd>> v;
+};
+SpareCmds& spare_cmds() {
+    static auto* s = new SpareCmds;
+    return *s;
+}
+
+void give_cmds(std::vector<Cmd>&& cmds) {
+    if (cmds.capacity() < 256) return;
+    cmds.clear();
+    std::lock_guard lk(spare_cmds().lock);
+    if (spare_cmds().v.size() < 32) spare_cmds().v.push_back(std::move(cmds));
+}
+
+std::vector<Cmd> take_cmds() {
+    std::lock_guard lk(spare_cmds().lock);
+    if (spare_cmds().v.empty()) return {};
+    std::vector<Cmd> cmds = std::move(spare_cmds().v.back());
+    spare_cmds().v.pop_back();
+    return cmds;
+}
+
 struct CommandBuffer : Object {
     std::mutex lock;
     std::shared_ptr<CmdList> recording = std::make_shared<CmdList>();
@@ -150,6 +177,7 @@ void CommandBufferBeginRecording(CPU& c) {
     if (auto* cb = get<CommandBuffer>(c.x[0])) {
         std::lock_guard lk(cb->lock);
         cb->recording = std::make_shared<CmdList>();
+        cb->recording->cmds = take_cmds();
         cb->recording->cmds.reserve(cb->last_cmds);
     }
 }
@@ -212,6 +240,11 @@ void CommandBufferEndRecording(CPU& c) {  // NVNcommandHandle
         end = std::max(cb->command_memory + cb->command_base, start + 1);
         cb->control_base = used(cb->control_size, cb->control_base, n, kControlBytes);
         list.swap(cb->recording);
+    }
+    if (list->cmds.capacity() >= 4096 && list->cmds.size() * 4 < list->cmds.capacity()) {  // a big spare, a few commands
+        std::vector<Cmd> fit(list->cmds.begin(), list->cmds.end());
+        fit.swap(list->cmds);
+        give_cmds(std::move(fit));
     }
     list->epoch = current_epoch();
     g_ends++;
@@ -413,6 +446,8 @@ void CallCommands(CPU& c) {
 }
 
 }  // namespace
+
+CmdList::~CmdList() { give_cmds(std::move(cmds)); }
 
 void record(uint64_t guest, Cmd cmd, const void* blob, size_t size) {
     auto* cb = get<CommandBuffer>(guest);
