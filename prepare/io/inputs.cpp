@@ -50,15 +50,13 @@ struct Text {
 const Text kTexts[] = {
     {"prepare.input.found", Severity::Info, "ExeFS: {} · RomFS: {}"},
     {"prepare.input.missing", Severity::Error, "{} does not exist"},
-    {"prepare.input.not_folder", Severity::Error, "{} is a file: pick the folder your emulator extracted into"},
+    {"prepare.input.not_folder", Severity::Error, "{} is a file: pick the folder holding the extracted ExeFS and RomFS"},
     {"prepare.input.container", Severity::Error,
      "{} is a game package Project Horizons does not read (NSZ, XCZ, a part of a split XCI, or an NCA): pick the NSP "
-     "or XCI itself with your keys, or extract the ExeFS and RomFS with your emulator (Ryujinx: right-click the game, "
-     "Extract Data; yuzu or Eden: Dump RomFS, and Dump ExeFS in the debug settings), then pick the folders it wrote"},
+     "or XCI itself with your keys, or the ExeFS and RomFS folders extracted from it"},
     {"prepare.input.container_ignored", Severity::Warning,
-     "{} is a game package (NSP, XCI, NSZ, XCZ or NCA): Project Horizons never reads those and leaves it where it is. The "
-     "game is prepared from the extracted ExeFS and RomFS only (to extract them: Ryujinx, right-click the game, "
-     "Extract Data; yuzu or Eden, Dump RomFS, and Dump ExeFS in the debug settings)"},
+     "{} is a game package (NSP, XCI, NSZ, XCZ or NCA) among the extracted files: it is not used here and is left "
+     "where it is. To prepare the game from an NSP or XCI, choose it as your game files, with your keys"},
     {"prepare.input.archive", Severity::Info,
      "{} ({}) holds the game ({}), {} update(s) and {} add-on(s): they are unpacked into the game folder"},
     {"prepare.input.archive_bad", Severity::Error, "{} cannot be read as an NX or NUP file: {}"},
@@ -103,7 +101,7 @@ const Text kTexts[] = {
     {"prepare.exefs.version", Severity::Info, "Animal Crossing: New Horizons {}"},
     {"prepare.exefs.unknown_build", Severity::Error,
      "This ExeFS's main (build id {}) is no version of Animal Crossing: New Horizons Project Horizons knows: it needs "
-     "update 3.0.3. Install it in your emulator, then extract the ExeFS and RomFS again"},
+     "update 3.0.3: pick its NSP with the game's, or an ExeFS and RomFS extracted with it applied"},
     {"prepare.romfs.missing", Severity::Error, "The RomFS folder {} does not exist"},
     {"prepare.romfs.unreadable", Severity::Error, "The RomFS cannot be read: {}"},
     {"prepare.romfs.empty", Severity::Error, "The RomFS folder {} is empty"},
@@ -322,7 +320,7 @@ public:
         r_.messages.push_back(std::move(m));
     }
 
-    // A picked path: a file is refused (a package with the advice to extract it); the packages in a folder are only
+    // A picked path: a file is refused (a package with the advice to pick an NSP or XCI); the packages in a folder are only
     // said (check_containers).
     bool check_pick(const fs::path& p) {
         std::error_code ec;

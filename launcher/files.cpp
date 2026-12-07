@@ -141,12 +141,6 @@ std::string build_id(const fs::path& nso) {
 }
 
 
-uint64_t file_size(const std::string& path) {
-    std::error_code ec;
-    uint64_t n = fs::file_size(u8(path), ec);
-    return ec ? 0 : n;
-}
-
 FileCheck ok(Status s, std::string text) { return {s, std::move(text)}; }
 
 // The dump folders of yuzu, Eden and their forks, where Dump RomFS (and Dump ExeFS) write <title>/romfs and exefs.
@@ -297,14 +291,6 @@ bool is_dir(const std::string& path) {
 
 FileCheck check_file(Kind kind, const std::string& path) {
     if (path.empty()) return {};
-    if (kind == Kind::Mod) {
-        std::ifstream f(u8(path), std::ios::binary);
-        if (!f) return ok(Status::Error, tr("launcher.err.unreadable"));
-        char m[4] = {};
-        f.read(m, 4);
-        return std::memcmp(m, "PK\x03\x04", 4) == 0 ? ok(Status::Ok, trf("launcher.ok.zip", human_size(file_size(path))))
-                                                    : ok(Status::Error, tr("launcher.err.zip"));
-    }
     if (!is_dir(path) && !(kind == Kind::Extract && nx::prepare::is_archive(path)))
         return ok(Status::Error, tr("launcher.err.not_folder"));
     if (kind == Kind::Extract) {  // what to prepare the game folder from: its first problem, else the version found
@@ -345,7 +331,6 @@ FileCheck check_file(Kind kind, const std::string& path) {
 bool classify_file(const std::string& path, Kind& kind) {
     GameFolder g;
     if (is_dir(path) && game_parts(path, g)) return kind = Kind::Game, true;
-    if (ext(path) == ".zip") return kind = Kind::Mod, true;
     if (nx::prepare::is_archive(path) && !is_dir(path)) return kind = Kind::Extract, true;
     return false;
 }
@@ -360,23 +345,15 @@ std::string short_dir(const std::string& path) {
 namespace {
 
 // Whether a found entry is worth checking as `kind`: a folder holding exefs/ and romfs/ (for an extraction, one not
-// prepared yet, or an emulator's dump of the game: 01006F8002326000/romfs), or the pt-BR package (a .zip named like a
-// translation).
+// prepared yet, or an emulator's dump of the game: 01006F8002326000/romfs).
 bool search_match(Kind kind, const std::string& path) {
     if (kind == Kind::Game) {
         GameFolder g;
         return game_parts(path, g);
     }
-    if (kind == Kind::Extract) {
-        GameFolder g;
-        if (game_parts(path, g)) return !prepared_folder(path);
-        return lower(file_name(path)) == "01006f8002326000" && !child_dir(u8(path), "romfs").empty();
-    }
-    std::string name = lower(file_name(path));
-    if (ext(path) != ".zip") return false;
-    for (const char* w : {"ptbr", "pt-br", "pt_br", "pt br", "tradu", "portug", "brasil", "brazil"})
-        if (name.find(w) != std::string::npos) return true;
-    return false;
+    GameFolder g;
+    if (game_parts(path, g)) return !prepared_folder(path);
+    return lower(file_name(path)) == "01006f8002326000" && !child_dir(u8(path), "romfs").empty();
 }
 
 }  // namespace
@@ -399,7 +376,7 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
     if (kind == Kind::Extract)
         for (const fs::path& d : emulator_dump_dirs()) root(d, 2);
     root(h, 1);
-    std::vector<fs::path> files;  // the files (the pt-BR package) or folders (a game folder, an extraction) to check
+    std::vector<fs::path> files;  // the folders (a game folder, an extraction) to check
     for (const auto& [r, depth] : roots) {
         int budget = 20000;  // entries per folder: a huge Downloads folder costs a moment, never a hang
         for (auto it = fs::recursive_directory_iterator(r, fs::directory_options::skip_permission_denied, ec);
@@ -408,26 +385,23 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
             const fs::path& p = it->path();
             if (it->is_directory(ec)) {
                 std::string n = str(p.filename());
-                if (kind != Kind::Mod && search_match(kind, str(p))) {
+                if (search_match(kind, str(p))) {
                     files.push_back(p);
                     it.disable_recursion_pending();  // its own exefs/ and romfs/ are not other games
                     continue;
                 }
                 if (it.depth() + 1 >= depth || n.empty() || n[0] == '.' || n == "node_modules") it.disable_recursion_pending();
-                continue;
             }
-            if (kind == Kind::Mod) files.push_back(p);
         }
     }
     std::vector<Found> out;
     std::vector<fs::path> seen;
     for (const fs::path& p : files) {
         std::string s = str(p);
-        if (kind == Kind::Mod && (!fs::is_regular_file(p, ec) || !search_match(kind, s))) continue;
         fs::path c = fs::weakly_canonical(p, ec);
         if (std::find(seen.begin(), seen.end(), c) != seen.end()) continue;
         seen.push_back(c);
-        out.push_back({s, kind, kind == Kind::Mod ? file_size(s) : 0, check_file(kind, s)});
+        out.push_back({s, kind, check_file(kind, s)});
         if (out.size() >= 40) break;
     }
     // The usable ones first, then by name.

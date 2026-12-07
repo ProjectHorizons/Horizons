@@ -376,12 +376,44 @@ target_include_directories(nx_mod_manager PUBLIC ${CMAKE_SOURCE_DIR}/runtime/src
 target_link_libraries(nx_mod_manager PUBLIC nx_save_storage)
 if(WIN32)
     set(ZLIB_USE_STATIC_LIBS ON)  # vcpkg's static zlib: the launcher ships no zlib1.dll
+    # zlib 1.4's static library is (lib)zs.lib, a name FindZLIB looks for only from CMake 4.2 (CI's is older).
+    find_library(ZLIB_LIBRARY_RELEASE NAMES zs libzs)
 endif()
 find_package(ZLIB QUIET)
 if(ZLIB_FOUND)
     target_link_libraries(nx_mod_manager PRIVATE ZLIB::ZLIB)
     target_compile_definitions(nx_mod_manager PRIVATE NX_HAVE_ZLIB)
 endif()
+
+# The menus' solid icons (assets/ui_icons/*.png) compiled into <target> as the PNG files' bytes, kUiIconPng_<name> in
+# <dir>/ui_icon_pngs.inc, and decoded with zlib when the fonts are built (runtime/src/ui/theme.cpp). Without zlib the
+# menus draw their line icons instead.
+function(nx_ui_icons target dir)
+    file(GLOB pngs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/ui_icons/*.png")
+    set(text "")
+    foreach(png ${pngs})
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${png}")
+        get_filename_component(name "${png}" NAME_WE)
+        # What theme.cpp's reader takes: IHDR's bit depth 8, grey + alpha (4) or RGBA (6), not interlaced. An editor's
+        # default palette PNG would otherwise leave its icon out with only a log line.
+        file(READ "${png}" ihdr OFFSET 24 LIMIT 5 HEX)
+        if(NOT ihdr MATCHES "^080[46]....00$")
+            message(FATAL_ERROR "${png}: save it as an 8-bit PNG with alpha (grey + alpha or RGBA), not interlaced")
+        endif()
+        file(READ "${png}" hex HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+        string(APPEND text "static const unsigned char kUiIconPng_${name}[] = {${hex}};\n")
+    endforeach()
+    file(WRITE "${dir}/ui_icon_pngs.tmp" "${text}")
+    configure_file("${dir}/ui_icon_pngs.tmp" "${dir}/ui_icon_pngs.inc" COPYONLY)
+    target_include_directories(${target} PRIVATE "${dir}")
+    if(ZLIB_FOUND)
+        target_link_libraries(${target} PRIVATE ZLIB::ZLIB)
+        target_compile_definitions(${target} PRIVATE NX_HAVE_ZLIB)
+    else()
+        message(WARNING "zlib not found: ${target}'s menus draw line icons in place of assets/ui_icons")
+    endif()
+endfunction()
 
 # What the player and lib<game>_game must agree on (the CPU context, the module tables, the runtime's calls): a game
 # library built from other headers is refused at start, asking for the game folder to be prepared again. Computed
@@ -838,6 +870,7 @@ if(EXISTS "${NX_IMGUI_DIR}/imgui.cpp")
         configure_file("${NX_UI_FONTS_GEN}/${font}.tmp" "${NX_UI_FONTS_GEN}/${font}.inc" COPYONLY)
     endforeach()
     target_include_directories(${NX_GAME} PRIVATE ${NX_UI_FONTS_GEN})
+    nx_ui_icons(${NX_GAME} "${NX_UI_FONTS_GEN}")
 else()
     message(STATUS "Dear ImGui not found in ${NX_IMGUI_DIR}: no settings screen")
     target_sources(${NX_GAME} PRIVATE runtime/src/ui/ui_stub.cpp)

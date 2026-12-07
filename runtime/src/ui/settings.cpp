@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -69,50 +70,55 @@ namespace fs = std::filesystem;
 
 ImU32 rgb(int r, int g, int b, int a = 255) { return IM_COL32(r, g, b, a); }
 
+// The tabs, in order. Saves and amiibo are sections of the Game page and Discord one of About's; Mods shows only
+// when mods are loaded. g_page is one of these, not a position in the strip.
+enum PageId { kPageGame, kPageVideo, kPageAudio, kPageControls, kPageOnline, kPageMods, kPageAbout, kPageCount };
 struct Page {
     const char* key;
-    ImU32 color;
     int icon;
 };
-// Each page's colour (its badge, tinted) and icon: the Importer's palette.
-const Page kPages[] = {
-    {"tab.game", kThemeLeaf, kIconLeaf},  {"tab.video", rgb(92, 172, 222), kIconScreen},   {"tab.audio", kThemeBell, kIconNote},
-    {"tab.controls", rgb(166, 138, 214), kIconController}, {"tab.saves", kThemeCoral, kIconHouse},
-    {"tab.online", kThemeLagoon, kIconGlobe}, {"tab.amiibo", rgb(246, 190, 80), kIconKey},
-    {"tab.discord", rgb(110, 122, 240), kIconText}, {"tab.about", rgb(176, 140, 100), kIconInfo},
-    {"tab.mods", kThemeLeaf, kIconBox},  // only when there are any
-};
+const Page kPages[kPageCount] = {{"tab.game", kIconLeaf},         {"tab.video", kIconScreen},
+                                 {"tab.audio", kIconNote},        {"tab.controls", kIconController},
+                                 {"tab.online", kIconSignal},     {"tab.mods", kIconPuzzle},
+                                 {"tab.about", kIconInfo}};
 
-int page_count() { return int(std::size(kPages)) - (mods_loaded() ? 0 : 1); }
+std::vector<int> visible_pages() {
+    std::vector<int> v;
+    for (int k = 0; k < kPageCount; k++)
+        if (k != kPageMods || mods_loaded()) v.push_back(k);
+    return v;
+}
 
-int g_page = 0;
-constexpr int kOnlinePage = 5;
+// The page `step` tabs after `page` in the strip, going round.
+int page_after(int page, int step) {
+    const std::vector<int> v = visible_pages();
+    const int at = int(std::find(v.begin(), v.end(), page) - v.begin());
+    const int n = int(v.size());
+    return v[((at < n ? at : 0) + step % n + n) % n];
+}
+
+int g_page = kPageGame;
 std::atomic<bool> g_show_online{false};  // the game asked for local play with the setting off (hle_ldn.cpp)
 float g_scale = 1;
-ImFont* g_title_font = nullptr;  // settings_draw's title font (the section headings)
+ThemeFonts g_fonts;  // settings_draw's fonts
+std::string g_footer;  // the hovered or focused row's description, shown at the bottom left
 
 // The Importer's divider: a row of dashes across the content width, as the rows' separator.
 void dashes() {
     ImGui::Dummy(ImVec2(0, 2.0f * g_scale));
-    theme_dashes(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail().x, g_scale);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    hz_dashes(ImGui::GetWindowDrawList(), ImVec2(p.x, p.y + 1.0f * g_scale), ImGui::GetContentRegionAvail().x, g_scale);
     ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, 2.5f * g_scale));
 }
 
-// A dropdown's or slider's frame: the pointing hand on hover and a lagoon edge fading in with it.
-void frame_hover() {
-    if (ImGui::GetCurrentContext()->LastItemData.ItemFlags & ImGuiItemFlags_Disabled) return;
-    const float t = theme_hover();
-    if (t > 0 && !ImGui::IsItemFocused())
-        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                            theme_mix(kThemeSandDeep, kThemeLagoon, t), ImGui::GetStyle().FrameRounding,
-                                            0, 2.0f * g_scale);
-}
 int g_nav_index = 0, g_nav_target = -1, g_nav_count = 0;
+bool g_dpad_moved = false;  // this frame's d-pad left / right went to an item beside the focused one (settings_draw)
 bool g_page_navigation = false;
-bool g_nav_sidebar = false, g_sidebar_focus = false;
-int g_sidebar_index = 0;
+bool g_row_focus = false;  // an item registered since the row began has the focus (row's bar and hand)
+bool g_row_hover = false;  // the pointer is over the row being drawn (last frame's: its height is known after it)
+float g_card_right = 0;    // the card's content edge at the right (the key guides'): a choice's list opens up to it
 std::vector<ImVec2> g_nav_positions;
-constexpr int kResumeFocus = -2, kQuitFocus = -3;
+constexpr int kQuitFocus = -3;
 
 void action_nav_item(int index) {
     if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
@@ -124,14 +130,24 @@ void action_nav_item(int index) {
         ctx.NavInitRequest = false;
         ctx.NavInitResult.Clear();
         ImGui::NavMoveRequestCancel();
-        ImGui::SetNavCursorVisible(true);
+        ImGui::SetNavCursorVisibleAfterMove();  // the focused item lit, not the hovered one (hz_nav_driving)
         g_nav_target = -1;
         g_nav_index = index;
-        g_nav_sidebar = false;
     } else if (ImGui::IsItemFocused() && g_nav_target == -1) {
         g_nav_index = index;
-        g_nav_sidebar = false;
     }
+}
+
+// The page's text in the rows' face at 26 px (settings_draw pushes the 42 px face). A window's font scale is its own:
+// popups and tooltips opened on the page take the face but not the scale, so they set it too.
+void page_font_scale() {
+    if (g_fonts.large && ImGui::GetFont() == g_fonts.large) ImGui::SetWindowFontScale(26.0f / 42.0f);
+}
+void page_tooltip(const char* text) {
+    if (!ImGui::BeginTooltip()) return;
+    page_font_scale();
+    ImGui::TextUnformatted(text);
+    ImGui::EndTooltip();
 }
 
 // Register controls in display order instead of relying on geometric navigation between columns.
@@ -146,15 +162,14 @@ void page_nav_item() {
         ImGui::ClearActiveID();
         ImGui::FocusWindow(ctx.CurrentWindow);
         ImGui::SetFocusID(ctx.LastItemData.ID, ctx.CurrentWindow);
-        ImGui::SetNavCursorVisible(true);
+        ImGui::SetNavCursorVisibleAfterMove();  // the focused item lit, not the hovered one (hz_nav_driving)
         ImGui::SetScrollHereY();
         g_nav_index = index;
         g_nav_target = -1;
-        g_nav_sidebar = false;
     } else if (ImGui::IsItemFocused() && g_nav_target < 0) {
         g_nav_index = index;
-        g_nav_sidebar = false;
     }
+    g_row_focus |= ImGui::IsItemFocused();
 }
 std::string g_toast;
 double g_toast_until = 0;
@@ -196,7 +211,24 @@ bool needs_restart(const std::string& key) {
         static const bool fxaa_at_start = config_get("video.antialiasing", "off") == "fxaa";
         return fxaa_at_start != (config_get("video.antialiasing", "off") == "fxaa");
     }
+    // Only the built-in frame generation is chosen at start (NX_FRAMEGEN); AMD's is read live (config.cpp).
+    if (key == "video.frame_gen") {
+        static const bool builtin_at_start = config_get("video.frame_gen", "off") == "builtin";
+        return builtin_at_start != (config_get("video.frame_gen", "off") == "builtin");
+    }
     return config_needs_restart(key);
+}
+
+// Each setting's value when the game started, kept from its first change here: a row says "applies after a
+// restart" only while its value differs from that.
+std::map<std::string, std::string> g_at_start;
+void set_config(const std::string& key, const std::string& value) {
+    g_at_start.try_emplace(key, config_get(key));
+    config_set(key, value);
+}
+bool changed_since_start(const std::string& key) {
+    const auto it = g_at_start.find(key);
+    return it != g_at_start.end() && it->second != config_get(key);
 }
 
 std::string g_row_key;  // the setting the row's control changes (combo, toggle, slider set it): its restart tag
@@ -233,69 +265,106 @@ void apply_live(const std::string& key, const std::string& value) {
     else if (key == "audio.volume") plat::set_master_volume(std::clamp(std::atoi(value.c_str()), 0, 100) / 100.0f);
     else if (key == "ui.language") ui_set_language(value);
     else if (key == "game.time_travel_enabled" || key == "game.clock_speed") game_clock_apply_config();
-    if (needs_restart(key)) g_restart_note = true;
+    if (needs_restart(key) && changed_since_start(key)) g_restart_note = true;
 }
 
 void store(const std::string& key, const std::string& value) {
     if (config_get(key) == value) return;
     // Leaving real-time sync: start custom time at the computer's clock, not the last offset.
-    if (key == "game.time_travel_enabled" && value == "0") config_set("game.time_travel_offset", "0");
-    config_set(key, value);
+    if (key == "game.time_travel_enabled" && value == "0") set_config("game.time_travel_offset", "0");
+    set_config(key, value);
     if (key == "video.preset") {  // a preset writes its settings
         for (auto& [k, v] : config_preset(value))
-            if (config_get(k) != v) config_set(k, v), apply_live(k, v);
+            if (config_get(k) != v) set_config(k, v), apply_live(k, v);
     } else {  // a setting changed by hand away from the preset's value: the preset becomes "custom"
         for (auto& [k, v] : config_preset(config_get("video.preset", "custom")))
-            if (k == key && v != value) config_set("video.preset", "custom");
+            if (k == key && v != value) set_config("video.preset", "custom");
     }
     save_settings();
     apply_live(key, value);
 }
 
-// A setting row: name and explanation on the left, the control on the right (below when narrow).
+// A setting row as the catalogue's: the name at the left, the control at the right (under the name when narrow),
+// 53 px apart. Hovered or focused, the striped bar lies under it and its explanation shows at the bottom left. A
+// setting changed to a value that waits for a restart says so under its name; the name and the value stay centred
+// on the row. The page's padding is the rows' inset: a row reaches that far past it either side, so text between
+// rows lines up with names.
+constexpr float kRowInset = 26.67f;
+float g_value_w = -1;  // the width the last value_text took from its control's right edge (-1: not a value)
+
 void row(const char* label, const char* desc, const std::function<void(float width)>& control) {
-    float avail = ImGui::GetContentRegionAvail().x;
-    bool narrow = avail < 560.0f * g_scale;
-    float ctrl_w = narrow ? avail : std::min(360.0f * g_scale, avail * 0.45f);
+    const float s = g_scale, inset = kRowInset * s, pitch = 53.33f * s;
+    const ImVec2 p(ImGui::GetCursorScreenPos().x - inset, ImGui::GetCursorScreenPos().y);
+    const float avail = ImGui::GetContentRegionAvail().x + inset * 2;
+    const bool narrow = avail < 560.0f * s;
+    const float ctrl_w = narrow ? avail - inset * 2 : std::min(360.0f * s, avail * 0.45f);
     ImGui::PushID(label);
-    ImGui::BeginGroup();
-    float text_w = narrow ? avail : avail - ctrl_w - 16.0f * g_scale;
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_w);
-    if (!narrow) ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(tr(label));
-    if (desc && *desc) {
-        ImVec2 next = ImGui::GetCursorScreenPos();
-        next.y = ImGui::GetItemRectMax().y + 4.0f * g_scale;
-        ImGui::SetCursorScreenPos(next);
-        // The Importer's soft bark: darker than TextDisabled, readable on the sand.
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(theme_shade(kThemeInkSoft, 0.9f)));
-        ImGui::SetWindowFontScale(0.86f);
-        ImGui::TextWrapped("%s", tr(desc));
-        ImGui::SetWindowFontScale(1.0f);
-        ImGui::PopStyleColor();
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::EndGroup();
-    const ImVec2 text_min = ImGui::GetItemRectMin(), text_max = ImGui::GetItemRectMax();
-    if (!narrow) {
-        ImGui::SameLine(ImGui::GetCursorPosX() + avail - ctrl_w);
-    }
-    ImGui::SetNextItemWidth(ctrl_w);
+    // The row's height is known once its name and note are laid out, after the control: last frame's centres it.
+    // By ID, not GetFloatRef: the control adds keys of its own to the storage, which moves the refs.
+    ImGuiStorage* st = ImGui::GetStateStorage();
+    const ImGuiID h_id = ImGui::GetID("##h"), hover_id = ImGui::GetID("##hover"), ctrl_id = ImGui::GetID("##ctrl");
+    const float last_h = st->GetFloat(h_id, pitch);
+    g_row_hover = st->GetBool(hover_id) && !hz_nav_driving();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImDrawListSplitter split;  // the bar goes under the row, drawn once its height and state are known
+    split.Split(dl, 2);
+    split.SetCurrentChannel(dl, 1);
+    ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
+    const float fs = f->FontSize, fh = ImGui::GetFrameHeight();
+    const float last_ctrl_h = st->GetFloat(ctrl_id, fh);  // a control of two items stacked (Friends: code, Send)
+    const char* name = tr(label);
     g_row_key.clear();
-    control(ctrl_w);
-    // A setting that waits for the game to start again says so under the row's text and control.
-    if (!g_row_key.empty() && needs_restart(g_row_key)) {
-        const float y = std::max(text_max.y, ImGui::GetItemRectMax().y) + 3.0f * g_scale;
-        ImGui::SetCursorScreenPos(ImVec2(text_min.x, y));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(theme_shade(kThemeBell, 0.78f)));
-        ImGui::SetWindowFontScale(0.86f);
-        ImGui::TextUnformatted(tr("common.on_restart"));
-        ImGui::SetWindowFontScale(1.0f);
-        ImGui::PopStyleColor();
+    g_row_focus = false;
+    g_value_w = -1;
+    ImFont* nf = ImGui::GetFont();
+    const float note_fs = ImGui::GetFontSize() * 0.8f;
+    const char* note = tr("common.on_restart");
+    float bottom = p.y;
+    if (narrow) {
+        const ImVec2 ns = f->CalcTextSizeA(fs, FLT_MAX, avail - inset * 2, name);
+        dl->AddText(f, fs, ImVec2(p.x + inset, p.y + 6.0f * s), kHzText, name, nullptr, avail - inset * 2);
+        bottom = p.y + 6.0f * s + ns.y;
     }
+    ImGui::SetCursorScreenPos(narrow ? ImVec2(p.x + inset, bottom + 8.0f * s)
+                                     : ImVec2(p.x + avail - inset - ctrl_w, std::round(p.y + (last_h - last_ctrl_h) * 0.5f)));
+    const float ctrl_top = ImGui::GetCursorScreenPos().y;
+    ImGui::SetNextItemWidth(ctrl_w);
+    control(ctrl_w);
+    const float ctrl_bottom = ImGui::GetItemRectMax().y;
+    st->SetFloat(ctrl_id, ctrl_bottom - ctrl_top);
+    const bool restart = !g_row_key.empty() && needs_restart(g_row_key) && changed_since_start(g_row_key);
+    const float note_h = restart ? nf->CalcTextSizeA(note_fs, FLT_MAX, 0, note).y : 0;
+    float h;
+    if (narrow) {
+        if (restart) dl->AddText(nf, note_fs, ImVec2(p.x + inset, ctrl_bottom + 2.0f * s), theme_shade(kThemeBell, 0.78f), note);
+        h = std::max(pitch, ctrl_bottom + (restart ? note_h + 2.0f * s : 0) - p.y + 8.0f * s);
+    } else {  // the name takes what the value leaves; it and its note centred as one block
+        const float text_w = avail - inset * 2 - (g_value_w >= 0 ? g_value_w : ctrl_w) - 24.0f * s;
+        const ImVec2 ns = f->CalcTextSizeA(fs, FLT_MAX, text_w, name);
+        const float block = ns.y + (restart ? note_h - 2.0f * s : 0);
+        h = std::max({pitch, block + 12.0f * s, ctrl_bottom - ctrl_top + 12.0f * s});
+        const float y = p.y + (h - block) * 0.5f;
+        dl->AddText(f, fs, ImVec2(p.x + inset, std::round(y)), kHzText, name, nullptr, text_w);
+        if (restart) dl->AddText(nf, note_fs, ImVec2(p.x + inset, std::round(y + ns.y - 2.0f * s)),
+                                 theme_shade(kThemeBell, 0.78f), note);
+    }
+    st->SetFloat(h_id, h);
+    const ImVec2 a(p.x, p.y), z(p.x + avail, p.y + h);
+    const bool hovered = ImGui::IsMouseHoveringRect(a, z) &&
+                         ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                         !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+    st->SetBool(hover_id, hovered);
+    // One row lit: the focused one while a keyboard or controller drives, else the one under the pointer.
+    split.SetCurrentChannel(dl, 0);
+    if (hz_nav_driving() ? g_row_focus : hovered) {
+        const float bar = 49.33f * s, top = h > pitch ? a.y + 2.0f * s : a.y + (pitch - bar) * 0.5f;
+        hz_focus_bar(dl, ImVec2(a.x, top), ImVec2(z.x, h > pitch ? z.y - 2.0f * s : top + bar), s);
+        if (desc && *desc) g_footer = tr(desc);
+    }
+    split.Merge(dl);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + inset, p.y));
+    ImGui::Dummy(ImVec2(avail - inset * 2, h + 2.0f * s));
     ImGui::PopID();
-    ImGui::Dummy(ImVec2(0, 2.0f * g_scale));
-    dashes();
 }
 
 using Choices = std::vector<std::pair<std::string, std::string>>;  // value, shown text (already translated)
@@ -303,22 +372,29 @@ using Choices = std::vector<std::pair<std::string, std::string>>;  // value, sho
 // A combo whose choice is not one key's value: `pick` stores what it means (the anti-aliasing choice writes several).
 // `restart_key`: the key whose restart tag the row shows.
 void choice(const std::string& restart_key, const std::string& cur, const Choices& choices, float width,
-            const std::function<void(const std::string&)>& pick) {
-    g_row_key = restart_key;
-    std::string shown = cur;
-    for (auto& [v, t] : choices)
-        if (v == cur) shown = t;
-    ImGui::SetNextItemWidth(width);
-    if (ImGui::BeginCombo("##c", shown.c_str())) {
-        for (auto& [v, t] : choices) {
-            bool sel = v == cur;
-            if (ImGui::Selectable(t.c_str(), sel) && !sel) pick(v);
-            if (sel) ImGui::SetItemDefaultFocus();
-        }
-        ImGui::EndCombo();
-    }
+            const std::function<void(const std::string&)>& pick);  // below combo_control
+
+// A row's value as the catalogue shows it: the text at the right; while the row is hovered or focused, chevrons
+// either side. Returns -1 or 1 while the pointer is over a chevron, 0 otherwise.
+int value_text(ImVec2 p, float width, float h, const std::string& text, ImU32 col, bool arrows) {
+    return hz_value(p, width, h, text.c_str(), col, arrows, g_scale, g_fonts, &g_value_w);
 }
 
+// `text` as a row's value: ending in "…" when wider than `room`, cut between whole UTF-8 characters.
+std::string fit_value(std::string text, float room) {
+    ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
+    const float fs = f->FontSize * 0.94f;
+    if (room <= 0 || f->CalcTextSizeA(fs, FLT_MAX, 0, text.c_str()).x <= room) return text;
+    while (!text.empty() && f->CalcTextSizeA(fs, FLT_MAX, 0, (text + "…").c_str()).x > room) {
+        text.pop_back();
+        while (!text.empty() && (uint8_t(text.back()) & 0xC0) == 0x80) text.pop_back();
+        if (!text.empty() && uint8_t(text.back()) >= 0xC0) text.pop_back();
+    }
+    return text + "…";
+}
+
+// A choice: its value, < and > step through the choices (also left / right while focused), a click or A on the
+// value opens the whole list under it.
 void combo_control(const std::string& cur, const Choices& choices, float width,
                    const std::function<void(const std::string&)>& pick) {
     std::string shown = cur;
@@ -330,49 +406,44 @@ void combo_control(const std::string& cur, const Choices& choices, float width,
             break;
         }
     }
-    // A value wider than the box ends in "…" (the full text in the list and on hover), instead of being cut mid-word.
-    std::string full = shown;
-    float room = (width > 0 ? width : ImGui::CalcItemWidth()) - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2;
-    if (room > 0 && ImGui::CalcTextSize(shown.c_str()).x > room) {
-        while (!shown.empty() && ImGui::CalcTextSize((shown + "…").c_str()).x > room) {
-            shown.pop_back();
-            while (!shown.empty() && (uint8_t(shown.back()) & 0xC0) == 0x80) shown.pop_back();  // whole UTF-8 characters
-            if (!shown.empty() && uint8_t(shown.back()) >= 0xC0) shown.pop_back();
-        }
-        shown += "…";
-    }
-    ImGui::SetNextItemWidth(width);
+    // The console's choice keeps its tag (console()) in the list only: on the row it pushed the value past its room.
+    const std::string tag = std::string(" · ") + tr("common.console_tag");
+    if (shown.size() > tag.size() && shown.compare(shown.size() - tag.size(), tag.size(), tag) == 0)
+        shown.resize(shown.size() - tag.size());
+    // A value wider than the room ends in "…" (the full text in the list and on hover), instead of being cut mid-word.
+    const std::string full = shown;
+    shown = fit_value(shown, (width > 0 ? width : ImGui::CalcItemWidth()) - 2 * 22.0f * g_scale);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetFrameHeight();
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
-    bool combo_open = ImGui::BeginCombo("##c", shown.c_str());
+    const bool clicked = ImGui::InvisibleButton("##c", ImVec2(width, h), ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
-    if (combo_open) {
-        for (auto& [v, t] : choices) {
-            bool sel = v == cur;
-            if (ImGui::Selectable(t.c_str(), sel)) pick(v);
-            if (sel) ImGui::SetItemDefaultFocus();
-        }
-        drag_scroll();  // a long list (the resolutions) scrolls under the finger too
-        ImGui::EndCombo();
-    }
-    if (full != shown && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", full.c_str());
     page_nav_item();
-    frame_hover();
-    bool focused = ImGui::IsItemFocused();
-    if (focused) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 rmin = ImGui::GetItemRectMin();
-        ImVec2 rmax = ImGui::GetItemRectMax();
-        dl->AddRect(rmin, rmax, kThemeLagoonDeep, ImGui::GetStyle().FrameRounding, 0, 2.5f * g_scale);
-        if (cur_idx >= 0 && choices.size() > 1) {
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
-                int next_idx = (cur_idx - 1 + int(choices.size())) % int(choices.size());
-                pick(choices[next_idx].first);
-            } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
-                int next_idx = (cur_idx + 1) % int(choices.size());
-                pick(choices[next_idx].first);
-            }
-        }
+    theme_hover();
+    const bool focused = ImGui::IsItemFocused(), hovered = ImGui::IsItemHovered();
+    if (full != shown && hovered) page_tooltip(full.c_str());
+    const int zone = value_text(p, width, h, shown, kHzText, hz_nav_driving() ? focused || g_row_focus : hovered || g_row_hover);
+    const int n = int(choices.size());
+    const bool by_mouse = ImGui::GetIO().MouseReleased[ImGuiMouseButton_Left];
+    if (clicked && by_mouse && zone && cur_idx >= 0 && n > 1) {
+        pick(choices[(cur_idx + zone + n) % n].first);
+    } else if (clicked) {
+        ImGui::OpenPopup("##list");
+    } else if (const int step = focused && cur_idx >= 0 && n > 1 ? hz_value_step(!g_dpad_moved) : 0) {
+        pick(choices[(cur_idx + step + n) % n].first);
     }
+    std::vector<std::string> labels;
+    for (auto& [v, t] : choices) labels.push_back(t);
+    // a long list (the resolutions) scrolls under the finger too
+    const int k = hz_choice_list("##list", ImVec2(std::max(p.x + width, g_card_right), p.y + h), labels, cur_idx, g_scale, g_fonts,
+                                 [] { drag_scroll(); });
+    if (k >= 0) pick(choices[size_t(k)].first);
+}
+
+void choice(const std::string& restart_key, const std::string& cur, const Choices& choices, float width,
+            const std::function<void(const std::string&)>& pick) {
+    g_row_key = restart_key;
+    combo_control(cur, choices, width, pick);
 }
 
 void combo(const std::string& key, const std::string& fallback, const Choices& choices, float width) {
@@ -380,61 +451,25 @@ void combo(const std::string& key, const std::string& fallback, const Choices& c
     combo_control(config_get(key, fallback), choices, width, [&](const std::string& value) { store(key, value); });
 }
 
-// On/off as the Importer's toggle chip: pale leaf with a leaf edge and a filled check when on, paper with a sand edge
-// and an empty ring when off, the change fading over 0.16 s; "On" / "Off" in it. Left / right set it from the keyboard
-// or a controller. Returns whether the value flipped this frame.
+// On/off: a switch at the right of the control (hz_switch); a click or A flips it, left / right set it from the
+// keyboard or a controller. Returns whether the value flipped this frame.
 bool draw_toggle_pill(bool& on, float width = 0) {
-    float h = ImGui::GetFrameHeight(), ir = h * 0.24f;
-    const char* label = tr(on ? "common.on" : "common.off");
-    ImVec2 ts = ImGui::CalcTextSize(label);
-    float chip_w = 10.0f * g_scale + 2 * ir + 7.0f * g_scale + std::max(ts.x, std::max(ImGui::CalcTextSize(tr("common.on")).x,
-                                                                         ImGui::CalcTextSize(tr("common.off")).x)) +
-                   16.0f * g_scale;
-    float hit_w = width > 0 ? std::max(width, chip_w) : chip_w;
-    ImVec2 p = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetFrameHeight(), w = width > 0 ? width : hz_switch_width(g_scale);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
-    bool clicked = ImGui::InvisibleButton("##t", ImVec2(hit_w, h), ImGuiButtonFlags_EnableNav);
+    const bool clicked = ImGui::InvisibleButton("##t", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
     page_nav_item();
-    bool focused = ImGui::IsItemFocused();
-    const float hover = theme_hover();
-    bool changed = false;
-
-    if (clicked) {
-        on = !on;
-        changed = true;
-    } else if (focused) {
-        if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
-            if (on) {
-                on = false;
-                changed = true;
-            }
-        } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
-            if (!on) {
-                on = true;
-                changed = true;
-            }
-        }
-    }
-    float* anim = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetItemID() ^ 0x70661eu, on ? 1.0f : 0.0f);
-    *anim += ((on ? 1.0f : 0.0f) - *anim) * std::min(1.0f, ImGui::GetIO().DeltaTime / 0.16f * 3);
-    if (std::fabs((on ? 1.0f : 0.0f) - *anim) < 0.01f) *anim = on ? 1.0f : 0.0f;
-    const float t = *anim;
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 q(p.x + chip_w, p.y + h);
-    dl->AddRectFilled(p, q, theme_mix(kThemeBoard, kThemeLeafPale, t), h * 0.5f);
-    ImU32 edge = theme_mix(theme_mix(kThemeSandDeep, kThemeLeaf, t), kThemeLagoon, hover * (1 - t));
-    dl->AddRect(p, q, focused ? kThemeLagoonDeep : edge, h * 0.5f, 0, (focused ? 3.0f : 1.5f) * g_scale);
-    ImVec2 c(p.x + 10.0f * g_scale + ir, p.y + h * 0.5f);
-    if (t > 0) dl->AddCircleFilled(c, ir * t, kThemeLeafDeep);
-    if (t < 1) dl->AddCircle(c, ir - 1.0f * g_scale, theme_mix(kThemeInkSoft, kThemeLeafDeep, t), 0, 1.8f * g_scale);
-    if (t > 0.5f) theme_icon(dl, kIconCheck, c, ir * 0.75f, IM_COL32(255, 255, 255, 255));
-    dl->AddText(ImVec2(c.x + ir + 7.0f * g_scale, p.y + (h - ts.y) * 0.5f), kThemeInk, label);
-    return changed;
+    theme_hover();
+    const bool was = on;
+    if (clicked) on = !on;
+    else if (const int step = ImGui::IsItemFocused() ? hz_value_step(!g_dpad_moved) : 0) on = step > 0;
+    hz_switch(ImGui::GetWindowDrawList(), p, ImVec2(p.x + w, p.y + h), on, g_scale);
+    g_value_w = hz_switch_width(g_scale);  // the name may take the rest
+    return on != was;
 }
 
-// An on/off pill like the game's.
+// An on/off switch.
 void toggle(const std::string& key, bool fallback, float width = 0) {
     g_row_key = key;
     bool on = config_get_bool(key, fallback);
@@ -451,30 +486,21 @@ bool g_slider_held = false;  // a slider under the finger this frame: it takes t
 
 
 bool slider_control(int& v, int lo, int hi, const char* fmt, float width) {
-    ImGui::SetNextItemWidth(width);
-    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
-    const bool changed = ImGui::SliderInt("##s", &v, lo, hi, fmt);
-    ImGui::PopStyleColor();
+    const bool changed = hz_slider("##s", v, lo, hi, fmt, width, !g_dpad_moved, g_scale);
     page_nav_item();
-    frame_hover();
     g_slider_held |= ImGui::IsItemActive();
-    if (ImGui::IsItemFocused()) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 rmin = ImGui::GetItemRectMin();
-        ImVec2 rmax = ImGui::GetItemRectMax();
-        dl->AddRect(rmin, rmax, kThemeLagoonDeep, ImGui::GetStyle().FrameRounding, 0, 2.5f * g_scale);
-    }
     return changed;
 }
 
 void slider(const std::string& key, int lo, int hi, int fallback, const char* fmt, float width) {
     g_row_key = key;
     int v = config_get_int(key, fallback);
-    if (slider_control(v, lo, hi, fmt, width)) {
-        config_set(key, std::to_string(v));
+    const bool changed = slider_control(v, lo, hi, fmt, width);
+    if (changed) {
+        set_config(key, std::to_string(v));
         apply_live(key, std::to_string(v));
     }
-    if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
+    if (ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive())) save_settings();  // a drag, a step
 }
 
 bool button(const char* text, float width = 0) {
@@ -584,41 +610,21 @@ int days_in_month(int year, int month) {
     return d;
 }
 
-// A dropdown of the numbers lo..hi, not tied to config.ini (the time-travel pickers). `fmt` shows each one.
-// Registered like the other controls: d-pad moves between them, A opens the list, left/right on a keyboard changes it.
-bool int_dropdown(const char* id, int& value, int lo, int hi, const char* fmt, float width) {
-    char text[16];
-    std::snprintf(text, sizeof text, fmt, value);
-    ImGui::PushID(id);
-    ImGui::SetNextItemWidth(width);
-    ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
-    const bool open = ImGui::BeginCombo("##pick", text);
-    ImGui::PopStyleColor();
+// The numbers lo..hi as a value, not tied to config.ini (the time-travel date and time): < and > step it, a click or A
+// opens its choice balloon. `fmt` shows each one.
+bool int_choice(const char* id, int& value, int lo, int hi, const char* fmt, float width) {
+    Choices numbers;
+    for (int v = lo; v <= hi; v++) {
+        char text[16];
+        std::snprintf(text, sizeof text, fmt, v);
+        numbers.emplace_back(std::to_string(v), text);
+    }
     bool changed = false;
-    if (open) {
-        for (int v = lo; v <= hi; v++) {
-            std::snprintf(text, sizeof text, fmt, v);
-            if (ImGui::Selectable(text, v == value)) value = v, changed = true;
-            if (v == value) ImGui::SetItemDefaultFocus();
-        }
-        drag_scroll();
-        ImGui::EndCombo();
-    }
-    page_nav_item();
-    if (ImGui::IsItemFocused()) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kThemeLagoonDeep, ImGui::GetStyle().FrameRounding, 0,
-                    2.5f * g_scale);
-        if (hi > lo) {
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, true)) {
-                value = value <= lo ? hi : value - 1;
-                changed = true;
-            } else if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, true)) {
-                value = value >= hi ? lo : value + 1;
-                changed = true;
-            }
-        }
-    }
+    ImGui::PushID(id);
+    combo_control(std::to_string(value), numbers, width, [&](const std::string& v) {
+        value = std::atoi(v.c_str());
+        changed = true;
+    });
     ImGui::PopID();
     return changed;
 }
@@ -641,11 +647,11 @@ void page_game() {
                      {"es-419", "Español (Latinoamérica)"}, {"fr", "Français"},   {"fr-CA", "Français (Canada)"},
                      {"de", "Deutsch"},             {"it", "Italiano"},         {"nl", "Nederlands"},
                      {"ru", "Русский"},             {"ja", "日本語"},            {"ko", "한국어"},
-                     {"zh-CN", "简体中文"},          {"zh-TW", "繁體中文"},       {"pt-BR", tr("game.language.ptbr")}};
+                     {"zh-CN", "简体中文"},          {"zh-TW", "繁體中文"},       {"pt-BR", "Português (Brasil)"}};
     row("game.language", "game.language.desc", [&](float w) { combo("game.language", "auto", langs, w); });
     if (config_get("game.language") == "pt-BR") {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(ImVec4(0.35f, 0.55f, 0.35f, 1), "%s",
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kHzSubtext), "%s",
                            tr(ptbr_installed() ? "game.language.ptbr_note" : "game.language.ptbr_missing"));
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0, 6 * g_scale));
@@ -653,7 +659,7 @@ void page_game() {
     Choices ui_langs = {{"auto", tr("common.auto")}};
     for (const UiLanguage& l : ui_languages()) ui_langs.push_back({l.code, l.native_name});
     row("ui.language", "ui.language.desc", [&](float w) { combo("ui.language", "auto", ui_langs, w); });
-    row("video.show_fps", "video.show_fps.desc", [&](float w) { toggle("video.show_fps", config_show_fps(), w); });
+    row("video.show_fps", nullptr, [&](float w) { toggle("video.show_fps", config_show_fps(), w); });
 
     section("game.section.time");
     row("game.time_travel.sync", "game.time_travel.sync.desc", [&](float w) { toggle("game.time_travel_enabled", true, w); });
@@ -673,11 +679,11 @@ void page_game() {
         const float gap = 8.0f * g_scale;
         row("game.time_travel.date", nullptr, [&](float w) {
             const float part = (w - gap * 2.0f) / 3.0f;
-            bool changed = int_dropdown("day", s_day, 1, days_in_month(s_year, s_month), "%02d", part);
+            bool changed = int_choice("day", s_day, 1, days_in_month(s_year, s_month), "%02d", part);
             ImGui::SameLine(0, gap);
-            changed |= int_dropdown("month", s_month, 1, 12, "%02d", part);
+            changed |= int_choice("month", s_month, 1, 12, "%02d", part);
             ImGui::SameLine(0, gap);
-            changed |= int_dropdown("year", s_year, 2000, 2060, "%d", part);
+            changed |= int_choice("year", s_year, 2000, 2060, "%d", part);
             if (changed) {
                 s_day = std::min(s_day, days_in_month(s_year, s_month));  // 31 March -> February: its last day
                 store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
@@ -685,9 +691,9 @@ void page_game() {
         });
         row("game.time_travel.time", nullptr, [&](float w) {
             const float part = (w - gap) / 2.0f;
-            bool changed = int_dropdown("hour", s_hour, 0, 23, "%02d", part);
+            bool changed = int_choice("hour", s_hour, 0, 23, "%02d", part);
             ImGui::SameLine(0, gap);
-            changed |= int_dropdown("minute", s_minute, 0, 59, "%02d", part);
+            changed |= int_choice("minute", s_minute, 0, 59, "%02d", part);
             if (changed) store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
         });
         row("game.clock_speed", "game.clock_speed.desc", [&](float w) {
@@ -703,7 +709,7 @@ void page_game() {
             std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d", now_tm.tm_year + 1900, now_tm.tm_mon + 1,
                           now_tm.tm_mday, now_tm.tm_hour, now_tm.tm_min);
             ImGui::PushTextWrapPos(0);
-            ImGui::TextColored(ImVec4(0.35f, 0.55f, 0.35f, 1), "%s",
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kHzSubtext), "%s",
                                trf("game.time_travel.island_now", when).c_str());
             ImGui::PopTextWrapPos();
             ImGui::Dummy(ImVec2(0, 6 * g_scale));
@@ -725,21 +731,29 @@ bool lsfg_available() {
     return false;
 }
 
-// A heading over a group of rows.
+// A heading over a group of rows: the title's face in the tabs' blue, dashes under it.
 void section(const char* key) {
-    ImGui::Dummy(ImVec2(0, 8 * g_scale));
-    // A leaf, then the heading in the title font.
+    ImGui::Dummy(ImVec2(0, 14 * g_scale));
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImFont* f = g_title_font ? g_title_font : ImGui::GetFont();
-    const float fs = (g_title_font ? f->FontSize * ImGui::GetIO().FontGlobalScale * 0.78f : ImGui::GetFontSize() * 1.18f);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
+    const float fs = f->FontSize * 0.94f, inset = kRowInset * g_scale;
     const ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, tr(key));
-    const float leaf = fs * 0.95f;
-    theme_leaf(dl, ImVec2(p.x + leaf * 0.5f, p.y + ts.y * 0.5f), leaf, -0.5f);
-    dl->AddText(f, fs, ImVec2(p.x + leaf + 8 * g_scale, p.y), kThemeInk, tr(key));
-    ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, ts.y));
-    dashes();
-    ImGui::Dummy(ImVec2(0, 4 * g_scale));
+    dl->AddText(f, fs, p, kHzTabSel, tr(key));
+    hz_dashes(dl, ImVec2(p.x - inset * 0.5f, p.y + ts.y + 4 * g_scale), ImGui::GetContentRegionAvail().x + inset,
+              g_scale);
+    ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, ts.y + 8 * g_scale));
+}
+
+// A mod's heading on the Mods page: its rows fold under its name; folded or open, it stays so until the game closes.
+bool fold_section(const char* name) {
+    static std::map<std::string, bool> open;
+    bool& o = open.try_emplace(name, true).first->second;
+    ImGui::Dummy(ImVec2(0, 14 * g_scale));
+    ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
+    hz_fold_heading(name, name, &o, f, f->FontSize * 0.94f, kRowInset * g_scale, g_scale);
+    page_nav_item();
+    return o;
 }
 
 // The choice that matches the console, tagged as such ("1080p (TV mode) · console original").
@@ -813,7 +827,7 @@ std::string rustendo_status_text(const ::nx::rustendo::ServerStatus& s) {
 std::string status_text() {
     if (g_status.running) return tr("online.server.checking");
     std::lock_guard lk(g_status.mu);
-    if (!g_status.done || g_status.rustendo != ::nx::rustendo::active()) return tr("online.server.desc");
+    if (!g_status.done || g_status.rustendo != ::nx::rustendo::active()) return "";
     if (g_status.rustendo) return rustendo_status_text(g_status.rustendo_result);
     const nxo::ServiceStatus& s = g_status.result;
     int ok = 0, total = 0;
@@ -896,6 +910,8 @@ void page_friends() {
             ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
         ImGui::InputTextWithHint("##friend_code", "SW-0000-0000-0000", code, sizeof code);
         page_nav_item();
+        // under the code, in the value's column (the next line would start at the page's left edge)
+        ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + ImGui::GetStyle().ItemSpacing.y));
         if (theme_button(tr("online.friends.send"), ImVec2(w, 0)) && code[0] && !g_friend_action.busy) {
             const std::string c = code;
             friend_action([c](std::string& m) { return nxo::send_friend_request(c, m); }, "online.friends.sent");
@@ -940,7 +956,14 @@ void page_friends() {
 
 bool g_fix_link_view = false;  // the Online page shows the "Fix Save Linked Account" page instead of its rows
 
-bool red_button(const char* text, float width) { return theme_button(text, ImVec2(width, 0), kThemeCoral); }
+// B and the Back guide leave a view of the Online page first; false while they did.
+bool back_closes() {
+    if (g_page != kPageOnline || !(g_friends_view || g_fix_link_view)) return true;
+    g_friends_view = g_fix_link_view = false;
+    return false;
+}
+
+bool red_button(const char* text, float width) { return theme_button(text, ImVec2(width, 0), true); }
 
 #if !defined(__ANDROID__)
 // Everything the player should know before the fix, then the fix itself (save_unlink.h): the game restarts, the save
@@ -1028,6 +1051,7 @@ void page_online() {
 #if !defined(__ANDROID__)
     if (g_fix_link_view) return page_fix_link();
 #endif
+    section("tab.online");
     row("online.mode", tr("online.mode.desc"), [&](float w) {
         [[maybe_unused]] const float x = ImGui::GetCursorPosX();  // the control column, on the right
         combo("online.mode", "rustendo",
@@ -1066,7 +1090,7 @@ void page_online() {
                 page_nav_item();
             });
         } else {
-            std::string desc = rustendo ? std::string(tr("online.rustendo.desc")) + "\n" + tr("online.rustendo.requirements")
+            std::string desc = rustendo ? std::string(tr("online.rustendo.requirements"))
                                         : std::string(tr("online.nextendo.desc")) + "\n" + tr("online.nextendo.requirements");
             if (nxo::client_id().empty()) desc += std::string("\n") + tr("online.nextendo.need_client_id");
             if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();
@@ -1255,7 +1279,8 @@ void page_video() {
 #endif
         methods.push_back({"fxaa", tr("video.aa.fxaa")});
         methods.push_back({"off", console("video.aa.off")});
-        choice("video.temporal", method, methods, w, [&](const std::string& m) {
+        // DLSS and FSR are read live; the restart note follows FXAA's video.antialiasing
+        choice("video.antialiasing", method, methods, w, [&](const std::string& m) {
             const bool temporal_m = m == "dlaa" || m == "fsr";
             store("video.temporal", temporal_m ? m : "off");
             if (m == "fxaa") store("video.antialiasing", "fxaa");
@@ -1273,12 +1298,13 @@ void page_video() {
     // AMD FSR 3 (nvn_temporal.cpp): needs DLSS or FSR anti-aliasing (their depth and motion vectors).
     const bool temporal_on = config_get("video.temporal", "off") != "off";
     if (temporal_on || fg == "fsr") fg_choices.push_back({"fsr", tr("video.framegen.fsr")});
+    const bool fsr3 = true;
 #else
-    const bool temporal_on = false;
+    const bool temporal_on = false, fsr3 = false;  // builtin.only offers FSR 3: not here
 #endif
     const char* fg_desc = fg == "lsfg"  ? (lsfg ? "video.framegen.desc" : "video.framegen.missing")
                           : fg == "fsr" ? (temporal_on ? "video.framegen.fsr.desc" : "video.framegen.fsr.needs")
-                                        : temporal_on ? "video.framegen.builtin.desc" : "video.framegen.builtin.only";
+                                        : temporal_on || !fsr3 ? "video.framegen.builtin.desc" : "video.framegen.builtin.only";
     row("video.framegen", fg_desc, [&](float w) { combo("video.frame_gen", fg_default, fg_choices, w); });
 
     section("video.section.advanced");
@@ -1342,7 +1368,7 @@ void page_video() {
         combo("video.upscaler", plat::kDefaultUpscaler, {{"linear", tr("video.upscaler.linear")}, {"fsr", tr("video.upscaler.fsr")}}, w);
     });
     if (config_get("video.upscaler", plat::kDefaultUpscaler) == "fsr")
-        row("video.sharpness", nullptr, [&](float w) { slider("video.fsr_sharpness_pct", 0, 100, 80, "%d%%", w); });
+        row("video.fsr1_sharpness", nullptr, [&](float w) { slider("video.fsr_sharpness_pct", 0, 100, 80, "%d%%", w); });
 
 #if !defined(__ANDROID__)  // one GPU in a phone
     row("video.gpu", nullptr, [&](float w) {
@@ -1422,18 +1448,31 @@ int g_capturing = -1;
 bool g_capturing_alt = false;  // the capture is for the action's second key (input.key2.<key>)
 constexpr int kAltKeys = 22;   // the game buttons: the screenshot key has one only
 
-const char* arrow_for(const char* key) {
-    if (std::strstr(key, "_up")) return " ↑";
-    if (std::strstr(key, "_down")) return " ↓";
-    if (std::strstr(key, "_left")) return " ←";
-    if (std::strstr(key, "_right")) return " →";
-    return "";
+// The direction a binding's key points, in quarter turns clockwise from up (kIconArrow's); -1 for none.
+int arrow_turns(const char* key) {
+    if (std::strstr(key, "_up")) return 0;
+    if (std::strstr(key, "_right")) return 1;
+    if (std::strstr(key, "_down")) return 2;
+    if (std::strstr(key, "_left")) return 3;
+    return -1;
 }
 
 void page_controls() {
     std::string name = plat::controller_name();
-    row("controls.device", nullptr, [&](float) {
-        ImGui::TextWrapped("%s", name.empty() ? tr("controls.none") : name.c_str());
+    row("controls.device", nullptr, [&](float w) {
+        // A value: right-aligned on the row, with all the room the row's name leaves (nothing else is in it), "…" if
+        // longer still.
+        ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float left = ImGui::GetCurrentWindow()->ContentRegionRect.Min.x +
+                           f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, tr("controls.device")).x + 24.0f * g_scale;
+        const float room = std::max(w, p.x + w - left - 22.0f * g_scale);  // hz_value keeps a chevron's room beside it
+        const std::string full = name.empty() ? tr("controls.none") : name;
+        const std::string shown = fit_value(full, room);
+        const float h = ImGui::GetFrameHeight();
+        value_text(ImVec2(p.x + w - room, p.y), room, h, shown, kHzText, false);
+        ImGui::Dummy(ImVec2(w, h));
+        if (shown != full && ImGui::IsItemHovered()) page_tooltip(full.c_str());
     });
     row("controls.layout", nullptr, [&](float w) {
         combo("input.layout", "console",
@@ -1476,10 +1515,7 @@ void page_controls() {
         if (g_touch_edit) touch_layout_editor();
     }
 #else
-    ImGui::Dummy(ImVec2(0, 6 * g_scale));
-    ImGui::PushFont(nullptr);
-    ImGui::TextUnformatted(tr("controls.keyboard"));
-    ImGui::PopFont();
+    section("controls.keyboard");
     // A capture in progress: the next key pressed (ui.cpp) becomes the binding; Escape cancels.
     if (g_capturing >= 0) {
         int sc = ui_take_captured_key();
@@ -1501,7 +1537,20 @@ void page_controls() {
             ImGui::PushID(k);
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::Text("%s%s", tr(b.action), arrow_for(b.key));
+            ImGui::AlignTextToFramePadding();  // centred on the key buttons beside it
+            ImGui::TextUnformatted(tr(b.action));
+            const float text_top = ImGui::GetItemRectMin().y;  // under the frame padding, not the row's top
+            if (const int turns = arrow_turns(b.key); turns >= 0) {
+                // A space after the name; as tall as the text's capitals and centred on them (Nunito: 0.517 and 0.483
+                // of the line from its top). The picture is 222 x 174 of its 256 px (turned, 174 x 222).
+                const float fs = ImGui::GetFontSize(), square = fs * 0.517f * 256.0f / 222.0f;
+                const float w = square * (turns % 2 ? 222.0f : 174.0f) / 256.0f;
+                ImGui::SameLine(0, ImGui::CalcTextSize(" ").x);
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                ImGui::Dummy(ImVec2(w, fs));
+                hz_icon(ImGui::GetWindowDrawList(), kIconArrow, ImVec2(p.x + w * 0.5f, text_top + fs * 0.483f), square,
+                        ImGui::GetColorU32(ImGuiCol_Text), turns);
+            }
             for (int alt = 0; alt < 2; alt++) {
                 ImGui::TableNextColumn();
                 if (alt && k >= kAltKeys) continue;
@@ -1524,8 +1573,8 @@ void page_controls() {
         ImGui::EndTable();
     }
     if (button(tr("controls.reset_keys"))) {
-        for (const Binding& b : kBindings) config_set(std::string("input.key.") + b.key, b.def);
-        for (int k = 0; k < kAltKeys; k++) config_set(std::string("input.key2.") + kBindings[k].key, "");
+        for (const Binding& b : kBindings) set_config(std::string("input.key.") + b.key, b.def);
+        for (int k = 0; k < kAltKeys; k++) set_config(std::string("input.key2.") + kBindings[k].key, "");
         save_settings();
         toast(tr("common.saved"));
     }
@@ -1560,6 +1609,20 @@ void do_import(const std::string& from) {
 
 double g_backups_listed = -100;  // when the Saves page last read the backups (-100: at once)
 
+// A list's line as the rows show one: its text at the left (a dimmed note after it), a button at the right with the
+// text centred on it. Returns whether the button was pressed.
+bool list_line(const char* text, const char* note, const char* action) {
+    const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(text);
+    if (note) ImGui::SameLine(), ImGui::TextDisabled("%s", note);
+    if (!action) return false;
+    ImGui::SameLine(right - (ImGui::CalcTextSize(action).x + ImGui::GetStyle().FramePadding.x * 2));
+    const bool pressed = theme_button(action);
+    page_nav_item();
+    return pressed;
+}
+
 // The island's players: the Switch users (users.cpp), one resident each. The game takes its user before its window
 // opens (svc_account.cpp, preselected_user_storage), so a pick counts from the next start, as on the console.
 void players_section(float bw) {
@@ -1570,23 +1633,15 @@ void players_section(float bw) {
         next = u;
         if (u.lo != now.lo || u.hi != now.hi) toast(trf("saves.players.picked", u.nickname));
     };
-    ImGui::Dummy(ImVec2(0, 6 * g_scale));
-    ImGui::TextUnformatted(tr("saves.players"));
+    hz_subheading(tr("saves.players"), g_scale);
     ImGui::TextWrapped("%s", tr("saves.players.desc"));
     const auto all = users_all();
     for (const UserInfo& u : all) {
         const bool is_now = u.lo == now.lo && u.hi == now.hi, is_next = u.lo == next.lo && u.hi == next.hi;
         ImGui::PushID(int(u.lo));
-        ImGui::BulletText("%s", u.nickname.c_str());
-        if (is_now || is_next) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", tr(is_now ? "saves.players.now" : "saves.players.next"));
-        }
-        if (!is_next) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton(tr("saves.players.pick"))) pick(u);
-            page_nav_item();
-        }
+        if (list_line(u.nickname.c_str(), is_now || is_next ? tr(is_now ? "saves.players.now" : "saves.players.next") : nullptr,
+                      is_next ? nullptr : tr("saves.players.pick")))
+            pick(u);
         ImGui::PopID();
     }
     ImGui::BeginDisabled(all.size() >= kMaxUsers);
@@ -1597,11 +1652,12 @@ void players_section(float bw) {
 
 void page_saves() {
     bool has = saves::has_save();
-    row("saves.current", nullptr, [&](float) {
-        if (has)
-            ImGui::TextWrapped("%s", trf("saves.last_modified", saves::last_modified()).c_str());
-        else
-            ImGui::TextWrapped("%s", tr("saves.none"));
+    row("saves.current", nullptr, [&](float w) {
+        // row() centres a frame's height: the text's own height centred where that frame would be
+        const std::string text = has ? trf("saves.last_modified", saves::last_modified()) : tr("saves.none");
+        const float h = ImGui::CalcTextSize(text.c_str(), nullptr, false, w).y;
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::round((ImGui::GetFrameHeight() - h) * 0.5f));
+        ImGui::TextWrapped("%s", text.c_str());
     });
     float bw = std::min(ImGui::GetContentRegionAvail().x, 300.0f * g_scale);
     if (button(tr("saves.open_folder"), bw)) {
@@ -1620,7 +1676,9 @@ void page_saves() {
     players_section(bw);
     ImGui::Dummy(ImVec2(0, 4 * g_scale));
     ImGui::TextWrapped("%s", tr("saves.import.desc"));
-    ImGui::TextColored(ImVec4(0.75f, 0.35f, 0.3f, 1), "%s", tr("saves.import.warning"));
+    ImGui::PushStyleColor(ImGuiCol_Text, kHzDanger);
+    ImGui::TextWrapped("%s", tr("saves.import.warning"));
+    ImGui::PopStyleColor();
     if (button(tr("saves.import"), bw)) {
         g_pick = Pick::Import;
         g_pick_id = plat::pick_path(false, tr("saves.pick_folder"));
@@ -1650,22 +1708,17 @@ void page_saves() {
             }
         }
     }
-    ImGui::Dummy(ImVec2(0, 6 * g_scale));
-    ImGui::TextUnformatted(tr("saves.detected"));
+    hz_subheading(tr("saves.detected"), g_scale);
     static std::vector<saves::Found> found;
     static double scanned = -100;
     if (ImGui::GetTime() - scanned > 5) found = saves::detect_emulator_saves(), scanned = ImGui::GetTime();
     if (found.empty()) ImGui::TextDisabled("%s", tr("saves.detected.none"));
     for (size_t k = 0; k < found.size(); k++) {
         ImGui::PushID(int(k));
-        ImGui::BulletText("%s", found[k].label.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr("saves.import"))) g_confirm_import = found[k].path;
-        page_nav_item();
+        if (list_line(found[k].label.c_str(), nullptr, tr("saves.import"))) g_confirm_import = found[k].path;
         ImGui::PopID();
     }
-    ImGui::Dummy(ImVec2(0, 6 * g_scale));
-    ImGui::TextUnformatted(tr("saves.backups"));
+    hz_subheading(tr("saves.backups"), g_scale);
     std::string island;  // list_backups gives "<island folder>/<backup>", grouped by island
     // Read again every 2 s, not every frame: it walks every island's folder under the saves' lock, which a backup
     // being copied (10-40 MB, at boot) holds.
@@ -1678,15 +1731,13 @@ void page_saves() {
             ImGui::TextDisabled("%s", island.c_str());
         }
         ImGui::PushID(b.c_str());
-        ImGui::BulletText("%s", b.c_str() + slash + 1);
-        ImGui::SameLine();
-        if (ImGui::SmallButton(tr("saves.restore"))) g_confirm_restore = b;
-        page_nav_item();
+        if (list_line(b.c_str() + slash + 1, nullptr, tr("saves.restore"))) g_confirm_restore = b;
         ImGui::PopID();
     }
     // Confirmations.
     if (!g_confirm_import.empty()) ImGui::OpenPopup("confirm_import");
     if (ImGui::BeginPopupModal("confirm_import", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        page_font_scale();
         ImGui::TextWrapped("%s", tr("saves.import.warning"));
         ImGui::TextDisabled("%s", g_confirm_import.c_str());
         if (button(tr("common.yes"))) {
@@ -1703,6 +1754,7 @@ void page_saves() {
     }
     if (!g_confirm_restore.empty()) ImGui::OpenPopup("confirm_restore");
     if (ImGui::BeginPopupModal("confirm_restore", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        page_font_scale();
         ImGui::TextWrapped("%s", tr("saves.restore.confirm"));
         if (button(tr("common.yes"))) {
             std::string err;
@@ -1733,8 +1785,8 @@ void report_section() {
     ImGui::Dummy(ImVec2(0, 10 * g_scale));
     dashes();
     ImGui::Dummy(ImVec2(0, 4 * g_scale));
-    ImGui::TextColored(ImVec4(0.42f, 0.31f, 0.21f, 1), "%s", tr("report.title"));
-    if (failed_before) ImGui::TextColored(ImVec4(0.80f, 0.33f, 0.30f, 1), "%s", tr("report.prev_failed"));
+    hz_subheading(tr("report.title"), g_scale);
+    if (failed_before) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kHzDanger), "%s", tr("report.prev_failed"));
     ImGui::TextWrapped("%s", tr("report.desc"));
     int state = g_report.load();
     if (state == 1) {
@@ -1755,7 +1807,7 @@ void report_section() {
         std::lock_guard lk(g_report_lock);
         path = g_report_path;
     }
-    if (state == 3) ImGui::TextColored(ImVec4(0.80f, 0.33f, 0.30f, 1), "%s", trf("report.failed", path).c_str());
+    if (state == 3) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kHzDanger), "%s", trf("report.failed", path).c_str());
     if (state != 2) return;
     ImGui::TextWrapped("%s", trf("report.done", path).c_str());
     if (button(tr("report.show"))) {
@@ -1771,16 +1823,12 @@ void report_section() {
 // The project's Discord server (also launcher/pages.cpp)
 const char* const kDiscordUrl = "https://discord.gg/BfkxwynZBM";
 
-void page_discord() {
-#if !defined(__ANDROID__)  // Rich Presence talks to the Discord desktop app (discord_presence.cpp)
-    row("discord.presence", "discord.presence.desc", [&](float w) { toggle("discord.enabled", true, w); });
-    ImGui::Dummy(ImVec2(0, 6 * g_scale));
-#endif
-    ImGui::TextWrapped("%s", tr("discord.server.desc"));
+// The end of the Online page. Rich Presence talks to the Discord desktop app (discord_presence.cpp): phones have none.
+void presence_section() {
 #if !defined(__ANDROID__)
-    if (button(tr("discord.server"))) SDL_OpenURL(kDiscordUrl);
-#else
-    if (button(tr("discord.server"))) plat::open_url_in_app(kDiscordUrl, "com.discord");
+    if (g_friends_view || g_fix_link_view) return;  // page_online showed a view of its own
+    section("tab.discord");
+    row("discord.presence", "discord.presence.desc", [&](float w) { toggle("discord.enabled", true, w); });
 #endif
 }
 
@@ -1789,15 +1837,15 @@ void page_about() {
     {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImFont* f = g_title_font ? g_title_font : ImGui::GetFont();
-        const float fs = g_title_font ? f->FontSize * ImGui::GetIO().FontGlobalScale : ImGui::GetFontSize() * 1.5f;
+        ImFont* f = g_fonts.title ? g_fonts.title : ImGui::GetFont();
+        const float fs = f->FontSize;
         const float logo = 64 * g_scale;
         const ImVec2 ns = f->CalcTextSizeA(fs, FLT_MAX, 0, NX_PRODUCT_NAME), ts = ImGui::CalcTextSize(NX_PRODUCT_TAGLINE);
         const float text_h = ns.y + ts.y, x = p.x + logo + 14 * g_scale;
         const float y = p.y + std::max(0.0f, (logo - text_h) * 0.5f);
         theme_emblem(dl, ImVec2(p.x + logo * 0.5f, p.y + logo * 0.5f), logo);
-        dl->AddText(f, fs, ImVec2(x, y), kThemeInk, NX_PRODUCT_NAME);
-        dl->AddText(ImVec2(x, y + ns.y), kThemeInkSoft, NX_PRODUCT_TAGLINE);
+        dl->AddText(f, fs, ImVec2(x, y), kHzText, NX_PRODUCT_NAME);
+        dl->AddText(ImVec2(x, y + ns.y), kHzSubtext, NX_PRODUCT_TAGLINE);
         ImGui::Dummy(ImVec2(ImGui::GetContentRegionAvail().x, std::max(logo, text_h)));
         ImGui::Dummy(ImVec2(0, 8 * g_scale));
     }
@@ -1805,15 +1853,10 @@ void page_about() {
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     ImGui::TextWrapped("%s", tr("about.desc"));
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
-    ImGui::TextWrapped("%s", tr("about.author"));
 #if !defined(__ANDROID__)
-    if (button("Instagram: @nycolazs")) SDL_OpenURL("https://www.instagram.com/nycolazs/");
-    ImGui::SameLine();
-    if (button("GitHub: nycolazs")) SDL_OpenURL("https://github.com/nycolazs");
-#else  // in the Instagram / GitHub app when it is installed
-    if (button("Instagram: @nycolazs")) plat::open_url_in_app("https://www.instagram.com/nycolazs/", "com.instagram.android");
-    ImGui::SameLine();
-    if (button("GitHub: nycolazs")) plat::open_url_in_app("https://github.com/nycolazs", "com.github.android");
+    if (button(tr("discord.server"))) SDL_OpenURL(kDiscordUrl);
+#else  // in the Discord app when it is installed
+    if (button(tr("discord.server"))) plat::open_url_in_app(kDiscordUrl, "com.discord");
 #endif
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     ImGui::TextWrapped("%s", tr("about.credits"));
@@ -1825,12 +1868,14 @@ void page_about() {
 void page_mods() {
     const size_t count = mods_setting_count();
     std::string mod;
+    bool shown = true;
     for (size_t k = 0; k < count; k++) {
         const mk_setting s = mods_setting(k);
-        if (mod != s.mod) {
+        if (mod != s.mod) {  // a mod's rows fold under its name
             mod = s.mod;
-            if (s.kind != MK_HEADING) section(s.mod);
+            shown = fold_section(s.mod);
         }
+        if (!shown) continue;
         if (s.kind == MK_HEADING) {
             section(s.name);
             continue;
@@ -1904,44 +1949,24 @@ bool touch_only() {
 // The button names the hints show (the footer, "Back to the game (B)"): the keyboard's keys with no controller, else
 // the controller's (or the chosen icon style's): the bottom face button confirms and the right one cancels.
 struct NavNames {
-    std::string tabs, move, ok, back;
+    std::string tabs, move, ok, back, quit;  // quit: the controller's minus (View, Share), none on the keyboard
 };
 NavNames nav_names() {
     std::string style = config_get("controls.glyphs", "auto"), kind = plat::controller_kind();
-    if (kind.empty()) return {"PgUp / PgDn", tr("nav.arrows"), "Enter", "Esc"};
+    if (kind.empty()) return {"PgUp / PgDn", tr("nav.arrows"), "Enter", "Esc", ""};
     std::string k = style == "auto" ? kind : style;
-    if (k == "playstation") return {"L1 / R1", "D-Pad", "X", "O"};
-    if (k == "xbox") return {"LB / RB", "D-Pad", "A", "B"};
-    return {"L / R", "D-Pad", "A", "B"};
+    if (k == "playstation") return {"L1 / R1", "D-Pad", "X", "O", "Share"};
+    if (k == "xbox") return {"LB / RB", "D-Pad", "A", "B", "View"};
+    return {"L / R", "D-Pad", "A", "B", "−"};
 }
 
-// nav.hint with its button names ("L / R", "D-Pad", "A", "B" in every language) replaced by n's.
-std::string nav_hint(const NavNames& n) {
-    std::string h = tr("nav.hint");
-    auto sub = [&](const std::string& from, const std::string& to) {
-        if (size_t at = h.find(from); at != std::string::npos) h.replace(at, from.size(), to);
-    };
-    sub("L / R  ", n.tabs + "  ");
-    sub("D-Pad  ", n.move + "  ");
-    sub("    A  ", "    " + n.ok + "  ");
-    sub("    B  ", "    " + n.back + "  ");
-    return h;
-}
-
-// A shoulder button's label with a drawn arrow: "◀ L1" or "R1 ▶", centred in the button at p of the given size.
-void bumper_label(ImDrawList* dl, ImVec2 p, ImVec2 size, const std::string& label, bool left, ImU32 col) {
-    ImVec2 ts = ImGui::CalcTextSize(label.c_str());
-    float a = ts.y * 0.42f, gap = ts.y * 0.35f;  // arrow height, space to the text
-    float w = a * 0.85f + gap + ts.x;
-    float x = p.x + (size.x - w) * 0.5f, cy = p.y + size.y * 0.5f;
-    if (left) {
-        dl->AddTriangleFilled(ImVec2(x, cy), ImVec2(x + a * 0.85f, cy - a * 0.5f), ImVec2(x + a * 0.85f, cy + a * 0.5f), col);
-        dl->AddText(ImVec2(x + a * 0.85f + gap, cy - ts.y * 0.5f), col, label.c_str());
-    } else {
-        dl->AddText(ImVec2(x, cy - ts.y * 0.5f), col, label.c_str());
-        float ax = x + ts.x + gap;
-        dl->AddTriangleFilled(ImVec2(ax + a * 0.85f, cy), ImVec2(ax, cy - a * 0.5f), ImVec2(ax, cy + a * 0.5f), col);
-    }
+// What A does in this language: nav.hint's word after "A" ("A  Select" in English), else "OK".
+std::string choose_label() {
+    const std::string h = tr("nav.hint");
+    const size_t at = h.find("    A  ");
+    if (at == std::string::npos) return "OK";
+    const size_t from = at + 7, to = h.find("    ", from);
+    return h.substr(from, to == std::string::npos ? std::string::npos : to - from);
 }
 
 bool g_quit_confirm = false;
@@ -1955,393 +1980,238 @@ void settings_must_quit() { g_must_quit = true; }
 bool settings_quit_pending() { return g_must_quit; }
 bool settings_swapping() { return g_swapping; }
 
-bool settings_draw(float scale, ImFont* title, float opening) {
-    g_scale = scale, g_title_font = title;
-    if (g_show_online.exchange(false)) g_page = kOnlinePage;
+bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
+    g_scale = scale, g_fonts = fonts;
+    if (g_show_online.exchange(false)) g_page = kPageOnline;
+    const std::vector<int> pages = visible_pages();
+    if (std::find(pages.begin(), pages.end(), g_page) == pages.end()) g_page = kPageGame;  // Mods went away
     static const bool cycle = std::getenv("NX_UI_CYCLE") != nullptr;  // tests: every page in turn, 10 s each
-    if (cycle) g_page = int(double(plat::monotonic_ns()) / 1e10) % page_count();
-    static const char* page = std::getenv("NX_UI_PAGE");  // tests: that page (0 game, 1 video, ...) when opened
+    if (cycle) g_page = pages[size_t(double(plat::monotonic_ns()) / 1e10) % pages.size()];
+    static const char* page = std::getenv("NX_UI_PAGE");  // tests: the tab at that place (0 game, 1 video, ...)
     static bool paged = false;
-    if (page && !paged) g_page = std::clamp(std::atoi(page), 0, page_count() - 1), paged = true;
+    if (page && !paged) g_page = pages[size_t(std::clamp(std::atoi(page), 0, int(pages.size()) - 1))], paged = true;
     ImGuiIO& io = ImGui::GetIO();
-    ImVec2 ds = io.DisplaySize;
+    const ImVec2 ds = io.DisplaySize;
     static int last_page = -1;
-    const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-    bool back_to_sidebar = false;
+    // A popup open last frame counts too: B closes it before this runs (ImGui's nav cancel), and must not close the
+    // screen as well.
+    static bool popup_last = false;
+    const bool popup = popup_last || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     const bool cancel_capture = g_capturing >= 0 && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
     if (cancel_capture) {
         g_capturing = -1;
         ui_cancel_key_capture();
         ImGui::ClearActiveID();
     }
+    // Controller navigation: up and down through the page's items in reading order, then Quit; left and right to an
+    // item beside the focused one in the same row; L / R change the tab.
+    g_dpad_moved = false;
     if (!popup && g_capturing < 0 && !cancel_capture) {
-        if (opening == 0.0f) {
-            g_nav_sidebar = true;
-            g_sidebar_index = g_page;
-            g_sidebar_focus = true;
-            g_nav_target = -1;
-        }
-        if (!g_nav_sidebar && opening > 0.0f && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
-            ImGui::ClearActiveID();
-            g_nav_sidebar = true;
-            g_sidebar_index = g_page;
-            g_sidebar_focus = true;
-            g_nav_target = -1;
-            back_to_sidebar = true;
-        }
+        if (opening == 0.0f) g_nav_target = 0, g_nav_index = 0;
         const int direction = (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, true) ? 1 : 0) -
                               (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, true) ? 1 : 0);
-        const int horizontal = (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, false) ? 1 : 0) -
-                               (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, false) ? 1 : 0);
+        const int horizontal = (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight, true) ? 1 : 0) -
+                               (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft, true) ? 1 : 0);
         ImGuiContext& ctx = *ImGui::GetCurrentContext();
         const bool editing = ctx.ActiveId && ctx.ActiveId == ctx.NavId;
-        if (direction && g_nav_sidebar) {
-            int next = g_sidebar_index + direction;
-            if (next < 0 || next >= page_count()) {
-                g_nav_sidebar = false;
-                g_nav_target = next < 0 ? kResumeFocus : kQuitFocus;
-            } else {
-                g_sidebar_index = next;
-                g_sidebar_focus = true;
-            }
-        } else if (direction && g_nav_index == kResumeFocus) {
-            if (direction > 0) g_nav_target = g_nav_count > 0 ? 0 : kQuitFocus;
-        } else if (direction && g_nav_index == kQuitFocus) {
-            if (direction < 0) g_nav_target = g_nav_count > 0 ? g_nav_count - 1 : kResumeFocus;
+        if (direction && g_nav_index == kQuitFocus) {
+            if (direction < 0 && g_nav_count > 0) g_nav_target = g_nav_count - 1;
         } else if (direction && g_nav_count > 0) {
-            int next = g_nav_index + direction;
-            g_nav_target = next < 0 ? kResumeFocus : next >= g_nav_count ? kQuitFocus : next;
+            const int next = g_nav_index + direction;
+            g_nav_target = next < 0 ? 0 : next >= g_nav_count ? kQuitFocus : next;
             ImGui::ClearActiveID();
+        } else if (direction > 0) {
+            g_nav_target = kQuitFocus;
         }
-        if (horizontal && !editing) {
-            if (g_nav_sidebar && horizontal > 0 && g_nav_count > 0) {
-                g_nav_sidebar = false;
-                g_nav_target = std::clamp(g_nav_index, 0, g_nav_count - 1);
-            } else if (!g_nav_sidebar && g_nav_index < 0 && horizontal < 0) {
-                g_nav_sidebar = true;
-                g_sidebar_index = g_page;
-                g_sidebar_focus = true;
-                g_nav_target = -1;
-            } else if (!g_nav_sidebar && g_nav_index >= 0 && g_nav_index < g_nav_count) {
-                const ImVec2 origin = g_nav_positions[g_nav_index];
-                int neighbour = -1;
-                float best = 1e30f;
-                for (int i = 0; i < int(g_nav_positions.size()); ++i) {
-                    const ImVec2 p = g_nav_positions[i];
-                    float dx = (p.x - origin.x) * horizontal;
-                    if (dx > 1.0f && std::abs(p.y - origin.y) < 20.0f * scale && dx < best)
-                        neighbour = i, best = dx;
-                }
-                if (neighbour >= 0) g_nav_target = neighbour;
-                else if (horizontal < 0) {
-                    g_nav_sidebar = true;
-                    g_sidebar_index = g_page;
-                    g_sidebar_focus = true;
-                    g_nav_target = -1;
-                }
+        if (horizontal && !editing && g_nav_index >= 0 && g_nav_index < int(g_nav_positions.size())) {
+            const ImVec2 origin = g_nav_positions[size_t(g_nav_index)];
+            int neighbour = -1;
+            float best = 1e30f;
+            for (int i = 0; i < int(g_nav_positions.size()); ++i) {
+                const ImVec2 q = g_nav_positions[size_t(i)];
+                const float dx = (q.x - origin.x) * float(horizontal);
+                if (dx > 1.0f && std::abs(q.y - origin.y) < 20.0f * scale && dx < best) neighbour = i, best = dx;
             }
+            if (neighbour >= 0) g_nav_target = neighbour;
+            g_dpad_moved = neighbour >= 0;
         }
         if (ctx.NavInputSource == ImGuiInputSource_Gamepad && !(editing && horizontal)) ImGui::NavMoveRequestCancel();
     }
-    bool portrait = ds.x < ds.y * 1.2f;
-    g_slider_held = false;  // set again by a slider still held (slider)
-    // Dim the game, in bark.
-    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, rgb(60, 45, 30, 130));
-    ImVec2 size = portrait ? ImVec2(ds.x * 0.96f, ds.y * 0.94f)
-                           : ImVec2(std::min(ds.x * 0.92f, 1180.0f * scale), std::min(ds.y * 0.9f, 680.0f * scale));
-    const float remaining = 1.0f - opening;
-    const float slide = 18.0f * scale * remaining * remaining * remaining;
-    ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f + slide), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-    {  // the board's soft, flat drop under it
-        const ImVec2 at(std::floor(ds.x * 0.5f - size.x * 0.5f), std::floor(ds.y * 0.5f + slide - size.y * 0.5f));
-        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(at.x, at.y + 6 * scale),
-                                                      ImVec2(at.x + size.x, at.y + size.y + 6 * scale),
-                                                      rgb(138, 106, 58, 60), ImGui::GetStyle().WindowRounding);
+    if (g_capturing < 0 && !popup) {  // the shoulder buttons (and PgUp / PgDn) change the tab from anywhere
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_PageUp, false))
+            g_page = page_after(g_page, -1);
+        else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) ||
+                 ImGui::IsKeyPressed(ImGuiKey_PageDown, false))
+            g_page = page_after(g_page, 1);
     }
+    g_slider_held = false;  // set again by a slider still held (slider)
+    // The game dimmed, the card over it sliding into place as the screen opens. On a wide screen the card keeps the
+    // reference's 16:9.
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, rgb(20, 40, 60, 140));
+    const float margin = 12.0f * scale, remaining = 1.0f - opening;
+    const float slide = 18.0f * scale * remaining * remaining * remaining;
+    const float card_w = std::min(ds.x - margin * 2, (ds.y - margin * 2) * 16.0f / 9.0f);
+    const ImVec2 a(std::floor((ds.x - card_w) * 0.5f), margin + slide), b(a.x + card_w, ds.y - margin + slide);
+    ImGui::SetNextWindowPos(a, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(b.x - a.x, b.y - a.y), ImGuiCond_Always);
+    const ImU32 colors[][2] = {
+        {ImGuiCol_Text, kHzText}, {ImGuiCol_TextDisabled, kHzDim}, {ImGuiCol_FrameBg, kHzStrip},
+        {ImGuiCol_FrameBgHovered, theme_mix(kHzStrip, kHzBarB, 0.5f)}, {ImGuiCol_FrameBgActive, kHzBarB},
+        {ImGuiCol_PopupBg, kHzPage}, {ImGuiCol_Border, kHzDash}, {ImGuiCol_Header, kHzBarB},
+        {ImGuiCol_HeaderHovered, kHzBarA}, {ImGuiCol_HeaderActive, kHzBarA}, {ImGuiCol_SliderGrab, kHzTabSel},
+        {ImGuiCol_SliderGrabActive, kHzHeader}, {ImGuiCol_CheckMark, kHzTabSel}, {ImGuiCol_ScrollbarGrab, kHzDash},
+        {ImGuiCol_ScrollbarGrabHovered, kHzBarA}, {ImGuiCol_ScrollbarGrabActive, kHzBarA},
+        {ImGuiCol_ScrollbarBg, 0}, {ImGuiCol_ChildBg, 0}, {ImGuiCol_Separator, kHzDash},
+        {ImGuiCol_NavCursor, kHzTabSel}, {ImGuiCol_ModalWindowDimBg, rgb(20, 40, 60, 110)}};
+    for (const auto& c : colors) ImGui::PushStyleColor(ImGuiCol(c[0]), c[1]);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     bool open = true;
     ImGui::Begin("##settings", nullptr,
                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    {  // the board's stitched edge
-        const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-        theme_stitch(dl, ImVec2(wp.x + 8 * scale, wp.y + 8 * scale), ImVec2(wp.x + ws.x - 8 * scale, wp.y + ws.y - 8 * scale),
-                     std::max(0.0f, ImGui::GetStyle().WindowRounding - 7 * scale), scale);
-    }
-    // Header: the emblem and the title in bark, Resume at the right, the dashes under them.
-    {
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float h = 56.0f * scale, w = ImGui::GetContentRegionAvail().x;
-        theme_emblem(dl, ImVec2(p.x + 22 * scale, p.y + h * 0.5f), 42 * scale);
-        ImGui::PushFont(title);
-        ImVec2 ts = ImGui::CalcTextSize(tr("app.title"));
-        dl->AddText(ImVec2(p.x + 52 * scale, p.y + (h - ts.y) * 0.5f), kThemeInk, tr("app.title"));
-        ImGui::PopFont();
-        std::string resume_text = touch_only() ? std::string(tr("common.resume"))
-                                               : std::string(tr("common.resume")) + " (" + nav_names().back + ")";
-        float bw = std::max(130.0f * scale, ImGui::CalcTextSize(resume_text.c_str()).x + 36 * scale);
-        ImGui::SetCursorScreenPos(ImVec2(p.x + w - bw - 4 * scale, p.y + (h - ImGui::GetFrameHeight()) * 0.5f - 2 * scale));
-        if (theme_button(resume_text.c_str(), ImVec2(bw, 0), kThemeSun)) open = false;
-        action_nav_item(kResumeFocus);
-        theme_dashes(dl, ImVec2(p.x, p.y + h + 8 * scale), w, scale);
-        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + h + 20 * scale));
-    }
-    // Gamepad shoulder buttons (L/R/ZL/ZR) & PageUp/PageDown to switch tabs from anywhere
-    if (g_capturing < 0 && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
-        const int previous_page = g_page;
-        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false) ||
-            ImGui::IsKeyPressed(ImGuiKey_PageUp, false)) {
-            g_page = (g_page - 1 + page_count()) % page_count();
-        } else if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false) ||
-                   ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) {
-            g_page = (g_page + 1) % page_count();
-        }
-        if (g_page != previous_page && g_nav_sidebar) {
-            g_sidebar_index = g_page;
-            g_sidebar_focus = true;
-        }
-    }
-    // Page buttons: a column on the left, or a row on top when narrow. The footer keeps its line below both.
-    float footer = ImGui::GetFrameHeightWithSpacing() + 14.0f * scale;  // + the buttons' lip (theme_button)
-    float tab_w = portrait ? ImGui::GetContentRegionAvail().x : 210.0f * scale;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f * scale, portrait ? 0.0f : 8.0f * scale));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-    ImGui::BeginChild("##tabs", ImVec2(tab_w, portrait ? 64.0f * scale : -footer), ImGuiChildFlags_AlwaysUseWindowPadding,
-                      ImGuiWindowFlags_NavFlattened | (portrait ? ImGuiWindowFlags_HorizontalScrollbar : 0));
-    ImGui::PopStyleColor();
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                     ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
-
-    std::string glyph_style = config_get("controls.glyphs", "auto");
-    std::string kind = plat::controller_kind();
-    std::string l_label = "L / LB", r_label = "R / RB";
-    if (glyph_style == "playstation" || (glyph_style == "auto" && kind == "playstation")) {
-        l_label = "L1";
-        r_label = "R1";
-    } else if (glyph_style == "xbox" || (glyph_style == "auto" && kind == "xbox")) {
-        l_label = "LB";
-        r_label = "RB";
-    } else if (glyph_style == "switch" || (glyph_style == "auto" && kind == "switch")) {
-        l_label = "L";
-        r_label = "R";
-    }
-    if (kind.empty()) l_label = "PgUp", r_label = "PgDn";  // no controller: the keys that change the tab
-    // The arrows are drawn (bumper_label): the UI font has no ◀ ▶.
-    const std::string& l_text = l_label;
-    const std::string& r_text = r_label;
-
-    bool l_down = ImGui::IsKeyDown(ImGuiKey_GamepadL1) || ImGui::IsKeyDown(ImGuiKey_GamepadL2) || ImGui::IsKeyDown(ImGuiKey_PageUp);
-    bool r_down = ImGui::IsKeyDown(ImGuiKey_GamepadR1) || ImGui::IsKeyDown(ImGuiKey_GamepadR2) || ImGui::IsKeyDown(ImGuiKey_PageDown);
-
-    if (touch_only()) {
-        // No page buttons: the pages below are touched directly.
-    } else if (!portrait) {
-        float avail_w = ImGui::GetContentRegionAvail().x;
-        float gap = 8.0f * scale;
-        float bw = (avail_w - gap) * 0.5f;
-        float bh = 28.0f * scale;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-
-        ImVec2 p_l = ImGui::GetCursorScreenPos();
-        ImGui::PushID("bumper_l");
-        if (ImGui::InvisibleButton("##l", ImVec2(bw, bh))) g_page = (g_page - 1 + page_count()) % page_count();
-        const float l_t = std::max(theme_hover(), l_down ? 1.0f : 0.0f);
-        ImU32 l_bg = theme_mix(kThemeBoard, kThemeSun, l_t);
-        ImU32 l_border = theme_mix(kThemeSandDeep, kThemeSunDeep, l_t);
-        ImU32 l_text_col = kThemeInk;
-        dl->AddRectFilled(p_l, ImVec2(p_l.x + bw, p_l.y + bh), l_bg, bh * 0.5f);
-        dl->AddRect(p_l, ImVec2(p_l.x + bw, p_l.y + bh), l_border, bh * 0.5f, 0, 1.5f * scale);
-        bumper_label(dl, p_l, ImVec2(bw, bh), l_text, true, l_text_col);
-        ImGui::PopID();
-
-        ImGui::SameLine(0, gap);
-
-        ImVec2 p_r = ImGui::GetCursorScreenPos();
-        ImGui::PushID("bumper_r");
-        if (ImGui::InvisibleButton("##r", ImVec2(bw, bh))) g_page = (g_page + 1) % page_count();
-        const float r_t = std::max(theme_hover(), r_down ? 1.0f : 0.0f);
-        ImU32 r_bg = theme_mix(kThemeBoard, kThemeSun, r_t);
-        ImU32 r_border = theme_mix(kThemeSandDeep, kThemeSunDeep, r_t);
-        ImU32 r_text_col = kThemeInk;
-        dl->AddRectFilled(p_r, ImVec2(p_r.x + bw, p_r.y + bh), r_bg, bh * 0.5f);
-        dl->AddRect(p_r, ImVec2(p_r.x + bw, p_r.y + bh), r_border, bh * 0.5f, 0, 1.5f * scale);
-        bumper_label(dl, p_r, ImVec2(bw, bh), r_text, false, r_text_col);
-        ImGui::PopID();
-
-        ImGui::Dummy(ImVec2(0, 6.0f * scale));
-    } else {
-        float bh = 52.0f * scale;
-        float bw = 64.0f * scale;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-
-        ImVec2 p_l = ImGui::GetCursorScreenPos();
-        ImGui::PushID("bumper_l");
-        if (ImGui::InvisibleButton("##l", ImVec2(bw, bh))) g_page = (g_page - 1 + page_count()) % page_count();
-        const float l_t = std::max(theme_hover(), l_down ? 1.0f : 0.0f);
-        ImU32 l_bg = theme_mix(kThemeBoard, kThemeSun, l_t);
-        ImU32 l_border = theme_mix(kThemeSandDeep, kThemeSunDeep, l_t);
-        ImU32 l_text_col = kThemeInk;
-        dl->AddRectFilled(p_l, ImVec2(p_l.x + bw, p_l.y + bh), l_bg, bh * 0.5f);
-        dl->AddRect(p_l, ImVec2(p_l.x + bw, p_l.y + bh), l_border, bh * 0.5f, 0, 1.5f * scale);
-        bumper_label(dl, p_l, ImVec2(bw, bh), l_text, true, l_text_col);
-        ImGui::PopID();
-        ImGui::SameLine();
-    }
-
-    for (int k = 0; k < page_count(); k++) {
-        if (portrait && k) ImGui::SameLine();
-        ImGui::PushID(k);
-        const char* label = tr(kPages[k].key);
-        float bh = 52.0f * scale;
-        float bw = portrait ? std::max(140.0f * scale, ImGui::CalcTextSize(label).x + bh + 24 * scale) : -1;
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
-        bool activate = ImGui::InvisibleButton("##p", ImVec2(bw < 0 ? ImGui::GetContentRegionAvail().x : bw, bh), ImGuiButtonFlags_EnableNav);
-        ImGui::PopStyleColor();
-        if (g_sidebar_focus && g_sidebar_index == k) {
-            ImGui::ClearActiveID();
-            ImGui::FocusWindow(ImGui::GetCurrentWindow());
-            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
-            ImGui::SetNavCursorVisible(true);
-            ImGui::SetScrollHereY();
-            g_sidebar_focus = false;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float header_h = 160.0f * scale;
+    const HzRect in = hz_card(dl, a, b, header_h, scale);
+    g_card_right = in.max.x - 26.67f * scale;
+    // The header: the tabs at the left, the wordmark at the right when there is room for it.
+    {
+        std::string l = "L", r = "R";
+        const std::string style = config_get("controls.glyphs", "auto"), kind = plat::controller_kind();
+        const std::string k = style == "auto" ? kind : style;
+        if (kind.empty()) l = "PgUp", r = "PgDn";  // no controller: the keys that change the tab
+        else if (k == "playstation") l = "L1", r = "R1";
+        else if (k == "xbox") l = "LB", r = "RB";
+        std::vector<int> icons;
+        int at = 0;
+        for (size_t i = 0; i < pages.size(); i++) {
+            icons.push_back(kPages[pages[i]].icon);
+            if (pages[i] == g_page) at = int(i);
         }
-        // Preserve the requested destination until its tab has received focus.
-        if (ImGui::IsItemFocused() && !g_sidebar_focus) {
-            g_nav_sidebar = true;
-            g_sidebar_index = k;
-        }
-        // Confirming a tab enters its content, including when it is already selected.
-        activate |= ImGui::IsItemFocused() && !g_sidebar_focus &&
-                    ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
-        if (activate) {
-            ImGui::ClearActiveID();
-            g_page = k;
-            g_nav_sidebar = false;
-            g_nav_index = 0;
+        const ImVec2 left(in.min.x + 24.0f * scale, in.min.y + 73.3f * scale);
+        const int picked = hz_tabs(left, int(pages.size()), at, icons.data(), tr(kPages[g_page].key), l.c_str(),
+                                   r.c_str(), scale, fonts);
+        if (picked >= 0) g_page = pages[size_t(picked)];
+        const float tabs_right = left.x + hz_tabs_width(int(pages.size()), l.c_str(), r.c_str(), scale);
+        const float mark_w = 300.0f * scale;  // "Horizons" at 64 px, slanted, with room around it
+        if (in.max.x - 20.0f * scale - mark_w > tabs_right + 24.0f * scale)
+            hz_wordmark(dl, fonts, ImVec2(in.max.x - 20.0f * scale, in.min.y + 66.7f * scale), "Horizons", scale);
+    }
+    // The footer: the focused row's explanation (or a notice) at the left, the key guides at the right.
+    const float guide_y = in.max.y - 33.3f * scale, footer_top = guide_y - 33.0f * scale;
+    static float footer_extra = 0;  // a long explanation's lines above the footer (last frame's): the page ends above
+    // The page: its rows in a column as wide as the reference's (853 px), centred; the margins keep the hand.
+    {
+        const float top = in.min.y + header_h + 14.0f * scale, w = in.max.x - in.min.x;
+        const float list_w = std::min(853.3f * scale, w - 2 * 80.0f * scale);
+        const float pad = std::max(24.0f * scale, (w - list_w) * 0.5f) + kRowInset * scale;
+        ImGui::SetCursorScreenPos(ImVec2(in.min.x, top));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, 0));
+        ImGui::BeginChild("##page", ImVec2(w, footer_top - footer_extra - top), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+        ImGui::PopStyleVar();
+        // Text and buttons between rows (explanations, links) in the rows' face at 26 px: a 20 px line reads small
+        // beside them. Controls take their frame height from it too.
+        if (fonts.large) ImGui::PushFont(fonts.large), page_font_scale();
+        ImGui::Dummy(ImVec2(0, 11.3f * scale));
+        if (last_page != g_page) {
             g_nav_target = 0;
+            g_nav_index = 0;
+            ImGui::SetScrollY(0);
+            last_page = g_page;
         }
-        // The Importer's rows: the chosen page sun yellow on its lip, the others on the board, sand when hovered; a
-        // tinted badge with the page's icon; a lagoon edge under keyboard or controller focus.
-        bool sel = g_page == k;
-        const float t = theme_hover();
-        const bool focus = ImGui::IsItemFocused();
-        ImVec2 q = ImGui::GetItemRectMax();
-        ImDrawList* cl = ImGui::GetWindowDrawList();
-        const float lip = 4.0f * scale;
-        if (sel) theme_lip(cl, p, ImVec2(q.x - p.x, bh - lip), lip, (bh - lip) * 0.5f, kThemeSun, kThemeSunDeep, kThemeSunDeep, 1.5f * scale, false);
-        else if (t > 0) cl->AddRectFilled(p, ImVec2(q.x, q.y - lip), theme_mix(kThemeBoard, kThemeSand, t), (bh - lip) * 0.5f);
-        if (focus) cl->AddRect(p, ImVec2(q.x, q.y - lip), kThemeLagoonDeep, (bh - lip) * 0.5f, 0, 3.0f * scale);
-        const ImVec2 c(p.x + (bh - lip) * 0.5f, p.y + (bh - lip) * 0.5f);
-        const float r = (bh - lip) * 0.36f;
-        cl->AddCircleFilled(c, r, theme_shade(kPages[k].color, 1.62f));
-        cl->AddCircle(c, r - 1.0f * scale, theme_shade(kPages[k].color, 1.25f), 0, 2.0f * scale);
-        theme_icon(cl, kPages[k].icon, c, r * 0.62f, theme_shade(kPages[k].color, 0.68f));
-        ImVec2 ts = ImGui::CalcTextSize(label);
-        cl->AddText(ImVec2(p.x + bh + 2 * scale, p.y + (bh - lip - ts.y) * 0.5f), kThemeInk, label);
-        ImGui::PopID();
-    }
-
-    if (portrait) {
-        ImGui::SameLine();
-        float bh = 52.0f * scale;
-        float bw = 64.0f * scale;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-
-        ImVec2 p_r = ImGui::GetCursorScreenPos();
-        ImGui::PushID("bumper_r");
-        if (ImGui::InvisibleButton("##r", ImVec2(bw, bh))) g_page = (g_page + 1) % page_count();
-        const float r_t = std::max(theme_hover(), r_down ? 1.0f : 0.0f);
-        ImU32 r_bg = theme_mix(kThemeBoard, kThemeSun, r_t);
-        ImU32 r_border = theme_mix(kThemeSandDeep, kThemeSunDeep, r_t);
-        ImU32 r_text_col = kThemeInk;
-        dl->AddRectFilled(p_r, ImVec2(p_r.x + bw, p_r.y + bh), r_bg, bh * 0.5f);
-        dl->AddRect(p_r, ImVec2(p_r.x + bw, p_r.y + bh), r_border, bh * 0.5f, 0, 1.5f * scale);
-        bumper_label(dl, p_r, ImVec2(bw, bh), r_text, false, r_text_col);
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    if (!portrait) ImGui::SameLine();
-    // The page: a sand panel with a stitched edge that stays put, the rows scrolling inside the stitch (an inner
-    // child: a child's own padding is not a clip, so rows scrolled under the panel's edge would show past the stitch).
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * scale, 14.0f * scale));
-    ImGui::BeginChild("##page_panel", ImVec2(0, -footer), ImGuiChildFlags_AlwaysUseWindowPadding,
-                      ImGuiWindowFlags_NavFlattened | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    {
-        const ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-        ImDrawList* pl = ImGui::GetWindowDrawList();
-        pl->PushClipRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), false);
-        theme_stitch(pl, ImVec2(wp.x + 6 * scale, wp.y + 6 * scale), ImVec2(wp.x + ws.x - 6 * scale, wp.y + ws.y - 6 * scale),
-                     std::max(0.0f, ImGui::GetStyle().ChildRounding - 5 * scale), scale);
-        pl->PopClipRect();
-    }
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f * scale, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
-    ImGui::BeginChild("##page", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_NavFlattened);
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
-    ImGui::Dummy(ImVec2(0, 4 * scale));
-    if (last_page != g_page) {
-        g_nav_target = g_nav_sidebar ? -1 : 0;
-        g_nav_index = 0;
-        ImGui::SetScrollY(0);
-        last_page = g_page;
-    }
-    g_nav_count = 0;
-    g_nav_positions.clear();
-    g_page_navigation = true;
-    switch (g_page) {
-        case 0: page_game(); break;
-        case 1: page_video(); break;
-        case 2: page_audio(); break;
-        case 3: page_controls(); break;
-        case 4: page_saves(); break;
-        case 5: page_online(); break;
-        case 6: settings_page_amiibo(g_scale); break;
-        case 7: page_discord(); break;
-        case 9: page_mods(); break;
-        default: page_about(); break;
-    }
-    g_page_navigation = false;
-    // Tests: NX_UI_SCROLL=<0..1> scrolls the page that far down (headless dumps show the rows further down).
-    if (static const char* sc = std::getenv("NX_UI_SCROLL"); sc && ImGui::GetScrollMaxY() > 0)
-        ImGui::SetScrollY(float(std::atof(sc)) * ImGui::GetScrollMaxY());
-    drag_scroll();
-    ImGui::EndChild();  // ##page
-    ImGui::EndChild();  // ##page_panel
-    // Footer: restart note or toast, controller prompt bar, and quit.
-    {
-        const char* msg = nullptr;
-        if (ImGui::GetTime() < g_toast_until)
-            msg = g_toast.c_str();
-        else if (g_restart_note)
-            msg = tr("common.restart_needed");
-        if (msg) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kThemeLeafDeep), "%s", msg);
-            ImGui::SameLine();
-#if defined(__ANDROID__)
-            // A phone app is not quit and started again by hand easily: the game starts again from here.
-            if (g_restart_note && msg == tr("common.restart_needed")) {
-                if (theme_button(tr("common.restart_now"), ImVec2(0, 0), kThemeSun)) {
-                    game_clock_save();  // a faster or stopped clock's last seconds (saved every 10 s otherwise)
-                    save_settings();
-                    plat::restart_app();
-                }
-                ImGui::SameLine();
-            }
-#endif
-        } else {
-            ImGui::AlignTextToFramePadding();
-            if (!touch_only()) {
-                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kThemeInkSoft), "%s", nav_hint(nav_names()).c_str());
-                ImGui::SameLine();
-            }
+        g_nav_count = 0;
+        g_nav_positions.clear();
+        g_page_navigation = true;
+        g_footer.clear();
+        switch (g_page) {
+            case kPageGame:
+                section("tab.game");
+                page_game();
+                section("tab.saves");
+                page_saves();
+                section("tab.amiibo");
+                settings_page_amiibo(g_scale);
+                break;
+            case kPageVideo: page_video(); break;
+            case kPageAudio: page_audio(); break;
+            case kPageControls:
+                section("tab.controls");
+                page_controls();
+                break;
+            case kPageOnline:
+                page_online();
+                presence_section();
+                break;
+            case kPageMods: page_mods(); break;
+            default:
+                section("tab.about");
+                page_about();
+                break;
         }
-        float qw = ImGui::CalcTextSize(tr("common.quit_game")).x + 30 * scale;
-        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - qw);
-        if (theme_button(tr("common.quit_game"), ImVec2(qw, 0), kThemeCoral)) g_quit_confirm = true;
+        g_page_navigation = false;
+        ImGui::Dummy(ImVec2(0, 12.0f * scale));
+        // Tests: NX_UI_SCROLL=<0..1> scrolls the page that far down (headless dumps show the rows further down).
+        if (static const char* sc = std::getenv("NX_UI_SCROLL"); sc && ImGui::GetScrollMaxY() > 0)
+            ImGui::SetScrollY(float(std::atof(sc)) * ImGui::GetScrollMaxY());
+        drag_scroll();
+        if (fonts.large) ImGui::SetWindowFontScale(1.0f), ImGui::PopFont();
+        ImGui::EndChild();
+    }
+    {
+        // From the right: what A does, Back (B), Quit; a phone without a controller taps them, with no key marks.
+        const NavNames n = nav_names();
+        const bool touch = touch_only();
+        float right = in.max.x - 26.67f * scale, w = 0;
+        if (!touch) {
+            hz_key_guide(n.ok.c_str(), choose_label().c_str(), ImVec2(right, guide_y), scale, fonts, &w);
+            right -= w + 6.0f * scale;
+        }
+        if (hz_key_guide(touch ? "" : n.back.c_str(), tr("common.back"), ImVec2(right, guide_y), scale, fonts, &w) &&
+            back_closes())
+            open = false;
+        right -= w + 6.0f * scale;
+        // Minus asks when let go, unless plus joined it (the combo that closes the screen).
+        static bool minus_alone = false;
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false)) minus_alone = !popup && g_capturing < 0;
+        if (ImGui::IsKeyDown(ImGuiKey_GamepadStart)) minus_alone = false;
+        const bool minus = minus_alone && ImGui::IsKeyReleased(ImGuiKey_GamepadBack);
+        if (hz_key_guide(touch ? "" : n.quit.c_str(), tr("common.quit_game"), ImVec2(right, guide_y), scale, fonts, &w, true) ||
+            minus)
+            g_quit_confirm = true;
         action_nav_item(kQuitFocus);
+        right -= w + 6.0f * scale;
+#if defined(__ANDROID__)
+        // A phone app is not quit and started again by hand easily: the game starts again from here.
+        if (g_restart_note && hz_key_guide("", tr("common.restart_now"), ImVec2(right, guide_y), scale, fonts, &w)) {
+            game_clock_save();  // a faster or stopped clock's last seconds (saved every 10 s otherwise)
+            save_settings();
+            plat::restart_app();
+        }
+        if (g_restart_note) right -= w + 6.0f * scale;
+#endif
+        std::string msg = g_footer;
+        footer_extra = 0;
+        ImU32 col = kHzSubtext;
+        if (ImGui::GetTime() < g_toast_until) msg = g_toast, col = kHzTabSel;
+        if (!msg.empty()) {
+            // Two lines fit the footer: a longer text gets smaller until it fits them, down to the body's 20 px; past
+            // that it grows up, and the page ends above it from the next frame (footer_extra), never cut.
+            ImFont* f = fonts.large ? fonts.large : ImGui::GetFont();
+            const float x = in.min.x + 26.67f * scale, wrap = right - 18.0f * scale - x;
+            const float normal = f->FontSize * 0.784f, room = normal * 2, least = 20.0f * scale;
+            float fs = normal;
+            ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, wrap, msg.c_str());
+            while (ts.y > room && fs > least) {
+                fs = std::max(least, fs * 0.92f);
+                ts = f->CalcTextSizeA(fs, FLT_MAX, wrap, msg.c_str());
+            }
+            const float y = ts.y > room ? in.max.y - 8.0f * scale - ts.y : std::round(guide_y - ts.y * 0.5f);
+            footer_extra = std::max(0.0f, footer_top - (y - 8.0f * scale));
+            dl->AddText(f, fs, ImVec2(x, std::round(y)), col, msg.c_str(), nullptr, wrap);
+        }
     }
     if (g_quit_confirm) ImGui::OpenPopup("quit");
     if (g_quit_confirm) {
@@ -2356,7 +2226,7 @@ bool settings_draw(float scale, ImFont* title, float opening) {
         const float no_w = std::max(90.0f * scale, ImGui::CalcTextSize(tr("common.no")).x + 24.0f * scale);
         const float gap = 12.0f * scale;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - yes_w - no_w - gap) * 0.5f));
-        if (theme_button(tr("common.yes"), ImVec2(yes_w, 0), kThemeCoral)) {
+        if (theme_button(tr("common.yes"), ImVec2(yes_w, 0), true)) {
             game_clock_save();
             save_settings();
             olsc_backup_on_exit();  // as when the window is closed
@@ -2372,17 +2242,18 @@ bool settings_draw(float scale, ImFont* title, float opening) {
     if (g_must_quit) ImGui::OpenPopup("must_quit");
     if (ImGui::BeginPopupModal("must_quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::TextWrapped("%s", tr("saves.import.ok"));
-        if (theme_button(tr("common.quit_game"))) game_clock_save(), plat::exit_process(0);
+        if (theme_button(tr("common.quit_game"), ImVec2(0, 0), true)) game_clock_save(), plat::exit_process(0);
         ImGui::EndPopup();
     }
     // Cancel (B / Escape) closes the screen when nothing else wants it (never after an import: see g_must_quit).
-    if (g_must_quit) open = true;
     if (g_capturing < 0 && !cancel_capture && !popup && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
-        (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
-         (!back_to_sidebar && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))))
+        (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) &&
+        back_closes())
         open = false;
     if (g_must_quit) open = true;
+    popup_last = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     ImGui::End();
+    ImGui::PopStyleColor(int(std::size(colors)));
     return open;
 }
 
@@ -2414,12 +2285,12 @@ void settings_hint(float scale, float t) {
         dl->AddRectFilled(ImVec2(p.x - s * 0.5f, p.y + s), ImVec2(q.x + s * 0.5f, q.y + s * 1.2f), fade(40, 30, 20, 18),
                           h * 0.5f + s);
     }
-    dl->AddRectFilled(p, q, fade(255, 252, 240, 248), h * 0.5f);
-    dl->AddRect(p, q, fade(241, 230, 194, 255), h * 0.5f, 0, 1.5f * scale);
+    dl->AddRectFilled(p, q, fade(245, 247, 225, 248), h * 0.5f);  // kHzPage, its edge kHzDash
+    dl->AddRect(p, q, fade(237, 195, 160, 255), h * 0.5f, 0, 1.5f * scale);
     ImVec2 c(p.x + 5.0f * scale + ir, p.y + h * 0.5f);
-    dl->AddCircleFilled(c, ir, fade(78, 195, 179, 255));
+    dl->AddCircleFilled(c, ir, fade(21, 145, 209, 255));  // kHzHeader
     theme_icon(dl, kIconGear, c, ir * 0.62f, fade(255, 255, 255, 255));
-    dl->AddText(ImVec2(c.x + ir + gap, p.y + (h - ts.y) * 0.5f), fade(107, 84, 68, 255), text);
+    dl->AddText(ImVec2(c.x + ir + gap, p.y + (h - ts.y) * 0.5f), fade(21, 22, 24, 255), text);  // kHzText
 }
 
 void hdr_panel_draw(float scale) {
@@ -2458,14 +2329,20 @@ void hdr_panel_draw(float scale) {
     line("ui", tr("video.hdr_ui"), [&] { slider("video.hdr_ui_nits", 80, 500, 203, "%d nits", w); });
     line("gamma", tr("video.hdr_gamma"), [&] { combo("video.hdr_gamma", "2.2", {{"2.2", "2.2"}, {"srgb", "sRGB"}}, w); });
     line("exp", tr("video.hdr_exposure"), [&] {
-        float v = std::clamp(config_get_float("video.hdr_exposure", 0), -2.0f, 2.0f);
-        ImGui::SetNextItemWidth(w);
-        if (ImGui::SliderFloat("##e", &v, -2.0f, 2.0f, "%+.2f stops")) {
+        // In steps of 0.05 stops.
+        int v = int(std::lround(std::clamp(config_get_float("video.hdr_exposure", 0), -2.0f, 2.0f) * 20));
+        const bool changed = hz_slider("##e", v, -40, 40, [](int i) {
+            char b[24];
+            std::snprintf(b, sizeof b, "%+.2f stops", double(i) / 20);
+            return std::string(b);
+        }, w, !g_dpad_moved, g_scale);
+        page_nav_item();
+        if (changed) {
             char b[16];
-            std::snprintf(b, sizeof b, "%.2f", double(v));
-            config_set("video.hdr_exposure", b);
+            std::snprintf(b, sizeof b, "%.2f", double(v) / 20);
+            set_config("video.hdr_exposure", b);
         }
-        if (ImGui::IsItemDeactivatedAfterEdit()) save_settings();
+        if (ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive())) save_settings();
     });
     dashes();
     line("hi", tr("video.hdr_highlights"), [&] { slider("video.hdr_highlights", 0, 100, 50, "%d", w); });
@@ -2484,7 +2361,7 @@ void hdr_panel_draw(float scale) {
             {"video.hdr_shadows", "50"},      {"video.hdr_contrast", "50"},     {"video.hdr_saturation", "50"},
             {"video.hdr_temperature", "0"},   {"video.hdr_tint", "0"},
         };
-        for (const auto& [key, value] : kDefaults) config_set(key, value);
+        for (const auto& [key, value] : kDefaults) set_config(key, value);
         save_settings();
     }
     ImGui::End();
