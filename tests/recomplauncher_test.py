@@ -25,13 +25,26 @@ def text(path):
 
 m = json.loads(text("recomplauncher.json"))
 check(m["format"] == 1 and "game" not in m, "format 1, the copy in inputs")
+check(m["repo"] == "ProjectHorizons/Horizons" and "/repos/ProjectHorizons/Horizons/" in text("launcher/desktop.cpp"), "repo")
 
-# The player's own extracted files only: folders, and no keys, packages or files fetched.
+# The player's own copy as acnh_prepare reads it (archive.cpp, inputs.h): a .nup or .nx first, an XCI or NSP with the
+# update's NSP and the keys (asked for only then), or an extracted folder. Each pick its own argument, one only
+# when there is no such pick: no keys kept for every game, no files fetched.
+game, update, dlc, prod, title = m["inputs"]
+check([i["id"] for i in m["inputs"]] == ["game", "update", "dlc", "prod", "title"], "inputs")
+check(game["formats"] == [{"type": "file", "extensions": ["nup", "nx"]},
+                          {"type": "file", "extensions": ["xci", "nsp"], "requires": ["update", "prod", "title"]},
+                          {"type": "folder"}], "game: .nup and .nx, XCI and NSP with keys, a folder")
+check('ends(".nx") || ends(".nup")' in text("prepare/io/archive.cpp"), "acnh_prepare reads .nx and .nup")
+check(update["role"] == "update" and update["formats"] == [{"type": "file", "extensions": ["nsp"]}], "update: an NSP")
+check(dlc["formats"] == [{"type": "folder"}, {"type": "file", "extensions": ["nsp"], "requires": ["prod", "title"]}],
+      "dlc: a folder, or an NSP with keys")
+check(all(k["role"] == "key" and k["formats"] == [{"type": "file", "extensions": ["keys"]}] for k in (prod, title)) and
+      title.get("optional") and not prod.get("optional"), "keys: prod.keys, and title.keys when there is no ticket")
 for i in m["inputs"]:
-    check([f["type"] for f in i["formats"]] == ["folder"], f"input {i['id']}: a folder")
-    check("shared" not in i and i.get("role") in ("game", "dlc"), f"input {i['id']}: no keys")
-builds = dict((v, b) for b, v in re.findall(r'^([0-9A-F]{32})\s+([0-9.]+)', text("acnh/versions.txt"), re.M))
-check(m["inputs"][0]["check"]["nup_build_id"] == builds["3.0.3"], "the copy's build id is 3.0.3's")
+    check("shared" not in i, f"input {i['id']}: picked for this game")
+# nup_build_id would refuse an .nx; the program id (game.cpp kInfo) is read from every copy that has it.
+check(game["check"] == {"ids": ["01006F8002326000"]} and "0x01006F8002326000ull" in text("acnh/game.cpp"), "check")
 
 # RecompLauncher copies what is in "saves" and "config", to the player's account too: the saves and the player's
 # identity, never the folder that holds the Nextendo account's tokens and keys. Their order stays the same from one
@@ -48,7 +61,11 @@ check(m["saves"] == saves, "saves")
 secret = text("runtime/src/nextendo.cpp") + users
 check('"/nextendo_account.json"' in secret and '"users.txt"' in secret, "where the account and the players are kept")
 check([c["file"] for c in m["config"]] == [[{"path": "{data}/game/config.ini"}]], "config: config.ini alone")
-check(not any(m.get(k) for k in ("actions", "mods", "looks")), "nothing that clears or replaces files")
+check(not any(m.get(k) for k in ("mods", "looks")), "nothing that replaces files")
+# The mods folder (mod_manager.cpp mods_root: the data root's mods/), opened, never cleared.
+check("u8_path(data_root) / \"mods\"" in text("runtime/src/mod_manager.cpp") and
+      m["folders"]["mods"] == [{"path": "{data}/game/mods"}], "folders: mods")
+check(m["actions"] == [{"id": "mods", "label": "Open Mods Folder", "open": "mods"}], "actions: open the mods folder")
 
 # The programs, in every package, with the file beside them; the arguments the programs take.
 packages = {p: text(f"tools/package_release_{p}.sh") for p in ("linux", "win", "mac")}
@@ -63,11 +80,12 @@ check(m["start"] == {"program": m["start"]["program"],
                      "env": {"NX_DATA_ROOT": "{data}/game", "NX_LOG": "{data}/game/nx_play.log"}}, "start: the folder")
 for system in ("linux", "mac", "win"):
     check('getenv("NX_DATA_ROOT")' in text(f"runtime/src/platform_{system}.cpp"), f"{system} reads NX_DATA_ROOT")
-check(m["prepare"]["args"] == ["{input:game}", "--dlc={input:dlc}", "--out", "{data}/game", "--progress"], "prepare")
+check(m["prepare"]["args"] == ["{input:game}", "--update={input:update}", "--dlc={input:dlc}", "--prod-keys={input:prod}",
+                               "--title-keys={input:title}", "--out", "{data}/game", "--progress"], "prepare")
 check(m["prepare"]["keeps_copy"] and m["folders"]["game"] == [{"path": "{data}/game"}], "prepared again from itself")
 check(m["prepare"]["done"] == ["{data}/game/game.ini", "{data}/game/.import/complete"], "prepare: done")
 cli = text("prepare/prepare_cli.cpp")
-for arg in ('"--out"', '"--dlc="', '"--progress"'):
+for arg in ('"--out"', '"--progress"', '"--dlc", "--update", "--prod-keys", "--title-keys"}'):
     check(arg in cli, f"acnh_prepare takes {arg}")
 
 # Each setting's key and values are the game's own.

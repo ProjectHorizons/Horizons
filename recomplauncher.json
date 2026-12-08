@@ -2,28 +2,100 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "Project Horizons",
+  "repo": "ProjectHorizons/Horizons",
   "inputs": [
     {
       "id": "game",
-      "label": "Your own extracted copy with update 3.0.3: one folder with exefs and romfs inside. No NSP, XCI or keys.",
+      "label": "Your own copy with update 3.0.3 (.nup or .nx, .xci/.nsp with keys, or an extracted folder with exefs and romfs inside)",
       "role": "game",
       "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "nup",
+            "nx"
+          ]
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "xci",
+            "nsp"
+          ],
+          "requires": [
+            "update",
+            "prod",
+            "title"
+          ]
+        },
         {
           "type": "folder"
         }
       ],
       "check": {
-        "nup_build_id": "FF1D1C05670DB6021C85B624A710B963"
+        "ids": [
+          "01006F8002326000"
+        ]
       }
     },
     {
+      "id": "update",
+      "label": "Update 3.0.3 (.nsp), for a base game picked as an XCI or NSP",
+      "role": "update",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "nsp"
+          ]
+        }
+      ]
+    },
+    {
       "id": "dlc",
-      "label": "Happy Home Paradise: the extracted RomFS folder of your own add-on, with Model directly inside.",
+      "label": "Happy Home Paradise: your own add-on's .nsp (with keys), or its extracted RomFS folder with Model inside",
       "role": "dlc",
       "optional": true,
       "formats": [
         {
           "type": "folder"
+        },
+        {
+          "type": "file",
+          "extensions": [
+            "nsp"
+          ],
+          "requires": [
+            "prod",
+            "title"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prod",
+      "label": "Your Switch's prod.keys",
+      "role": "key",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "keys"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "title",
+      "label": "Your Switch's title.keys (only for an NSP without its ticket)",
+      "role": "key",
+      "optional": true,
+      "formats": [
+        {
+          "type": "file",
+          "extensions": [
+            "keys"
+          ]
         }
       ]
     }
@@ -36,7 +108,10 @@
     ],
     "args": [
       "{input:game}",
+      "--update={input:update}",
       "--dlc={input:dlc}",
+      "--prod-keys={input:prod}",
+      "--title-keys={input:title}",
       "--out",
       "{data}/game",
       "--progress"
@@ -88,8 +163,20 @@
       {
         "path": "{data}/game"
       }
+    ],
+    "mods": [
+      {
+        "path": "{data}/game/mods"
+      }
     ]
   },
+  "actions": [
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "open": "mods"
+    }
+  ],
   "config": [
     {
       "id": "main",
