@@ -147,6 +147,23 @@ struct BakedIcon {
 };
 std::vector<BakedIcon> g_baked_icons;
 
+// The emblem (theme_emblem): assets/icons/roundedIcon.png as RGBA, baked into the atlas like the icons, in colour.
+constexpr int kEmblemIcon = -1, kEmblemSide = 256;
+const unsigned char kEmblemRgba[] = {
+#include "ui/emblem.inc"
+};
+static_assert(sizeof kEmblemRgba == size_t(kEmblemSide) * kEmblemSide * 4, "emblem.inc: tools/make_emblem.py");
+
+// Each source pixel under baked pixel (x, y) of a picture n pixels square shrunk by k, with the share it covers.
+template <class F> void for_area(int n, float k, int x, int y, F&& f) {
+    const float x0 = x * k, x1 = x0 + k, y0 = y * k, y1 = y0 + k;
+    for (int sy = int(y0); sy < std::min(n, int(std::ceil(y1))); sy++) {
+        const float wy = std::min(y1, sy + 1.0f) - std::max(y0, float(sy));
+        for (int sx = int(x0); sx < std::min(n, int(std::ceil(x1))); sx++)
+            f(size_t(sy) * n + sx, wy * (std::min(x1, sx + 1.0f) - std::max(x0, float(sx))));
+    }
+}
+
 void add_icon_rects(float scale) {
     g_baked_icons.clear();
     // The tabs' 64 and 43 px; 16, 24 and 32 for icons in marks and buttons (theme_icon); the arrow also at the
@@ -157,6 +174,11 @@ void add_icon_rects(float scale) {
             const int px = std::max(1, int(std::round(size * scale)));
             g_baked_icons.push_back({pic.icon, ImGui::GetIO().Fonts->AddCustomRectRegular(px, px), px});
         }
+    // The emblem's tile: the settings header's 56 px (14/16 of 64), the launcher's 72 and 88 (twice its 36 or 44 px r).
+    for (float size : {56.0f, 72.0f, 88.0f}) {
+        const int px = std::max(1, int(std::round(size * scale)));
+        g_baked_icons.push_back({kEmblemIcon, ImGui::GetIO().Fonts->AddCustomRectRegular(px, px), px});
+    }
 }
 
 // Each icon's coverage written into its rects of the built atlas, scaled down by area, so an edge pixel gets the
@@ -175,18 +197,31 @@ void fill_icon_rects() {
             const float k = float(n) / float(b.px);  // source pixels per baked pixel
             for (int y = 0; y < b.px; y++)
                 for (int x = 0; x < b.px; x++) {
-                    const float x0 = x * k, x1 = x0 + k, y0 = y * k, y1 = y0 + k;
                     float sum = 0;
-                    for (int sy = int(y0); sy < std::min(n, int(std::ceil(y1))); sy++) {
-                        const float wy = std::min(y1, sy + 1.0f) - std::max(y0, float(sy));
-                        for (int sx = int(x0); sx < std::min(n, int(std::ceil(x1))); sx++)
-                            sum += pic.alpha[size_t(sy) * n + sx] * wy * (std::min(x1, sx + 1.0f) - std::max(x0, float(sx)));
-                    }
+                    for_area(n, k, x, y, [&](size_t i, float w) { sum += pic.alpha[i] * w; });
                     unsigned char* d = tex + (size_t(r->Y + y) * tw + r->X + x) * 4;
                     d[0] = d[1] = d[2] = 255;
                     d[3] = (unsigned char)std::clamp(std::round(sum / (k * k)), 0.0f, 255.0f);
                 }
         }
+    }
+    // The emblem in colour: each channel weighted by its alpha, so the transparent corners' black does not bleed in.
+    for (const BakedIcon& b : g_baked_icons) {
+        const ImFontAtlasCustomRect* r = b.icon == kEmblemIcon ? atlas->GetCustomRectByIndex(b.rect) : nullptr;
+        if (!r || !r->IsPacked()) continue;
+        const float k = float(kEmblemSide) / float(b.px);
+        for (int y = 0; y < b.px; y++)
+            for (int x = 0; x < b.px; x++) {
+                float s[4] = {};
+                for_area(kEmblemSide, k, x, y, [&](size_t i, float w) {
+                    const unsigned char* p = kEmblemRgba + i * 4;
+                    const float a = p[3] * w;
+                    s[0] += p[0] * a, s[1] += p[1] * a, s[2] += p[2] * a, s[3] += a;
+                });
+                unsigned char* d = tex + (size_t(r->Y + y) * tw + r->X + x) * 4;
+                for (int ch = 0; ch < 3; ch++) d[ch] = (unsigned char)(s[3] > 0 ? std::round(s[ch] / s[3]) : 0);
+                d[3] = (unsigned char)std::clamp(std::round(s[3] / (k * k)), 0.0f, 255.0f);
+            }
     }
 }
 
@@ -646,32 +681,11 @@ ImU32 theme_mix(ImU32 a, ImU32 b, float t) {
                                                  x.w + (y.w - x.w) * t));
 }
 
-// The shapes tools/make_emblem.py draws the icons with, which it writes to emblem.inc.
 void theme_emblem(ImDrawList* dl, ImVec2 c, float size) {
-#include "ui/emblem.inc"
-    const float u = size / 16.0f;
-    auto P = [&](float x, float y) { return ImVec2(c.x + (x - 8) * u, c.y + (y - 8) * u); };
-    // The tile's edges on whole pixels of the screen: sharp. Round circles also on screens with many pixels per unit.
-    const float px = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
-    auto snap = [&](ImVec2 p) { return ImVec2(std::round(p.x * px) / px, std::round(p.y * px) / px); };
-    constexpr int kSegments = 24;
-    dl->AddRectFilled(snap(P(1, 1)), snap(P(15, 15)), kEmblemTile, 3 * u);
-    for (const auto& s : kEmblemShapes) {
-        const auto* p = kEmblemPoints + s.first;
-        if (s.kind == 'd') {
-            dl->AddCircleFilled(P(p[0][0], p[0][1]), s.width * u, s.color, kSegments);
-            continue;
-        }
-        dl->PathClear();
-        for (int k = 0; k < s.count; k++) dl->PathLineTo(P(p[k][0], p[k][1]));
-        if (s.kind == 'f') {
-            dl->PathFillConcave(s.color);
-            continue;
-        }
-        dl->PathStroke(s.color, 0, s.width * u);
-        for (int k : {0, s.count - 1})
-            dl->AddCircleFilled(P(p[k][0], p[k][1]), s.width * u * 0.5f, s.color, kSegments);
-    }
+    const float tile = size * 14 / 16;
+    if (!draw_baked(dl, kEmblemIcon, c, tile, IM_COL32_WHITE, 0))  // the atlas without it: the icon's blue tile
+        dl->AddRectFilled(ImVec2(c.x - tile * 0.5f, c.y - tile * 0.5f), ImVec2(c.x + tile * 0.5f, c.y + tile * 0.5f),
+                          IM_COL32(0, 143, 212, 255), tile * 0.19f);
 }
 
 float theme_hover(bool clickable) {
