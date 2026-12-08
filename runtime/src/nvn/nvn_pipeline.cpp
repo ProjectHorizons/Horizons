@@ -732,7 +732,7 @@ void enqueue(const std::shared_ptr<PipeTask>& t, bool front = false) {
 // worker meanwhile and takes the linked one's place (adopt_finished).
 
 // One of b's libraries (a VkGraphicsPipelineLibraryFlagBitsEXT).
-VkPipeline library(const PipeBuild& b, VkGraphicsPipelineLibraryFlagsEXT part) {
+VkPipeline library(const PipeBuild& b, VkGraphicsPipelineLibraryFlagsEXT part, VkResult* result = nullptr) {
     VkGraphicsPipelineLibraryCreateInfoEXT l{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT};
     l.pNext = b.ci.pNext, l.flags = part;
     VkGraphicsPipelineCreateInfo ci = b.ci;
@@ -741,7 +741,9 @@ VkPipeline library(const PipeBuild& b, VkGraphicsPipelineLibraryFlagsEXT part) {
     const bool fs = part == VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT && b.nstages == 2;
     ci.stageCount = vs || fs ? 1 : 0, ci.pStages = fs ? &b.stages[1] : &b.stages[0];
     VkPipeline p = VK_NULL_HANDLE;
-    if (p_vkCreateGraphicsPipelines(vk_device(), b.cache, 1, &ci, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    VkResult r = p_vkCreateGraphicsPipelines(vk_device(), b.cache, 1, &ci, nullptr, &p);
+    if (r != VK_SUCCESS) p = VK_NULL_HANDLE;
+    if (result) *result = r;
     return p;
 }
 
@@ -1084,6 +1086,11 @@ void precompile_programs() {
         return s.get();
     };
     const uint16_t motion = temporal_object_motion_active();
+    // Failed libraries, by result: logged with the progress, as is whether the device still answers (the Ally lost it
+    // somewhere between the precompile's start and the first swapchain).
+    static std::mutex fail_lock;
+    static std::map<int, size_t> fails;
+    static std::string first_fail;
     std::vector<std::shared_ptr<PipeTask>> tasks;
     for (const auto& [v, f] : pairs) {
         PipelineKey key;
@@ -1103,10 +1110,18 @@ void precompile_programs() {
                                                     mr.alpha_func, mr.alpha_ref, mr.inst_binding, mr.inst_step, mr.clamp,
                                                     mr.motion, false);
                 }
-                if (VkPipeline p = library(*b, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT))
-                    p_vkDestroyPipeline(vk_device(), p, nullptr);
-                if (VkPipeline p = fragment ? library(*b, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) : VK_NULL_HANDLE)
-                    p_vkDestroyPipeline(vk_device(), p, nullptr);
+                for (auto part : {VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT,
+                                  VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT}) {
+                    if (part == VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT && !fragment) continue;
+                    VkResult r = VK_SUCCESS;
+                    if (VkPipeline p = library(*b, part, &r)) p_vkDestroyPipeline(vk_device(), p, nullptr);
+                    if (r == VK_SUCCESS) continue;
+                    std::lock_guard lk(fail_lock);
+                    if (fails.empty())
+                        first_fail = k.vs->hash + (k.fs ? "/" + k.fs->hash : std::string()) +
+                                     (part == VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT ? " fragment" : " vertex");
+                    fails[int(r)]++;
+                }
                 for (uint32_t i = 0; i < b->nstages; i++)
                     if (b->stages[i].module) p_vkDestroyShaderModule(vk_device(), b->stages[i].module, nullptr);
             };
@@ -1123,11 +1138,25 @@ void precompile_programs() {
     }
     log("nvn/vk: precompile: %zu programs of %zu (%zu stages read in %.1f s), on %u threads", tasks.size(), pairs.size(),
         stages.size(), double(plat::monotonic_ns() - t0) / 1e9, pool().threads);
+    VkFence probe = VK_NULL_HANDLE;
+    VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    p_vkCreateFence(vk_device(), &fci, nullptr, &probe);
     for (size_t i = 0; i < tasks.size(); i++) {
         tasks[i]->wait();
-        if ((i + 1) % 1000 == 0 || i + 1 == tasks.size())
-            log("nvn/vk: precompile: %zu/%zu, %.1f s", i + 1, tasks.size(), double(plat::monotonic_ns() - t0) / 1e9);
+        if ((i + 1) % 1000 == 0 || i + 1 == tasks.size()) {
+            // An unsignalled fence answers VK_NOT_READY on a live device, VK_ERROR_DEVICE_LOST on a lost one.
+            int device = probe ? int(p_vkGetFenceStatus(vk_device(), probe)) : 0;
+            std::string failed;
+            {
+                std::lock_guard lk(fail_lock);
+                for (auto [r, n] : fails) failed += " " + std::to_string(n) + "x(" + std::to_string(r) + ")";
+                if (!fails.empty()) failed += ", first " + first_fail;
+            }
+            log("nvn/vk: precompile: %zu/%zu, %.1f s, device %d, failed:%s", i + 1, tasks.size(),
+                double(plat::monotonic_ns() - t0) / 1e9, device, failed.empty() ? " none" : failed.c_str());
+        }
     }
+    if (probe) p_vkDestroyFence(vk_device(), probe, nullptr);
     pipeline_cache_save();
 }
 }  // namespace
