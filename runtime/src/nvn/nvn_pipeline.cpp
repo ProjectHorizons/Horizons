@@ -1095,17 +1095,27 @@ void precompile_programs() {
         t->other = [key]() -> VkPipeline {
             std::vector<const ShaderInfo*> shaders{key.vs};
             if (key.fs) shaders.push_back(key.fs);
-            std::unique_ptr<PipeBuild> b = prepare_graphics_pipeline(key, shared_layout(shaders).second);
-            for (uint32_t k = 0; k < b->nstages; k++) {
-                const auto& mr = b->modules[k];
-                b->stages[k].module = module_of(mr.s, mr.has_kinds ? mr.kinds : nullptr, mr.unwritten, mr.scaled, mr.alpha_func,
-                                                mr.alpha_ref, mr.inst_binding, mr.inst_step, mr.clamp, mr.motion, false);
+            auto build = [&](const PipelineKey& k, bool fragment) {
+                std::unique_ptr<PipeBuild> b = prepare_graphics_pipeline(k, shared_layout(shaders).second);
+                for (uint32_t i = 0; i < b->nstages; i++) {
+                    const auto& mr = b->modules[i];
+                    b->stages[i].module = module_of(mr.s, mr.has_kinds ? mr.kinds : nullptr, mr.unwritten, mr.scaled,
+                                                    mr.alpha_func, mr.alpha_ref, mr.inst_binding, mr.inst_step, mr.clamp,
+                                                    mr.motion, false);
+                }
+                if (VkPipeline p = library(*b, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT))
+                    p_vkDestroyPipeline(vk_device(), p, nullptr);
+                if (VkPipeline p = fragment ? library(*b, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT) : VK_NULL_HANDLE)
+                    p_vkDestroyPipeline(vk_device(), p, nullptr);
+                for (uint32_t i = 0; i < b->nstages; i++)
+                    if (b->stages[i].module) p_vkDestroyShaderModule(vk_device(), b->stages[i].module, nullptr);
+            };
+            build(key, true);
+            if (reads_input_as_int(shader_spirv(key.vs), 6)) {  // skinned: its bone indices' module too (queue_program)
+                PipelineKey skinned = key;
+                skinned.attrib_count = 7, skinned.attribs[6].format = 0x27;  // RGBA8UI, as queue_program
+                build(skinned, false);
             }
-            for (VkGraphicsPipelineLibraryFlagsEXT part : {VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT,
-                                                           VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT})
-                if (VkPipeline p = library(*b, part)) p_vkDestroyPipeline(vk_device(), p, nullptr);
-            for (uint32_t k = 0; k < b->nstages; k++)
-                if (b->stages[k].module) p_vkDestroyShaderModule(vk_device(), b->stages[k].module, nullptr);
             return VK_NULL_HANDLE;
         };
         enqueue(t);
