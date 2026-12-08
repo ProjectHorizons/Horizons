@@ -908,22 +908,18 @@ PKey bytes_of(const PipelineKey& k) {
     return out;
 }
 
-// NX_ASYNC_PIPELINES=1 (video.async_shaders, off by default): a draw whose pipeline is not built yet is skipped (the
-// pipeline compiles on a worker thread and the next frames draw it) instead of stalling the replay. Off by default: a
-// draw the game makes once (a scene's precomputed lighting) stays missing.
-// Only draws into screen targets are skipped (pipeline_skip_allowed): what the game draws once into a texture of
-// its own (the colour-grading LUT of a room, rendered slice by slice when it loads) would be lost for good.
+// NX_ASYNC_PIPELINES (video.async_shaders, on by default; 0 turns it off): a draw whose pipeline is not built yet is
+// skipped (the pipeline compiles on a worker thread and the next frames draw it) instead of stalling the replay.
+// Only draws into targets the game redraws every frame are skipped (pipeline_skip_allowed): what it draws once into a
+// texture of its own (the colour-grading LUT of a room, rendered slice by slice when it loads) would be lost for good.
 PerThread<bool> g_skip_allowed{true}, g_skip_always{false};
 
 bool async_skip() {
     static const bool on = [] {
+        // A compile on the replay thread freezes the frame: 30-170 ms per pipeline on a ROG Ally (AMD), and Turnip's
+        // freeze a walk over the island from an empty cache. Skipped, an object shows a few frames late instead.
         const char* e = std::getenv("NX_ASYNC_PIPELINES");
-#if defined(__ANDROID__)
-        // On by default on Android: Turnip's slow pipeline compiles freeze a walk over the island from an empty cache
-        // (with it, objects show a few frames late instead).
-        if (!e) return pool().threads > 0;
-#endif
-        return e && e[0] == '1' && pool().threads > 0;
+        return !(e && e[0] == '0') && pool().threads > 0;
     }();
     return (on && (*g_skip_allowed)) || ((*g_skip_always) && pool().threads > 0);
 }

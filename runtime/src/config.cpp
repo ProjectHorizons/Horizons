@@ -163,7 +163,7 @@ const Mapping kMappings[] = {
     {"video.frame_cap", "NX_FPS_CAP", fps_cap, true},
     {"video.frame_gen", "NX_FRAMEGEN", framegen, true},
     {"video.frame_gen", "NX_FFX_FRAMEGEN", ffx_framegen, false},  // AMD's: read live (nvn_temporal.cpp)
-    {"video.async_shaders", "NX_ASYNC_PIPELINES", on_or_zero, true},  // on by default on Android
+    {"video.async_shaders", "NX_ASYNC_PIPELINES", on_or_zero, true},  // on by default
     {"video.vsync", "NX_VSYNC", off_is_zero, true},
     {"video.vsync_pacing", "NX_VSYNC_PACING", off_is_zero, true},  // only by hand, for tests: 0, the timer (nvn_vk.cpp)
     {"video.hdr", "NX_HDR", off_empty, true},  // scrgb / hdr10 (nvn_present.cpp); the brightness keys are read live

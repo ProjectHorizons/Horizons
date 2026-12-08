@@ -1377,11 +1377,7 @@ void page_video() {
     });
 #endif
     row("video.shaders", "video.shaders.desc", [&](float w) { toggle("video.shader_prepare", true, w); });
-#if defined(__ANDROID__)
     row("video.async_shaders", "video.async_shaders.desc", [&](float w) { toggle("video.async_shaders", true, w); });
-#else
-    row("video.async_shaders", "video.async_shaders.desc", [&](float w) { toggle("video.async_shaders", false, w); });
-#endif
 #if defined(__ANDROID__)
     // Read live (thermal.cpp): no restart.
     row("video.thermal", "video.thermal.desc", [&](float w) {
