@@ -754,6 +754,11 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     fs::rename(rl, work / "rl gone");  // the copy deleted: the two arguments that name a pick are left out
     CHECK(sh(q(cli) + rest) == 0 && text(said).find("progress 1 Ready") != std::string::npos);
     check_folder(work / "rl gone", rldata, false, 1000, hhp);
+    // An XCI's update and keys still picked, the copy gone: the game folder holds the update, the keys are not read.
+    const std::string picks = " " + q("--update=" + s(work / "rl gone" / "update.nsp")) + " " +
+                              q("--prod-keys=" + s(work / "prod.keys")) + " " + q("--title-keys=" + s(work / "title.keys"));
+    CHECK(sh(q(cli) + picks + rest) == 0 && text(said).find("progress 1 Ready") != std::string::npos);
+    check_folder(work / "rl gone", rldata, false, 1000, hhp);
     CHECK(text(rldata / "user" / "device_save" / "main.dat") == "island" && text(rldata / "config.ini").find("low") != std::string::npos);
     fs::create_directories(work / "rl empty");
     CHECK(sh(q(cli) + " --out " + q(work / "rl empty") + " --progress 2> " + q(said)) == 64);  // nothing prepared there
