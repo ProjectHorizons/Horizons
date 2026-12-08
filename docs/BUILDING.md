@@ -22,7 +22,7 @@ converted again.
 | Path | Contents |
 |---|---|
 | `prepare/` | The game folder's preparation: the recompiler (`prepare/recomp/`, C++), the game's library built with zig ([prepare/README.md](../prepare/README.md)) |
-| `runtime/` | The shared runtime: Horizon kernel, services, `nn::*` HLE, NVN to Vulkan, settings UI, platform layers |
+| `runtime/` | The runtime: Horizon kernel, services, `nn::*` HLE, NVN to Vulkan, settings UI, platform layers |
 | `acnh/` | ACNH-specific code: engine hooks for 3.0.3 (`hooks.txt`), `versions.txt` |
 | `launcher/` | The launcher: preparation, file checks, setup pipeline, home page |
 | `android/` | The Android app (Java) |

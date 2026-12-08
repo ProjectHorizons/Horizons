@@ -57,13 +57,13 @@ get dlss/bin/nvngx_dlss.dll "$DLSS_URL/lib/Windows_x86_64/rel/nvngx_dlss.dll"
 
 echo "== launcher and player (clang-cl)"
 # Configured every time: CMake looks for the FidelityFX and DLSS SDKs when it configures.
-cmake -S . -B "$BUILD" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNX_GAME=acnh \
+cmake -S . -B "$BUILD" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
         -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON \
         "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
 # the player alone again for x86-64-v2
 echo "== player for CPUs without AVX2"
-cmake -S . -B "$BUILD-v2" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNX_GAME=acnh \
+cmake -S . -B "$BUILD-v2" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
         -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON -DNX_LAUNCHER=OFF \
         -DNX_X86_LEVEL=v2 "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
 cmake --build "$BUILD-v2" --target acnh

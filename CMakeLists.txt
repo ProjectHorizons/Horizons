@@ -36,7 +36,7 @@ if(ANDROID)
     # build's disk use).
     set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> qcT <TARGET> <LINK_FLAGS> <OBJECTS>")
     set(CMAKE_CXX_ARCHIVE_APPEND "<CMAKE_AR> qT <TARGET> <LINK_FLAGS> <OBJECTS>")
-    # The NDK's toolchain adds -g, which bloats the objects and lib<game>.so. The runtime symbolizes guest code itself
+    # The NDK's toolchain adds -g, which bloats the objects and libacnh.so. The runtime symbolizes guest code itself
     # (nx::describe), so no debug info is needed.
     add_compile_options(-g0)
 endif()
@@ -57,16 +57,11 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     endif()
 endif()
 
-# The game this build is for: <NX_GAME>/ holds what only that game needs (game.cpp: nx/game.h), the shared
-# runtime is the rest. One build directory per game.
-set(NX_GAME "acnh" CACHE STRING "Game to build (its folder at the root)")
-set(NX_GAME_DIR "${CMAKE_SOURCE_DIR}/${NX_GAME}")
-if(NOT EXISTS "${NX_GAME_DIR}/game.cpp")
-    message(FATAL_ERROR "${NX_GAME}/game.cpp not found")
-endif()
+# acnh/ holds what only ACNH needs (game.cpp: nx/game.h); runtime/ is the rest.
+set(NX_GAME_DIR "${CMAKE_SOURCE_DIR}/acnh")
 
 # Generated code of the game (acnh_recomp <nso> <gen dir>/<module> --name <module> --base ...). Never committed.
-set(NX_GEN_DIR "${CMAKE_SOURCE_DIR}/private/${NX_GAME}/gen" CACHE PATH "Recompiled module sources")
+set(NX_GEN_DIR "${CMAKE_SOURCE_DIR}/private/acnh/gen" CACHE PATH "Recompiled module sources")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options(-Wno-unused-label -Wno-unused-value -Wno-parentheses-equality -Wno-unused-variable
@@ -413,7 +408,7 @@ function(nx_ui_icons target dir)
     endif()
 endfunction()
 
-# What the player and lib<game>_game must agree on (the CPU context, the module tables, the runtime's calls): a game
+# What the player and libacnh_game must agree on (the CPU context, the module tables, the runtime's calls): a game
 # library built from other headers is refused at start, asking for the game folder to be prepared again. Computed
 # before the game's targets and the preparation (prepare/prepare.cmake), which compiles the game folder's libraries
 # with it.
@@ -444,12 +439,12 @@ if(ANDROID OR NOT NX_GEN_PROBE)
     include(prepare/prepare.cmake)  # the game library's build (gamelib), the stages, acnh_prepare
 endif()
 
-# Desktop: the game's code from the game folder (game/<platform>/lib<game>_game, which the preparation builds)
+# Desktop: the game's code from the game folder (game/<platform>/libacnh_game, which the preparation builds)
 # instead of linked into the executable: the player then only needs the folder.
 option(NX_GAME_FROM_FOLDER "Desktop: load the game's code from the game folder" OFF)
 
 # Without the generated code (a checkout with no game data) only the tests, launcher and recompiler above are built.
-# Android builds the runtime without it too: the app (lib<game>.so) holds no game code and loads lib<game>_game.so,
+# Android builds the runtime without it too: the app (libacnh.so) holds no game code and loads libacnh_game.so,
 # made from the player's own copy on their computer, from the game folder picked on the phone (docs/ANDROID.md). So
 # does the desktop player (NX_GAME_FROM_FOLDER): the release's, which loads the game folder's library.
 if(NOT NX_GEN_PROBE AND NOT ANDROID AND NOT NX_GAME_FROM_FOLDER)
@@ -457,7 +452,7 @@ if(NOT NX_GEN_PROBE AND NOT ANDROID AND NOT NX_GAME_FROM_FOLDER)
     return()
 endif()
 
-# Extra modules some games recompile too (ACNH: subsdk0 = nn::movie). Present when their generated code is.
+# subsdk0 (nn::movie), when its generated code is there.
 set(NX_MODULES)
 if(NX_GEN_PROBE)
     set(NX_MODULES main sdk)
@@ -485,12 +480,12 @@ foreach(mod ${NX_MODULES})
         # armv8.2-a+crypto: cpu.h's AES/SHA paths need __ARM_FEATURE_AES/SHA2 (the NDK default armv8-a has neither).
         target_compile_options(game_${mod} PRIVATE -O2 -fPIC -fvisibility=hidden -fno-semantic-interposition
                                -march=armv8.2-a+crypto)
-        # The module's table (nx_module_<name>) is what the app looks up in lib<game>_game.so.
+        # The module's table (nx_module_<name>) is what the app looks up in libacnh_game.so.
         set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                     PROPERTIES COMPILE_OPTIONS -fvisibility=default)
     elseif(APPLE)
         target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden)
-        if(NX_GAME_FROM_FOLDER)  # the module's table is what the player looks up in lib<game>_game.dylib
+        if(NX_GAME_FROM_FOLDER)  # the module's table is what the player looks up in libacnh_game.dylib
             set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                         PROPERTIES COMPILE_OPTIONS -fvisibility=default)
         endif()
@@ -498,7 +493,7 @@ foreach(mod ${NX_MODULES})
         # Linux x86-64: AVX2/FMA/BMI as the Windows build (/arch:AVX2), or x86-64-v2 (NX_X86_LEVEL); no FMA
         # contraction, so a guest fmul + fadd rounds twice, as on the Switch.
         target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden -march=${NX_X86_MARCH} -ffp-contract=off)
-        if(NX_GAME_FROM_FOLDER)  # the module's table is what the player looks up in lib<game>_game.so
+        if(NX_GAME_FROM_FOLDER)  # the module's table is what the player looks up in libacnh_game.so
             set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                         PROPERTIES COMPILE_OPTIONS -fvisibility=default)
         endif()
@@ -652,88 +647,88 @@ else()
 endif()
 
 if(ANDROID)
-    # NativeActivity app: lib<game>.so, entry android_main (android_native_app_glue).
+    # NativeActivity app: libacnh.so, entry android_main (android_native_app_glue).
     set(GLUE "${ANDROID_NDK}/sources/android/native_app_glue")
-    add_library(${NX_GAME} SHARED ${NX_RUNTIME_SOURCES} runtime/src/platform_android.cpp runtime/src/amiibo_import.cpp
+    add_library(acnh SHARED ${NX_RUNTIME_SOURCES} runtime/src/platform_android.cpp runtime/src/amiibo_import.cpp
         runtime/src/platform_android_input.cpp runtime/src/platform_android_audio.cpp runtime/src/memguard_android.cpp
         runtime/src/platform_android_rumble.cpp
         "${GLUE}/android_native_app_glue.c")
-    target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_SDK}/include" "${GLUE}")
+    target_include_directories(acnh PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_SDK}/include" "${GLUE}")
     # Our ANativeActivity_onCreate (platform_android.cpp) runs first, on the UI thread, then calls the glue's.
     set_source_files_properties("${GLUE}/android_native_app_glue.c" PROPERTIES
         COMPILE_DEFINITIONS "ANativeActivity_onCreate=glue_ANativeActivity_onCreate")
-    target_link_libraries(${NX_GAME} PRIVATE android log aaudio)
-    # NX_ANDROID_GAME_IN_APP=ON: the game's code linked into lib<game>.so (comparisons; never published).
+    target_link_libraries(acnh PRIVATE android log aaudio)
+    # NX_ANDROID_GAME_IN_APP=ON: the game's code linked into libacnh.so (comparisons; never published).
     option(NX_ANDROID_GAME_IN_APP "Link the game's code into the app's library" OFF)
     if(NX_ANDROID_GAME_IN_APP)
-        target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS})
-        target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
+        target_link_libraries(acnh PRIVATE ${NX_GAME_LIBS})
+        target_compile_definitions(acnh PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
     else()
-        target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
+        target_compile_definitions(acnh PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
     endif()
     # libadrenotools (BSD-2-Clause): loads Turnip (tools/android/build_turnip.sh) instead of the phone's Adreno driver. Its
-    # hook libraries (libhook_impl.so, libmain_hook.so, ...) go into the APK next to lib<game>.so.
+    # hook libraries (libhook_impl.so, libmain_hook.so, ...) go into the APK next to libacnh.so.
     include(FetchContent)
     FetchContent_Declare(adrenotools GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git
                          GIT_TAG 8fae8ce254dfc1344527e05301e43f37dea2df80 GIT_SUBMODULES_RECURSE TRUE)
     FetchContent_MakeAvailable(adrenotools)
-    target_link_libraries(${NX_GAME} PRIVATE adrenotools)
-    add_dependencies(${NX_GAME} hook_impl main_hook file_redirect_hook gsl_alloc_hook)
-    target_compile_options(${NX_GAME} PRIVATE -fvisibility=hidden -fno-semantic-interposition -march=armv8.2-a+crypto)
+    target_link_libraries(acnh PRIVATE adrenotools)
+    add_dependencies(acnh hook_impl main_hook file_redirect_hook gsl_alloc_hook)
+    target_compile_options(acnh PRIVATE -fvisibility=hidden -fno-semantic-interposition -march=armv8.2-a+crypto)
     # The runtime (not the game's code) with ThinLTO and, when a profile is given, profile-guided optimization: the
     # replay is spread over many functions and misses the instruction cache, which code layout by use helps with.
     # NX_PGO=generate: an instrumented build that writes <data folder>/acnh.profraw after NX_PGO_SECONDS of play
     # (platform_android.cpp); NX_PGO=<file.profdata>: used.
     set(NX_PGO "" CACHE STRING "Android runtime PGO: generate, or a .profdata file")
-    target_compile_options(${NX_GAME} PRIVATE -flto=thin)
-    target_link_options(${NX_GAME} PRIVATE -flto=thin -Wl,--lto-O3)
+    target_compile_options(acnh PRIVATE -flto=thin)
+    target_link_options(acnh PRIVATE -flto=thin -Wl,--lto-O3)
     if(NX_PGO STREQUAL "generate")
-        target_compile_options(${NX_GAME} PRIVATE -fprofile-instr-generate)
-        target_link_options(${NX_GAME} PRIVATE -fprofile-instr-generate)
-        target_compile_definitions(${NX_GAME} PRIVATE NX_PGO_GENERATE)
+        target_compile_options(acnh PRIVATE -fprofile-instr-generate)
+        target_link_options(acnh PRIVATE -fprofile-instr-generate)
+        target_compile_definitions(acnh PRIVATE NX_PGO_GENERATE)
     elseif(NX_PGO)
-        target_compile_options(${NX_GAME} PRIVATE "-fprofile-instr-use=${NX_PGO}" -Wno-profile-instr-out-of-date
+        target_compile_options(acnh PRIVATE "-fprofile-instr-use=${NX_PGO}" -Wno-profile-instr-out-of-date
                                -Wno-profile-instr-unprofiled -Wno-backend-plugin)
-        target_link_options(${NX_GAME} PRIVATE "-fprofile-instr-use=${NX_PGO}")
+        target_link_options(acnh PRIVATE "-fprofile-instr-use=${NX_PGO}")
     endif()
     # The glue's ANativeActivity_onCreate must be exported. 16 KB page alignment: Android 15+ devices with 16 KB pages.
-    target_link_options(${NX_GAME} PRIVATE -u ANativeActivity_onCreate -Wl,-z,max-page-size=16384)
-    # The game's code: lib<game>_game.so, linked against the app's library for the few functions it calls (nx::call,
+    target_link_options(acnh PRIVATE -u ANativeActivity_onCreate -Wl,-z,max-page-size=16384)
+    # The game's code: libacnh_game.so, linked against the app's library for the few functions it calls (nx::call,
     # svc, mrs, ...: NX_GAME_API). Never in the APK; tools/android/build_android.sh leaves it beside, for the game folder.
     if(NX_GAME_LIBS AND NOT NX_ANDROID_GAME_IN_APP)
-        add_library(${NX_GAME}_game SHARED runtime/src/game_abi.cpp)
-        target_include_directories(${NX_GAME}_game PRIVATE runtime/include)
-        target_compile_options(${NX_GAME}_game PRIVATE -fvisibility=hidden -march=armv8.2-a+crypto)
-        target_compile_definitions(${NX_GAME}_game PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
-        target_link_libraries(${NX_GAME}_game PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${NX_GAME_LIBS}>" ${NX_GAME})
-        target_link_options(${NX_GAME}_game PRIVATE -Wl,-z,max-page-size=16384)
+        add_library(acnh_game SHARED runtime/src/game_abi.cpp)
+        target_include_directories(acnh_game PRIVATE runtime/include)
+        target_compile_options(acnh_game PRIVATE -fvisibility=hidden -march=armv8.2-a+crypto)
+        target_compile_definitions(acnh_game PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
+        target_link_libraries(acnh_game PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${NX_GAME_LIBS}>" acnh)
+        target_link_options(acnh_game PRIVATE -Wl,-z,max-page-size=16384)
     endif()
 elseif(APPLE)
     # macOS: SDL3 (window, input, audio) and the Vulkan loader + MoltenVK from Homebrew
     # (brew install sdl3 vulkan-headers vulkan-loader molten-vk).
     find_package(SDL3 REQUIRED CONFIG)
     find_path(NX_VULKAN_INCLUDE vulkan/vulkan.h HINTS /opt/homebrew/include /usr/local/include)
-    add_executable(${NX_GAME} ${NX_RUNTIME_SOURCES} runtime/src/platform_mac.cpp runtime/src/memguard_mac.cpp runtime/src/cpu_profile.cpp
+    add_executable(acnh ${NX_RUNTIME_SOURCES} runtime/src/platform_mac.cpp runtime/src/memguard_mac.cpp runtime/src/cpu_profile.cpp
                    runtime/src/app_icon.cpp)
-    target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
-    target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3)
+    target_include_directories(acnh PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
+    target_link_libraries(acnh PRIVATE SDL3::SDL3)
     if(NX_GAME_FROM_FOLDER)
-        # The runtime's calls (NX_GAME_API) exported to game/macos-arm64/lib<game>_game.dylib, which resolves them at
+        # The runtime's calls (NX_GAME_API) exported to game/macos-arm64/libacnh_game.dylib, which resolves them at
         # load time (-undefined dynamic_lookup).
-        target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
-        set_target_properties(${NX_GAME} PROPERTIES ENABLE_EXPORTS ON)
+        target_compile_definitions(acnh PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
+        set_target_properties(acnh PROPERTIES ENABLE_EXPORTS ON)
         if(NX_GAME_LIBS)
-            add_library(${NX_GAME}_game SHARED runtime/src/game_abi.cpp)
-            target_include_directories(${NX_GAME}_game PRIVATE runtime/include)
-            target_compile_options(${NX_GAME}_game PRIVATE -fvisibility=hidden)
-            target_compile_definitions(${NX_GAME}_game PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
-            target_link_libraries(${NX_GAME}_game PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${NX_GAME_LIBS}>")
-            target_link_options(${NX_GAME}_game PRIVATE -undefined dynamic_lookup)
+            add_library(acnh_game SHARED runtime/src/game_abi.cpp)
+            target_include_directories(acnh_game PRIVATE runtime/include)
+            target_compile_options(acnh_game PRIVATE -fvisibility=hidden)
+            target_compile_definitions(acnh_game PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
+            target_link_libraries(acnh_game PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${NX_GAME_LIBS}>")
+            target_link_options(acnh_game PRIVATE -undefined dynamic_lookup)
         endif()
     else()
-        target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS})
+        target_link_libraries(acnh PRIVATE ${NX_GAME_LIBS})
     endif()
-    target_compile_options(${NX_GAME} PRIVATE -fvisibility=hidden)
+    target_compile_options(acnh PRIVATE -fvisibility=hidden)
     # The executable loads near 0x1_0000_0000, below the guest ranges (0x40_0000_0000 and up). The game runs on its
     # own thread with a 64 MiB stack (platform_mac.cpp), so the main thread's stack size does not matter.
 elseif(UNIX)
@@ -742,30 +737,30 @@ elseif(UNIX)
     find_package(SDL3 REQUIRED CONFIG)
     find_package(Threads REQUIRED)
     find_path(NX_VULKAN_INCLUDE vulkan/vulkan.h HINTS "${NX_VULKAN_SDK}/include" /usr/include /usr/local/include)
-    add_executable(${NX_GAME} ${NX_RUNTIME_SOURCES} runtime/src/platform_linux.cpp runtime/src/memguard_linux.cpp runtime/src/cpu_profile.cpp
+    add_executable(acnh ${NX_RUNTIME_SOURCES} runtime/src/platform_linux.cpp runtime/src/memguard_linux.cpp runtime/src/cpu_profile.cpp
                    runtime/src/app_icon.cpp)
-    target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
-    target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS})
-    target_compile_options(${NX_GAME} PRIVATE -fvisibility=hidden -march=${NX_X86_MARCH} -ffp-contract=off)
-    nx_add_cpu_guard(${NX_GAME})
+    target_include_directories(acnh PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
+    target_link_libraries(acnh PRIVATE SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_options(acnh PRIVATE -fvisibility=hidden -march=${NX_X86_MARCH} -ffp-contract=off)
+    nx_add_cpu_guard(acnh)
     if(NX_GAME_FROM_FOLDER)
         # The runtime's calls (NX_GAME_API) exported to the game's library, which the player loads from the folder.
-        target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
-        set_target_properties(${NX_GAME} PROPERTIES ENABLE_EXPORTS ON)
-        if(NX_GAME_LIBS)  # with generated code at hand: the game folder's library too (lib<game>_game.so)
+        target_compile_definitions(acnh PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
+        set_target_properties(acnh PROPERTIES ENABLE_EXPORTS ON)
+        if(NX_GAME_LIBS)  # with generated code at hand: the game folder's library too (libacnh_game.so)
             foreach(lib ${NX_GAME_LIBS})
                 set_target_properties(${lib} PROPERTIES POSITION_INDEPENDENT_CODE ON)
             endforeach()
-            add_library(${NX_GAME}_game SHARED runtime/src/game_abi.cpp)
-            target_include_directories(${NX_GAME}_game PRIVATE runtime/include)
-            target_compile_options(${NX_GAME}_game PRIVATE -fvisibility=hidden)
-            target_compile_definitions(${NX_GAME}_game PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
-            target_link_libraries(${NX_GAME}_game PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${NX_GAME_LIBS}>")
-            nx_add_soft_fma(${NX_GAME}_game)
+            add_library(acnh_game SHARED runtime/src/game_abi.cpp)
+            target_include_directories(acnh_game PRIVATE runtime/include)
+            target_compile_options(acnh_game PRIVATE -fvisibility=hidden)
+            target_compile_definitions(acnh_game PRIVATE NX_GAME_ABI="${NX_GAME_ABI}")
+            target_link_libraries(acnh_game PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${NX_GAME_LIBS}>")
+            nx_add_soft_fma(acnh_game)
         endif()
     else()
-        target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS})
-        nx_add_soft_fma(${NX_GAME})
+        target_link_libraries(acnh PRIVATE ${NX_GAME_LIBS})
+        nx_add_soft_fma(acnh)
     endif()
     # The executable (PIE) loads near 0x55_5555_0000_0000, far above the guest ranges (0x40_0000_0000 and up). The
     # game runs on its own thread with a 64 MiB stack (platform_linux.cpp).
@@ -775,87 +770,87 @@ else()
     # Vulkan loader of the GPU driver. Vulkan headers: NX_VULKAN_INCLUDE (the setup's Vulkan-Headers) or the LunarG SDK.
     find_package(SDL3 REQUIRED CONFIG)
     find_path(NX_VULKAN_INCLUDE vulkan/vulkan.h HINTS "${NX_VULKAN_SDK}/Include")
-    add_executable(${NX_GAME} ${NX_RUNTIME_SOURCES} runtime/src/platform_win.cpp runtime/src/platform_sdl.cpp
+    add_executable(acnh ${NX_RUNTIME_SOURCES} runtime/src/platform_win.cpp runtime/src/platform_sdl.cpp
                    runtime/src/app_icon.cpp assets/projecthorizons.manifest runtime/src/memguard_win.cpp)
-    nx_add_windows_rc(${NX_GAME} assets/projecthorizons.rc)
+    nx_add_windows_rc(acnh assets/projecthorizons.rc)
     # Parsing these again took most of the runtime's compile time. Each file still includes what it uses: the other
     # platforms build without this.
-    target_precompile_headers(${NX_GAME} PRIVATE
+    target_precompile_headers(acnh PRIVATE
         <algorithm> <array> <atomic> <bit> <chrono> <cmath> <condition_variable> <cstdint> <cstdio> <cstdlib> <cstring>
         <deque> <filesystem> <fstream> <functional> <map> <memory> <mutex> <optional> <set> <sstream> <string>
         <string_view> <thread> <unordered_map> <unordered_set> <utility> <vector> <nx/runtime.h>)
-    target_include_directories(${NX_GAME} PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
-    target_link_libraries(${NX_GAME} PRIVATE SDL3::SDL3 ole32 psapi winmm dxgi ws2_32 bcrypt)
+    target_include_directories(acnh PRIVATE runtime/include runtime/src "${NX_GAME_DIR}" "${NX_VULKAN_INCLUDE}")
+    target_link_libraries(acnh PRIVATE SDL3::SDL3 ole32 psapi winmm dxgi ws2_32 bcrypt)
     if(NX_X86_LEVEL STREQUAL "v2" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")  # clang-cl; v3: /arch:AVX2 from above
-        target_compile_options(${NX_GAME} PRIVATE /clang:-march=${NX_X86_MARCH})
+        target_compile_options(acnh PRIVATE /clang:-march=${NX_X86_MARCH})
     endif()
-    nx_add_cpu_guard(${NX_GAME})
+    nx_add_cpu_guard(acnh)
     if(NX_GAME_FROM_FOLDER)
-        # The game's code from game/windows-x64/<game>_game.dll, which the player hands its runtime calls to
+        # The game's code from game/windows-x64/acnh_game.dll, which the player hands its runtime calls to
         # (game_abi.cpp: nx_game_bind).
-        target_compile_definitions(${NX_GAME} PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
+        target_compile_definitions(acnh PRIVATE NX_GAME_DYNAMIC NX_GAME_ABI="${NX_GAME_ABI}")
     else()
-        target_link_libraries(${NX_GAME} PRIVATE ${NX_GAME_LIBS})
-        nx_add_soft_fma(${NX_GAME})
+        target_link_libraries(acnh PRIVATE ${NX_GAME_LIBS})
+        nx_add_soft_fma(acnh)
     endif()
     # SDL3.dll next to the game, so it starts from a double click.
-    add_custom_command(TARGET ${NX_GAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                       $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${NX_GAME}>)
+    add_custom_command(TARGET acnh POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                       $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:acnh>)
     # Temporal AA (nvn_temporal.cpp): AMD's FidelityFX SDK 2.4 API headers and its signed Vulkan DLLs (loader,
     # upscaler: FSR 3.1 / 4; frame generation), which tools/setup_acnh.py fetches into private/third_party/ffx. Loaded
     # at run time from beside the exe; without them the setting does nothing.
     set(NX_FFX_DIR "${CMAKE_SOURCE_DIR}/private/third_party/ffx")
     if(EXISTS "${NX_FFX_DIR}/api/include/ffx_api.h")  # the SDK's own layout (its headers include ../../api/include)
-        target_include_directories(${NX_GAME} PRIVATE "${NX_FFX_DIR}/api/include" "${NX_FFX_DIR}/upscalers/include"
+        target_include_directories(acnh PRIVATE "${NX_FFX_DIR}/api/include" "${NX_FFX_DIR}/upscalers/include"
                                    "${NX_FFX_DIR}/framegeneration/include")
-        target_compile_definitions(${NX_GAME} PRIVATE NX_FFX)
+        target_compile_definitions(acnh PRIVATE NX_FFX)
         file(GLOB NX_FFX_DLLS "${NX_FFX_DIR}/bin/*.dll")
         foreach(dll ${NX_FFX_DLLS})
-            add_custom_command(TARGET ${NX_GAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                               "${dll}" $<TARGET_FILE_DIR:${NX_GAME}>)
+            add_custom_command(TARGET acnh POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                               "${dll}" $<TARGET_FILE_DIR:acnh>)
         endforeach()
     endif()
     # Temporal AA's DLAA (nvn_temporal_dlss.cpp): NVIDIA's DLSS SDK (NGX headers, its static library for the /MD
     # runtime, nvngx_dlss.dll beside the exe), which tools/setup_acnh.py fetches into private/third_party/dlss.
     set(NX_DLSS_DIR "${CMAKE_SOURCE_DIR}/private/third_party/dlss")
     if(EXISTS "${NX_DLSS_DIR}/include/nvsdk_ngx_vk.h" AND EXISTS "${NX_DLSS_DIR}/lib/nvsdk_ngx_d.lib")
-        target_include_directories(${NX_GAME} PRIVATE "${NX_DLSS_DIR}/include")
-        target_compile_definitions(${NX_GAME} PRIVATE NX_DLSS)
-        target_link_libraries(${NX_GAME} PRIVATE "${NX_DLSS_DIR}/lib/nvsdk_ngx_d.lib")
-        add_custom_command(TARGET ${NX_GAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                           "${NX_DLSS_DIR}/bin/nvngx_dlss.dll" $<TARGET_FILE_DIR:${NX_GAME}>)
+        target_include_directories(acnh PRIVATE "${NX_DLSS_DIR}/include")
+        target_compile_definitions(acnh PRIVATE NX_DLSS)
+        target_link_libraries(acnh PRIVATE "${NX_DLSS_DIR}/lib/nvsdk_ngx_d.lib")
+        add_custom_command(TARGET acnh POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                           "${NX_DLSS_DIR}/bin/nvngx_dlss.dll" $<TARGET_FILE_DIR:acnh>)
     endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # No fused multiply-add the guest code did not ask for (its float results must match).
-        target_compile_options(${NX_GAME} PRIVATE /clang:-ffp-contract=off)
+        target_compile_options(acnh PRIVATE /clang:-ffp-contract=off)
         # __builtin_cpu_supports (nx/cpu.h, the AES-NI path) needs compiler-rt's builtins, which clang-cl does not
         # link by itself: lib/clang/<version>/lib/windows next to the compiler.
         get_filename_component(NX_LLVM_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
         file(GLOB NX_CLANG_RT "${NX_LLVM_DIR}/../lib/clang/*/lib/windows/clang_rt.builtins-x86_64.lib")
         if(NX_CLANG_RT)
             list(GET NX_CLANG_RT 0 NX_CLANG_RT)
-            target_link_libraries(${NX_GAME} PRIVATE "${NX_CLANG_RT}")
+            target_link_libraries(acnh PRIVATE "${NX_CLANG_RT}")
         else()
             message(WARNING "clang_rt.builtins-x86_64.lib not found next to ${CMAKE_CXX_COMPILER}: the link will miss __cpu_model")
         endif()
     endif()
     # The runtime uses the portable C library (getenv, fopen, ...) on every host: no "_s" variants.
-    target_compile_definitions(${NX_GAME} PRIVATE _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING)
+    target_compile_definitions(acnh PRIVATE _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING)
     if(MSVC)
         # Keep host allocations low so the guest ranges (0x40_0000_0000..0x70_0000_0000) are always free; a big
         # main-thread stack (recompiled calls nest deeply); a link map for tools/symbolize.py.
-        target_link_options(${NX_GAME} PRIVATE /STACK:67108864 /HIGHENTROPYVA:NO /MAP)
+        target_link_options(acnh PRIVATE /STACK:67108864 /HIGHENTROPYVA:NO /MAP)
     endif()
 endif()
 
 # The settings screen (runtime/src/ui): Dear ImGui (NX_IMGUI_DIR, above). Without it the screen is a stub;
 # config.ini still works.
 if(EXISTS "${NX_IMGUI_DIR}/imgui.cpp")
-    target_sources(${NX_GAME} PRIVATE runtime/src/ui/ui.cpp runtime/src/ui/settings.cpp runtime/src/ui/amiibo_importer.cpp
+    target_sources(acnh PRIVATE runtime/src/ui/ui.cpp runtime/src/ui/settings.cpp runtime/src/ui/amiibo_importer.cpp
         runtime/src/ui/i18n.cpp runtime/src/ui/theme.cpp runtime/src/ui/ui_cjk_font.cpp ${NX_IMGUI_DIR}/imgui.cpp ${NX_IMGUI_DIR}/imgui_draw.cpp ${NX_IMGUI_DIR}/imgui_tables.cpp
         ${NX_IMGUI_DIR}/imgui_widgets.cpp ${NX_IMGUI_DIR}/backends/imgui_impl_vulkan.cpp)
-    target_include_directories(${NX_GAME} PRIVATE ${NX_IMGUI_DIR})
-    target_compile_definitions(${NX_GAME} PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES $<$<NOT:$<BOOL:${ANDROID}>>:NX_HAVE_SDL3>)
+    target_include_directories(acnh PRIVATE ${NX_IMGUI_DIR})
+    target_compile_definitions(acnh PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES $<$<NOT:$<BOOL:${ANDROID}>>:NX_HAVE_SDL3>)
     # The screen's fonts (assets/fonts), compiled in as byte arrays, as the launcher's (launcher/launcher.cmake): Fredoka
     # for titles, Nunito for text (SIL OFL), Lucide's icons (ISC; the subset IconsLucide.h names).
     set(NX_UI_FONTS_GEN "${CMAKE_BINARY_DIR}/ui_fonts_gen")
@@ -868,47 +863,45 @@ if(EXISTS "${NX_IMGUI_DIR}/imgui.cpp")
         file(WRITE "${NX_UI_FONTS_GEN}/${font}.tmp" "static const unsigned char ${var}[] = {${hex}};\n")
         configure_file("${NX_UI_FONTS_GEN}/${font}.tmp" "${NX_UI_FONTS_GEN}/${font}.inc" COPYONLY)
     endforeach()
-    target_include_directories(${NX_GAME} PRIVATE ${NX_UI_FONTS_GEN})
-    nx_ui_icons(${NX_GAME} "${NX_UI_FONTS_GEN}")
+    target_include_directories(acnh PRIVATE ${NX_UI_FONTS_GEN})
+    nx_ui_icons(acnh "${NX_UI_FONTS_GEN}")
 else()
     message(STATUS "Dear ImGui not found in ${NX_IMGUI_DIR}: no settings screen")
-    target_sources(${NX_GAME} PRIVATE runtime/src/ui/ui_stub.cpp)
+    target_sources(acnh PRIVATE runtime/src/ui/ui_stub.cpp)
 endif()
-target_sources(${NX_GAME} PRIVATE runtime/src/saves.cpp)
+target_sources(acnh PRIVATE runtime/src/saves.cpp)
 
 # Luau mods (modkit/README.md): runtime/src/mods.cpp is modkit's host here.
 if(NOT TARGET modkit)
     add_subdirectory(modkit)
 endif()
-target_sources(${NX_GAME} PRIVATE runtime/src/mods.cpp)
-target_link_libraries(${NX_GAME} PRIVATE modkit)
-if(NX_GAME STREQUAL "acnh")
-    modkit_embed(${NX_GAME} modkit_libs.h "struct=${CMAKE_SOURCE_DIR}/modkit/lib/struct.luau"
-        "acnh=${CMAKE_SOURCE_DIR}/modkit/acnh/acnh.luau"
-        "acnh/ui=${CMAKE_SOURCE_DIR}/modkit/acnh/ui.luau"
-        "acnh/phone=${CMAKE_SOURCE_DIR}/modkit/acnh/phone.luau"
-        "acnh/_keyboard=${CMAKE_SOURCE_DIR}/modkit/acnh/keyboard.luau"
-        "acnh/screen=${CMAKE_SOURCE_DIR}/modkit/acnh/screen.luau"
-        "acnh/tables=${CMAKE_SOURCE_DIR}/modkit/acnh/tables.luau"
-        "acnh/types-3.0.3=${CMAKE_SOURCE_DIR}/modkit/acnh/types-3.0.3.luau")
-endif()
+target_sources(acnh PRIVATE runtime/src/mods.cpp)
+target_link_libraries(acnh PRIVATE modkit)
+modkit_embed(acnh modkit_libs.h "struct=${CMAKE_SOURCE_DIR}/modkit/lib/struct.luau"
+    "acnh=${CMAKE_SOURCE_DIR}/modkit/acnh/acnh.luau"
+    "acnh/ui=${CMAKE_SOURCE_DIR}/modkit/acnh/ui.luau"
+    "acnh/phone=${CMAKE_SOURCE_DIR}/modkit/acnh/phone.luau"
+    "acnh/_keyboard=${CMAKE_SOURCE_DIR}/modkit/acnh/keyboard.luau"
+    "acnh/screen=${CMAKE_SOURCE_DIR}/modkit/acnh/screen.luau"
+    "acnh/tables=${CMAKE_SOURCE_DIR}/modkit/acnh/tables.luau"
+    "acnh/types-3.0.3=${CMAKE_SOURCE_DIR}/modkit/acnh/types-3.0.3.luau")
 
-target_link_libraries(${NX_GAME} PRIVATE nx_save_storage)
-target_sources(${NX_GAME} PRIVATE runtime/src/hle_olsc.cpp)  # the Island Backup, kept with the saves (saves.cpp)
+target_link_libraries(acnh PRIVATE nx_save_storage)
+target_sources(acnh PRIVATE runtime/src/hle_olsc.cpp)  # the Island Backup, kept with the saves (saves.cpp)
 
 # Mbed TLS (fetched above): the game's nn::ssl connections and the Nextendo Online id_token.
-target_sources(${NX_GAME} PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/nextendo_token.cpp
+target_sources(acnh PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/nextendo_token.cpp
     runtime/src/nextendo_status.cpp runtime/src/rustendo_status.cpp runtime/src/save_unlink.cpp)
-target_link_libraries(${NX_GAME} PRIVATE mbedtls mbedx509 mbedcrypto)
-target_sources(${NX_GAME} PRIVATE runtime/src/nookkit.cpp)
-target_link_libraries(${NX_GAME} PRIVATE libzstd_static)
+target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
+target_sources(acnh PRIVATE runtime/src/nookkit.cpp)
+target_link_libraries(acnh PRIVATE libzstd_static)
 if(WIN32)
     set(ZLIB_USE_STATIC_LIBS ON)  # vcpkg's static zlib (tools/setup_acnh.py): zs.lib
 endif()
 find_package(ZLIB QUIET)
 if(ZLIB_FOUND)
-    target_link_libraries(${NX_GAME} PRIVATE ZLIB::ZLIB)
-    target_compile_definitions(${NX_GAME} PRIVATE NX_HAVE_ZLIB)
+    target_link_libraries(acnh PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(acnh PRIVATE NX_HAVE_ZLIB)
 endif()
 # A release build (.github/workflows/build.yml) names its version: git describe would give the previous tag when the
 # packages are built before the release's tag exists.
@@ -925,10 +918,10 @@ endif()
 # is config_test's too, which has its own.
 set_property(SOURCE runtime/src/config.cpp runtime/src/bug_report.cpp runtime/src/ui/settings.cpp
              runtime/src/platform_sdl.cpp runtime/src/platform_linux.cpp runtime/src/platform_mac.cpp APPEND PROPERTY
-             COMPILE_DEFINITIONS $<$<STREQUAL:$<TARGET_PROPERTY:NAME>,${NX_GAME}>:NX_VERSION_STRING="${NX_GIT_DESCRIBE}">)
+             COMPILE_DEFINITIONS $<$<STREQUAL:$<TARGET_PROPERTY:NAME>,acnh>:NX_VERSION_STRING="${NX_GIT_DESCRIBE}">)
 
 if("subsdk0" IN_LIST NX_MODULES AND NOT NX_GAME_FROM_FOLDER)
-    target_compile_definitions(${NX_GAME} PRIVATE NX_HAS_SUBSDK0)
+    target_compile_definitions(acnh PRIVATE NX_HAS_SUBSDK0)
 endif()
 
 # libvpx and libvorbis decode VP8/VP9 + Vorbis movies (runtime/src/hle_movie.cpp; ACNH's opening movie). From the
@@ -988,10 +981,10 @@ if(NOT ANDROID AND NOT VORBIS_FOUND)
     endif()
 endif()
 if(VORBIS_FOUND)
-    target_link_libraries(${NX_GAME} PRIVATE ${NX_VORBIS_TARGET})
+    target_link_libraries(acnh PRIVATE ${NX_VORBIS_TARGET})
 else()
     message(STATUS "libvorbis not found: movies use the SDK's Vorbis decoder")
-    target_compile_definitions(${NX_GAME} PRIVATE NX_NO_VORBIS)
+    target_compile_definitions(acnh PRIVATE NX_NO_VORBIS)
 endif()
 # Android: a libvpx cross-built with the NDK (decoder only) in private/third_party/libvpx-android, when present.
 set(NX_VPX_ANDROID "${CMAKE_SOURCE_DIR}/private/third_party/libvpx-android" CACHE PATH "libvpx built for Android")
@@ -1006,8 +999,8 @@ if(ANDROID AND NOT VPX_FOUND AND EXISTS "${NX_VPX_ANDROID}/lib/libvpx.a")
     message(STATUS "libvpx: ${NX_VPX_ANDROID}/lib/libvpx.a (Android)")
 endif()
 if(VPX_FOUND)
-    target_link_libraries(${NX_GAME} PRIVATE ${NX_VPX_TARGET})
+    target_link_libraries(acnh PRIVATE ${NX_VPX_TARGET})
 else()
     message(STATUS "libvpx not found: movies will show black frames")
-    target_compile_definitions(${NX_GAME} PRIVATE NX_NO_VPX)
+    target_compile_definitions(acnh PRIVATE NX_NO_VPX)
 endif()

@@ -1080,7 +1080,7 @@ private:
         return true;
     }
 
-    // The game's code for each chosen platform: game/<platform>/lib<game>_game (gamelib.h), then the recompiled
+    // The game's code for each chosen platform: game/<platform>/libacnh_game (gamelib.h), then the recompiled
     // sources go (the player needs the library only). A chosen platform whose library is already built from this
     // main for this runtime is kept, unless every one must be built again (all: main recompiled without the 60 FPS
     // variant, so that the platforms do not end up some with it and some without).

@@ -1,4 +1,4 @@
-// Animal Crossing: New Horizons (01006F8002326000): what the shared runtime needs to know about the game.
+// Animal Crossing: New Horizons (01006F8002326000): what the runtime needs to know about the game.
 // Made for update 3.0.3; the addresses below are its main's. The hooks run in main recompiled with acnh/hooks.txt,
 // and what runs without a hook is applied only when main is 3.0.3's.
 // The game draws through NVN; what we know about it is in docs/ACNH.md.

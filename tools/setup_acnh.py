@@ -600,7 +600,7 @@ def main():
         extra_prefix = []
 
     def configure(build, gen_dir, log, extra=()):
-        run([cmake, "-S", ".", "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}", "-DNX_GAME=acnh",
+        run([cmake, "-S", ".", "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
              "-DCMAKE_BUILD_TYPE=Release", f"-DNX_VULKAN_INCLUDE={os.path.join(vkh, 'include')}",
              f"-DNX_GEN_DIR={gen_dir}"] + cc + extra_prefix + list(extra), log=log, env=env)
 

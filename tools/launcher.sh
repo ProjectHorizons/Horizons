@@ -12,7 +12,7 @@ EXTRA=()
 [ "$(uname)" = Darwin ] && EXTRA+=(-DCMAKE_PREFIX_PATH="$(brew --prefix 2>/dev/null || echo /opt/homebrew)")
 # NX_GEN_DIR points at an empty folder: the launcher never needs the generated game code.
 [ -f "$BUILD/CMakeCache.txt" ] ||
-  cmake -S . -B "$BUILD" ${GEN[@]+"${GEN[@]}"} -DNX_GAME=acnh -DNX_GEN_DIR="$BUILD/no-gen" \
+  cmake -S . -B "$BUILD" ${GEN[@]+"${GEN[@]}"} -DNX_GEN_DIR="$BUILD/no-gen" \
         -DCMAKE_BUILD_TYPE=Release ${EXTRA[@]+"${EXTRA[@]}"} >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher
 exec "$BUILD/Project Horizons Launcher" "$@"

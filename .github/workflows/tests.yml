@@ -57,7 +57,7 @@ jobs:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNX_GAME=acnh -DNX_GEN_DIR="$PWD/build/no-gen" \
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNX_GEN_DIR="$PWD/build/no-gen" \
                 -DNX_TESTS=ON
           cmake --build build
       - name: Test

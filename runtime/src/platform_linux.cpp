@@ -5,7 +5,7 @@
 // loop. Anything that touches the window (creating it, its Vulkan surface) is done on the main thread; the game's
 // threads ask for it and wait. Input is sampled on the main thread into a snapshot read_pad() copies.
 //
-// Data: NX_DATA_ROOT or <game>/game.cpp's pc_data_root ("private/<game>"): analysis/{main,sdk}.bin, extract/romfs, user/.
+// Data: NX_DATA_ROOT or <game>/game.cpp's pc_data_root ("private/acnh"): analysis/{main,sdk}.bin, extract/romfs, user/.
 // Settings: NX_<KEY> environment variables, as on Windows and macOS.
 #include <dlfcn.h>
 #include <pthread.h>

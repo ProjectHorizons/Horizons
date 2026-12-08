@@ -1,9 +1,9 @@
 #!/bin/bash
-# Android (arm64-v8a): builds the app (lib<game>.so: the runtime, no game code; Home.java: the screen that asks for the
-# game folder) and, from the game set up on this computer, the game's recompiled code as lib<game>_game.so, which
+# Android (arm64-v8a): builds the app (libacnh.so: the runtime, no game code; Home.java: the screen that asks for the
+# game folder) and, from the game set up on this computer, the game's recompiled code as libacnh_game.so, which
 # goes into the game folder on the phone with the data (tools/android/push_android.sh), never into the APK. Packs the APK,
 # signs it with a local debug key and, with --install, installs it on the phone connected by adb.
-# The APK also prepares the game folder on the phone (Prepare.java, prepare/prepare_jni.cpp: lib<game>_prepare.so)
+# The APK also prepares the game folder on the phone (Prepare.java, prepare/prepare_jni.cpp: libacnh_prepare.so)
 # with the tools it carries as native libraries, the only files Android lets an app run: libzig.so (zig for
 # aarch64-linux, tools/fetch_zig.py --android) with its lib folder as assets/zig-lib.zip, and libspirv_harness.so (the
 # shader tool built NativeAOT for linux-bionic-arm64, tools/build_shader_tool.py: the .NET 10 SDK, on Linux). Made
@@ -108,7 +108,7 @@ VPX=private/third_party/libvpx-android
 echo "== configure ($BUILD)"
 cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_STL=c++_shared \
-  -DANDROID_PLATFORM=android-29 -DNX_GAME=$GAME -DNX_GEN_DIR="$GEN" -DNX_LAUNCHER=OFF \
+  -DANDROID_PLATFORM=android-29 -DNX_GEN_DIR="$GEN" -DNX_LAUNCHER=OFF \
   -DNX_VULKAN_SDK="$PWD/private/third_party/Vulkan-Headers-1.4.357" > "$OUT.cmake.log" 2>&1 ||
   { tail -20 "$OUT.cmake.log"; exit 1; }
 

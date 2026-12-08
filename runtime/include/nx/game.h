@@ -11,7 +11,7 @@ struct Info {
     const char* title;            // for the player: window title, Android data folder
     uint64_t program_id;          // svcGetInfo(ProgramId)
     const char* android_package;  // the APK's package (android/AndroidManifest.xml)
-    const char* pc_data_root;     // PC: where analysis/ and extract/ are ("private/<game>")
+    const char* pc_data_root;     // PC: where analysis/ and extract/ are ("private/acnh")
     // main.npdm META +0x14. Non-zero enables nn::os virtual address memory (VammManager, SDK 16) over the alias
     // region; svcGetInfo(SystemResourceSizeTotal) reports it.
     uint64_t system_resource_size = 0;

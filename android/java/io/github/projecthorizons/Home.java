@@ -1,5 +1,5 @@
 // The app's first screen: asks for the game folder, checks it and starts the game (android.app.NativeActivity,
-// lib<game>.so). The APK holds no game: the folder is one prepared from the player's own copy, on the phone itself
+// libacnh.so). The APK holds no game: the folder is one prepared from the player's own copy, on the phone itself
 // (Prepare.java, from the ExeFS and RomFS they extracted with their emulator), by Project Horizons on a computer
 // (game/android-arm64/libacnh_game.so, romfs.pak, spirv.pak, ...; docs/ANDROID.md). A folder
 // holding exefs/ and romfs/ that is no game folder yet opens Prepare. The folder chosen is kept in

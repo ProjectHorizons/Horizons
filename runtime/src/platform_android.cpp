@@ -502,8 +502,8 @@ bool make_dirs(const std::string& path) {
 
 void log_line(const char* line) { __android_log_write(ANDROID_LOG_INFO, nx::game::kInfo.id, line); }
 
-// ---- the game's code: lib<game>_game.so from the game folder ---------------------------------------------------
-// The APK holds no game code. The player's computer builds the recompiled game as lib<game>_game.so
+// ---- the game's code: libacnh_game.so from the game folder ---------------------------------------------------
+// The APK holds no game code. The player's computer builds the recompiled game as libacnh_game.so
 // (tools/android/build_android.sh) and it goes into the game folder with the data. Shared storage cannot hold code that
 // runs (noexec), so it is copied into the app's own folder first, again whenever it changes.
 
@@ -1576,7 +1576,7 @@ void request_immersive() { ui_thread_request(kUiBars); }
 }  // namespace
 
 // The home screen (android/java/.../Home.java) checks the game folder the player picked with this before starting
-// the game: "" when lib<game>_game.so loads from it, else why not.
+// the game: "" when libacnh_game.so loads from it, else why not.
 extern "C" JNIEXPORT jstring JNICALL Java_io_github_projecthorizons_Home_nativeLoadGame(JNIEnv* env, jclass, jstring folder,
                                                                                   jstring files) {
     auto str = [&](jstring js) {

@@ -29,7 +29,7 @@ IMGUI=private/third_party/imgui
 
 echo "== launcher and player"
 [ -f "$BUILD/CMakeCache.txt" ] ||
-  cmake -S . -B "$BUILD" -G Ninja -DNX_GAME=acnh -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release \
+  cmake -S . -B "$BUILD" -G Ninja -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release \
         -DNX_GAME_FROM_FOLDER=ON -DCMAKE_PREFIX_PATH="$BREW" >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
 

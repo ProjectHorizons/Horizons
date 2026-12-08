@@ -1,4 +1,4 @@
-// The game's library (lib<game>_game) built from the recompiled code (<game folder>/gen/), with the zig the
+// The game's library (libacnh_game) built from the recompiled code (<game folder>/gen/), with the zig the
 // preparation carries (clang and lld for every target, from any host). The player of each platform loads it from the
 // game folder:
 //   game/windows-x64/acnh_game.dll   game/linux-x64/libacnh_game.so   game/macos-arm64/libacnh_game.dylib

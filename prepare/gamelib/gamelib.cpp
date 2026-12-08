@@ -69,7 +69,7 @@ const Embedded kRuntime[] = {
 #include "gamelib_data.inc"
 };
 
-// The functions the game spends its time in, per game (main's build id): "<module> <offset in hex>" lines, from CPU
+// The functions the game spends its time in, per build of main (main's build id): "<module> <offset in hex>" lines, from CPU
 // profiles of the game played (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; none so far).
 // Only how fast the code is depends on it, never what it does.
 struct HotList {

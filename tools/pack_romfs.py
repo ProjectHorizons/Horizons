@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs a RomFS folder (private/<game>/extract/romfs) into one file, romfs.pak, read by the runtime instead of the
+"""Packs a RomFS folder (private/acnh/extract/romfs) into one file, romfs.pak, read by the runtime instead of the
 loose files (hle_fs.cpp, "packed RomFS"). On a phone's memory card the ~100,000 loose files took twice their size
 (exFAT clusters of 128 KiB) and every open was a slow lookup.
 
