@@ -16,6 +16,10 @@
   </a>
 </p>
 
+<p align="center">
+  <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
 Project Horizons turns the Switch code of *Animal Crossing: New Horizons* (title ID `01006F8002326000`, **update
 3.0.3**) into native code for your computer. It is not an emulator: the game's AArch64 machine code is translated
 ahead of time into C++ and compiled for the host, the system services the game calls are reimplemented natively, and
