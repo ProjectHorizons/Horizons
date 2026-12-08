@@ -31,7 +31,7 @@ assert gen_types.changes(OLD, "") == ["A: a class -> gone", 'A.size: 0x30 -> gon
                                       'A.end: "0x0 u32" -> gone', "Kind: a class -> gone", 'Kind.enum: "s32" -> gone',
                                       "Kind.none: 0 -> gone", "Kind.some: 1 -> gone"]
 
-types = open(os.path.join(os.path.dirname(TOOLS), f"games/acnh/types-{gen_types.VERSION}.luau"), encoding="utf-8").read()
+types = open(os.path.join(os.path.dirname(TOOLS), f"acnh/types-{gen_types.VERSION}.luau"), encoding="utf-8").read()
 assert len(gen_types.members(types)) > 5000  # it reads the real one
 editor = open(os.path.join(os.path.dirname(TOOLS), "types/acnh/types.luau"), encoding="utf-8").read()
 names = [line.split()[2] for line in editor.splitlines() if line.startswith("export type ")]

@@ -1,7 +1,7 @@
 # modkit
 
-Luau mods for a running Switch game. `include/modkit.h` is a C interface: the host (this recomp, an emulator) gives
-modkit the guest's memory, calls and hooks; modkit runs the mods. What is known about a game is Luau, in `games/`.
+Luau mods for Animal Crossing: New Horizons. `include/modkit.h` is a C interface: the host (this recomp, an emulator) gives
+modkit the guest's memory, calls and hooks; modkit runs the mods. What is known about the game is Luau, in `acnh/`.
 
 A mod is `mods/<name>/main.luau` in the data folder, enabled in `config.ini` (`game.mods = <name>`).
 The launcher's Mods window shows the comment `main.luau` starts with and, once the mod has run, its settings.
@@ -424,7 +424,7 @@ lookup that does not know, the mod's table is used.
 ## Where the data is from
 
 There is nothing of the game here but names, addresses and layouts. `tools/gen_types.py` makes
-`games/acnh/types-3.0.3.luau` and the generated files in `types/acnh` from a player's own game and a clone of
+`acnh/types-3.0.3.luau` and the generated files in `types/acnh` from a player's own game and a clone of
 [NookKit](https://github.com/acnhmodding/nookkit), which neither is in this repository.
 
 | What | From |

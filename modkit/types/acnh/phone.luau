@@ -1,4 +1,4 @@
--- games/acnh/phone.luau, for editors
+-- acnh/phone.luau, for editors
 local screen = require("./screen")
 
 export type App = {

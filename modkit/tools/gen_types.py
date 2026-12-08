@@ -4,7 +4,7 @@
 Mods use what is there already: when a run would change or remove some of it, it says what and writes nothing, unless
 with --change.
 
-Writes games/acnh/types-<version>.luau, what the game runs with, and types/acnh/{types,classes,pages,tables}.luau, the
+Writes acnh/types-<version>.luau, what the game runs with, and types/acnh/{types,classes,pages,tables}.luau, the
 same for editors:
 - the save: data/save-<version>.toml
 - the UI, sead and the game's other classes: the #[repr(C)] structs of crates/nookkit-types. Their layouts are computed
@@ -609,7 +609,7 @@ POINTERS = ("{ _address: number, size: number, capacity: number, [number]: any, 
 CONTAINERS = {"PtrArray": POINTERS, "ObjArray": POINTERS, "Buffer": "{ _address: number, size: number, [number]: T }",
               "OffsetList": "{ _address: number, count: number, offset: number, items: (self: any) -> { T } }"}
 
-# What games/acnh/acnh.luau adds
+# What acnh/acnh.luau adds
 LUA = {
     "SafeString": {"text": "(self) -> string"},
     "Name": {"text": "(self) -> string"},
@@ -1344,7 +1344,7 @@ if __name__ == "__main__":
     g.add_save()
     g.add_harvest()
     g.finish()
-    runtime, path = g.runtime(), f"games/acnh/types-{VERSION}.luau"
+    runtime, path = g.runtime(), f"acnh/types-{VERSION}.luau"
     changed = changes(open(os.path.join(MODKIT, path), encoding="utf-8").read(), runtime)
     if changed:
         print(*changed, sep="\n")
