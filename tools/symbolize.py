@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Map a acnh.exe address (as logged: acnh.exe+<va>) to the recompiled function and guest instruction.
+"""Map an acnh.exe address (as logged: acnh.exe+<va>) to the recompiled function and guest instruction.
 
 Usage: python tools/symbolize.py acnh.map <va hex> [generated dir]
 """
