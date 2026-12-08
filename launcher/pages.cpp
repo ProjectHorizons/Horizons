@@ -3,7 +3,7 @@
 //   welcome   two ways in: prepare the game from the files extracted with an emulator, or pick a game folder prepared
 //             before (a release); from a checkout, set up from the game folder or pick a build folder made before
 //   prepare   the preparation's picks: the extracted ExeFS and RomFS, add-on content, the game folder, the platforms and
-//             60 FPS; each pick checked by prepare/io's probe (prepare_job.h), its findings shown translated
+//             frame rates; each pick checked by prepare/io's probe (prepare_job.h), its findings shown translated
 //   preparing the preparation running (prepare/prepare.h): stages, progress, log, stop; the error explained; then Play
 //   files     step 1: the game folder's card: Browse…, Search (the usual folders, results to pick from) or a folder
 //             dropped on it, checked when chosen (the pt-BR translation comes with the files: setup_acnh.py installs it)
@@ -2200,7 +2200,7 @@ void card_title(const char* title) {
     ImGui::PopFont();
 }
 
-// The platforms the game's code is compiled for (this computer's always) and the native 60 FPS.
+// The platforms the game's code is compiled for (this computer's always) and the native 45, 60 and 120 FPS.
 void prep_options_card() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(g_portrait ? 14 : 20), S(16)));
@@ -3118,7 +3118,7 @@ void saves_popup() {
 
 const char* managed_mod_text(const std::string& id) {
     if (id == "ptbr") return tr("launcher.mods.managed.language");
-    if (id == "speedfix60") return tr("launcher.mods.managed.fps");
+    if (id.rfind("speedfix", 0) == 0) return tr("launcher.mods.managed.fps");
     return tr("launcher.mods.managed");
 }
 
@@ -3156,7 +3156,7 @@ bool mod_row(const nx::mod_manager::ModInfo& mod, int order, int enabled_count, 
 
     ImGui::SetCursorScreenPos(ImVec2(at.x + 2 * br + S(10), at.y));
     bool enabled = mod.enabled;
-    // Bundled mods (ptbr / speedfix60) are driven by language / 60 FPS settings — not toggled here.
+    // Managed mods (ptbr / speedfix45, 60, 120) are driven by language / frame rate settings — not toggled here.
     ImGui::BeginDisabled(mod.managed);
     const ImVec2 sw = ImGui::GetCursorScreenPos();
     const bool toggled = nav_card("##on", ImVec2(S(60), fh));  // the switch's width (hz_switch)
@@ -3781,7 +3781,8 @@ void page_settings() {
     // No choice yet: 60 when the SpeedFix is in the game folder, as the game itself (config.cpp).
     setting_row("video.framerate", "video.framerate.desc", "video.frame_rate",
                 is_dir(g_build.data + "/mods/speedfix60/romfs") ? "60" : "30",
-                {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")}});
+                {{"30", tr("video.framerate.30")}, {"45", tr("video.framerate.45")}, {"60", tr("video.framerate.60")},
+                 {"120", tr("video.framerate.120")}});
     // The launcher's own: new releases looked for at each start (launcher.ini), and the version in use.
     {
         Ini& li = settings();

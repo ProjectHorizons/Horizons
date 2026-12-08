@@ -105,23 +105,27 @@ std::string load_game(const std::string& folder) {
     auto bind = reinterpret_cast<void (*)(const void*, size_t)>(sym("nx_game_bind"));
     if (!bind) return "not a game library (no nx_game_bind): " + lib;
     bind(&api, sizeof api);
-    // The 60 FPS variant's words (game_abi.cpp keeps them: the DLL cannot register them in the player itself)
-    if (auto variant = reinterpret_cast<size_t (*)(const char**, const uint32_t**)>(sym("nx_game_variant"))) {
-        const char* module = nullptr;
+    // The frame rate variants' words (game_abi.cpp keeps them: the DLL cannot register them in the player itself)
+    using VariantFn = size_t (*)(size_t, const char**, int*, const char**, const uint32_t**);
+    if (auto variant = reinterpret_cast<VariantFn>(sym("nx_game_variant"))) {
+        const char *module = nullptr, *name = nullptr;
         const uint32_t* words = nullptr;
-        if (size_t n = variant(&module, &words); n && module && words) nx::VariantRegistrar(module, words, n);
+        int index = 0;
+        for (size_t i = 0; size_t n = variant(i, &module, &index, &name, &words); i++)
+            if (module && name && words) nx::VariantRegistrar(module, index, name, words, n);
     }
 #endif
     g_game_longjmp = jmp;
     return "";
 }
 
-void game_set_variant(bool on, uint64_t lo, uint64_t hi) {
+void game_set_variant(int variant, uint64_t lo, uint64_t hi) {
 #ifdef _WIN32
-    if (auto set = reinterpret_cast<void (*)(bool, uint64_t, uint64_t)>(g_game_lib ? sym("nx_game_set_variant") : nullptr))
-        set(on, lo, hi);
+    using SetFn = void (*)(int, uint64_t, uint64_t);
+    if (auto set = reinterpret_cast<SetFn>(g_game_lib ? sym("nx_game_set_variant") : nullptr))
+        set(variant, lo, hi);
 #else
-    (void)on, (void)lo, (void)hi;  // the library uses the player's own nx_variant_on
+    (void)variant, (void)lo, (void)hi;  // the library uses the player's own nx_variant
 #endif
 }
 

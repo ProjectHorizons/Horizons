@@ -73,7 +73,7 @@ const char* kUsage =
     "                      does not say); repeatable (also as --dlc=DIR)\n"
     "  --out DIR           the game folder (an empty folder, or one prepared before)\n"
     "  --platforms LIST    this (default), all, or a list of linux-x64, windows-x64, macos-arm64, android-arm64\n"
-    "  --no-60fps          main without the native 60 FPS variant (tmouh's SpeedFix)\n"
+    "  --no-60fps          main without the native 45, 60 and 120 FPS variants (tmouh's SpeedFix)\n"
     "  --in-place          the RomFS stays loose where it is, as the game folder's romfs/ (no romfs.pak, no copy):\n"
     "                      --out is then the folder holding it (the default)\n"
     "  --zig PATH          the zig executable (default: tools/zig/zig beside acnh_prepare)\n"

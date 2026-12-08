@@ -28,6 +28,7 @@
 #include "nso.h"
 #include "recomp.h"
 #include "romfs_pak.h"
+#include "../runtime/src/sha256.h"
 #include "spirv_pak.h"
 
 namespace prep {
@@ -261,11 +262,80 @@ Tree tree_of(const fs::path& dir) {
 
 // ---- ACNH's data ------------------------------------------------------------------------------------------------
 
-// tmouh's SpeedFix for main 3.0.3 (prepare/recomp/acnh/SPEEDFIX.md), "" for any other build
-std::string speedfix_for(const std::string& build_id) {
-    if (build_id != "FF1D1C05670DB6021C85B624A710B963") return "";  // main 3.0.3
-    auto it = rc::acnh_data().find("speedfix-3.0.3.pchtxt");
-    return it == rc::acnh_data().end() ? "" : it->second;
+// tmouh's SpeedFix comes for these frame rates (prepare/recomp/acnh/SPEEDFIX.md): a patch of main and the changes of
+// the parameter files for each
+const char* const kSpeedfixRates[] = {"45", "60", "120"};
+
+// tmouh's SpeedFix for main at this rate (acnh/speedfix<rate>.pchtxt), "" for a build its first line does not name
+std::string speedfix_for(const std::string& build_id, const std::string& rate) {
+    auto it = rc::acnh_data().find("speedfix" + rate + ".pchtxt");
+    if (it == rc::acnh_data().end() || it->second.rfind("@nsobid-" + build_id, 0) != 0) return "";
+    return it->second;
+}
+
+// A file of the RomFS: a folder's, or one of a romfs.pak's (romfs_pak.h). False when it has none.
+bool read_romfs_file(const fs::path& romfs, const std::string& rel, std::vector<uint8_t>& out) {
+    std::error_code ec;
+    const bool pak = !fs::is_directory(romfs, ec);
+    std::ifstream f(pak ? romfs : romfs / u8(rel), std::ios::binary);
+    if (!f) return false;
+    uint64_t at = 0, size = 0;
+    if (!pak) {
+        f.seekg(0, std::ios::end);
+        size = uint64_t(f.tellg());
+    } else {
+        char magic[4];
+        uint32_t version = 0, count = 0;
+        if (!f.read(magic, 4) || std::memcmp(magic, "NXRP", 4) || !f.read(reinterpret_cast<char*>(&version), 4) ||
+            version != 1 || !f.read(reinterpret_cast<char*>(&count), 4))
+            return false;
+        bool found = false;
+        for (uint32_t i = 0; i < count && !found; i++) {
+            uint16_t n = 0;
+            std::string path;
+            if (!f.read(reinterpret_cast<char*>(&n), 2)) return false;
+            path.resize(n);
+            if (!f.read(path.data(), n) || !f.read(reinterpret_cast<char*>(&at), 8) ||
+                !f.read(reinterpret_cast<char*>(&size), 8))
+                return false;
+            found = path == rel;
+        }
+        if (!found) return false;
+    }
+    out.resize(size);
+    f.seekg(std::streamoff(at));
+    return bool(f.read(reinterpret_cast<char*>(out.data()), std::streamsize(size)));
+}
+
+// Writes under `to` the RomFS's files with the changes of a .romfs text (acnh/speedfix<rate>.romfs: "@file <path>
+// <size> <SHA-256 of the game's file>", then "<offset> <bytes>" in hex), each file checked to be the one the changes
+// were made from. "", or why not.
+std::string speedfix_romfs(const std::string& text, const fs::path& romfs, const fs::path& to) {
+    std::istringstream in(text);
+    std::string line, rel;
+    std::vector<uint8_t> data;
+    while (std::getline(in, line)) {
+        std::istringstream ls(line.substr(0, line.find("//")));
+        std::string a, b;
+        if (!(ls >> a)) continue;
+        if (a == "@file") {
+            if (!rel.empty()) write_bytes_atomic(to / u8(rel), data);
+            uint64_t size = 0;
+            std::string sha;
+            ls >> rel >> size >> sha;
+            if (!read_romfs_file(romfs, rel, data)) return "no " + rel + " in the RomFS";
+            nx::Sha256 h;
+            h.update(data.data(), data.size());
+            if (data.size() != size || h.hex() != sha) return rel + " is not the file they were made for";
+            continue;
+        }
+        ls >> b;
+        const uint64_t off = std::strtoull(a.c_str(), nullptr, 16);
+        if (rel.empty() || b.empty() || b.size() % 2 || off + b.size() / 2 > data.size()) return "bad line: " + line;
+        for (size_t k = 0; k < b.size(); k += 2) data[off + k / 2] = uint8_t(std::stoul(b.substr(k, 2), nullptr, 16));
+    }
+    if (!rel.empty()) write_bytes_atomic(to / u8(rel), data);
+    return "";
 }
 
 // The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in Project Horizons (games/acnh/...).
@@ -296,7 +366,7 @@ public:
         check();
         exefs();
         const bool built = !fs::exists(gen_ / "main" / "table.cpp") && chosen_libraries_built();
-        bool variant = o_.variant_60fps;
+        bool variant = o_.variant_60fps;  // the frame rate variants: 45, 60 and 120
         if (built) {
             log("every platform chosen has its library built from this main for this version of Project Horizons: kept");
         } else if (skip_recompile_) {
@@ -305,8 +375,8 @@ public:
                                                                      : "no code in gen/, no library is built"));
         } else {
             int rc = recompile_all(variant, false);
-            if (rc != 0 && !cancel_ && variant && variant_applies()) {  // the 60 FPS variant would not build: without it
-                log("the 60 FPS variant could not be recompiled (" + err_ + "): main without it");
+            if (rc != 0 && !cancel_ && variant && variant_applies()) {  // the variants would not build: without them
+                log("the frame rate variants could not be recompiled (" + err_ + "): main without them");
                 variant = false;
                 err_.clear();
                 rc = recompile_all(false, false);
@@ -315,17 +385,20 @@ public:
         }
         shaders();
         packs();
+        speedfix_params(variant && variant_applies());
         if (!built && fs::exists(gen_ / "main" / "table.cpp")) {
             int rc = compile_all(false);
-            // Not when the toolchain itself is at fault: without the variant it fails the same way after a second full
-            // cycle, or, if the fault was passing, the libraries come out without 60 FPS and are kept so.
+            // Not when the toolchain itself is at fault: without the variants it fails the same way after a second full
+            // cycle, or, if the fault was passing, the libraries come out without them and are kept so.
             const bool toolchain = err_.find(gl::kToolchainFault) != std::string::npos ||
                                    err_.find(gl::kBlockedProgram) != std::string::npos;
             if (rc != 0 && rc != 4 && !cancel_ && !toolchain && variant && !skip_recompile_ && variant_applies()) {
-                log("compiling with the 60 FPS variant failed (" + err_.substr(0, 300) + "): main again without it");
+                log("compiling with the frame rate variants failed (" + err_.substr(0, 300) +
+                    "): main again without them");
                 err_.clear();
                 rc = recompile_all(false, true);
                 if (rc == 0) rc = compile_all(true);
+                if (rc == 0) speedfix_params(false);
             }
             if (rc) throw Failure{rc, err_};
         }
@@ -333,11 +406,32 @@ public:
     }
 
 private:
-    // Whether main of this build gets the 60 FPS variant: 3.0.3, whose hooks and SpeedFix are known.
+    // Whether main of this build gets the frame rate variants: 3.0.3, whose hooks and SpeedFix are known.
     bool variant_applies() const {
         std::string text, path;
         hooks_for(build_id_, text, path);
-        return !path.empty() && !speedfix_for(build_id_).empty();
+        bool any = false;
+        for (const char* rate : kSpeedfixRates) any |= !speedfix_for(build_id_, rate).empty();
+        return !path.empty() && any;
+    }
+
+    // The SpeedFix's parameter files, mods/speedfix<rate>/romfs/ (the runtime layers them over the RomFS at that frame
+    // rate, config.cpp): the game's own files with the changes of acnh/speedfix<rate>.romfs. Without the variants in
+    // main, none: the frame rate then stays at 30.
+    void speedfix_params(bool variant) {
+        std::error_code ec;
+        for (const std::string rate : kSpeedfixRates) {
+            const fs::path mod = out_ / "mods" / ("speedfix" + rate);
+            fs::remove_all(mod, ec);
+            auto it = rc::acnh_data().find("speedfix" + rate + ".romfs");
+            if (!variant || speedfix_for(build_id_, rate).empty() || it == rc::acnh_data().end()) continue;
+            if (std::string why = speedfix_romfs(it->second, u8(r_.romfs.path), mod / "romfs"); !why.empty()) {
+                fs::remove_all(mod, ec);
+                log("the " + rate + " FPS parameter files were not written (" + why + "): that frame rate stays at 30");
+            } else {
+                log("the " + rate + " FPS parameter files: " + str(mod));
+            }
+        }
     }
 
     // ---- status ----
@@ -706,10 +800,12 @@ private:
         stage(Stage::Recompile, "main");
         std::string hooks_text, hooks_path;
         hooks_for(build_id_, hooks_text, hooks_path);
-        // The native 60 FPS: main gets a second body for every function the SpeedFix changes (Project Horizons plays it
-        // when its frame rate is 60; at 30 it runs the game's own code)
-        const std::string speedfix = with_variant && !hooks_path.empty() ? speedfix_for(build_id_) : "";
-        const fs::path speedfix_file = gen_ / "speedfix_main.pchtxt";
+        // The native frame rates: main gets one more body for every function each rate's SpeedFix changes (Project
+        // Horizons plays the one of its frame rate; at 30 it runs the game's own code)
+        std::vector<std::pair<fs::path, std::string>> speedfixes;
+        for (const std::string rate : kSpeedfixRates)
+            if (std::string s = with_variant && !hooks_path.empty() ? speedfix_for(build_id_, rate) : ""; !s.empty())
+                speedfixes.push_back({gen_ / ("speedfix" + rate + ".pchtxt"), s});
         struct Mod {
             const char* name;
             uint64_t base;
@@ -721,8 +817,9 @@ private:
             mark_own(gen_);
             std::error_code ec;
             fs::remove_all(gen_ / "split", ec);  // regrouped from the files written now (gamelib split())
-            fs::remove(speedfix_file, ec);
-            if (!speedfix.empty()) write_text_atomic(speedfix_file, speedfix);
+            fs::remove(gen_ / "speedfix_main.pchtxt", ec);  // the 60 FPS patch's name before the other rates
+            for (const std::string rate : kSpeedfixRates) fs::remove(gen_ / ("speedfix" + rate + ".pchtxt"), ec);
+            for (const auto& [file, text] : speedfixes) write_text_atomic(file, text);
             for (int k = 0; k < 3; k++) {
                 const Mod& m = mods[k];
                 if (main_only && std::string(m.name) != "main") {
@@ -737,7 +834,8 @@ private:
                 ro.cancel = &cancel_;
                 const bool main = std::string(m.name) == "main";
                 if (main) ro.hooks_text = hooks_text;
-                if (main && !speedfix.empty()) ro.variant = str(speedfix_file);
+                if (main)
+                    for (const auto& [file, _] : speedfixes) ro.variants.push_back(str(file));
                 ro.log = [](const std::string& s) { log(s); };
                 ro.progress = [this, before, w = weight[k], name = m.name](uint64_t done, uint64_t total) {
                     progress(before + w * (total ? double(done) / double(total) : 1.0), name);
@@ -745,7 +843,8 @@ private:
                 progress(before, m.name);
                 rc::recompile(ro);
                 std::string profile = main && !hooks_path.empty() ? "--hooks " + hooks_path : "none";
-                if (main && !ro.variant.empty()) profile += " --variant " + str(speedfix_file);
+                if (main)
+                    for (const std::string& v : ro.variants) profile += " --variant " + v;
                 write_text_atomic(gen_ / m.name / "profile.txt", profile + "\n");
                 before += weight[k];
             }

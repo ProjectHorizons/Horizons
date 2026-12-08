@@ -124,14 +124,20 @@ std::string handheld(const std::string& v) { return v == "handheld" ? "1" : "0";
 std::string fsr(const std::string& v) { return v == "fsr" ? "1" : "0"; }
 std::string fps_cap(const std::string& v) { return v == "30" ? "30" : ""; }
 // "60native": the game's logic steps at 60 Hz too (games/acnh/native60.cpp, docs/NATIVE60.md).
-// "60": tmouh's SpeedFix (tools/setup_60fps.sh) rescales the game for 60 updates a second; without it, 60 presents a
-// second would run the game twice as fast, so "60" stays at 30 until it is installed.
-bool speedfix_installed() {
+// "45", "60", "120": tmouh's SpeedFix for that rate rescales the game for as many updates a second (the preparation
+// builds each into main and writes its parameter files into mods/speedfix<rate>); without it, more presents a second
+// would run the game faster, so the rate stays at 30 until it is installed. At 60 every frame is presented on its own
+// vsync; at 45 and 120 the SpeedFix's routine in main sets each frame's interval (1, 1, 2 vsyncs; 120 Hz ticks).
+bool speedfix_installed(const std::string& rate) {
     std::error_code ec;
-    return std::filesystem::is_directory(std::filesystem::u8path(plat::data_root() + "/mods/speedfix60/romfs"), ec);
+    const std::string dir = plat::data_root() + "/mods/speedfix" + rate + "/romfs";
+    return (rate == "45" || rate == "60" || rate == "120") &&
+           std::filesystem::is_directory(std::filesystem::u8path(dir), ec);
 }
-std::string speedfix(const std::string& v) { return v == "60" && speedfix_installed() ? "1" : ""; }
-std::string interval(const std::string& v) { return (v == "60" && speedfix_installed()) || v == "60native" ? "1" : ""; }
+std::string speedfix(const std::string& v) { return speedfix_installed(v) ? v : ""; }
+std::string interval(const std::string& v) {
+    return (v == "60" && speedfix_installed(v)) || v == "60native" ? "1" : "";
+}
 std::string native60(const std::string& v) { return v == "60native" ? "1" : ""; }
 // lsfg-vk is a Vulkan layer of its own. "off" says so: frame generation is on by default on Android.
 std::string framegen(const std::string& v) { return v == "builtin" ? "1" : v.empty() ? "" : "0"; }
@@ -357,8 +363,10 @@ void config_apply() {
     if (ConfigEntry* e = find("game.mods")) mods = e->value;
     if (game_lang == "pt-BR")
         mods = mods.empty() ? "ptbr" : (mods.find("ptbr") == std::string::npos ? mods + ",ptbr" : mods);
-    if (const char* sf = std::getenv("NX_SPEEDFIX"); sf && sf[0] == '1')  // its parameter files go with its code
-        mods = mods.empty() ? "speedfix60" : mods + ",speedfix60";
+    if (const char* sf = std::getenv("NX_SPEEDFIX"); sf && sf[0] && std::string(sf) != "0") {  // its parameter files go
+        const std::string mod = std::string("speedfix") + (std::string(sf) == "1" ? "60" : sf);  // with its code
+        mods = mods.empty() ? mod : mods + "," + mod;
+    }
     if (!mods.empty()) set_env_default("NX_MODS", mods);
     const size_t count = g_entries.size();
     lk.unlock();  // the clock reads the settings itself

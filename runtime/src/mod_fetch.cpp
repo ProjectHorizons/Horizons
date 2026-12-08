@@ -1,8 +1,7 @@
-// The two mods every player gets without doing anything (config.h mods_fetch): the pt-BR fan translation (mods/ptbr)
-// and the parameter files of tmouh's 60 FPS SpeedFix (mods/speedfix60, with the code the importer compiled into the
-// game). They come with the port: tools/bundle_mods.sh puts them in every package (beside the player, in
-// ProjectHorizons.app's Resources, in the APK's assets) with mods/bundle.txt, and the start copies them into the game
-// folder's mods/, where the runtime reads them.
+// The mod every player gets without doing anything (config.h mods_fetch): the pt-BR fan translation (mods/ptbr; the
+// SpeedFix's parameter files, mods/speedfix<rate>, are the preparation's). It comes with the port: tools/bundle_mods.sh
+// puts it in every package (beside the player, in ProjectHorizons.app's Resources, in the APK's assets) with
+// mods/bundle.txt, and the start copies it into the game folder's mods/, where the runtime reads it.
 //
 // bundle.txt: its first line is the bundle's version, the other lines the files (paths under mods/). The game folder's
 // mods/.bundle holds the version last copied there: a package with another version copies its files again (a fixed

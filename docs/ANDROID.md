@@ -25,7 +25,7 @@ XCI are ever used.
    and pick that folder (the app asks once for access to all files).
 4. The app sees the extracted files and opens *Prepare the game*: their check (version 3.0.3, the RomFS whole, what
    is wrong said there), the game folder it writes (`Project Horizons Game` beside the extracted one, another one
-   chosen, or the extracted folder itself, which saves the RomFS's 10 GB copy), the add-on's folder and the native 60 FPS.
+   chosen, or the extracted folder itself, which saves the RomFS's 10 GB copy), the add-on's folder and the native frame rates.
    *Start*.
 5. The preparation runs in the background with a notification (it has its own *Cancel*): it recompiles the game's
    code, converts the shaders, packs the RomFS and compiles the game's library for the phone with the zig the app

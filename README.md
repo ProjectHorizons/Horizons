@@ -45,8 +45,8 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
   host pointers.
 - **NVN to Vulkan**, with the game's Maxwell shaders translated offline to SPIR-V by Ryujinx's (Ryubing's) shader
   translator.
-- **Native 60 FPS** at the game's normal speed (tmouh's SpeedFix, built into the game's code when it is prepared),
-  wider aspect ratios (16:10, 21:9, 32:9, phone ratios), FSR 1, and on Windows FSR 3.1/4 and DLSS (DLAA).
+- **Native 45, 60 and 120 FPS** at the game's normal speed (tmouh's SpeedFix, built into the game's code when it is
+  prepared), wider aspect ratios (16:10, 21:9, 32:9, phone ratios), FSR 1, and on Windows FSR 3.1/4 and DLSS (DLAA).
 - **In-game settings screen** (F1, or Minus + Plus on a controller) in 12 languages.
 - **Controllers** (anything SDL3 recognises), remappable keyboard, the mouse as the touch screen, and **Party Play**
   (up to four controllers) on macOS and Linux.
@@ -85,7 +85,7 @@ blocks, none invalid) are complete, and the game plays from the opening to free 
 **Known issues**
 
 - Some villagers (birds) may render with part of the head black.
-- At 60 FPS, shooting down a balloon can crash the game: switch to 30 FPS for balloons.
+- Above 30 FPS, shooting down a balloon can crash the game: switch to 30 FPS for balloons.
 - Nintendo's online services are never used; use Nextendo Online or local play instead.
 
 **Platforms**

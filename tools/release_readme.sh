@@ -72,9 +72,10 @@ your saves (the "user" folder inside your game folder) before playing.
 4. Keep it handy
    $KEEP
 
-Brazilian Portuguese and 60 FPS: the first start copies the pt-BR fan translation and the files of the 60 FPS
-SpeedFix into your game folder (a few seconds, checked before use). Portuguese is then in the game's languages,
-and the game runs at 60 FPS at its normal speed. Without internet it starts normally and tries again the next day.
+Brazilian Portuguese: the first start copies the pt-BR fan translation into your game folder (a few seconds,
+checked before use). Portuguese is then in the game's languages. Without internet it starts normally and tries
+again the next day. 45, 60 and 120 FPS at the game's normal speed: Settings > Video > Frame rate, in a game folder
+prepared with the native frame rates (the default).
 
 New versions: the launcher looks for one when it opens and says so on its home page, with a button to download
 it (Settings: "Look for new versions" turns it off). The version in use is in the launcher's Settings and in the
@@ -130,7 +131,7 @@ fi
   echo "for its tables: LICENSE-capstone.txt, LICENSE-capstone-llvm.txt); and tmouh's \"ACNH 60 FPS + SpeedFix\" patches of"
   echo "main 3.0.3 (https://github.com/tmouh/acnh-60fps), unchanged, by tmouh, licensed CC BY-NC 4.0"
   echo "(https://creativecommons.org/licenses/by-nc/4.0/; SPEEDFIX.txt), with which the preparation recompiles main for"
-  echo "the native 60 FPS."
+  echo "the native 45, 60 and 120 FPS, and writes its parameter files from the game's own."
   echo
   echo "The fonts of the menus, built into the launcher and acnh: Fredoka (https://github.com/hafontia/Fredoka-One,"
   echo "OFL-Fredoka.txt), Nunito (https://github.com/googlefonts/nunito, OFL-Nunito.txt) and parts of Noto Sans SC and KR"

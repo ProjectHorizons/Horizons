@@ -297,9 +297,21 @@
           }
         },
         {
+          "label": "45 FPS",
+          "set": {
+            "video/frame_rate": "45"
+          }
+        },
+        {
           "label": "60 FPS",
           "set": {
             "video/frame_rate": "60"
+          }
+        },
+        {
+          "label": "120 FPS",
+          "set": {
+            "video/frame_rate": "120"
           }
         }
       ],

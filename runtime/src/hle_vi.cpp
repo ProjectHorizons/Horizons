@@ -52,6 +52,22 @@ uint64_t tick_period_ns() {
 
 void set_present_interval(int interval) { g_present_interval.store(interval, std::memory_order_relaxed); }
 
+// Presents per 60 Hz tick: 2 at 120 FPS (NX_SPEEDFIX=120), whose SpeedFix counts present intervals in 120 Hz ticks (its
+// routine in main asks for 1 per frame, 2 in the NES / SNES furniture games), else 1. Read at the first present, after
+// the loader has settled NX_SPEEDFIX.
+int presents_per_tick() {
+    static const int n = [] {
+        const char* e = std::getenv("NX_SPEEDFIX");
+        return e && std::atoi(e) == 120 ? 2 : 1;
+    }();
+    return n;
+}
+
+// A present interval's length
+uint64_t present_period_ns(int interval) {
+    return uint64_t(interval) * tick_period_ns() / uint64_t(presents_per_tick());
+}
+
 // Called right before an image is queued for display: it waits until the vblank before the one this image is due at
 // (the previous image's + interval ticks), so it shows exactly there; a late image shows at the next vblank.
 void vblank_hold() {
@@ -59,7 +75,7 @@ void vblank_hold() {
     if (!k || interval <= 0) return;
     static uint64_t last = 0;
     const uint64_t seen = g_vblanks.load(std::memory_order_acquire);
-    uint64_t due = last + uint64_t(interval) * uint64_t(k);
+    uint64_t due = last + std::max<uint64_t>(1, uint64_t(interval) * uint64_t(k) / uint64_t(presents_per_tick()));
     if (!last || due <= seen) due = seen + 1;
     if (due - 1 > seen) {
         std::unique_lock lk(g_vb_lock);

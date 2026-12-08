@@ -35,6 +35,8 @@
 
 namespace nx {
 uint64_t tick_period_ns();  // hle_vi.cpp: the display's measured 60 Hz tick
+uint64_t present_period_ns(int interval);  // hle_vi.cpp: a present interval's length (120 Hz ticks at 120 FPS)
+int presents_per_tick();  // hle_vi.cpp: 2 at 120 FPS, else 1
 void vblank_hold();  // hle_vi.cpp: waits for the vblank before the one the image is due at
 }
 
@@ -1567,7 +1569,7 @@ void slow_presents_check(uint64_t start, int interval, uint64_t shortest, int re
     last = start;
     if (repeats < 1 || shortest == UINT64_MAX) return slow.reset();
     const int hz = plat::display_refresh_hz();
-    if (slow.frame(took, uint64_t(interval) * tick_period_ns(), shortest, hz, repeats))
+    if (slow.frame(took, present_period_ns(interval), shortest, hz, repeats))
         log("nvn/vk: slow presents: the game at %.0f%% of its speed (interval %d), the display reported at %d Hz, each "
             "frame presented once and %d times more, the shortest of those %.2f ms on average (a refresh: %.2f ms; "
             "VSync, %zu images). To compare: video.vsync_pacing = 0 in config.ini", 100 * slow.speed(), interval, hz,
@@ -1659,7 +1661,8 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     // A display faster than the game: the frame again each refresh between two. Not with AMD frame generation, whose
     // own frame fills that refresh: a repeat would be a game frame to it, each waiting out its pacing.
     if (present_vsync_paced() && interval > 0 && !ffx_fg_on()) {
-        const int repeats = std::max(1, int(std::lround(double(interval) * plat::display_refresh_hz() / 60.0))) - 1;
+        const double refreshes = double(interval) * plat::display_refresh_hz() / (60.0 * presents_per_tick());
+        const int repeats = std::max(1, int(std::lround(refreshes))) - 1;
         const uint64_t start = plat::monotonic_ns();
         uint64_t shortest = UINT64_MAX, t = start;
         for (int k = 0; k < repeats && g_swapchain && !plat::window_minimized(); k++) {

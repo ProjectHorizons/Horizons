@@ -54,7 +54,9 @@ bool valid_id(const std::string& id) {
     return true;
 }
 
-bool is_managed(const std::string& id) { return id == "ptbr" || id == "speedfix60"; }
+bool is_managed(const std::string& id) {
+    return id == "ptbr" || id == "speedfix45" || id == "speedfix60" || id == "speedfix120";
+}
 
 fs::path mods_root(const std::string& data_root) { return u8_path(data_root) / "mods"; }
 
@@ -648,8 +650,8 @@ std::vector<ModInfo> list_mods(const std::string& data_root) {
         if (m.has_luau) read_luau(it->path(), m);
         m.enabled = enabled_set.count(id) != 0;
         m.managed = is_managed(id);
-        // Bundled mods ship their ExeFS for the console; Project Horizons has it built in (speedfix60: the recompiled
-        // variant), so nothing of theirs is unsupported.
+        // Managed mods ship their ExeFS for the console; Project Horizons has it built in (speedfix<rate>: the
+        // recompiled variants), so nothing of theirs is unsupported.
         m.has_exefs = !m.managed && (dir_has_exefs(it->path()) || fs::exists(it->path() / kExefsMark, ec));
         // What the RomFS holds: NookKit's patches, other files (Skyline's plugins are neither: never loaded).
         for (fs::recursive_directory_iterator f(romfs, ec), fend; !ec && f != fend && !(m.has_romfs && m.has_nookkit);

@@ -111,5 +111,5 @@ python3 tools/setup_acnh.py --game ~/ACNH-game      # or the setup alone (Window
 | Build | `private/acnh/build/acnh` (1 to 2 hours the first time) |
 
 `JOBS=<n>` sets the compile jobs, `FORCE=<stage>` redoes one stage (`game`, `recomp`, `shaders`, `harness`,
-`glyphs`), `SPIRV_VAL=1` checks every converted shader with `spirv-val` (slow). For native 60 FPS, run `tools/setup_60fps.sh` once: it downloads tmouh's SpeedFix and recompiles `main`
-with it.
+`glyphs`), `SPIRV_VAL=1` checks every converted shader with `spirv-val` (slow). For native 45, 60 and 120 FPS, run `tools/setup_60fps.sh` once: it writes tmouh's SpeedFix parameter files from your
+dump and recompiles `main` with its three patches.

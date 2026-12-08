@@ -154,7 +154,7 @@ VCODE=$(( ${VMAJ:-0} * 10000 + ${VMIN:-0} * 100 + ${VPAT:-0} ))
 echo "APK version $VNAME ($VCODE)"
 "$BT/aapt2" link -o "$OUT/base.apk" --manifest android/AndroidManifest.xml -I "$PLATFORM" "$OUT/res.zip" \
   --version-name "$VNAME" --version-code "$VCODE" --replace-version
-# The pt-BR translation and the SpeedFix files as assets, which the app copies into the game folder (mod_fetch.cpp).
+# The pt-BR translation as assets, which the app copies into the game folder (mod_fetch.cpp).
 rm -rf "${OUT:?}/assets"
 tools/bundle_mods.sh "$OUT/assets"
 # Mbed TLS is linked into the game library (Nextendo Online): Apache 2.0 asks for its licence text in the package.

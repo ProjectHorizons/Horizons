@@ -496,25 +496,29 @@ FastModule fast_module(const ModuleInfo* mi) {
 // ---- variants (VariantRegistrar, runtime.h) ---------------------------------------------------------------------
 
 struct Variant {
+    int index;
+    std::string name;
     const uint32_t* words;
     size_t count;
 };
-std::unordered_map<std::string, Variant>& variants() {
-    static std::unordered_map<std::string, Variant> v;
+std::unordered_map<std::string, std::vector<Variant>>& variants() {
+    static std::unordered_map<std::string, std::vector<Variant>> v;
     return v;
 }
 
 }  // namespace nx
 
-// Read by the dispatchers of the --variant functions; set by load_modules (after config.ini), before any guest code.
-extern "C" NX_GAME_API bool nx_variant_on = false;
+// Read by the dispatchers of the --variant functions: whose bodies run (VariantRegistrar's index, 0: the game's
+// own). Set by load_modules (after config.ini), before any guest code.
+extern "C" NX_GAME_API int nx_variant = 0;
 // NX_VARIANT_RANGE=<lo>-<hi> (hex module offsets): only the functions starting there take their patched bodies.
 extern "C" NX_GAME_API uint64_t nx_variant_lo = 0, nx_variant_hi = ~0ull;
 
 namespace nx {
 
-NX_GAME_API VariantRegistrar::VariantRegistrar(const char* module, const uint32_t* words, size_t count) {
-    variants()[module] = {words, count};
+NX_GAME_API VariantRegistrar::VariantRegistrar(const char* module, int index, const char* name, const uint32_t* words,
+                                               size_t count) {
+    variants()[module].push_back({index, name, words, count});
 }
 
 namespace {
@@ -528,12 +532,17 @@ void put_env(const char* name, const std::string& value) {
 }  // namespace
 
 void load_modules(const ModuleInfo* const* mods, size_t count, const std::string& data_dir) {
-    nx_variant_on = std::getenv("NX_SPEEDFIX") && std::getenv("NX_SPEEDFIX")[0] == '1';
-    // The SpeedFix's files without its code (a game folder whose main was compiled without the patch): 60 presents a
-    // second would run the game twice as fast, so it stays at 30 with its own parameters.
-    if (nx_variant_on && !variants().count("main")) {
-        log("loader: frame rate 60 asked, but this game's code has no SpeedFix: 30 fps");
-        nx_variant_on = false;
+    // NX_SPEEDFIX=<rate> (config.cpp: video.frame_rate 45, 60 or 120; 1 is 60): main's variant speedfix<rate>.
+    const char* sf = std::getenv("NX_SPEEDFIX");
+    const std::string rate = !sf || !sf[0] || std::string(sf) == "0" ? "" : std::string(sf) == "1" ? "60" : sf;
+    const Variant* chosen = nullptr;
+    if (auto it = variants().find("main"); !rate.empty() && it != variants().end())
+        for (const Variant& v : it->second)
+            if (v.name == "speedfix" + rate) chosen = &v;
+    // The SpeedFix's files without its code (a game folder whose main was compiled without the patch for this rate):
+    // more presents a second would run the game faster, so it stays at 30 with its own parameters.
+    if (!rate.empty() && !chosen) {
+        log("loader: frame rate %s asked, but this game's code has no SpeedFix for it: 30 fps", rate.c_str());
         put_env("NX_SPEEDFIX", "0");
         put_env("NX_PRESENT_INTERVAL", "2");
         if (const char* m = std::getenv("NX_MODS")) {
@@ -541,12 +550,13 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
             for (size_t at = 0; at <= list.size();) {
                 size_t end = std::min(list.find(',', at), list.size());
                 std::string one = list.substr(at, end - at);
-                if (!one.empty() && one != "speedfix60") kept += (kept.empty() ? "" : ",") + one;
+                if (!one.empty() && one != "speedfix" + rate) kept += (kept.empty() ? "" : ",") + one;
                 at = end + 1;
             }
             put_env("NX_MODS", kept);
         }
     }
+    nx_variant = chosen ? chosen->index : 0;
     if (const char* r = std::getenv("NX_VARIANT_RANGE")) {
         unsigned long long lo = 0, hi = 0;
         if (std::sscanf(r, "%llx-%llx", &lo, &hi) == 2) nx_variant_lo = lo, nx_variant_hi = hi;
@@ -574,12 +584,16 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
         if (auto it = variants().find(mi->name); it != variants().end()) {
             // NX_VARIANT_WORDS=0 / NX_VARIANT_CODE=0: one half only (bisecting).
             static const bool words = !(std::getenv("NX_VARIANT_WORDS") && std::getenv("NX_VARIANT_WORDS")[0] == '0');
-            if (nx_variant_on && words)
-                for (size_t k = 0; k + 1 < 2 * it->second.count; k += 2)
-                    std::memcpy(reinterpret_cast<void*>(mi->base + it->second.words[k]), &it->second.words[k + 1], 4);
-            log("loader: %s: variant %s (%zu words)", mi->name, nx_variant_on ? "on" : "off", it->second.count);
+            for (const Variant& v : it->second) {
+                if (v.index != nx_variant) continue;
+                if (words)
+                    for (size_t k = 0; k + 1 < 2 * v.count; k += 2)
+                        std::memcpy(reinterpret_cast<void*>(mi->base + v.words[k]), &v.words[k + 1], 4);
+                log("loader: %s: variant %s (%zu words)", mi->name, v.name.c_str(), v.count);
+            }
+            if (!nx_variant) log("loader: %s: %zu variants, all off", mi->name, it->second.size());
         }
-        if (!variant_code) nx_variant_on = false;  // the words are in; the functions keep their own bodies
+        if (!variant_code) nx_variant = 0;  // the words are in; the functions keep their own bodies
         vm_set(mi->base + mi->text, mi->text_size, kMemCode, 5);
         vm_set(mi->base + mi->ro, mi->ro_size, kMemCode, 1);
         vm_set(mi->base + mi->data, size - mi->data, kMemCodeData, 3);
@@ -650,7 +664,7 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
     }
     log("linked: %zu to HLE, %zu across modules, %zu unresolved", hle, linked, missing);
 #if defined(_WIN32) && defined(NX_GAME_DYNAMIC)
-    plat::game_set_variant(nx_variant_on, nx_variant_lo, nx_variant_hi);  // the DLL's own switch (game_abi.cpp)
+    plat::game_set_variant(nx_variant, nx_variant_lo, nx_variant_hi);  // the DLL's own switch (game_abi.cpp)
 #endif
     register_hle_call_overrides();
 }

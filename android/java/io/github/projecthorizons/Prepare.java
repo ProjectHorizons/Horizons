@@ -250,7 +250,7 @@ public class Prepare extends Activity {
                 box.addView(here);
             }
         }
-        CheckBox fps = checkBox(t("Native 60 FPS (tmouh's SpeedFix)", "60 FPS nativo (SpeedFix do tmouh)"), fps60);
+        CheckBox fps = checkBox(t("Native 45, 60 and 120 FPS (tmouh's SpeedFix)", "45, 60 e 120 FPS nativos (SpeedFix do tmouh)"), fps60);
         fps.setOnCheckedChangeListener((b, on) -> fps60 = on);
         box.addView(fps);
 

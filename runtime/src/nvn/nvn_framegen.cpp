@@ -302,11 +302,13 @@ void framegen_update() {
     bool on;
     if (const char* e = config_env_override("NX_FRAMEGEN")) on = e[0] == '1';
     else on = config_get("video.frame_gen", "off") == "builtin";
-    // 60 presents a second already (video.frame_rate = 60): nothing to fill in.
+    // 45, 60 or 120 presents a second already (video.frame_rate, the SpeedFix): its pacing is the game's own.
     const char* i = std::getenv("NX_PRESENT_INTERVAL");
-    if (on && i && std::atoi(i) == 1) {
+    const char* sf = std::getenv("NX_SPEEDFIX");
+    if (on && ((i && std::atoi(i) == 1) || (sf && std::atoi(sf) > 0))) {
         static bool logged = false;
-        if (!logged) log("nvn/fg: the game presents at 60 fps (NX_PRESENT_INTERVAL=1): frame generation off"), logged = true;
+        if (!logged) log("nvn/fg: the game presents at its native frame rate (SpeedFix): frame generation off");
+        logged = true;
         on = false;
     }
     if (on != g_fg_on.load(std::memory_order_relaxed)) log("nvn/fg: frame generation %s", on ? "on" : "off");

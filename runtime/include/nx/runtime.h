@@ -89,11 +89,12 @@ std::string describe(uint64_t addr);  // "sdk+0x1234 (symbol+0x10)"
 // ---- HLE ------------------------------------------------------------------------------------------------------
 
 using HleFn = void (*)(CPU&);
-// A module recompiled with --variant (prepare/recomp/recomp.cpp): the words its patch changes, (offset, word) pairs. When
-// nx_variant_on (NX_SPEEDFIX) the loader writes them into the module's image and the changed functions run their
-// patched bodies.
+// A module recompiled with --variant patches (prepare/recomp/recomp.cpp), one registrar each: the words the patch
+// changes, (offset, word) pairs, its number (nx_variant when its bodies run) and its name (its file's: "speedfix60").
+// The loader writes the words of the one NX_SPEEDFIX asks for into the module's image and sets nx_variant to its
+// number.
 struct VariantRegistrar {
-    VariantRegistrar(const char* module, const uint32_t* words, size_t count);
+    VariantRegistrar(const char* module, int index, const char* name, const uint32_t* words, size_t count);
 };
 
 struct HleRegistrar {

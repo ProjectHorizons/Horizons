@@ -58,23 +58,37 @@ void trace_sp(CPU& c, uint64_t pc) { g_api.trace_sp(c, pc); }
 void nx_hook(nx::CPU& c, uint64_t pc) { g_api.hook(c, pc); }
 bool nx_detour(nx::CPU& c, uint64_t pc) { return g_api.detour(c, pc); }
 
-// The native 60 FPS variant (recomp --variant): its words and switch live here, the DLL's own; the player reads the
-// words (nx_game_variant) before it maps the modules and sets the switch after it decides (nx_game_set_variant).
+// The native frame rate variants (recomp --variant, one per SpeedFix rate): their words and switch live here, the DLL's
+// own; the player reads the words (nx_game_variant) before it maps the modules and sets the switch after it decides
+// (nx_game_set_variant). An array, not a vector: the registrars are static objects of table.cpp, constructed in any
+// order with this file's.
 namespace {
-const char* g_variant_module = nullptr;
-const uint32_t* g_variant_words = nullptr;
+struct GameVariant {
+    const char* module;
+    int index;
+    const char* name;
+    const uint32_t* words;
+    size_t count;
+};
+GameVariant g_variants[8];
 size_t g_variant_count = 0;
 }  // namespace
-extern "C" NX_GAME_EXPORT bool nx_variant_on = false;
+extern "C" NX_GAME_EXPORT int nx_variant = 0;
 extern "C" NX_GAME_EXPORT uint64_t nx_variant_lo = 0, nx_variant_hi = ~0ull;
-nx::VariantRegistrar::VariantRegistrar(const char* module, const uint32_t* words, size_t count) {
-    g_variant_module = module, g_variant_words = words, g_variant_count = count;
+nx::VariantRegistrar::VariantRegistrar(const char* module, int index, const char* name, const uint32_t* words,
+                                       size_t count) {
+    if (g_variant_count < sizeof g_variants / sizeof *g_variants)
+        g_variants[g_variant_count++] = {module, index, name, words, count};
 }
-extern "C" NX_GAME_EXPORT size_t nx_game_variant(const char** module, const uint32_t** words) {
-    *module = g_variant_module, *words = g_variant_words;
-    return g_variant_module ? g_variant_count : 0;
+// The i-th variant: the count of its words, 0 past the last
+extern "C" NX_GAME_EXPORT size_t nx_game_variant(size_t i, const char** module, int* index, const char** name,
+                                                 const uint32_t** words) {
+    if (i >= g_variant_count) return 0;
+    const GameVariant& v = g_variants[i];
+    *module = v.module, *index = v.index, *name = v.name, *words = v.words;
+    return v.count;
 }
-extern "C" NX_GAME_EXPORT void nx_game_set_variant(bool on, uint64_t lo, uint64_t hi) {
-    nx_variant_on = on, nx_variant_lo = lo, nx_variant_hi = hi;
+extern "C" NX_GAME_EXPORT void nx_game_set_variant(int variant, uint64_t lo, uint64_t hi) {
+    nx_variant = variant, nx_variant_lo = lo, nx_variant_hi = hi;
 }
 #endif

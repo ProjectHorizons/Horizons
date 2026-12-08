@@ -111,7 +111,7 @@ cat > "$APP/Contents/Resources/MoltenVK_icd.json" <<'ICD'
     }
 }
 ICD
-# The pt-BR translation and the SpeedFix files (Resources: data, not code), which the player copies into the game
+# The pt-BR translation (Resources: data, not code), which the player copies into the game
 # folder (mod_fetch.cpp). Before the signature, which covers them.
 tools/bundle_mods.sh "$APP/Contents/Resources"
 # The preparation's tools, where the launcher and acnh_prepare look for them in the app (launcher/prepare_job.cpp,

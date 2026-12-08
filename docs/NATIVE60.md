@@ -2,17 +2,26 @@
 
 ## Current path: the SpeedFix
 
-tmouh's **ACNH 60 FPS + SpeedFix** (https://github.com/tmouh/acnh-60fps, CC BY-NC 4.0) rescales every per-update
-amount: 6,417 code and data words of `main` 3.0.3, 1,437 values in `romfs/Pack/StaticParam.pack` and three villager
-tables, each measured against the game at 30 FPS. Its patch of main is in `prepare/recomp/acnh/speedfix-3.0.3.pchtxt`
-(the preparation builds it in when *Native 60 FPS* is on); from a source build, `tools/setup_60fps.sh` downloads it
-into `private/` and recompiles main with it.
+tmouh's **ACNH 60 FPS + SpeedFix** (https://github.com/tmouh/acnh-60fps, CC BY-NC 4.0) v1.4.6 rescales every
+per-update amount for 45, 60 or 120 updates a second: 8,038, 6,826 and 7,084 code and data words of `main` 3.0.3,
+about 1,440 values in `romfs/Pack/StaticParam.pack` and three villager tables, each measured against the game at 30
+FPS. Its patches of main and its changes to the parameter files are in `prepare/recomp/acnh/` (`SPEEDFIX.md`): the
+preparation builds the three patches in when *Native frame rates* is on and writes the parameter files from the
+game's own RomFS into `mods/speedfix<rate>/`; from a source build, `tools/setup_60fps.sh` does the same.
 
-The recompiler builds the patch as a second body of every function it changes (`recomp --variant`): 974 functions
-get two bodies and a dispatcher (`nx_variant_on`, switched by `NX_SPEEDFIX`), and the 866 routines the patch puts in
-free space become functions of their own; the loader writes the data words into the module image when it is on. One
-build plays at 30 or 60 (`video.frame_rate = 60`; without the SpeedFix, 60 stays at 30). The hooks below are not used
-in this mode.
+The recompiler builds each patch as a body of its own of every function it changes (`recomp --variant`, once per
+patch): a function any patch changes gets the game's body, one for each patch that changes it and a dispatcher on
+`nx_variant` (the patch's number, set from `NX_SPEEDFIX`). The routines the patches put in free space become
+functions of their own; where two patches put different routines at one address, that function gets a body of each
+and a dispatcher too. The loader writes the chosen patch's data words into the module image. One build plays at 30,
+45, 60 or 120 (`video.frame_rate`; without the SpeedFix of a rate, that rate stays at 30). The hooks below are not
+used in this mode.
+
+Pacing: at 60 every frame is presented on its own 60 Hz vsync (`NX_PRESENT_INTERVAL=1`, which stands in for the
+SpeedFix's SDK patch). At 45 the patch's own routine in main sets each frame's present interval to 1, 1, 2 vsyncs (3
+frames per 4 refreshes of a 60 Hz screen). At 120 its routine sets 1 per frame, counted in 120 Hz ticks
+(`presents_per_tick`, runtime/src/hle_vi.cpp: an emulator shows it at a 200 % refresh rate); with VSync on, a 60 Hz
+screen holds it at 60 and the game at half its speed.
 
 Measured on an M1 from a day-2 save: walking left for 3 s (90 frames at 30, 180 at 60) ends at the same spot in both
 modes. The game's speed follows the frame rate, so where the computer cannot hold 60 the game slows down with it.
