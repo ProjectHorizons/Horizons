@@ -72,30 +72,6 @@ def draw(size, circle=False):
         (size, size), Image.LANCZOS)
 
 
-def draw_dodo(size, circle=False):
-    """The emblem, size px square: the tile with round corners, or a disc (Android's round icon). Drawn large and
-    reduced by a box filter."""
-    n = size * (16 if size < 256 else 8)
-    u = n / 16
-    im = Image.new('RGBA', (n, n), TILE + (0,))
-    d = ImageDraw.Draw(im)
-    if circle:
-        d.ellipse((u, u, 15 * u - 1, 15 * u - 1), fill=TILE + (255,))
-    else:
-        d.rounded_rectangle((u, u, 15 * u - 1, 15 * u - 1), radius=3 * u, fill=TILE + (255,))
-    for kind, color, path, width in SHAPES:
-        p = [(x * u, y * u) for x, y in points(path, 32)]
-        r = width * FIT[0] * 14 / 1024 * u / (1 if kind == 'dot' else 2)
-        if kind == 'fill':
-            d.polygon(p, fill=color + (255,))
-            continue
-        if kind == 'line':
-            d.line(p, fill=color + (255,), width=round(2 * r))
-        for x, y in p:  # a line's ends and joints are round
-            d.ellipse((x - r, y - r, x + r, y + r), fill=color + (255,))
-    return im.resize((size, size), Image.BOX)
-
-
 def svg_shapes():
     """The shapes, on a 1024 px tile."""
     out = []
