@@ -836,7 +836,7 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
     p_vkUpdateDescriptorSets(vk_device(), 2, w, 0, nullptr);
 
     Push p{};
-    // Host uv -> upright uv, undoing the clockwise turn the display applies (as vk_present.cpp).
+    // Host uv -> upright uv, undoing the clockwise turn the display applies.
     static const float kRot[4][6] = {{1, 0, 0, 1, 0, 0}, {0, -1, 1, 0, 0, 1}, {-1, 0, 0, -1, 1, 1}, {0, 1, -1, 0, 1, 0}};
     int r = g.transform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR    ? 1
             : g.transform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ? 2

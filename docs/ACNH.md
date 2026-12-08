@@ -21,7 +21,7 @@ are 3.0.3's. Derived files stay in `private/acnh/` (gitignored).
 | `sdk` | 0xb834e8 | 8 / 23,025 | nnSdk 20.5.4 with NVN 20.5.4 | `0x40_1000_0000` |
 | `subsdk0` | 0x552b88 | 663 / 9,446 | `NintendoSDK_movie` 20.5.4 (`nn::movie`) | `0x40_1800_0000` |
 
-`subsdk0` is new compared with Wonder: main imports `nn::movie` from it, so it is recompiled as a third module
+`subsdk0`: main imports `nn::movie` from it, so it is recompiled as a third module
 (`NX_HAS_SUBSDK0`, `runtime/src/main.cpp`). The three bases fit the runtime's 512 MiB module reservation.
 
 Imports of main + subsdk0 per service: libc 389, c++ 375, nn::audio 186, nn::os 103, nn::hid 60, nn::socket 38,
@@ -71,7 +71,7 @@ SARC archives.
 | `Shader/Park_UBER_All.Nin_NX_NVN.szs` | Yaz0 → SARC → FSHA → BNSH | 6,520 programs, the main material shader |
 | `Shader/Park_Proc.Nin_NX_NVN.release.szs` | Yaz0 → SARC → BAHS (agl) | |
 | `Shader/apkg.Nin_NX_NVN.release.szs` | Yaz0 → SARC → BNSH | |
-| `Effect/Park_{Idr,Static}.Nin_NX_NVN.szs` | Yaz0 → SARC → VFXB (`0x26`) → **GRSN / GRSC → FSHA** → BNSH | VFXB sections hold a shader *archive* here, not a bare BNSH as in Wonder |
+| `Effect/Park_{Idr,Static}.Nin_NX_NVN.szs` | Yaz0 → SARC → VFXB (`0x26`) → **GRSN / GRSC → FSHA** → BNSH | VFXB sections hold a shader *archive* here, not a bare BNSH |
 | `System/GSys/gsys_resource.Nin_NX_NVN.release.szs` | Yaz0 → SARC → BAHS | |
 | `Swkbd/shader/*_Nx.arc.szs` | Yaz0 → SARC → BNSH | the game's own software keyboard |
 | `Layout/*.Nin_NX_NVN.zs` | zstd → SARC → BNSH (`bgsh`) | 934 of 960 layouts |
@@ -99,7 +99,7 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
   - `guiTouchManager::update()` (main+31c3b60), the game's own touch support, reads `GetTouchScreenStates<16>`: a
     touch grabs the registered button under it (hit test over two layers, the second one for windows)
     and presses it when the touch ends with a sample carrying the End attribute (a touch that just disappears
-    cancels). It moves every touch 15 up (fingertip), which `touch_y_bias` undoes; the bulletin board's
+    cancels). It moves every touch 15 up (fingertip), which `kTouchYBias` (`hle_hid.cpp`) undoes; the bulletin board's
     handwriting reads the same function and does not, so it gets touches as they are. The design editor's canvas
     shares that code but never gets its touch buffer: it has no touch of its own. Registered: the software keyboard
     and the buttons of windows such as "Are you OK with ...?", which the game leaves out of reach (their window's

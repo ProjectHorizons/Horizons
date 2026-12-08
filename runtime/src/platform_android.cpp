@@ -1595,7 +1595,7 @@ static void open_home(android_app* app, const std::string& why) {
     jobject intent = env->NewObject(intentc, env->GetMethodID(intentc, "<init>", "()V"));
     env->CallObjectMethod(intent, env->GetMethodID(intentc, "setClassName",
                                                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
-                          env->NewStringUTF(nx::game::kInfo.android_package),
+                          env->NewStringUTF("io.github.projecthorizons"),
                           env->NewStringUTF("io.github.projecthorizons.Home"));
     env->CallObjectMethod(intent, env->GetMethodID(intentc, "putExtra",
                                                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
@@ -1632,7 +1632,7 @@ static void request_all_files_access(android_app* app) {
     app->activity->vm->AttachCurrentThread(&env, nullptr);
     jclass uric = env->FindClass("android/net/Uri");
     jobject uri = env->CallStaticObjectMethod(uric, env->GetStaticMethodID(uric, "parse", "(Ljava/lang/String;)Landroid/net/Uri;"),
-                                              env->NewStringUTF((std::string("package:") + nx::game::kInfo.android_package).c_str()));
+                                              env->NewStringUTF("package:io.github.projecthorizons"));
     jclass intentc = env->FindClass("android/content/Intent");
     jobject intent = env->NewObject(intentc, env->GetMethodID(intentc, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V"),
                                     env->NewStringUTF("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION"), uri);

@@ -18,12 +18,7 @@ namespace nx {
 void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
 void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 
-const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull,
-                                "io.github.projecthorizons", "private/acnh",
-                                0 /* main.npdm: no system resource */,
-                                // guiTouchManager::update (main+31c3b60) moves every touch 15 up: the UI then hits
-                                // what the mouse points at.
-                                15};
+const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull};
 
 namespace {
 
@@ -104,7 +99,5 @@ void game::after_init() {
     resource_sizes_install(*module_at(main_base()));
     mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
-void game::renderer_start() {}
-void game::first_frame() {}
 
 }  // namespace nx

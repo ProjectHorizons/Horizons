@@ -15,7 +15,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include <nx/game.h>
 #include <nx/guest.h>
 
 #include "kernel_state.h"
@@ -86,13 +85,12 @@ CPU& current_cpu() { return t_self->ctx; }
 
 uint64_t system_tick() { return plat::monotonic_ns() * 192 / 10000; }  // 19.2 MHz
 
-// The spin throttles below (a 0.5 ms nap for threads spinning on the tick or on yields) are on by default only for the
-// "hades" id: a job system that joins its workers by yielding in a loop would nap at every join. NX_SPIN_NAPS=0/1
-// overrides.
+// The spin throttles below (a 0.5 ms nap for threads spinning on the tick or on yields), with NX_SPIN_NAPS=1: off by
+// default, as a job system that joins its workers by yielding in a loop would nap at every join.
 static bool spin_naps() {
     static const bool on = [] {
-        if (const char* e = std::getenv("NX_SPIN_NAPS")) return e[0] == '1';
-        return std::strcmp(nx::game::kInfo.id, "hades") == 0;
+        const char* e = std::getenv("NX_SPIN_NAPS");
+        return e && e[0] == '1';
     }();
     return on;
 }
@@ -101,9 +99,7 @@ static bool spin_naps() {
 // Switch; on a phone it pins a big core and the heat lowers everyone's clocks. A thread asking again within 20 us, 50
 // times in a row, is spinning: let it sleep 0.5 ms (the loop keeps sub-millisecond precision against a 16.6 ms step).
 // Only with spin_naps(): job loops read the tick legitimately.
-std::atomic<uint64_t> g_tick_calls{0}, g_yield_calls{0}, g_sleep_calls{0};
 static void hle_get_system_tick(CPU& c) {
-    g_tick_calls.fetch_add(1, std::memory_order_relaxed);
     if (KThread* t = spin_naps() ? t_self : nullptr) {
         uint64_t now = plat::monotonic_ns();
         if (now - t->last_tick_call < 20'000) {
@@ -556,7 +552,6 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
         case 0x0B: {  // SleepThread(ns)
             int64_t ns = int64_t(c.x[0]);
             if (ns > 0) {
-                g_sleep_calls.fetch_add(1, std::memory_order_relaxed);
                 plat::sleep_ns(ns);
                 return;
             }
@@ -564,7 +559,6 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
             // each yield is a syscall on a real core (the network thread polls a flag this way and burned a whole
             // core, heating the phone). Past 32 yields in a row (each within 2 ms of the last), every yield sleeps
             // 0.5 ms until the thread does something else for a while.
-            g_yield_calls.fetch_add(1, std::memory_order_relaxed);
             KThread* t = t_self;
             uint64_t now = plat::monotonic_ns();
             if (now - t->last_yield > 2'000'000) t->yields = 0;

@@ -303,9 +303,7 @@ if(NX_TESTS AND NOT ANDROID)
                    runtime/src/nvn/nvn_spirv_reflect.cpp)
     target_compile_definitions(shader_cache_test PRIVATE NX_SHADERS_STANDALONE)
     target_include_directories(shader_cache_test PRIVATE runtime/src/nvn)
-    if(EXISTS "${CMAKE_SOURCE_DIR}/private/wonder/spirv")  # the game's own shaders: never in the repository
-        add_test(NAME shader_cache COMMAND shader_cache_test "${CMAKE_SOURCE_DIR}/private/wonder")
-    endif()
+    add_test(NAME shader_cache COMMAND shader_cache_test)
     add_executable(ldn_net_test tests/ldn_net_test.cpp)
     target_include_directories(ldn_net_test PRIVATE runtime/src)
     if(WIN32)
@@ -631,10 +629,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/nvn/nvn_mask_clear.cpp
     runtime/src/nvn/nvn_draw_trace.cpp
     runtime/src/nvn/nvn_parallel.cpp
-    runtime/src/vk_bridge.cpp
-    runtime/src/vk_swapchain.cpp
     runtime/src/vk_gen.cpp
-    runtime/src/vk_present.cpp
 )
 file(GLOB NX_GAME_SOURCES CONFIGURE_DEPENDS "${NX_GAME_DIR}/*.cpp")
 list(APPEND NX_RUNTIME_SOURCES ${NX_GAME_SOURCES})

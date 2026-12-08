@@ -10,16 +10,11 @@
 #include <string>
 #include <vector>
 
-#include <nx/game.h>
-
 #include "config.h"
 #include "touch_layout.h"
 
-// What touch_layout.cpp reads: the game's id and the settings (config.cpp's, without the file).
+// What touch_layout.cpp reads: the settings (config.cpp's, without the file).
 namespace nx {
-namespace game {
-const Info kInfo = {"acnh", "Animal Crossing: New Horizons", 0, "", ""};
-}
 
 static std::map<std::string, std::string> g_config;
 std::string config_get(const std::string& key, const std::string& fallback) {

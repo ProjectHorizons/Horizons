@@ -12,7 +12,6 @@
 #include <string>
 #include <vector>
 
-#include <nx/game.h>
 #include <nx/guest.h>
 #include <nx/runtime.h>
 
@@ -515,11 +514,16 @@ void GetTouchScreenState1(CPU& c) {
     fill_touch(as<TouchScreenState<1>>(c.x[0]));
 }
 
-// Whether the caller moves touches up by `by`: `sub wN, wN, #by` in its code, from the call to its first ret. Of ACNH's
-// two callers guiTouchManager does, the bulletin board's handwriting does not.
-bool moves_touches_up(uint64_t lr, uint32_t by) {
+// guiTouchManager::update (main+31c3b60) moves every touch this far up (the 1280x720 screen) to make up for the
+// fingertip: touches it reads are put as far down, so the UI hits what the mouse points at.
+constexpr uint32_t kTouchYBias = 15;
+
+// Whether the caller moves touches up by kTouchYBias: `sub wN, wN, #15` in its code, from the call to its first ret.
+// Of ACNH's two callers guiTouchManager does, the bulletin board's handwriting does not.
+bool moves_touches_up(uint64_t lr) {
+    const uint32_t by = kTouchYBias;
     const LoadedModule* m = module_at(lr);
-    if (!by || !m) return false;
+    if (!m) return false;
     const uint64_t end = std::min(lr + 0x800, m->base + m->size);
     for (uint64_t pc = lr; pc < end; pc += 4) {
         const uint32_t w = ld<uint32_t>(pc);
@@ -538,8 +542,7 @@ void GetTouchScreenStates16(CPU& c) {  // int (TouchScreenState<16>*, int count)
         c.x[0] = 0;
         return;
     }
-    const uint32_t bias = game::kInfo.touch_y_bias;
-    fill_touch(as<TouchScreenState<16>>(c.x[0]), moves_touches_up(c.x[30], bias) ? bias : 0);
+    fill_touch(as<TouchScreenState<16>>(c.x[0]), moves_touches_up(c.x[30]) ? kTouchYBias : 0);
     c.x[0] = 1;
 }
 

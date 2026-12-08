@@ -16,19 +16,13 @@
 #include <string>
 #include <atomic>
 #include <vector>
-#include <map>
 
 #include <nx/guest.h>
-#ifdef __linux__
-#include <dirent.h>
-#include <unistd.h>
-#endif
 
 #include "nvn.h"
 #include "nvn_ultrawide.h"
 #include "nvn_vk.h"
 #include "platform.h"
-#include "types/wonder.h"
 
 namespace nx {
 void svc_profile_mark(int role);
@@ -39,7 +33,6 @@ void svc_frame_take(uint64_t& total, uint64_t& top_ns, uint32_t& top_imm, uint64
 uint64_t display_period_ns();
 uint64_t tick_period_ns();               // the display's measured 60 Hz tick (hle_vi.cpp)
 void set_present_interval(int interval);  // for vblank_hold (hle_vi.cpp)
-extern std::atomic<uint64_t> g_tick_calls, g_yield_calls, g_sleep_calls;
 }
 namespace nx::nvn {
 
@@ -84,7 +77,7 @@ void submit_done() {
 }
 
 // Where the game waits for the replay: calls, the ones that blocked and for how long, per 600 presents; frame_ns is
-// this main-thread frame's blocked time, for the hitch lines (frame_time_probe).
+// this frame's blocked time, which the present takes out of the game thread's frame (frame_profile_on).
 struct WaitSite {
     const char* name;
     std::atomic<uint64_t> calls{0}, blocked{0}, ns{0}, frame_ns{0};
@@ -345,220 +338,7 @@ void WindowGetPresentInterval(CPU& c) {
     c.x[0] = w ? uint64_t(w->interval) : 1;
 }
 
-// Our governor over the game's (NX_GOVERNOR; on by default on Android unless NX_MAX_INTERVAL is set). The game's own
-// rule (below) locks 30 fps after 3 frames over 15.83 ms; at 30 fps a phone lowers its clocks, every frame then takes
-// longer, and it never leaves 30. This one holds 60 (the game's maximum clamped to 1) while it is kept: it watches the
-// main thread's loop period over 120-frame windows, and when two windows in a row had over 20% of their frames past
-// 20 ms (the game would run visibly slow; one window is a scene load), it hands the choice back to the game (30 fps at
-// the right speed) for a while, then tries 60 again, skipping the first 90 frames of a try (the clocks ramp up from the
-// 30-fps level). The wait doubles after each failed try (10 s, 20 s, ... 80 s) and resets once a try holds. Returns 1
-// (clamp) or 0.
-uint32_t governor_max(uint64_t now) {
-    static const bool on = [] {
-        const char* e = std::getenv("NX_GOVERNOR");
-#if defined(__ANDROID__)
-        return !(e && e[0] == '0');
-#else
-        return e && e[0] == '1';
-#endif
-    }();
-    if (!on) return 0;
-    static uint64_t last = 0, frames = 0, slow = 0, game_until = 0, warm_until = 0, backoff = 600, n = 0;
-    static int bad_windows = 0, held_windows = 0;
-    uint64_t period = last ? now - last : 0;
-    last = now;
-    n++;
-    if (n < game_until) return 0;
-    if (n == game_until) frames = slow = 0, bad_windows = 0, warm_until = n + 90;
-    if (n < warm_until) return 1;
-    frames++, slow += period > 20'000'000ull;
-    if (frames < 120) return 1;
-    bool held = slow * 5 <= frames;
-    if (!held || held_windows++ % 30 == 0)
-        log("nvn: governor: %llu of %llu frames over 20 ms%s", (unsigned long long)slow, (unsigned long long)frames,
-            held ? ": 60 fps holds" : bad_windows ? ": back to the game's choice" : " (once: still 60)");
-    frames = slow = 0;
-    if (held) {
-        bad_windows = 0, backoff = 600;
-        return 1;
-    }
-    held_windows = 0;
-    if (++bad_windows < 2) return 1;
-    game_until = n + backoff;
-    backoff = std::min<uint64_t>(backoff * 2, 4800);
-    return 0;
-}
-
-
-#ifdef __linux__
-// One line per 300 main-thread frames: wall time, CPU seconds used since the last line, % of one core, per thread.
-static std::map<std::string, uint64_t> g_runq_wait, g_runq_prev;
-static void cpu_log_tick() {
-    static int n = 0;
-    static uint64_t wall0 = 0;
-    static std::map<std::string, uint64_t> prev, prev_sys;
-    if (++n % 300) return;
-    uint64_t now = plat::monotonic_ns();
-    std::map<std::string, uint64_t> cur, cur_sys;
-    if (DIR* d = opendir("/proc/self/task")) {
-        while (dirent* e = readdir(d)) {
-            if (e->d_name[0] == '.') continue;
-            char path[96], buf[512];
-            snprintf(path, sizeof path, "/proc/self/task/%s/stat", e->d_name);
-            FILE* f = fopen(path, "r");
-            if (!f) continue;
-            size_t r = fread(buf, 1, sizeof buf - 1, f);
-            fclose(f);
-            buf[r] = 0;
-            char* lp = strchr(buf, '(');
-            char* rp = strrchr(buf, ')');
-            if (!lp || !rp) continue;
-            std::string name(lp + 1, rp);
-            unsigned long ut = 0, st = 0;
-            sscanf(rp + 2, "%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &ut, &st);
-            cur[name + "/" + e->d_name] = ut + st;
-            cur_sys[name + "/" + e->d_name] = st;
-            {  // schedstat: ns on a CPU, ns waiting on a run queue (ready but no CPU free), timeslices
-                snprintf(path, sizeof path, "/proc/self/task/%s/schedstat", e->d_name);
-                if (FILE* sf = fopen(path, "r")) {
-                    unsigned long long run = 0, wait = 0, slices = 0;
-                    if (fscanf(sf, "%llu %llu %llu", &run, &wait, &slices) == 3) g_runq_wait[name + "/" + e->d_name] = wait;
-                    fclose(sf);
-                }
-            }
-        }
-        closedir(d);
-    }
-    double tick = 1.0 / double(sysconf(_SC_CLK_TCK));
-    double dt = wall0 ? double(now - wall0) / 1e9 : 0;
-    std::string line;
-    double sum = 0;
-    for (auto& [k, v] : cur) {
-        double used = double(v - (prev.count(k) ? prev[k] : 0)) * tick;
-        sum += used;
-        if (dt > 0 && used / dt > 0.03) {
-            char b[96];
-            double sys = double(cur_sys[k] - (prev_sys.count(k) ? prev_sys[k] : 0)) * tick;
-            double wq = double(g_runq_wait[k] - g_runq_prev[k]) / 1e9;
-            snprintf(b, sizeof b, " %s=%.0f%%(sys %.0f, runq wait %.0f)", k.substr(0, k.find('/')).c_str(), 100 * used / dt, 100 * sys / dt, 100 * wq / dt);
-            line += b;
-        }
-    }
-    static uint64_t pt = 0, py = 0, ps = 0;
-    uint64_t t_ = g_tick_calls, y_ = g_yield_calls, s_ = g_sleep_calls;
-    if (dt > 0) log("cpu: per second: GetSystemTick %.0f, yield %.0f, SleepThread(ns>0) %.0f", double(t_ - pt) / dt, double(y_ - py) / dt, double(s_ - ps) / dt);
-    pt = t_, py = y_, ps = s_;
-    if (dt > 0) log("cpu: %.1f s wall, process %.0f%% of one core (%.2f cores);%s", dt, 100 * sum / dt, sum / dt, line.c_str());
-    prev = cur;
-    prev_sys = cur_sys;
-    g_runq_prev = g_runq_wait;
-    wall0 = now;
-}
-#else
-static void cpu_log_tick() {}
-#endif
-
-// The sead::GameFramework::procFrame_ override (main+e15ec) picks the interval every frame from frame_ticks: 2 when it
-// reaches 15.83 ms, locked after 3 slow frames, back to 1 after 15 fast ones. From that call site (lr main+e16ac, x19 =
-// the framework): a histogram of that time every 600 frames, and NX_MAX_INTERVAL=1 clamps the game's own maximum to 1.
-void frame_time_probe(CPU& c) {
-    const LoadedModule* m = module_at(c.x[30]);
-    if (!m || c.x[30] - m->base != 0xe16ac || !c.x[19]) return;
-    auto* fw = as<WonderFramework>(c.x[19]);
-    plat::perf_hint_thread();  // the game's main thread makes the frame too (ADPF)
-    plat::frame_thread_tick(1);
-    {
-        static thread_local bool marked = false;
-        if (!marked) marked = true, svc_profile_mark(1);
-        static uint64_t n = 0;
-        if (++n % 600 == 0) svc_profile_report(600, 1);
-    }
-    // NX_FPS_CAP=30 (the launcher's "FPS limit"): the game is held at its own 30 fps mode, interval 2, always. The
-    // game's logic steps by the interval it asked for, so the speed stays right; only the governors below are off.
-    // 60 or unset: the game's own behaviour (60 when it can, 30 when heavy) plus our governor.
-    static const bool cap30 = [] {
-        const char* e = std::getenv("NX_FPS_CAP");
-        bool on = e && std::atoi(e) > 0 && std::atoi(e) <= 30;
-        if (on) log("nvn: NX_FPS_CAP=%s: present interval held at 2 (30 fps)", e);
-        return on;
-    }();
-    if (cap30) {
-        c.x[1] = 2;
-        fw->intervals[0] = fw->intervals[1] = 2;
-    }
-    static const char* max_env = std::getenv("NX_MAX_INTERVAL");
-    static uint32_t game_max = 0;  // the game's own maximum, restored when the governor lets go
-    if (!game_max) game_max = fw->max_interval;
-    uint32_t max = cap30 ? 0 : max_env && std::atoi(max_env) >= 1 ? uint32_t(std::atoi(max_env)) : governor_max(plat::monotonic_ns());
-    if (!max && !max_env && game_max) fw->max_interval = game_max;
-    if (max >= 1) {
-        fw->max_interval = max;
-        for (uint32_t& interval : fw->intervals) interval = std::min(interval, max);
-        if (int(c.x[1]) > int(max)) c.x[1] = max;
-    }
-    // NX_FW_PROBE=1: which words of the framework object count with the frames.
-    static const bool fwprobe = std::getenv("NX_FW_PROBE") != nullptr;
-    if (fwprobe) {
-        static uint32_t prev[0xc0] = {};
-        static uint32_t changed[0xc0] = {}, sum[0xc0] = {};
-        static int n = 0;
-        for (int k = 0; k < 0xc0; k++) {
-            uint32_t v = reinterpret_cast<const uint32_t*>(fw)[k];
-            if (v != prev[k]) changed[k]++, sum[k] += v - prev[k];
-            prev[k] = v;
-        }
-        if (++n % 300 == 0) {
-            for (int k = 0; k < 0xc0; k++)
-                if (changed[k] > 150 && sum[k] < 100000)
-                    log("fwprobe: fw[0x%x] changed %u/300, sum of deltas %u, now %u", 4 * k, changed[k], sum[k], prev[k]);
-            memset(changed, 0, sizeof changed), memset(sum, 0, sizeof sum);
-        }
-        static uint64_t t0 = 0, ivsum = 0;
-        if (!t0) t0 = plat::monotonic_ns();
-        ivsum += uint32_t(c.x[1]);
-        if (n % 300 == 0)
-            log("fwprobe: %.2f s wall, %d frames, interval sum %llu, step %u", double(plat::monotonic_ns() - t0) / 1e9, n,
-                (unsigned long long)ivsum, fw->step);
-    }
-    // NX_CPU_LOG=1: process CPU use per 300 frames, total and by thread (Linux /proc).
-    static const bool cpulog = std::getenv("NX_CPU_LOG") != nullptr;
-    if (cpulog) cpu_log_tick();
-    static uint64_t bins[5] = {}, frames = 0;
-    double ms = double(fw->frame_ticks) / 19200.0;
-    // A main-thread frame over 33 ms: what it waited on, its CPU time, faults and switches since the last call, and
-    // how much of it a memory-guard read covered. NX_HITCH_LINES lines at most (300).
-    static int hitches = 0;
-    static const int max_hitches = std::getenv("NX_HITCH_LINES") ? std::atoi(std::getenv("NX_HITCH_LINES")) : 300;
-    static uint64_t cpu_prev = 0;
-    static long faults_prev[2] = {}, switches_prev[2] = {};
-    uint64_t cpu = 0, now = plat::monotonic_ns();
-    long faults[2], switches[2];
-    plat::thread_counters(cpu, faults, switches);
-    if (ms >= 33 && hitches < max_hitches && cpu_prev) {
-        hitches++;
-        uint64_t span = uint64_t(ms * 1e6);
-        log("hitch: frame %llu, main thread %.1f ms (cpu %.1f), blocked: sync %.1f, finish %.1f, invalidate %.1f, "
-            "finalize %.1f ms; faults %ld/%ld, switches %ld/%ld; guard read %.1f ms",
-            (unsigned long long)g_frame.load(), ms, double(cpu - cpu_prev) / 1e6,
-            double(g_wait_sites[0].frame_ns) / 1e6, double(g_wait_sites[1].frame_ns) / 1e6,
-            double(g_wait_sites[2].frame_ns) / 1e6, double(g_wait_sites[3].frame_ns) / 1e6, faults[0] - faults_prev[0],
-            faults[1] - faults_prev[1], switches[0] - switches_prev[0], switches[1] - switches_prev[1],
-            double(plat::memguard_overlap_ns(now > span ? now - span : 0, now)) / 1e6);
-    }
-    cpu_prev = cpu;
-    for (int k = 0; k < 2; k++) faults_prev[k] = faults[k], switches_prev[k] = switches[k];
-    for (WaitSite& w : g_wait_sites) w.frame_ns = 0;
-    bins[ms < 12 ? 0 : ms < 15.83 ? 1 : ms < 20 ? 2 : ms < 33 ? 3 : 4]++;
-    if (++frames % 600 == 0) {
-        log("nvn: main-thread frame time over 600 frames: <12 ms %llu, <15.8 %llu, <20 %llu, <33 %llu, more %llu",
-            (unsigned long long)bins[0], (unsigned long long)bins[1], (unsigned long long)bins[2],
-            (unsigned long long)bins[3], (unsigned long long)bins[4]);
-        for (auto& b : bins) b = 0;
-    }
-}
-
 void WindowSetPresentInterval(CPU& c) {
-    frame_time_probe(c);
     if (auto* w = get<Window>(c.x[0])) {
         int interval = forced_interval(int(c.x[1]));
         static int logged = 0;

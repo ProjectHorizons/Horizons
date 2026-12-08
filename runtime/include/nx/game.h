@@ -1,5 +1,5 @@
-// What the shared runtime asks of the game it is built for. Each game implements this in <game>/game.cpp
-// (CMake: -DNX_GAME=<game>); everything that only makes sense for one game lives there.
+// What the runtime asks of ACNH, which acnh/game.cpp answers; everything that only makes sense for the game lives in
+// acnh/.
 #pragma once
 
 #include <cstdint>
@@ -10,23 +10,10 @@ struct Info {
     const char* id;               // lowercase: CMake target, library, executable, log tag
     const char* title;            // for the player: window title, Android data folder
     uint64_t program_id;          // svcGetInfo(ProgramId)
-    const char* android_package;  // the APK's package (android/AndroidManifest.xml)
-    const char* pc_data_root;     // PC: where analysis/ and extract/ are ("private/acnh")
-    // main.npdm META +0x14. Non-zero enables nn::os virtual address memory (VammManager, SDK 16) over the alias
-    // region; svcGetInfo(SystemResourceSizeTotal) reports it.
-    uint64_t system_resource_size = 0;
-    // Added to the y of touches read with GetTouchScreenStates (the 1280x720 screen): a game that moves touches up
-    // to make up for the fingertip would miss where the mouse points by that much. Only for callers
-    // that do (hle_hid.cpp).
-    uint32_t touch_y_bias = 0;
 };
 extern const Info kInfo;
 
 // After the modules' static constructors, right before nnMain: patch globals, add virtual files.
 void after_init();
-// The game starts its renderer (vkCreateInstance): settings the engine may have reset while loading its config.
-void renderer_start();
-// The first frame was presented.
-void first_frame();
 
 }  // namespace nx::game
