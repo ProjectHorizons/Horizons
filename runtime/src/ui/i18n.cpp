@@ -377,7 +377,7 @@ const Entry kEn[] = {
     {"video.async_shaders", "Compile shaders in the background"},
     {"video.async_shaders.desc", "Experimental. Avoids freezes when something new appears, but some scenes can stay black or miss effects."},
     {"video.precompile_shaders", "Precompile shaders at start"},
-    {"video.precompile_shaders.desc", "Experimental. Compiles the shaders of every program in the game's files before the game starts: a longer start, fewer freezes when something new appears. Needs a game folder prepared with this version."},
+    {"video.precompile_shaders.desc", "Experimental. Compiles the shaders of every program in the game's files before the game starts: a longer start, fewer freezes when something new appears. NVIDIA only for now; needs a game folder prepared with this version."},
     {"video.thermal", "Thermal mode"},
     {"video.thermal.desc", "How warm the phone may get. Balanced: the lowest clocks that keep the frame rate. Cool: cooler, a few frames may come late. Performance: clocks as high as allowed."},
     {"video.thermal.performance", "Performance"},

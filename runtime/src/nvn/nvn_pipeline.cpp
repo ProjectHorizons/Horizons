@@ -1062,8 +1062,11 @@ void queue_program(const std::vector<const ShaderInfo*>& shaders) {  // under g_
 void precompile_programs() {
     static const bool on = std::getenv("NX_PRECOMPILE") && std::getenv("NX_PRECOMPILE")[0] == '1';
     if (!on) return;
-    if (!vk_pipeline_library_feature() || !pool().threads)
-        return log("nvn/vk: precompile: off, no pipeline libraries (VK_EXT_graphics_pipeline_library with fast linking)");
+    // Only where draws link their pipelines from stage libraries (NX_PIPE_LINK): elsewhere they build whole pipelines,
+    // which did not reuse these libraries' code (a ROG Ally, AMD, still built them in 30-170 ms), and enabling the
+    // extension for the precompile alone lost that device before its first swapchain.
+    if (!vk_pipeline_libraries() || !pool().threads)
+        return log("nvn/vk: precompile: off, draws do not link pipeline libraries on this GPU (NX_PIPE_LINK)");
     std::vector<std::pair<std::string, std::string>> pairs;
     if (FILE* f = plat::fopen_utf8(plat::data_root() + "/spirv/programs.tsv", "rb")) {
         char line[128];

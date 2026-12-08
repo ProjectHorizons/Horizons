@@ -72,7 +72,6 @@ VkSemaphore g_acquired = VK_NULL_HANDLE, g_rendered = VK_NULL_HANDLE;
 VkBool32 g_depth_clip_control = VK_FALSE;
 VkBool32 g_fragment_interlock = VK_FALSE;  // fragmentShaderPixelInterlock (vk_fragment_interlock)
 bool g_pipeline_libraries = false;         // vk_pipeline_libraries
-bool g_library_feature = false;            // vk_pipeline_library_feature
 bool g_object_motion = false;              // vk_object_motion
 bool g_dynamic_rendering = true;  // vkCmdBeginRendering usable (core 1.3 or VK_KHR_dynamic_rendering)
 // Intel's Windows driver of the 101.2xxx branch and older (Gen9, Skylake to Comet Lake: HD 530/620/630): it crashed in
@@ -405,19 +404,16 @@ bool init() {
         }
     }
     // Pipelines linked from their stages' libraries (nvn_pipeline.cpp). NX_PIPE_LINK=0/1; on by default on NVIDIA on
-    // Windows, the one driver it was measured on. NX_PRECOMPILE=1 enables the extension for its own stage builds only:
-    // the draws keep the whole pipelines they had.
+    // Windows, the one driver it was measured on.
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT fgpl{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
-    bool link_draws = false;
     {
         const char* e = std::getenv("NX_PIPE_LINK");
-        const char* pre = std::getenv("NX_PRECOMPILE");
 #ifdef _WIN32
-        link_draws = e ? e[0] == '1' : dprops.vendorID == 0x10de;
+        const bool want = e ? e[0] == '1' : dprops.vendorID == 0x10de;
 #else
-        link_draws = e && e[0] == '1';
+        const bool want = e && e[0] == '1';
 #endif
-        if ((link_draws || (pre && pre[0] == '1')) && has_extension(dext, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
+        if (want && has_extension(dext, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME) &&
             has_extension(dext, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME)) {
             VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT lp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT};
             VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -431,8 +427,7 @@ bool init() {
         }
     }
     p_vkGetPhysicalDeviceFeatures2(g_physical, &features);
-    g_library_feature = fgpl.graphicsPipelineLibrary == VK_TRUE;
-    g_pipeline_libraries = g_library_feature && link_draws;
+    g_pipeline_libraries = fgpl.graphicsPipelineLibrary == VK_TRUE;
     frob2.robustImageAccess2 = VK_FALSE;  // buffers only: what Maxwell's constant and storage reads need
     frob2.nullDescriptor = VK_FALSE;
     if (frob2.robustBufferAccess2 && !features.features.robustBufferAccess) frob2.robustBufferAccess2 = VK_FALSE;  // VUID
@@ -800,7 +795,6 @@ bool vk_depth_clip_control() { return g_depth_clip_control; }
 bool vk_fragment_interlock() { return g_fragment_interlock; }
 bool vk_object_motion() { return g_object_motion; }
 bool vk_pipeline_libraries() { return g_pipeline_libraries; }
-bool vk_pipeline_library_feature() { return g_library_feature; }
 bool vk_dynamic_rendering() { return g_dynamic_rendering; }
 bool vk_intel_windows_legacy() { return g_intel_windows_legacy; }
 const VkPhysicalDeviceFeatures& vk_features() { return g_features; }
