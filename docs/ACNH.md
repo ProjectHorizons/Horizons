@@ -95,7 +95,7 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
   ([docs/LOCAL_PLAY.md](LOCAL_PLAY.md)). Nintendo servers are never contacted.
 - **Touch / mouse:** the left mouse button over the picture is the touch screen (`runtime/src/hle_hid.cpp`; at another
   aspect its 1280x720 are the 16:9 UI in the middle, and positions beside it go past them), and a click is answered by
-  the game's two UI systems (`games/acnh/pointer.cpp`):
+  the game's two UI systems (`acnh/pointer.cpp`):
   - `guiTouchManager::update()` (main+31c3b60), the game's own touch support, reads `GetTouchScreenStates<16>`: a
     touch grabs the registered button under it (hit test over two layers, the second one for windows)
     and presses it when the touch ends with a sample carrying the End attribute (a touch that just disappears

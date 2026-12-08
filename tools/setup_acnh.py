@@ -577,7 +577,7 @@ def main():
 
     # ---- version ------------------------------------------------------------------------------------------------
     say("version")
-    # Main must be 3.0.3's (games/acnh/versions.txt): its hooks are games/acnh/hooks.txt.
+    # Main must be 3.0.3's (acnh/versions.txt): its hooks are acnh/hooks.txt.
     run([py, "-I", "tools/acnh_version.py", G])
     get = lambda k: subprocess.run([py, "-I", "tools/acnh_version.py", G, "--get", k], capture_output=True,
                                    text=True, cwd=ROOT).stdout.strip()

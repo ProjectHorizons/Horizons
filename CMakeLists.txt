@@ -57,12 +57,12 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
     endif()
 endif()
 
-# The game this build is for: games/<NX_GAME>/ holds what only that game needs (game.cpp: nx/game.h), the shared
+# The game this build is for: <NX_GAME>/ holds what only that game needs (game.cpp: nx/game.h), the shared
 # runtime is the rest. One build directory per game.
-set(NX_GAME "acnh" CACHE STRING "Game to build (a folder under games/)")
-set(NX_GAME_DIR "${CMAKE_SOURCE_DIR}/games/${NX_GAME}")
+set(NX_GAME "acnh" CACHE STRING "Game to build (its folder at the root)")
+set(NX_GAME_DIR "${CMAKE_SOURCE_DIR}/${NX_GAME}")
 if(NOT EXISTS "${NX_GAME_DIR}/game.cpp")
-    message(FATAL_ERROR "games/${NX_GAME}/game.cpp not found")
+    message(FATAL_ERROR "${NX_GAME}/game.cpp not found")
 endif()
 
 # Generated code of the game (acnh_recomp <nso> <gen dir>/<module> --name <module> --base ...). Never committed.

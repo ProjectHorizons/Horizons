@@ -268,7 +268,7 @@ std::string speedfix_for(const std::string& build_id) {
     return it == rc::acnh_data().end() ? "" : it->second;
 }
 
-// The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in Project Horizons (games/acnh/...).
+// The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in Project Horizons (acnh/...).
 void hooks_for(const std::string& build_id, std::string& text, std::string& repo_path) {
     std::istringstream in(rc::acnh_data().at("versions.txt"));
     std::string ln;

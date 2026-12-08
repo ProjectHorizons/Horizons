@@ -418,7 +418,7 @@ they do not. For another editor or folder, copy `.luaurc` and `types/` next to y
 definition files and turn the new type solver on (the old one gives up on `acnh.types`) and strict mode, as it finds most.
 
 A mod can have a `romfs/` next to `main.luau`. Its files need no ResourceSizeTable (one in it is ignored): the
-runtime answers for their sizes when the game loads them (`games/acnh/resource_sizes.cpp`). In a version of the game whose
+runtime answers for their sizes when the game loads them (the repository's `acnh/resource_sizes.cpp`). In a version of the game whose
 lookup that does not know, the mod's table is used.
 
 ## Where the data is from

@@ -25,7 +25,7 @@ using detail::u8;
 
 namespace {
 
-#include "prepare_versions.inc"  // kVersionsTxt: games/acnh/versions.txt, copied in by prepare/io/io.cmake
+#include "prepare_versions.inc"  // kVersionsTxt: acnh/versions.txt, copied in by prepare/io/io.cmake
 
 constexpr uint64_t kAocBase = kAcnhProgramId + 0x1000;  // add-ons: 01006F8002327xxx, xxx the index (hle_fs.cpp aoc/)
 constexpr uint64_t kUpdateId = kAcnhProgramId + 0x800;

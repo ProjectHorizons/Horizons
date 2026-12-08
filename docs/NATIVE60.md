@@ -23,12 +23,12 @@ routines chain into each other (one analysis pass per link: 51 passes), hence th
 ## Earlier path: instruction hooks (`NX_NATIVE60`)
 
 **Experimental and incomplete**: `video.frame_rate = 60native` (sets `NX_NATIVE60=1` and present interval 1) halves
-the step of each system whose step lives in one place, through instruction hooks (`games/acnh/native60.cpp`). The
+the step of each system whose step lives in one place, through instruction hooks (`acnh/native60.cpp`). The
 hooks do nothing without `NX_NATIVE60=1`. `NX_NATIVE60_TRACE=1` logs what each hook sees.
 
 The recompiler's `--hooks <file>` makes the generated code call `nx_hook(c, pc)` before each listed instruction, with
 the registers up to date in the context; a handler registered with `NX_HOOK(offset, fn)` (`runtime.h`) can read and
-change any of them. The list is `games/acnh/hooks.txt`. **Recompiling main without `--hooks` drops every hook**
+change any of them. The list is `acnh/hooks.txt`. **Recompiling main without `--hooks` drops every hook**
 silently.
 
 | Hook (main 3.0.3) | What it is | Step at 30 FPS |

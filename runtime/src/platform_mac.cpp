@@ -5,7 +5,7 @@
 // Anything that touches the window (creating it, its Metal view) is done there; the game's threads ask for it and
 // wait. Input is sampled on the main thread into a snapshot read_pad() copies.
 //
-// Data: NX_DATA_ROOT or games/<game>'s pc_data_root ("private/<game>"): analysis/{main,sdk}.bin, extract/romfs, user/.
+// Data: NX_DATA_ROOT or <game>/game.cpp's pc_data_root ("private/<game>"): analysis/{main,sdk}.bin, extract/romfs, user/.
 // Settings: NX_<KEY> environment variables, as on Windows.
 #include <dlfcn.h>
 #include <pthread.h>

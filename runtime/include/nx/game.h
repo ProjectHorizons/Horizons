@@ -1,4 +1,4 @@
-// What the shared runtime asks of the game it is built for. Each game implements this in games/<game>/game.cpp
+// What the shared runtime asks of the game it is built for. Each game implements this in <game>/game.cpp
 // (CMake: -DNX_GAME=<game>); everything that only makes sense for one game lives there.
 #pragma once
 
@@ -10,7 +10,7 @@ struct Info {
     const char* id;               // lowercase: CMake target, library, executable, log tag
     const char* title;            // for the player: window title, Android data folder
     uint64_t program_id;          // svcGetInfo(ProgramId)
-    const char* android_package;  // the APK's package (games/<game>/AndroidManifest.xml)
+    const char* android_package;  // the APK's package (android/AndroidManifest.xml)
     const char* pc_data_root;     // PC: where analysis/ and extract/ are ("private/<game>")
     // main.npdm META +0x14. Non-zero enables nn::os virtual address memory (VammManager, SDK 16) over the alias
     // region; svcGetInfo(SystemResourceSizeTotal) reports it.

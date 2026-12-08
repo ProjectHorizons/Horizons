@@ -1705,7 +1705,7 @@ extern "C" void android_main(android_app* app) {
     g_app = app;
     // Game data: Internal storage/<game title> (put there by the player, needs all-files access) or the app's own
     // external files folder (adb push).
-    // The folder picked on the home screen (games/<game>/java Home.java writes <files>/data_root.txt) comes first.
+    // The folder picked on the home screen (android/java/.../Home.java writes <files>/data_root.txt) comes first.
     g_native_lib_dir = native_library_dir(app);
     g_cache_dir = app->activity->internalDataPath ? app->activity->internalDataPath : "";
     std::string chosen;

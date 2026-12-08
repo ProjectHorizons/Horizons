@@ -57,7 +57,7 @@ const char* nso_segment_name(int segment);  // "text", "ro", "data"
 
 // The header of `data` (at least kNsoHeaderSize bytes); false when it is not an NSO.
 bool parse_nso_header(const uint8_t* data, size_t size, NsoHeader& out);
-// The build id: the module id's first 16 bytes in upper-case hex, as games/acnh/versions.txt lists them.
+// The build id: the module id's first 16 bytes in upper-case hex, as acnh/versions.txt lists them.
 std::string build_id_hex(const NsoHeader& h);
 
 // An LZ4 block (no frame) into exactly `cap` bytes: false when the data is malformed or gives another size.

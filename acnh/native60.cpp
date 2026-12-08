@@ -1,8 +1,8 @@
 // 60 fps with the game's own logic stepping at 60 Hz (video.frame_rate = 60native: NX_NATIVE60=1 with the present
 // interval at 1). ACNH advances every system by a fixed step per frame; here each system
-// whose step lives in one place gets half of it per frame, through instruction hooks (games/acnh/hooks.txt). What is
+// whose step lives in one place gets half of it per frame, through instruction hooks (acnh/hooks.txt). What is
 // covered and what is not: docs/NATIVE60.md. NX_NATIVE60_TRACE=1 logs what the hooks see (a few lines per site).
-// Addresses are 3.0.3's main where games/acnh/hooks.txt confirms them (the hooked instructions and their functions);
+// Addresses are 3.0.3's main where acnh/hooks.txt confirms them (the hooked instructions and their functions);
 // the other main+ addresses below were measured on 3.0.2, parts of whose code sit 0x10 lower: check them in 3.0.3.
 #include <atomic>
 #include <cstdlib>

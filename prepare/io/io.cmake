@@ -3,9 +3,9 @@
 # images (nso.h), and the packs (romfs_pak.h, spirv_pak.h). Plain C++20 and stdio, no game data: it builds for Android
 # as for the desktop. NSP and XCI files are decrypted with the keys the player gives (package.cpp, Mbed TLS's AES).
 
-# games/acnh/versions.txt into the library (the known build ids of main), rewritten only when it changes.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/games/acnh/versions.txt")
-file(READ "${CMAKE_SOURCE_DIR}/games/acnh/versions.txt" NX_PREPARE_VERSIONS)
+# acnh/versions.txt into the library (the known build ids of main), rewritten only when it changes.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/acnh/versions.txt")
+file(READ "${CMAKE_SOURCE_DIR}/acnh/versions.txt" NX_PREPARE_VERSIONS)
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/prepare_io/prepare_versions.inc"
      CONTENT "static const char kVersionsTxt[] = R\"nxv(@NX_PREPARE_VERSIONS@)nxv\";\n" @ONLY)
 

@@ -80,7 +80,7 @@ uint64_t rd64(const uint8_t* p) { return uint64_t(rd32(p)) | uint64_t(rd32(p + 4
 
 // ---- the game folder -----------------------------------------------------------------------------------------
 
-// The build of main the project supports (games/acnh/versions.txt: the first 16 bytes of main's ModuleId, at 0x40 of
+// The build of main the project supports (acnh/versions.txt: the first 16 bytes of main's ModuleId, at 0x40 of
 // the NSO).
 constexpr const char* kBuild303 = "FF1D1C05670DB6021C85B624A710B963";
 

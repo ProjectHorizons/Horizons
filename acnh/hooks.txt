@@ -1,5 +1,5 @@
 # Instructions of main 3.0.3 (build id FF1D1C05670DB6021C85B624A710B963) that call the runtime first (recomp --hooks).
-# The NX_HOOK handlers are in games/acnh/*.cpp and runtime/src. Recompile main after changing this list
+# The NX_HOOK handlers are in acnh/*.cpp and runtime/src. Recompile main after changing this list
 # (tools/setup_acnh.py does when the file is newer than the generated code).
 38b2b44  # gsys model animation update (main+38b2b10): fmul s8, s1, s0 (native60.cpp)
 3a09414  # VfxMgr::calc (main+3a09210): the call to nn::vfx::System::Calculate (native60.cpp)

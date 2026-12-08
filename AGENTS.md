@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Project Horizons runs Animal Crossing: New Horizons natively: `prepare/recomp` recompiles the game's AArch64 code to C++, `runtime/` provides the Switch services and the NVN-to-Vulkan/Metal renderer, `games/acnh/` holds the game-specific hooks. Read `README.md` and `docs/ACNH.md` before larger changes.
+Project Horizons runs Animal Crossing: New Horizons natively: `prepare/recomp` recompiles the game's AArch64 code to C++, `runtime/` provides the Switch services and the NVN-to-Vulkan/Metal renderer, `acnh/` holds the game-specific hooks. Read `README.md` and `docs/ACNH.md` before larger changes.
 
 ## Evidence over guesswork
 

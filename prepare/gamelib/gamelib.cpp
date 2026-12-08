@@ -560,7 +560,7 @@ const char* const kToolchainFault = "the toolchain files the preparation carries
 
 // The revision written beside each library (rev.txt), the Importer's numbering continued. A library below
 // first_good_revision is built again: raise both when the recompiler or the hooks change the generated code (6: main
-// 3.0.3's amiibo camp gate hooks, games/acnh/hooks.txt; 7: the arm64 targets without RCPC).
+// 3.0.3's amiibo camp gate hooks, acnh/hooks.txt; 7: the arm64 targets without RCPC).
 constexpr int kRevision = 7;
 static int first_good_revision(const std::string& target) {
     return target == "android-arm64" || target == "macos-arm64" ? 7 : 6;

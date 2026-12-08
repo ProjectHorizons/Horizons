@@ -1,4 +1,4 @@
 # The build of ACNH's main the project supports, by build id (the first 16 bytes of main's ModuleId, NSO header 0x40;
 # tools/acnh_version.py prints it): build id, version, the hooks of main for that build (instructions that call the
 # runtime first). Any other build is refused: update 3.0.3 is needed.
-FF1D1C05670DB6021C85B624A710B963  3.0.3  games/acnh/hooks.txt
+FF1D1C05670DB6021C85B624A710B963  3.0.3  acnh/hooks.txt

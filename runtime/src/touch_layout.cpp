@@ -311,7 +311,7 @@ void touch_stick_rest(float aspect, bool mirrored, float& x, float& y, float& r)
 }
 
 // ACNH answers touches in its UI: the software keyboard, menus, dialogue choices, the design editor
-// (games/acnh/pointer.cpp). The other games do not.
+// (acnh/pointer.cpp). The other games do not.
 bool touch_screen_enabled() {
     static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
     return acnh && config_get_bool("input.touch_screen", true);

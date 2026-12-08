@@ -23,7 +23,7 @@ converted again.
 |---|---|
 | `prepare/` | The game folder's preparation: the recompiler (`prepare/recomp/`, C++), the game's library built with zig ([prepare/README.md](../prepare/README.md)) |
 | `runtime/` | The shared runtime: Horizon kernel, services, `nn::*` HLE, NVN to Vulkan, settings UI, platform layers |
-| `games/acnh/` | ACNH-specific code: engine hooks for 3.0.3 (`hooks.txt`), `versions.txt` |
+| `acnh/` | ACNH-specific code: engine hooks for 3.0.3 (`hooks.txt`), `versions.txt` |
 | `launcher/` | The launcher: preparation, file checks, setup pipeline, home page |
 | `android/` | The Android app (Java) |
 | `modkit/` | The Luau modding kit ([modkit/README.md](../modkit/README.md)) |
@@ -51,8 +51,8 @@ converted again.
    pointer is a host pointer. Branches become `goto`, jump tables `switch`, and indirect calls go through a lookup
    table. Guest registers live in C++ locals inside a function (`prepare/recomp/regcache.cpp`), so the host compiler keeps
    them in registers. AArch64 AES instructions map to AES-NI where the CPU has it.
-2. **Hooks.** `games/acnh/hooks.txt` lists instructions of main 3.0.3 that call the runtime first (native 60 FPS,
-   wide screens, the mouse, amiibo); their handlers are the `NX_HOOK`s in `games/acnh/` and `runtime/src/`.
+2. **Hooks.** `acnh/hooks.txt` lists instructions of main 3.0.3 that call the runtime first (native 60 FPS,
+   wide screens, the mouse, amiibo); their handlers are the `NX_HOOK`s in `acnh/` and `runtime/src/`.
 3. **SDK and system.** `sdk` (libc, libc++, `nn::os`, `nn::fs`, ...) and `subsdk0` (`nn::movie`) are recompiled too.
    The runtime is the dynamic loader and a minimal Horizon kernel, and replaces `nn::*` functions by name: file
    system and saves in host folders, input through SDL3, audio, and libvpx for the movies.

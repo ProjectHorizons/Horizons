@@ -424,7 +424,7 @@ void uw_scan(uint64_t present) {
 // The game draws its views through sead::PerspectiveProjection objects (acnh_types.h). Its vtable is
 // main+0x4a65608 (with NX_UW_SCAN every {fovy, sin, cos, tan, 16/9} on the heap sits 0xB0 into an object with that
 // vptr); its slot 11, doUpdateMatrix (main+37e5968), makes the projection matrix from near, tan(fovy / 2), aspect and
-// offset whenever the object is dirty. An instruction hook on its first instruction (games/acnh/hooks.txt, x0 = this)
+// offset whenever the object is dirty. An instruction hook on its first instruction (acnh/hooks.txt, x0 = this)
 // sets the aspect to k * 16/9 before the matrix is made: the Hor+ view (same vertical field of view, wider horizontal);
 // a narrower picture (k < 1) also gets a taller field of view, tan(fovy' / 2) = tan(fovy / 2) / k (Vert+). The fields
 // are rewritten, not only the matrix, so the game's own getters (culling) agree with it. The objects the hook has seen

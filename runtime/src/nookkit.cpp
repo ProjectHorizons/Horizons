@@ -9,7 +9,7 @@
 // known for 3.0.3 only. Here none of those is hooked and no file is written: when the RomFS mounts, each file a
 // patch touches is rebuilt in memory from the game's own (or a LayeredFS mod's) and served instead as a virtual file
 // (hle_fs.cpp), on every version of the game. The game sizes the buffers of these files from
-// System/Resource/ResourceSizeTable.srsizetable (a few hundred bytes to spare): games/acnh/resource_sizes.cpp answers
+// System/Resource/ResourceSizeTable.srsizetable (a few hundred bytes to spare): acnh/resource_sizes.cpp answers
 // for them; in a build whose lookup it does not know, the entry of a file that grew is raised here, in memory.
 //
 // Each kind loads its files in name order within a mod, mods from the last listed to the first, so the first listed

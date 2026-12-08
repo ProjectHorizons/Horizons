@@ -122,7 +122,7 @@ std::string raise_rstb(const std::string& table, const std::map<std::string, int
 // this much or less), by the table's name for it ("Model/X.Nin_NX_NVN") and its file, as it is in the RomFS.
 int64_t resource_size(const std::string& name, const std::string& file);
 
-// The game looks sizes up through it (games/acnh/resource_sizes.cpp): the table is left as it is
+// The game looks sizes up through it (acnh/resource_sizes.cpp): the table is left as it is
 extern bool resource_sizes_hooked;
 
 // For tests/nookkit_test.cpp: the msbt files of an archive that do not rebuild to the same bytes (-1: the archive
