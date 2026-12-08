@@ -65,6 +65,8 @@ const char* kUsage =
     "                      ExeFS and the RomFS, in either order; or one .nx or .nup file (a decrypted dump with its\n"
     "                      updates and add-ons), unpacked into --out's extract/; or .nsp and .xci files (the base\n"
     "                      game, update 3.0.3 and add-ons, also as --dlc), decrypted with --prod-keys and --title-keys\n"
+    "  --update FILE       the update 3.0.3 NSP, beside a GAME that is the base game's NSP or XCI (ignored without\n"
+    "                      GAME: a folder prepared before holds it)\n"
     "  --prod-keys FILE    your prod.keys (Lockpick_RCM), to read NSP and XCI files\n"
     "  --title-keys FILE   your title.keys, for an NSP or XCI file with no ticket\n"
     "  --exefs DIR         the extracted ExeFS (main, sdk, subsdk0, main.npdm)\n"
@@ -83,6 +85,7 @@ const char* kUsage =
     "  --jobs N            compile jobs (default: the cores, as many as the memory holds)\n"
     "  --x86-level v2|v3   the level of the x86-64 platforms' code: v3 (AVX2, FMA: Intel Haswell, AMD Zen and newer)\n"
     "                      or v2 (SSE4.2: older processors); default: this computer's processor's\n"
+    "  --dlc, --update, --prod-keys and --title-keys also take their value joined: --prod-keys=FILE\n"
     "  --progress          lines for a program that starts this one: \"progress 0.42 what is being done\" (0 to 1, at\n"
     "                      least every 30 s; recomplauncher.json)\n"
     "\n"
@@ -200,15 +203,21 @@ int main(int argc_, char** argv_) {
     const int argc = int(argv.size());
     prep::Options o;
     std::string platforms = "this";
-    std::vector<std::string> exefs, romfs;
+    std::vector<std::string> exefs, romfs, updates;
     bool progress = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
-        // --dlc=DIR, one argument: a program that starts this one leaves it out whole when there is no add-on
-        const bool joined = a.rfind("--dlc=", 0) == 0;
-        const std::string joined_value = joined ? a.substr(6) : std::string();
-        if (joined) a = "--dlc";
+        // --dlc=DIR, --update=FILE, --prod-keys=FILE, --title-keys=FILE, one argument: a program that starts this one
+        // (recomplauncher.json) leaves it out whole when the player picked no such file
+        bool joined = false;
+        std::string joined_value;
+        for (const std::string opt : {"--dlc", "--update", "--prod-keys", "--title-keys"}) {
+            if (a.rfind(opt + "=", 0) != 0) continue;
+            joined = true, joined_value = a.substr(opt.size() + 1), a = opt;
+            break;
+        }
         auto value = [&]() -> std::string {
+            if (joined) return joined_value;
             if (i + 1 >= argc) usage_error(a + " needs a value");
             return argv[++i];
         };
@@ -221,7 +230,7 @@ int main(int argc_, char** argv_) {
             romfs.push_back(value());
         } else if (a == "--dlc") {
             // DIR or DIR:index (the last ':' followed by digits only: a Windows drive's "C:\" is no index)
-            std::string v = joined ? joined_value : value();
+            std::string v = value();
             if (v.empty()) usage_error("--dlc needs a folder");
             int index = -1;
             const size_t c = v.rfind(':');
@@ -232,6 +241,9 @@ int main(int argc_, char** argv_) {
             }
             o.dlc.push_back(v);
             o.dlc_index.push_back(index);
+        } else if (a == "--update") {
+            updates.push_back(value());
+            if (updates.back().empty()) usage_error("--update needs a file");
         } else if (a == "--prod-keys") {
             o.probe.prod_keys = value();
         } else if (a == "--title-keys") {
@@ -275,6 +287,9 @@ int main(int argc_, char** argv_) {
         if (exefs.empty() || romfs.empty()) usage_error("--exefs and --romfs go together");
         o.inputs = {exefs[0], romfs[0]};
     }
+    // The update's NSP beside the base game's NSP or XCI; without the game (prepared again from --out, the copy gone)
+    // the game folder already holds it.
+    if (!o.inputs.empty()) o.inputs.insert(o.inputs.end(), updates.begin(), updates.end());
     // No game files, and a game folder prepared before: again from what it holds (as the launcher's Prepare again).
     if (o.inputs.empty() && !o.out.empty() && !o.in_place) {
         std::error_code ec;
