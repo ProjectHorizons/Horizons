@@ -5,7 +5,8 @@
 //       (--glsl: Vulkan GLSL text instead of SPIR-V, to read what the translator made or compare backends)
 //   spirv_harness --batch <extracted dir> --out <dir> [--jobs 2] [--limit N] [--no-val] [--no-retry] [--debug-mode] [--target-env vulkan1.2]
 //       every distinct code block named in any manifest.tsv under <extracted dir>; writes <hash>.spv, results.tsv
-//       (one line per block) and summary.txt (counts, exceptions and translator messages grouped by text)
+//       (one line per block), programs.tsv (the vertex + pixel pairs) and summary.txt (counts, exceptions and
+//       translator messages grouped by text)
 //   spirv_harness --extract <romfs dir> <main.bin> --out <shaders_extracted dir> [--jobs N] [--full] [--all-models]
 //       (extract/): extracts the game's shader blocks itself
 //   spirv_harness --prepare <romfs dir> <main.bin> --out <shaders_extracted dir> --spirv <dir> [--jobs N] [--full] [--all-models] [--batch options]
@@ -221,6 +222,29 @@ namespace SpirvHarness
             return jobs.Values.ToList();
         }
 
+        // The graphics programs of the game's files: a vertex block and the pixel block of the same program (a manifest
+        // id is <program>/<stage>), one "vs<TAB>fs" line per distinct pair. The runtime builds their stages before the
+        // game draws with them (nvn_pipeline.cpp, precompile_programs).
+        static void WritePrograms(string root, string path)
+        {
+            Dictionary<(string, string), (string Vs, string Fs)> programs = new();
+            foreach (string manifest in Directory.EnumerateFiles(root, "manifest.tsv", SearchOption.AllDirectories))
+                foreach (string line in File.ReadLines(manifest).Skip(1))
+                {
+                    string[] f = line.Split('\t');
+                    int slash = f[0].LastIndexOf('/');
+                    if (slash < 0 || (f[1] != "vertex" && f[1] != "pixel")) continue;
+                    var key = (manifest, f[0].Substring(0, slash));
+                    programs.TryGetValue(key, out var p);
+                    programs[key] = f[1] == "vertex" ? (f[10], p.Fs) : (p.Vs, f[10]);
+                }
+            var pairs = programs.Values.Where(p => p.Vs != null).Select(p => $"{p.Vs}\t{p.Fs ?? ""}").Distinct()
+                                .OrderBy(x => x, StringComparer.Ordinal);
+            using StreamWriter w = new(path) { NewLine = "\n" };
+            w.WriteLine("vs\tfs");
+            foreach (string p in pairs) w.WriteLine(p);
+        }
+
         static int Batch(string[] args)
         {
             string root = args[1];
@@ -271,6 +295,7 @@ namespace SpirvHarness
 
             List<Result> all = results.OrderBy(r => r.Group).ThenBy(r => r.Hash).ToList();
             WriteResults(Path.Combine(outDir, "results.tsv"), all);
+            WritePrograms(root, Path.Combine(outDir, "programs.tsv"));
             string summary = Summarize(all, total.Elapsed, validate ? targetEnv : null);
             File.WriteAllText(Path.Combine(outDir, "summary.txt"), summary);
             Console.Write(summary);

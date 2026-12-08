@@ -69,6 +69,7 @@ VkDevice vk_device();
 bool vk_depth_clip_control();
 bool vk_fragment_interlock();
 bool vk_pipeline_libraries();  // VK_EXT_graphics_pipeline_library with fast linking, enabled (nvn_pipeline.cpp)
+bool vk_pipeline_library_feature();  // the same extension, enabled for NX_PRECOMPILE's stage builds only, or both
 bool vk_object_motion();  // the GPU has what nvn_spirv_motion.cpp's patch needs
 // The core features the device was created with (all the GPU has): depthClamp, depthBiasClamp, depthBounds, ...
 const VkPhysicalDeviceFeatures& vk_features();

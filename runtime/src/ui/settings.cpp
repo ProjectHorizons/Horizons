@@ -1381,6 +1381,8 @@ void page_video() {
     row("video.async_shaders", "video.async_shaders.desc", [&](float w) { toggle("video.async_shaders", true, w); });
 #else
     row("video.async_shaders", "video.async_shaders.desc", [&](float w) { toggle("video.async_shaders", false, w); });
+    row("video.precompile_shaders", "video.precompile_shaders.desc",
+        [&](float w) { toggle("video.precompile_shaders", false, w); });
 #endif
 #if defined(__ANDROID__)
     // Read live (thermal.cpp): no restart.

@@ -221,7 +221,7 @@ void device_compat_module(const ShaderInfo* s, std::vector<uint32_t>& code) {
 // `alpha_func`, `alpha_ref`: NVN's alpha test in the fragment module (nvn_spirv_alpha.cpp; func 0 none).
 VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, uint32_t unwritten = 0, bool scaled = false,
                          uint32_t alpha_func = 0, float alpha_ref = 0, uint32_t inst_binding = 0, uint32_t inst_step = 0,
-                         bool clamp = false, bool motion = false) {
+                         bool clamp = false, bool motion = false, bool cached = true) {
     std::lock_guard module_lock(g_module_lock);
     static std::map<std::tuple<const ShaderInfo*, std::string, uint32_t, bool, uint32_t, float, uint64_t, bool, bool>, VkShaderModule> cache;
     // The integer-vertex-input patch (skinned models' bone indices; without it Metal refuses every character's
@@ -229,8 +229,9 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
     static const char* int_env = std::getenv("NX_INT_ATTRIBS");
     static const bool off = int_env && int_env[0] == '0';
     std::string k = kinds && !off ? std::string(reinterpret_cast<const char*>(kinds), 16) : std::string(16, '\0');
-    auto& m = cache[{s, k, unwritten, scaled, alpha_func, alpha_func ? alpha_ref : 0.0f, uint64_t(inst_binding) << 32 | inst_step,
-                     clamp, motion}];
+    VkShaderModule fresh = VK_NULL_HANDLE;  // not cached: the caller destroys it (precompile_programs)
+    auto& m = !cached ? fresh : cache[{s, k, unwritten, scaled, alpha_func, alpha_func ? alpha_ref : 0.0f,
+                                       uint64_t(inst_binding) << 32 | inst_step, clamp, motion}];
     if (!m) {
         const uint64_t module_t0 = plat::monotonic_ns();
         bool is_patched = false;
@@ -1051,6 +1052,74 @@ void queue_program(const std::vector<const ShaderInfo*>& shaders) {  // under g_
     };
     enqueue(t, true);
 }
+
+// NX_PRECOMPILE=1 (experiment): before the game draws, both stage libraries of every program in the game's files
+// (spirv/programs.tsv, written by spirv_harness), with the state a draw does not change the stage's code with left at
+// its default. They are destroyed again: what is kept is the driver's compiled code, in the pipeline cache, which the
+// game's own libraries of those stages then find (stage_task). Blocks the first submit; logged as it goes.
+void precompile_programs() {
+    static const bool on = std::getenv("NX_PRECOMPILE") && std::getenv("NX_PRECOMPILE")[0] == '1';
+    if (!on) return;
+    if (!vk_pipeline_library_feature() || !pool().threads)
+        return log("nvn/vk: precompile: off, no pipeline libraries (VK_EXT_graphics_pipeline_library with fast linking)");
+    std::vector<std::pair<std::string, std::string>> pairs;
+    if (FILE* f = plat::fopen_utf8(plat::data_root() + "/spirv/programs.tsv", "rb")) {
+        char line[128];
+        while (std::fgets(line, sizeof line, f)) {
+            std::string l(line);
+            while (!l.empty() && (l.back() == '\n' || l.back() == '\r')) l.pop_back();
+            size_t tab = l.find('\t');
+            if (tab != std::string::npos && l.compare(0, tab, "vs") != 0) pairs.emplace_back(l.substr(0, tab), l.substr(tab + 1));
+        }
+        std::fclose(f);
+    }
+    if (pairs.empty()) return log("nvn/vk: precompile: no %s/spirv/programs.tsv", plat::data_root().c_str());
+    const uint64_t t0 = plat::monotonic_ns();
+    // Kept until exit: shared_layout remembers its layouts by these pointers.
+    static std::map<std::string, std::unique_ptr<ShaderInfo>> stages;
+    auto stage = [&](const std::string& hash) -> const ShaderInfo* {
+        if (hash.empty()) return nullptr;
+        auto& s = stages[hash];
+        if (!s) s = shader_from_spirv(hash);
+        return s.get();
+    };
+    const uint16_t motion = temporal_object_motion_active();
+    std::vector<std::shared_ptr<PipeTask>> tasks;
+    for (const auto& [v, f] : pairs) {
+        PipelineKey key;
+        std::memset(&key, 0, sizeof key);
+        key.vs = stage(v), key.fs = stage(f), key.motion = motion;
+        if (!key.vs || key.vs->stage != ShaderStage::Vertex || (!f.empty() && (!key.fs || key.fs->stage != ShaderStage::Fragment)))
+            continue;
+        auto t = std::make_shared<PipeTask>();
+        t->other = [key]() -> VkPipeline {
+            std::vector<const ShaderInfo*> shaders{key.vs};
+            if (key.fs) shaders.push_back(key.fs);
+            std::unique_ptr<PipeBuild> b = prepare_graphics_pipeline(key, shared_layout(shaders).second);
+            for (uint32_t k = 0; k < b->nstages; k++) {
+                const auto& mr = b->modules[k];
+                b->stages[k].module = module_of(mr.s, mr.has_kinds ? mr.kinds : nullptr, mr.unwritten, mr.scaled, mr.alpha_func,
+                                                mr.alpha_ref, mr.inst_binding, mr.inst_step, mr.clamp, mr.motion, false);
+            }
+            for (VkGraphicsPipelineLibraryFlagsEXT part : {VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT,
+                                                           VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT})
+                if (VkPipeline p = library(*b, part)) p_vkDestroyPipeline(vk_device(), p, nullptr);
+            for (uint32_t k = 0; k < b->nstages; k++)
+                if (b->stages[k].module) p_vkDestroyShaderModule(vk_device(), b->stages[k].module, nullptr);
+            return VK_NULL_HANDLE;
+        };
+        enqueue(t);
+        tasks.push_back(std::move(t));
+    }
+    log("nvn/vk: precompile: %zu programs of %zu (%zu stages read in %.1f s), on %u threads", tasks.size(), pairs.size(),
+        stages.size(), double(plat::monotonic_ns() - t0) / 1e9, pool().threads);
+    for (size_t i = 0; i < tasks.size(); i++) {
+        tasks[i]->wait();
+        if ((i + 1) % 1000 == 0 || i + 1 == tasks.size())
+            log("nvn/vk: precompile: %zu/%zu, %.1f s", i + 1, tasks.size(), double(plat::monotonic_ns() - t0) / 1e9);
+    }
+    pipeline_cache_save();
+}
 }  // namespace
 
 void pipeline_program_bound(const std::vector<const ShaderInfo*>& shaders) {
@@ -1070,6 +1139,7 @@ void build_bound_programs() {
     if (!first) return;
     first = false;
     pipeline_cache();  // made here, before any worker needs it
+    precompile_programs();
     std::lock_guard lk(g_bound_lock);
     g_device_ready = true;
     if (pool().threads)

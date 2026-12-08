@@ -324,6 +324,18 @@ Cache& cache() {
     return c;
 }
 
+void load_resources(Cache& k) {  // under k.lock
+    if (k.resources_loaded) return;
+    k.resources_loaded = true;
+    std::string dir = plat::data_root() + "/spirv/", text;
+    if (read_whole(dir + "results.tsv", text))
+        log("nvn: %zu shader records from %sresults.tsv", parse_results_tsv(text, k.resources), dir.c_str());
+    else if (read_spirv("results.tsv", text))
+        log("nvn: %zu shader records from spirv.pak", parse_results_tsv(text, k.resources));
+    else
+        log("nvn: no %sresults.tsv: storage buffers of translated shaders cannot be bound", dir.c_str());
+}
+
 }  // namespace
 
 const ShaderInfo* shader_by_hash(const std::string& hash) {
@@ -349,16 +361,7 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
     std::lock_guard lk(k.lock);
     if (auto it = k.by_hash.find(hash); it != k.by_hash.end()) return it->second.get();
     std::string dir = plat::data_root() + "/spirv/";
-    if (!k.resources_loaded) {
-        k.resources_loaded = true;
-        std::string text;
-        if (read_whole(dir + "results.tsv", text))
-            log("nvn: %zu shader records from %sresults.tsv", parse_results_tsv(text, k.resources), dir.c_str());
-        else if (read_spirv("results.tsv", text))
-            log("nvn: %zu shader records from spirv.pak", parse_results_tsv(text, k.resources));
-        else
-            log("nvn: no %sresults.tsv: storage buffers of translated shaders cannot be bound", dir.c_str());
-    }
+    load_resources(k);
     std::unique_ptr<ShaderInfo>& slot = k.by_hash[hash];
     std::string bytes;
     if (!read_spirv(hash, bytes) || bytes.size() % 4 || bytes.empty()) {
@@ -406,6 +409,30 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
     info->spirv = std::vector<uint32_t>();
     slot = std::move(info);
     return slot.get();
+}
+
+std::unique_ptr<ShaderInfo> shader_from_spirv(const std::string& hash) {
+    Cache& k = cache();
+    std::string resources;
+    {
+        std::lock_guard lk(k.lock);
+        load_resources(k);
+        if (auto it = k.resources.find(hash); it != k.resources.end()) resources = it->second;
+    }
+    std::string bytes;
+    if (!read_spirv(hash, bytes) || bytes.size() % 4 || bytes.empty()) return nullptr;
+    auto info = std::make_unique<ShaderInfo>();
+    info->hash = hash;
+    std::vector<uint32_t> words(bytes.size() / 4);
+    std::memcpy(words.data(), bytes.data(), bytes.size());
+    if (!reflect_spirv(words.data(), words.size(), info->refl)) return nullptr;
+    std::vector<HarnessResource> list;
+    if (!resources.empty() && !(parse_harness_resources(resources, list) && apply_harness(info->refl, list)))
+        return nullptr;
+    info->stage = info->refl.stage;
+    info->depth_pass = info->stage == ShaderStage::Fragment && writes_depth_pass_yellow(words);
+    if (std::lock_guard lk(g_hdr_lock); g_hdr_replaced.count(hash)) info->hdr_replacement = true;
+    return info;  // spirv left empty: shader_spirv reads it back from the .spv when a module is made
 }
 
 std::vector<uint32_t> shader_spirv(const ShaderInfo* s) {
