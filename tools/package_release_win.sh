@@ -57,13 +57,13 @@ get dlss/bin/nvngx_dlss.dll "$DLSS_URL/lib/Windows_x86_64/rel/nvngx_dlss.dll"
 
 echo "== launcher and player (clang-cl)"
 # Configured every time: CMake looks for the FidelityFX and DLSS SDKs when it configures.
-cmake -S . -B "$BUILD" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNX_GAME=acnh \
+cmake -S . -B "$BUILD" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
         -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON \
         "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
 # the player alone again for x86-64-v2
 echo "== player for CPUs without AVX2"
-cmake -S . -B "$BUILD-v2" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DNX_GAME=acnh \
+cmake -S . -B "$BUILD-v2" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
         -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON -DNX_LAUNCHER=OFF \
         -DNX_X86_LEVEL=v2 "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
 cmake --build "$BUILD-v2" --target acnh
@@ -91,8 +91,10 @@ CRT=$(ls -d "$(cygpath -u "$VCToolsRedistDir")"/x64/Microsoft.VC*.CRT | head -1)
 cp "$CRT"/vcruntime140*.dll "$CRT"/msvcp140*.dll "$R/"  # msvcp140_1 too (the player's <memory_resource>)
 # Each DLL the executables import is a system one or beside them.
 for exe in "$R/acnh.exe" "$R/acnh_compat.exe" "$R/Project Horizons Launcher.exe" "$R/acnh_prepare.exe"; do
-    for dll in $(MSYS_NO_PATHCONV=1 dumpbin /nologo /dependents "$(cygpath -w "$exe")" | tr -d '\r' |
-                 awk '/^ +[^ ]+\.(dll|DLL)$/ {print $1}'); do
+    deps=$(MSYS_NO_PATHCONV=1 dumpbin /nologo /dependents "$(cygpath -w "$exe")" | tr -d '\r')
+    # Every executable imports kernel32: without it dumpbin failed, and an empty list would pass the check below.
+    grep -qix ' *kernel32\.dll' <<<"$deps" || { echo "dumpbin listed no imports of $exe"; exit 1; }
+    for dll in $(awk '/^ +[^ ]+\.(dll|DLL)$/ {print $1}' <<<"$deps"); do
         case "${dll,,}" in api-ms-win-*|kernel32.dll|user32.dll|shell32.dll|imm32.dll|winmm.dll|dxgi.dll|ole32.dll|\
                            psapi.dll|advapi32.dll|gdi32.dll|setupapi.dll|version.dll|oleaut32.dll|ws2_32.dll|bcrypt.dll) continue ;; esac
         ls "$R" | grep -qix "$dll" || { echo "$exe imports $dll, which is not in the package"; exit 1; }

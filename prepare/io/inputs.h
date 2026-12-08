@@ -98,7 +98,7 @@ struct ProbeResult {
     std::string npdm;                 // main.npdm
     uint64_t program_id = 0;          // its ACI0's
     std::string build_id;             // main's
-    std::string version;              // main's, from games/acnh/versions.txt; "" when not listed
+    std::string version;              // main's, from acnh/versions.txt; "" when not listed
     RomfsInfo romfs;
     std::vector<DlcInfo> dlc;
     std::vector<Message> messages;
@@ -117,7 +117,7 @@ struct ProbeOptions {
     // copy that stopped half way). 0 turns the check off.
     uint64_t expect_files = 93000;
     uint64_t expect_bytes = 9400000000ull;
-    std::string versions_text;  // games/acnh/versions.txt's text; "" the copy built into the library
+    std::string versions_text;  // acnh/versions.txt's text; "" the copy built into the library
     std::string prod_keys, title_keys;  // NSP and XCI files: the player's keys files (Lockpick_RCM's)
 };
 

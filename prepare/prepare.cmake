@@ -51,7 +51,7 @@ set(NX_GL_INC "${CMAKE_BINARY_DIR}/prepare_gamelib")
 file(WRITE "${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_DATA}")
 configure_file("${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_INC}/gamelib_data.inc" COPYONLY)
 
-# gamelib/hot/<build id>.txt: the functions each game spends its time in (gamelib.cpp: kHotLists; none so far).
+# gamelib/hot/<build id>.txt: the functions each build of main spends its time in (gamelib.cpp: kHotLists; none so far).
 file(GLOB NX_GL_HOT_FILES "${NX_PREPARE_DIR}/gamelib/hot/*.txt")
 set(NX_GL_HOT_ARGS "")
 foreach(f ${NX_GL_HOT_FILES})

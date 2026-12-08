@@ -1,4 +1,4 @@
-// Drawn touch controls: the per-game button layout (touch_layout.cpp).
+// Drawn touch controls: ACNH's button layout (touch_layout.cpp).
 #pragma once
 
 #include <cstddef>

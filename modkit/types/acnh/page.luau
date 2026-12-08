@@ -1,4 +1,4 @@
--- games/acnh/ui.luau's pages and lists, for editors
+-- acnh/ui.luau's pages and lists, for editors
 local types = require("./types")
 
 type Control = types.Control

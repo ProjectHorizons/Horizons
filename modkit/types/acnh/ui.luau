@@ -1,4 +1,4 @@
--- games/acnh/ui.luau, for editors
+-- acnh/ui.luau, for editors
 local pages = require("./pages")
 local types = require("./types")
 

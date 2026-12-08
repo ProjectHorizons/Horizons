@@ -19,7 +19,7 @@
 #include "types/module.h"
 
 #ifdef NX_GAME_DYNAMIC
-// Android: the modules' tables are in lib<game>_game.so, loaded by the platform before boot (platform_android.cpp).
+// Android: the modules' tables are in libacnh_game.so, loaded by the platform before boot (platform_android.cpp).
 namespace nx::plat {
 const nx::ModuleInfo* game_module(const char* name);
 [[noreturn]] void game_longjmp(uint64_t buf, uint64_t val);
@@ -192,7 +192,7 @@ static void nn_main(CPU& c) {
 
 // longjmp(buf, val): unwinds the host stack to the recompiled function that called setjmp on buf.
 #ifdef NX_GAME_DYNAMIC
-// Thrown inside lib<game>_game.so, where the setjmp frames catch it: the type must be that library's own.
+// Thrown inside libacnh_game.so, where the setjmp frames catch it: the type must be that library's own.
 static void long_jmp(CPU& c) { plat::game_longjmp(c.x[0], uint32_t(c.x[1])); }
 #else
 static void long_jmp(CPU& c) { throw LongJmp{c.x[0], uint32_t(c.x[1])}; }

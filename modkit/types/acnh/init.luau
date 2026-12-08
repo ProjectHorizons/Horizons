@@ -1,4 +1,4 @@
--- games/acnh/acnh.luau, for editors
+-- acnh/acnh.luau, for editors
 local classes = require("@self/classes")
 local events = require("@self/events")
 local types = require("@self/types")

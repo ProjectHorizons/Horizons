@@ -502,8 +502,8 @@ bool make_dirs(const std::string& path) {
 
 void log_line(const char* line) { __android_log_write(ANDROID_LOG_INFO, nx::game::kInfo.id, line); }
 
-// ---- the game's code: lib<game>_game.so from the game folder ---------------------------------------------------
-// The APK holds no game code. The player's computer builds the recompiled game as lib<game>_game.so
+// ---- the game's code: libacnh_game.so from the game folder ---------------------------------------------------
+// The APK holds no game code. The player's computer builds the recompiled game as libacnh_game.so
 // (tools/android/build_android.sh) and it goes into the game folder with the data. Shared storage cannot hold code that
 // runs (noexec), so it is copied into the app's own folder first, again whenever it changes.
 
@@ -1575,13 +1575,8 @@ void request_immersive() { ui_thread_request(kUiBars); }
 
 }  // namespace
 
-// Frames presented so far, for the launcher's FPS counter (GameActivity.nativeFrames, in the game's own process).
-extern "C" JNIEXPORT jlong JNICALL Java_io_github_belmantegu_wonderrecomp_GameActivity_nativeFrames(JNIEnv*, jclass) {
-    return jlong(nx::g_frame.load());
-}
-
 // The home screen (android/java/.../Home.java) checks the game folder the player picked with this before starting
-// the game: "" when lib<game>_game.so loads from it, else why not.
+// the game: "" when libacnh_game.so loads from it, else why not.
 extern "C" JNIEXPORT jstring JNICALL Java_io_github_projecthorizons_Home_nativeLoadGame(JNIEnv* env, jclass, jstring folder,
                                                                                   jstring files) {
     auto str = [&](jstring js) {
@@ -1600,7 +1595,7 @@ static void open_home(android_app* app, const std::string& why) {
     jobject intent = env->NewObject(intentc, env->GetMethodID(intentc, "<init>", "()V"));
     env->CallObjectMethod(intent, env->GetMethodID(intentc, "setClassName",
                                                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
-                          env->NewStringUTF(nx::game::kInfo.android_package),
+                          env->NewStringUTF("io.github.projecthorizons"),
                           env->NewStringUTF("io.github.projecthorizons.Home"));
     env->CallObjectMethod(intent, env->GetMethodID(intentc, "putExtra",
                                                    "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
@@ -1637,7 +1632,7 @@ static void request_all_files_access(android_app* app) {
     app->activity->vm->AttachCurrentThread(&env, nullptr);
     jclass uric = env->FindClass("android/net/Uri");
     jobject uri = env->CallStaticObjectMethod(uric, env->GetStaticMethodID(uric, "parse", "(Ljava/lang/String;)Landroid/net/Uri;"),
-                                              env->NewStringUTF((std::string("package:") + nx::game::kInfo.android_package).c_str()));
+                                              env->NewStringUTF("package:io.github.projecthorizons"));
     jclass intentc = env->FindClass("android/content/Intent");
     jobject intent = env->NewObject(intentc, env->GetMethodID(intentc, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V"),
                                     env->NewStringUTF("android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION"), uri);
@@ -1710,7 +1705,7 @@ extern "C" void android_main(android_app* app) {
     g_app = app;
     // Game data: Internal storage/<game title> (put there by the player, needs all-files access) or the app's own
     // external files folder (adb push).
-    // The folder picked on the home screen (games/<game>/java Home.java writes <files>/data_root.txt) comes first.
+    // The folder picked on the home screen (android/java/.../Home.java writes <files>/data_root.txt) comes first.
     g_native_lib_dir = native_library_dir(app);
     g_cache_dir = app->activity->internalDataPath ? app->activity->internalDataPath : "";
     std::string chosen;

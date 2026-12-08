@@ -1,5 +1,5 @@
 // nx_prepare_io on synthetic inputs only (no game data): NSOs built here (LZ4 literal runs and a match, right and
-// wrong SHA-256, the real 3.0.3 build id from games/acnh/versions.txt), fake main.npdm, RomFS trees, the layouts the
+// wrong SHA-256, the real 3.0.3 build id from acnh/versions.txt), fake main.npdm, RomFS trees, the layouts the
 // emulators write; and the packs, compared byte for byte with tools/pack_romfs.py's and tools/pack_spirv.py's and read
 // back as runtime/src/hle_fs.cpp and nvn_shaders.cpp read them. Exit 0 when all pass.
 // usage: prepare_io_test <source dir> [python]
@@ -1034,7 +1034,7 @@ int main(int argc, char** argv) {
     fs::create_directories(g_tmp);
 
     // The build ids the project knows, from the file the library carries a copy of.
-    Bytes vt = read_all(fs::path(g_src) / "games" / "acnh" / "versions.txt");
+    Bytes vt = read_all(fs::path(g_src) / "acnh" / "versions.txt");
     for (const KnownVersion& v : known_versions(std::string(vt.begin(), vt.end()))) g_ids[v.version] = v.build_id;
     CHECK(g_ids.size() == 1 && g_ids.count("3.0.3"));
     CHECK(known_versions().size() == known_versions(std::string(vt.begin(), vt.end())).size());

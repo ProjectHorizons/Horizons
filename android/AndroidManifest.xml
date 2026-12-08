@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home (android/java) asks for the game folder, then NativeActivity runs lib<game>.so (platform_android.cpp), which
-     loads the game's code from that folder: the APK holds nothing of the game. Prepare (lib<game>_prepare.so) makes
+<!-- Home (android/java) asks for the game folder, then NativeActivity runs libacnh.so (platform_android.cpp), which
+     loads the game's code from that folder: the APK holds nothing of the game. Prepare (libacnh_prepare.so) makes
      that folder on the phone from the ExeFS and RomFS the player extracted from their own copy. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           package="io.github.projecthorizons"

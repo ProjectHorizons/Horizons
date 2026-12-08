@@ -31,14 +31,14 @@ IMGUI=private/third_party/imgui
 
 echo "== launcher and player"
 [ -f "$BUILD/CMakeCache.txt" ] ||
-  CC=${CC:-clang} CXX=${CXX:-clang++} cmake -S . -B "$BUILD" -G Ninja -DNX_GAME=acnh -DNX_GEN_DIR="$PWD/$BUILD/no-gen" \
+  CC=${CC:-clang} CXX=${CXX:-clang++} cmake -S . -B "$BUILD" -G Ninja -DNX_GEN_DIR="$PWD/$BUILD/no-gen" \
         -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON ${SDL:+"-DCMAKE_PREFIX_PATH=$SDL"} \
         ${VKH:+"-DNX_VULKAN_INCLUDE=$VKH"} >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
 # the player alone again for x86-64-v2
 echo "== player for CPUs without AVX2"
 [ -f "$BUILD-v2/CMakeCache.txt" ] ||
-  CC=${CC:-clang} CXX=${CXX:-clang++} cmake -S . -B "$BUILD-v2" -G Ninja -DNX_GAME=acnh \
+  CC=${CC:-clang} CXX=${CXX:-clang++} cmake -S . -B "$BUILD-v2" -G Ninja \
         -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON -DNX_LAUNCHER=OFF \
         -DNX_X86_LEVEL=v2 ${SDL:+"-DCMAKE_PREFIX_PATH=$SDL"} ${VKH:+"-DNX_VULKAN_INCLUDE=$VKH"} >/dev/null
 cmake --build "$BUILD-v2" --target acnh

@@ -40,7 +40,7 @@ recompiler:
 
 acnh:
 - changed-files:
-  - any-glob-to-any-file: 'games/acnh/**'
+  - any-glob-to-any-file: 'acnh/**'
 
 modkit:
 - changed-files:
