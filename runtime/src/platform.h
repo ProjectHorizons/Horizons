@@ -11,7 +11,7 @@
 #include <vector>
 
 // The runtime's functions and variables the recompiled code calls (cpu.h, runtime.h, the generated funcs.h). On
-// Android the game's code is its own library (lib<game>_game.so) and these are exported to it from the app's.
+// Android the game's code is its own library (libacnh_game.so) and these are exported to it from the app's.
 #if defined(__GNUC__) || defined(__clang__)
 #define NX_GAME_API __attribute__((visibility("default")))
 #else
@@ -172,7 +172,7 @@ void set_picture_box(float x, float y, float w, float h);
 // doing so now (it turned a key into a character lately), and while it is the keys stop driving the pad.
 void set_keyboard(uint64_t modifiers, const uint8_t keys[32]);
 bool keyboard_typing();
-// A game that can tell when its text entry is open says so each frame (a text-entry hook in games/acnh/): that decides typing
+// A game that can tell when its text entry is open says so each frame (a text-entry hook in acnh/): that decides typing
 // from then on, not the GetKeyCode guess (the game turns keys into characters whether its text entry is up or not).
 void keyboard_text_entry(bool open);
 bool keyboard_state_known();

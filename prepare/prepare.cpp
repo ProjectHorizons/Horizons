@@ -268,7 +268,7 @@ std::string speedfix_for(const std::string& build_id) {
     return it == rc::acnh_data().end() ? "" : it->second;
 }
 
-// The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in Project Horizons (games/acnh/...).
+// The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in Project Horizons (acnh/...).
 void hooks_for(const std::string& build_id, std::string& text, std::string& repo_path) {
     std::istringstream in(rc::acnh_data().at("versions.txt"));
     std::string ln;
@@ -1080,7 +1080,7 @@ private:
         return true;
     }
 
-    // The game's code for each chosen platform: game/<platform>/lib<game>_game (gamelib.h), then the recompiled
+    // The game's code for each chosen platform: game/<platform>/libacnh_game (gamelib.h), then the recompiled
     // sources go (the player needs the library only). A chosen platform whose library is already built from this
     // main for this runtime is kept, unless every one must be built again (all: main recompiled without the 60 FPS
     // variant, so that the platforms do not end up some with it and some without).

@@ -1,10 +1,7 @@
-// Drawn touch controls: a fixed layout of round buttons per game, hit-tested by platform_android_input.cpp and drawn
-// by the NVN present pass (nvn_present.cpp) over the picture.
-//
-// kWonder, landscape: A (the big one) at the bottom right with B, Y and X around it; ZR, R, L, + and - along the top.
-// The left half is the stick (platform_android_input.cpp): it appears where the thumb lands. ACNH adds a right stick,
-// and the game's own touch screen away from the controls (touch_zone). Games without a layout here keep their own
-// touch handling.
+// Drawn touch controls: ACNH's layout of round buttons, hit-tested by platform_android_input.cpp and drawn by the NVN
+// present pass (nvn_present.cpp) over the picture. The left half is the stick (platform_android_input.cpp): it appears
+// where the thumb lands. There is a right stick too, and the game's own touch screen away from the controls
+// (touch_zone).
 //
 // Elsewhere touch_overlay() draws nothing, except with NX_OVERLAY_DEMO=1 (the buttons at rest), to check the look
 // on the Mac with NX_PRESENT_TEST.
@@ -20,22 +17,11 @@
 #include <string>
 #include <vector>
 
-#include <nx/game.h>
-
 #include "config.h"
 
 namespace nx::plat {
 
 namespace {
-
-// x, y: 0..1 across the landscape screen; r: a fraction of the screen height.
-const TouchButton kWonder[] = {
-    {0.905f, 0.74f, 0.105f, kA},     {0.775f, 0.86f, 0.085f, kB},    {0.775f, 0.60f, 0.085f, kY},
-    {0.905f, 0.47f, 0.075f, kX},     {0.955f, 0.25f, 0.055f, kZR},   {0.955f, 0.07f, 0.045f, kR},
-    {0.045f, 0.07f, 0.045f, kL},     {0.545f, 0.07f, 0.040f, kPlus}, {0.455f, 0.07f, 0.040f, kMinus},
-};
-
-const char* const kNames[] = {"A", "B", "Y", "X", "ZR", "R", "L", "PLUS", "MINUS"};  // the order of kWonder
 
 // Animal Crossing: New Horizons, landscape: the face buttons in the Switch's diamond at the bottom right (A talk and
 // pick, B run and cancel, X pockets, Y pick up), L/R (tool ring, camera) and ZL/ZR (NookPhone, reactions) along the
@@ -205,34 +191,6 @@ int env_int(const char* name, int fallback) {
     return e && *e ? std::atoi(e) : fallback;
 }
 
-// The layout as the launcher set it (config.txt, which becomes the environment): NX_TOUCH_LAYOUT=A:x,y,r;B:... replaces
-// the positions and radii of the named buttons, NX_TOUCH_SIZE (50..160, percent) scales every radius. Read once.
-const std::vector<TouchButton>& wonder_buttons() {
-    static const std::vector<TouchButton> v = [] {
-        std::vector<TouchButton> out(std::begin(kWonder), std::end(kWonder));
-        if (const char* e = std::getenv("NX_TOUCH_LAYOUT")) {
-            std::string all = e;
-            size_t pos = 0;
-            while (pos < all.size()) {
-                size_t end = all.find(';', pos);
-                if (end == std::string::npos) end = all.size();
-                std::string item = all.substr(pos, end - pos);
-                pos = end + 1;
-                size_t colon = item.find(':');
-                float x, y, r;
-                if (colon == std::string::npos || std::sscanf(item.c_str() + colon + 1, "%f,%f,%f", &x, &y, &r) != 3) continue;
-                for (size_t k = 0; k < out.size(); k++)
-                    if (item.compare(0, colon, kNames[k]) == 0 && x >= 0 && x <= 1 && y >= 0 && y <= 1 && r > 0.01f && r < 0.3f)
-                        out[k].x = x, out[k].y = y, out[k].r = r;
-            }
-        }
-        float scale = float(std::clamp(env_int("NX_TOUCH_SIZE", 100), 50, 160)) / 100.0f;
-        for (auto& b : out) b.r *= scale;
-        return out;
-    }();
-    return v;
-}
-
 }  // namespace
 
 // NX_TOUCH_SHOW=0 (launcher: On-screen buttons off), or Settings > Controls > On-screen controls off (read live):
@@ -283,39 +241,26 @@ float touch_opacity_scale() {
 }
 
 const TouchButton* touch_buttons(size_t& count, float aspect) {
-    static const bool wonder = std::strcmp(game::kInfo.id, "wonder") == 0;
-    static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
-    if (acnh) {
-        const TouchButton* b = acnh_buttons(aspect);
-        const bool on = config_get_bool("input.touch_rstick", touch_right_stick_default(aspect));
-        count = on ? kAcnhCount : kAcnhRightStick;  // it is the last one
-        return b;
-    }
-    count = wonder ? wonder_buttons().size() : 0;
-    return wonder ? wonder_buttons().data() : nullptr;
+    const TouchButton* b = acnh_buttons(aspect);
+    const bool on = config_get_bool("input.touch_rstick", touch_right_stick_default(aspect));
+    count = on ? kAcnhCount : kAcnhRightStick;  // it is the last one
+    return b;
 }
 
 void touch_stick_rest(float aspect, bool mirrored, float& x, float& y, float& r) {
-    static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
     r = 0.12f;
     if (!(aspect > 0.5f && aspect < 5.0f)) aspect = kAcnhAspect;
-    float dx = 0.15f * kAcnhAspect, cy = 0.72f;  // in heights from the side edge
-    if (acnh) {
-        // Beside the d-pad, not over it: its right arrow's outer edge, then the stick's radius and a gap.
-        const TouchButton right = acnh_buttons(aspect)[kAcnhDpadRight];
-        dx = right.x * aspect + right.r + r + 0.04f;
-        cy = std::clamp(right.y - 0.14f, r, 1.0f - r);
-    }
+    // Beside the d-pad, not over it: its right arrow's outer edge, then the stick's radius and a gap (in heights from
+    // the side edge).
+    const TouchButton right = acnh_buttons(aspect)[kAcnhDpadRight];
+    const float dx = right.x * aspect + right.r + r + 0.04f, cy = std::clamp(right.y - 0.14f, r, 1.0f - r);
     x = mirrored ? 1.0f - dx / aspect : dx / aspect;
     y = cy;
 }
 
 // ACNH answers touches in its UI: the software keyboard, menus, dialogue choices, the design editor
-// (games/acnh/pointer.cpp). The other games do not.
-bool touch_screen_enabled() {
-    static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
-    return acnh && config_get_bool("input.touch_screen", true);
-}
+// (acnh/pointer.cpp).
+bool touch_screen_enabled() { return config_get_bool("input.touch_screen", true); }
 
 // A thumb that just misses a button (the middle of the face buttons' diamond too) does nothing: in a menu it would
 // press the item under it.
@@ -351,8 +296,7 @@ TouchZone touch_zone(float x, float y, float aspect) {
 }
 
 const char* touch_group(size_t index) {
-    static const bool acnh = std::strcmp(game::kInfo.id, "acnh") == 0;
-    return acnh && index < kAcnhCount ? kAcnhGroups[index] : nullptr;
+    return index < kAcnhCount ? kAcnhGroups[index] : nullptr;
 }
 
 const char* touch_label(size_t index) {

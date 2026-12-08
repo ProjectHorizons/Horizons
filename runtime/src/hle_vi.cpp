@@ -1,6 +1,6 @@
 // nn::vi (display/layers) and nv:: (graphics driver setup) at the API level. The layer is the platform's window
-// (Win32 window / Android surface); its handle is the "native window" the game hands to vkCreateViSurfaceNN, which
-// the Vulkan bridge turns into the platform's surface.
+// (Win32 window / Android surface); its handle is the "native window" the game hands to NVN, whose Vulkan backend
+// (nvn/nvn_vk.cpp) makes the platform's surface.
 #include <algorithm>
 #include <atomic>
 #include <chrono>

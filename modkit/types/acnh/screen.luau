@@ -1,4 +1,4 @@
--- games/acnh/screen.luau, for editors
+-- acnh/screen.luau, for editors
 export type Color = { number }
 export type Value<T> = T | () -> T
 export type Ease = "linear" | "in" | "out" | "inOut" | "back"

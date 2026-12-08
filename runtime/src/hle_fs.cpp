@@ -220,7 +220,7 @@ const std::vector<fs::path>& mod_roots() {
 }
 
 // The enabled mods' file of a RomFS path; empty when none has it. Not a ResourceSizeTable where the sizes are answered
-// for (games/acnh/resource_sizes.cpp): one mod's knows nothing of the others' files.
+// for (acnh/resource_sizes.cpp): one mod's knows nothing of the others' files.
 fs::path layered_file(const std::string& relative_to_romfs) {
     if (nookkit::resource_sizes_hooked && relative_to_romfs == "System/Resource/ResourceSizeTable.srsizetable") return {};
     // '/' separators; ASCII case folded on Windows, whose file system matches names that way.

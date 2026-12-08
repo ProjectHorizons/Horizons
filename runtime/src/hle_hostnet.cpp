@@ -1128,11 +1128,6 @@ void hostnet_Fcntl(CPU& c) {
 
 hostnet_sock_t hostnet_native_fd(int guest_fd) { return hostnet_sock_t(lookup(guest_fd)); }
 
-bool hostnet_is_nonblocking(int guest_fd) {
-    const Call h(guest_fd);
-    return h && h->nonblock;
-}
-
 namespace {
 // The interface the host would use to reach `target`: connect a UDP socket (sends nothing) and read its address.
 uint32_t interface_ip_toward(const char* target) {

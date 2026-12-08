@@ -32,7 +32,6 @@
 #define VK_USE_PLATFORM_ANDROID_KHR
 #include <vulkan/vulkan.h>
 
-#include <nx/game.h>
 #include <nx/runtime.h>
 
 #include "kernel.h"
@@ -74,11 +73,8 @@ std::string g_pad_name, g_pad_kind;  // the first one's (controller_name, contro
 std::atomic<uint64_t> g_ui_taps{0};     // ui_taps
 std::atomic<bool> g_ui_finger{false};  // ui_finger_down
 
-// The button the on-screen stick holds to run (read_pad): ACNH's B, else Y.
-uint64_t run_button() {
-    static const uint64_t run = std::strcmp(nx::game::kInfo.id, "acnh") == 0 ? kB : kY;
-    return run;
-}
+// The button the on-screen stick holds to run (read_pad): ACNH's B.
+uint64_t run_button() { return kB; }
 
 // Settings > Controls > Confirm / cancel buttons (input.layout), as on the other hosts (platform_sdl.cpp): "console"
 // keeps the game's A on the right face button, "xbox" puts it on the bottom one. Read again when the config changes.

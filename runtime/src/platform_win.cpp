@@ -195,7 +195,7 @@ void log_line(const char* line) { std::fprintf(stderr, "%s\n", line); }
 
 std::string data_root() {
     const char* r = std::getenv("NX_DATA_ROOT");
-    return r ? r : nx::game::kInfo.pc_data_root;
+    return r ? r : "private/acnh";
 }
 
 std::string device_locale() { return ""; }

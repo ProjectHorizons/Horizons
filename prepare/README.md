@@ -107,7 +107,7 @@ The AArch64 -> C++ recompiler: ACNHRecomp-Importer's Python recompiler (`src/rec
 C++, taken from its v1.0.7.
 
 - `nx_recomp`: static library, C++20 with no desktop-only code (it builds for Android too). `rc::recompile()`
-  (`recomp.h`); `rc::acnh_data()` (`acnh_data.h`): `games/acnh/versions.txt`, `games/acnh/hooks*.txt` and the
+  (`recomp.h`); `rc::acnh_data()` (`acnh_data.h`): `acnh/versions.txt`, `acnh/hooks*.txt` and the
   SpeedFix, embedded at build time.
 - `acnh_recomp`: the command line, which `tools/setup_acnh.py` runs:
   `acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f] [--variant f.pchtxt]`.

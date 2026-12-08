@@ -50,7 +50,7 @@ static int g_failed = 0, g_checks = 0;
         }                                                            \
     } while (0)
 
-static const char* kId303 = "FF1D1C05670DB6021C85B624A710B963";  // games/acnh/versions.txt
+static const char* kId303 = "FF1D1C05670DB6021C85B624A710B963";  // acnh/versions.txt
 static const char* kId207 = "0948E48778171EE6D5D7A65813ED5FCC";
 
 // A path as the preparation takes it (UTF-8 on every platform; path::string() is the ANSI code page on Windows).

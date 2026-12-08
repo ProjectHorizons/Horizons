@@ -123,7 +123,7 @@ std::string game_language(const std::string& v) {
 std::string handheld(const std::string& v) { return v == "handheld" ? "1" : "0"; }
 std::string fsr(const std::string& v) { return v == "fsr" ? "1" : "0"; }
 std::string fps_cap(const std::string& v) { return v == "30" ? "30" : ""; }
-// "60native": the game's logic steps at 60 Hz too (games/acnh/native60.cpp, docs/NATIVE60.md).
+// "60native": the game's logic steps at 60 Hz too (acnh/native60.cpp, docs/NATIVE60.md).
 // "60": tmouh's SpeedFix (tools/setup_60fps.sh) rescales the game for 60 updates a second; without it, 60 presents a
 // second would run the game twice as fast, so "60" stays at 30 until it is installed.
 bool speedfix_installed() {
@@ -476,11 +476,6 @@ void config_set(const std::string& key, const std::string& value) {
         e->value = value;
     else
         g_entries.push_back({key, value});
-}
-
-std::vector<ConfigEntry> config_all() {
-    std::lock_guard lk(g_lock);
-    return g_entries;
 }
 
 bool config_needs_restart(const std::string& key) {

@@ -104,7 +104,7 @@ python3 tools/setup_acnh.py --game ~/ACNH-game      # or the setup alone (Window
 |---|---|
 | Tools | `private/venv`, `private/third_party/*`, the shader tool |
 | Game | `private/acnh/{exefs,extract/romfs,aoc}` linked to your folder, `analysis/*.bin` |
-| Version | Checks that main is 3.0.3's (`tools/acnh_version.py`, `games/acnh/versions.txt`) |
+| Version | Checks that main is 3.0.3's (`tools/acnh_version.py`, `acnh/versions.txt`) |
 | Recompile | `private/acnh/gen/{main,sdk,subsdk0}` (1.6 GB of C++) |
 | Shaders | `private/acnh/spirv` |
 | Fonts | `private/acnh/fonts` (button icons from the game's own font) |

@@ -1,5 +1,5 @@
-// Part of lib<game>_game (the game's recompiled code as its own library: Android's lib<game>_game.so, the desktop
-// game folder's game/<platform>/lib<game>_game): the player holds no game code (CMakeLists.txt, docs/ANDROID.md). It
+// Part of libacnh_game (the game's recompiled code as its own library: Android's libacnh_game.so, the desktop
+// game folder's game/<platform>/libacnh_game): the player holds no game code (CMakeLists.txt, docs/ANDROID.md). It
 // loads this library from the game folder and finds the modules' tables (nx_module_<name>) and these functions in it.
 #include <nx/cpu.h>
 #ifdef _WIN32

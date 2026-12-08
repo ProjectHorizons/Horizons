@@ -29,7 +29,7 @@ IMGUI=private/third_party/imgui
 
 echo "== launcher and player"
 [ -f "$BUILD/CMakeCache.txt" ] ||
-  cmake -S . -B "$BUILD" -G Ninja -DNX_GAME=acnh -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release \
+  cmake -S . -B "$BUILD" -G Ninja -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release \
         -DNX_GAME_FROM_FOLDER=ON -DCMAKE_PREFIX_PATH="$BREW" >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
 
@@ -132,7 +132,8 @@ done
 # Signing changed zig's size: sizes.txt, which the preparation checks, is written again ("zig changed": damaged).
 python3 tools/fetch_zig.py --sizes "$TOOLS/zig"
 codesign --force -s - "$APP"  # the bundle last: its seal covers the files above
-if otool -L "$M/acnh" "$M/Project Horizons Launcher" "$M/acnh_prepare" "$M"/*.dylib | grep -E "$BREW|/opt/homebrew|/usr/local"; then
+libs=$(otool -L "$M/acnh" "$M/Project Horizons Launcher" "$M/acnh_prepare" "$M"/*.dylib) || { echo "otool failed"; exit 1; }
+if grep -E "$BREW|/opt/homebrew|/usr/local" <<<"$libs"; then
   echo "a library still points at Homebrew"; exit 1
 fi
 # Every binary must load on the macOS the bundle declares (LSMinimumSystemVersion): Homebrew builds its libraries for

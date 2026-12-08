@@ -87,7 +87,7 @@ struct ReplayTls {
     ReplaySlot* textures = nullptr;  // get<Texture>'s replay cache (1024 slots, made on the first use)
 };
 inline thread_local ReplayTls t_replay;
-// The replaying thread's ReplayTls, reached without its thread_local: in a shared library (Android's lib<game>.so) each
+// The replaying thread's ReplayTls, reached without its thread_local: in a shared library (Android's libacnh.so) each
 // thread_local access goes through the dynamic TLS resolver. ReplayScope sets both; other threads still use their own
 // t_replay.
 inline std::atomic<std::thread::id> g_replay_thread{};  // not pthread_t: Windows has none

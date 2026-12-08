@@ -5,7 +5,7 @@
 // loop. Anything that touches the window (creating it, its Vulkan surface) is done on the main thread; the game's
 // threads ask for it and wait. Input is sampled on the main thread into a snapshot read_pad() copies.
 //
-// Data: NX_DATA_ROOT or games/<game>'s pc_data_root ("private/<game>"): analysis/{main,sdk}.bin, extract/romfs, user/.
+// Data: NX_DATA_ROOT or "private/acnh": analysis/{main,sdk}.bin, extract/romfs, user/.
 // Settings: NX_<KEY> environment variables, as on Windows and macOS.
 #include <dlfcn.h>
 #include <pthread.h>
@@ -227,7 +227,7 @@ void log_line(const char* line) { std::fprintf(stderr, "%s\n", line); }
 
 std::string data_root() {
     const char* r = std::getenv("NX_DATA_ROOT");
-    return r ? r : nx::game::kInfo.pc_data_root;
+    return r ? r : "private/acnh";
 }
 
 
@@ -798,7 +798,7 @@ void* vulkan_get_instance_proc_addr() {
 }
 
 // The window system's surface extension (VK_KHR_xlib_surface, VK_KHR_wayland_surface, ...): SDL lists it next to
-// VK_KHR_surface, which vk_bridge.cpp adds by itself.
+// VK_KHR_surface, which nvn/nvn_vk.cpp adds by itself.
 const char* vulkan_surface_extension() {
     static const char* ext = [] {
         const char* found = "VK_KHR_xlib_surface";

@@ -2,8 +2,8 @@
 // aligned. The SDK driver computes this through its device's surface-layout object, which only its own
 // nvnDeviceInitialize (talking to the GPU kernel driver) sets up, so we compute it here: Maxwell block-linear.
 //
-// Format facts come from the driver's own format table (sdk+0xd34198 in SDK 16.2, sdk+0xb7f7d8 in SDK 20.5 (ACNH);
-// 0x30 bytes per NVNformat; found by its contents, see find_format_table):
+// Format facts come from the driver's own format table (sdk+0xb7f7d8 in ACNH 3.0.3's SDK 20.5; 0x30 bytes per
+// NVNformat; checked by its contents, see find_format_table):
 //   word 2: block width (byte 0), block height (byte 1); word 4: bytes per block (byte 0).
 // Block linear: the image is cut into GOBs of 64 bytes x 8 rows; GOBs stack vertically into blocks of
 // 1..16 GOBs (the block height, picked per mip level from the level's height); a level's rows of blocks are
@@ -19,7 +19,7 @@ namespace nx::nvn {
 
 namespace {
 
-constexpr uint64_t kFormatTable = 0xd34198;  // in sdk (SDK 16.2); other SDKs: find_format_table
+constexpr uint64_t kFormatTable = 0xb7f7d8;  // in sdk (ACNH 3.0.3, SDK 20.5); elsewhere: find_format_table
 constexpr uint32_t kFormatCount = 0xd0;
 
 struct FormatInfo {
@@ -27,7 +27,7 @@ struct FormatInfo {
 };
 
 // The table moves with every SDK, so it is looked for by what it holds: entry 0 (NONE) has no bytes, R8 (1) is
-// one 1x1 block of 1 byte, RGBA8 (0x25) 1x1 of 4, BC1/DXT1 (0x42) 4x4 of 8. The SDK 16.2 offset is tried first.
+// one 1x1 block of 1 byte, RGBA8 (0x25) 1x1 of 4, BC1/DXT1 (0x42) 4x4 of 8. ACNH 3.0.3's offset is tried first.
 uint64_t find_format_table(const LoadedModule& m) {
     auto entry = [](uint64_t t, uint32_t f, uint32_t& bw, uint32_t& bh, uint32_t& bytes) {
         const uint32_t* e = reinterpret_cast<const uint32_t*>(t + uint64_t(f) * 0x30);

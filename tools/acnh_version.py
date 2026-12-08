@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which version of ACNH a game folder holds, and the profile it is built with (games/acnh/versions.txt).
+"""Which version of ACNH a game folder holds, and the profile it is built with (acnh/versions.txt).
 
 usage: acnh_version.py <data folder> [--get <key>]
 
@@ -9,14 +9,14 @@ carry next to its exefs/ (written by the tool that prepared it; nothing else is 
     build_id = FF1D1C05670DB6021C85B624A710B963
     version = 3.0.3                 (from versions.txt, else "release N" from the title version, else "unknown")
     title_version = ...             (-1: not known)
-    hooks = games/acnh/hooks.txt    (- for a build versions.txt does not list: not supported)
+    hooks = acnh/hooks.txt    (- for a build versions.txt does not list: not supported)
 --get <key> prints one value of the result (tools/setup_acnh.py reads hooks and version this way).
 """
 import os
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TABLE = os.path.join(ROOT, "games", "acnh", "versions.txt")
+TABLE = os.path.join(ROOT, "acnh", "versions.txt")
 
 
 def build_id(path):

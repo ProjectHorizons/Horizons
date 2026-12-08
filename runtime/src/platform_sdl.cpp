@@ -704,7 +704,7 @@ void* vulkan_get_instance_proc_addr() {
 }
 
 // The window system's surface extension (VK_KHR_xlib_surface, VK_KHR_wayland_surface, ...): SDL lists it next to
-// VK_KHR_surface, which vk_bridge.cpp adds by itself.
+// VK_KHR_surface, which nvn/nvn_vk.cpp adds by itself.
 const char* vulkan_surface_extension() {
     static const char* ext = [] {
         const char* found = "VK_KHR_xlib_surface";
