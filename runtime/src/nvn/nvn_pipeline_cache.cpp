@@ -38,15 +38,22 @@ constexpr uint32_t kKeysMagic = 0x314b5750;  // "PWK1"
 
 }  // namespace
 
+// <data root>/pipelines_<vendor>_<device>.bin: needs only the GPU (vk_pick_gpu), not the cache.
+std::string pipeline_cache_file() {
+    VkPhysicalDeviceProperties p{};
+    p_vkGetPhysicalDeviceProperties(vk_physical(), &p);
+    char name[64];
+    std::snprintf(name, sizeof name, "/pipelines_%04x_%04x.bin", p.vendorID, p.deviceID);
+    return plat::data_root() + name;
+}
+
 VkPipelineCache pipeline_cache() {
     if (g_tried) return g_cache;
     g_tried = true;
     if (const char* e = std::getenv("NX_PIPELINE_CACHE"); e && e[0] == '0') return VK_NULL_HANDLE;
     VkPhysicalDeviceProperties p{};
     p_vkGetPhysicalDeviceProperties(vk_physical(), &p);
-    char name[64];
-    std::snprintf(name, sizeof name, "/pipelines_%04x_%04x.bin", p.vendorID, p.deviceID);
-    g_path = plat::data_root() + name;
+    g_path = pipeline_cache_file();
     std::vector<uint8_t> data;
     if (FILE* f = plat::fopen_utf8(g_path, "rb")) {
         plat::fseek64(f, 0, SEEK_END);
@@ -110,8 +117,8 @@ void pipeline_cache_save_now() {
 }
 
 std::string pipeline_cache_sibling(const char* ext) {
-    pipeline_cache();  // sets g_path
-    return (g_path.size() > 4 ? g_path.substr(0, g_path.size() - 4) : g_path) + ext;
+    const std::string path = pipeline_cache_file();
+    return path.substr(0, path.size() - 4) + ext;
 }
 
 // What the replay built or waited for since the last present, for the hitch lines (present_hitch_check).

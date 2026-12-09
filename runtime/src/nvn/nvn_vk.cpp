@@ -181,9 +181,15 @@ bool has_extension(const std::vector<VkExtensionProperties>& list, const char* n
 void* g_gipa = nullptr;  // vkGetInstanceProcAddr, for surfaces made later (make_surface)
 bool make_surface();
 
-bool init() {
-    if (g_ready || g_failed) return g_ready;
-    g_failed = true;  // until everything below succeeds
+// Temporal AA's Vulkan extensions (temporal_vk_extensions): the instance's when it is made, the device's in init.
+std::vector<std::string> taa_instance, taa_device;
+
+// The loader, the instance and the GPU (NX_GPU): all the pipeline builder's stamp needs (vk_pick_gpu), before the
+// device, its pipeline cache and DLSS are made. Once.
+bool open_gpu() {
+    static int state = 0;  // 0 not tried, 1 open, 2 failed
+    if (state) return state == 1;
+    state = 2;
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(plat::vulkan_get_instance_proc_addr());
     if (!gipa) {
         log("nvn/vk: no Vulkan loader");
@@ -212,7 +218,6 @@ bool init() {
         ici.flags |= 0x00000001;  // VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
     }
     // Temporal AA's (video.temporal = dlaa: NGX's), where the loader has them; the device's are added below.
-    static std::vector<std::string> taa_instance, taa_device;
     temporal_vk_extensions(taa_instance, taa_device);
     for (const std::string& e : taa_instance)
         if (has_extension(iext, e.c_str()) && std::find_if(exts.begin(), exts.end(), [&](const char* x) {
@@ -252,6 +257,17 @@ bool init() {
         plat::request_performance_profile();
 
     g_gipa = reinterpret_cast<void*>(gipa);
+    state = 1;
+    return true;
+}
+
+bool init() {
+    if (g_ready || g_failed) return g_ready;
+    g_failed = true;  // until everything below succeeds
+    if (!open_gpu()) return false;
+    VkPhysicalDeviceProperties props{};
+    p_vkGetPhysicalDeviceProperties(g_physical, &props);
+    uint32_t n = 0;
     if (!make_surface()) return false;
 
     p_vkGetPhysicalDeviceQueueFamilyProperties(g_physical, &n, nullptr);
@@ -799,6 +815,7 @@ bool vk_object_motion() { return g_object_motion; }
 bool vk_pipeline_libraries() { return g_pipeline_libraries; }
 bool vk_cache_control() { return g_cache_control; }
 bool vk_open() { return init(); }
+bool vk_pick_gpu() { return open_gpu(); }
 bool vk_dynamic_rendering() { return g_dynamic_rendering; }
 bool vk_intel_windows_legacy() { return g_intel_windows_legacy; }
 const VkPhysicalDeviceFeatures& vk_features() { return g_features; }

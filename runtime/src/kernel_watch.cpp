@@ -140,6 +140,9 @@ static void watchdog(void*) {
 static std::string callers(uint64_t fp, int depth) {
     std::string chain;
     for (int k = 0; k < depth && fp && (fp & 7) == 0 && fp >= kModuleBase; k++) {
+        // A running thread's fp may be stale: read only a record wholly inside mapped memory (as backtrace()).
+        const VmInfo v = vm_query(fp);
+        if (v.state == kMemFree || fp + sizeof(FrameRecord) > v.addr + v.size) break;
         uint64_t lr = as<FrameRecord>(fp)->lr;
         if (!lr) break;
         chain += " < " + describe(lr);

@@ -215,6 +215,7 @@ std::string pipeline_cache_sibling(const char* ext);  // the cache file's path w
 // The instance, a surface (of a hidden window under NX_HEADLESS) and the device, as the game would get them: the
 // pipeline builder's, which never submits.
 bool vk_open();
+bool vk_pick_gpu();  // the instance and the GPU only, no device (vk_physical): the pipeline builder's stamp check
 void note_pipeline_created(uint64_t ns, bool worker);  // worker: compiled off the replay thread
 void note_pipeline_alias();               // a new raw key that maps to a pipeline already built (canonical_key)
 void note_texture_uploaded(uint64_t ns, uint64_t bytes);  // a texture copied from guest memory (the hitch lines)
