@@ -66,8 +66,8 @@ struct Options {
     std::function<void(const std::string&)> log;
 };
 
-// The ABI of the runtime headers built in (the first 12 hex digits of the SHA-1 of cpu.h, module.h, runtime.h, as
-// the top CMakeLists.txt computes it): the player refuses a library of another ABI.
+// The ABI of the runtime headers built in (the first 12 hex digits of the SHA-1 of cpu.h, module.h, runtime.h, fps.h
+// and the hooks lists, as the top CMakeLists.txt computes it): the player refuses a library of another ABI.
 const char* abi();
 
 // In the error of a tool that a Windows policy blocked: the game files are not at fault.

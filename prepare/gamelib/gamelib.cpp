@@ -59,7 +59,7 @@ std::string u8s(const fs::path& p) {
 
 namespace {
 
-// Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h), runtime/src/game_abi.cpp and
+// Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h, fps.h), runtime/src/game_abi.cpp and
 // cpu_model.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
