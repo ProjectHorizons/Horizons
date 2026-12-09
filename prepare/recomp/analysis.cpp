@@ -499,8 +499,7 @@ size_t more_targets(Analysis& an, Targets& extra, const std::vector<uint32_t>& w
 
 }  // namespace
 
-void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log,
-             const std::vector<uint64_t>& patched, unsigned jobs) {
+void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log, unsigned jobs) {
     uint64_t t0 = m.text[0], tn = m.text[1];
     an.module = &m;
     an.insns.init(t0, tn);
@@ -592,11 +591,6 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     if (insns.contains(t0)) entries.insert(t0);
     std::map<uint64_t, uint64_t> fde_bounds;
     for (auto& f : fdes) fde_bounds[f.start] = f.start + f.size;  // a later FDE of the same start wins, as a dict does
-    std::set<uint64_t> grown(patched.begin(), patched.end());
-    if (!grown.empty()) {
-        for (auto& [start, end] : fde_bounds)
-            while (grown.count(end) && !entries.count(end)) end += 4;
-    }
     log("  seeds: " + std::to_string(fdes.size()) + " FDE, " + std::to_string(an.plt.size()) + " PLT stubs, " +
         std::to_string(entries.size()) + " entries");
 

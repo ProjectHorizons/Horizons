@@ -457,8 +457,11 @@ void worker_wait(uint64_t serial);
 uint64_t worker_last();
 void worker_finish();
 // guest NVNtexture* of a window texture; crop: the part shown (x, y, w, h; w 0: all), scaled to the window.
-void gpu_present(uint64_t texture, const int32_t* crop = nullptr, int interval = 0);
+void gpu_present(uint64_t texture, const int32_t* crop = nullptr, double interval = 0);
 bool present_vsync_paced();  // nvn_vk.cpp: frames paced by the display's vsync (pace_present then only caps them)
+// nvn_vk.cpp: the display's refresh rate while VSync shows at most one frame per refresh (FIFO, in a window, without
+// frame generation), else 0
+int vsync_display_hz();
 // The time a game frame paced by vsync may go on at: `now`, unless vsync lets frames come too fast (nvn_frame_cap.h).
 uint64_t vsync_frame_cap(uint64_t now, uint64_t asked);
 // With NX_ASYNC_GPU submits run while the game goes on (nvn_frames.cpp): the serial of the last one, and a wait until

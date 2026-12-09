@@ -238,9 +238,14 @@ std::unordered_map<uint64_t, HleFn>& hooks() {
     static std::unordered_map<uint64_t, HleFn> h;
     return h;
 }
+std::unordered_map<uint64_t, GateFn>& gates() {
+    static std::unordered_map<uint64_t, GateFn> g;
+    return g;
+}
 }  // namespace
 
 HookRegistrar::HookRegistrar(uint64_t offset, HleFn fn) { hooks()[offset] = fn; }
+GateRegistrar::GateRegistrar(uint64_t offset, GateFn fn) { gates()[offset] = fn; }
 
 }  // namespace nx
 
@@ -251,8 +256,21 @@ NX_GAME_API void nx_hook(nx::CPU& c, uint64_t pc) {
         it->second(c);
     else {
         static std::atomic<int> logged{0};
-        if (logged++ < 8) nx::log("hook at %s compiled in, nothing registered for it", nx::describe(pc).c_str());
+        if (logged++ < 8)
+            nx::log(nx::gates().count(pc - nx::kModuleBase)
+                        ? "gate at %s compiled in mid-function (the recompiler joined it to another): it never runs"
+                        : "hook at %s compiled in, nothing registered for it",
+                    nx::describe(pc).c_str());
     }
+}
+
+// The same at a function's first instruction, where a gate (NX_GATE) may return from the function instead.
+NX_GAME_API void nx_hook_entry(nx::CPU& c, uint64_t pc, bool& run) {
+    auto it = nx::gates().find(pc - nx::kModuleBase);
+    if (it != nx::gates().end())
+        run = it->second(c);
+    else
+        nx_hook(c, pc);
 }
 
 namespace nx {
@@ -493,65 +511,7 @@ FastModule fast_module(const ModuleInfo* mi) {
     return {mi->base, mi->text_size, funcs, block};
 }
 
-// ---- variants (VariantRegistrar, runtime.h) ---------------------------------------------------------------------
-
-struct Variant {
-    const uint32_t* words;
-    size_t count;
-};
-std::unordered_map<std::string, Variant>& variants() {
-    static std::unordered_map<std::string, Variant> v;
-    return v;
-}
-
-}  // namespace nx
-
-// Read by the dispatchers of the --variant functions; set by load_modules (after config.ini), before any guest code.
-extern "C" NX_GAME_API bool nx_variant_on = false;
-// NX_VARIANT_RANGE=<lo>-<hi> (hex module offsets): only the functions starting there take their patched bodies.
-extern "C" NX_GAME_API uint64_t nx_variant_lo = 0, nx_variant_hi = ~0ull;
-
-namespace nx {
-
-NX_GAME_API VariantRegistrar::VariantRegistrar(const char* module, const uint32_t* words, size_t count) {
-    variants()[module] = {words, count};
-}
-
-namespace {
-void put_env(const char* name, const std::string& value) {
-#if defined(_WIN32)
-    _putenv_s(name, value.c_str());
-#else
-    setenv(name, value.c_str(), 1);
-#endif
-}
-}  // namespace
-
 void load_modules(const ModuleInfo* const* mods, size_t count, const std::string& data_dir) {
-    nx_variant_on = std::getenv("NX_SPEEDFIX") && std::getenv("NX_SPEEDFIX")[0] == '1';
-    // The SpeedFix's files without its code (a game folder whose main was compiled without the patch): 60 presents a
-    // second would run the game twice as fast, so it stays at 30 with its own parameters.
-    if (nx_variant_on && !variants().count("main")) {
-        log("loader: frame rate 60 asked, but this game's code has no SpeedFix: 30 fps");
-        nx_variant_on = false;
-        put_env("NX_SPEEDFIX", "0");
-        put_env("NX_PRESENT_INTERVAL", "2");
-        if (const char* m = std::getenv("NX_MODS")) {
-            std::string kept, list = m;
-            for (size_t at = 0; at <= list.size();) {
-                size_t end = std::min(list.find(',', at), list.size());
-                std::string one = list.substr(at, end - at);
-                if (!one.empty() && one != "speedfix60") kept += (kept.empty() ? "" : ",") + one;
-                at = end + 1;
-            }
-            put_env("NX_MODS", kept);
-        }
-    }
-    if (const char* r = std::getenv("NX_VARIANT_RANGE")) {
-        unsigned long long lo = 0, hi = 0;
-        if (std::sscanf(r, "%llx-%llx", &lo, &hi) == 2) nx_variant_lo = lo, nx_variant_hi = hi;
-    }
-    const bool variant_code = !(std::getenv("NX_VARIANT_CODE") && std::getenv("NX_VARIANT_CODE")[0] == '0');
     // Map every module first so symbols of all of them are known before relocating.
     for (size_t i = 0; i < count; i++) {
         const ModuleInfo* mi = mods[i];
@@ -571,15 +531,6 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
         f.seekg(0);
         f.read(reinterpret_cast<char*>(mi->base), std::streamsize(image));
         if (uint64_t(f.gcount()) != image) fatal("%s: expected %llx bytes", path.c_str(), (unsigned long long)image);
-        if (auto it = variants().find(mi->name); it != variants().end()) {
-            // NX_VARIANT_WORDS=0 / NX_VARIANT_CODE=0: one half only (bisecting).
-            static const bool words = !(std::getenv("NX_VARIANT_WORDS") && std::getenv("NX_VARIANT_WORDS")[0] == '0');
-            if (nx_variant_on && words)
-                for (size_t k = 0; k + 1 < 2 * it->second.count; k += 2)
-                    std::memcpy(reinterpret_cast<void*>(mi->base + it->second.words[k]), &it->second.words[k + 1], 4);
-            log("loader: %s: variant %s (%zu words)", mi->name, nx_variant_on ? "on" : "off", it->second.count);
-        }
-        if (!variant_code) nx_variant_on = false;  // the words are in; the functions keep their own bodies
         vm_set(mi->base + mi->text, mi->text_size, kMemCode, 5);
         vm_set(mi->base + mi->ro, mi->ro_size, kMemCode, 1);
         vm_set(mi->base + mi->data, size - mi->data, kMemCodeData, 3);
@@ -649,9 +600,6 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
         }
     }
     log("linked: %zu to HLE, %zu across modules, %zu unresolved", hle, linked, missing);
-#if defined(_WIN32) && defined(NX_GAME_DYNAMIC)
-    plat::game_set_variant(nx_variant_on, nx_variant_lo, nx_variant_hi);  // the DLL's own switch (game_abi.cpp)
-#endif
     register_hle_call_overrides();
 }
 

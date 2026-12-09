@@ -1,11 +1,65 @@
 # Instructions of main 3.0.3 (build id FF1D1C05670DB6021C85B624A710B963) that call the runtime first (recomp --hooks).
 # The NX_HOOK handlers are in acnh/*.cpp and runtime/src. Recompile main after changing this list
 # (tools/setup_acnh.py does when the file is newer than the generated code).
-38b2b44  # gsys model animation update (main+38b2b10): fmul s8, s1, s0 (native60.cpp)
-3a09414  # VfxMgr::calc (main+3a09210): the call to nn::vfx::System::Calculate (native60.cpp)
-3e01f18  # Havok world step call (main+4127c0) from main+3e01a50 (native60.cpp)
-3dc32a8  # character animation graph update (main+3dc3220): fmov s8, s0 (native60.cpp)
-3a1d624  # layout animator list update (main+3a1d5f0): fmov s8, s0 (native60.cpp)
+# A line with a frame-rate rule after the address (frames, step, seconds, chase, decay, divisor, tick, tick_last, and
+# a value or the register it reads) takes a value through nx/fps.h instead (prepare/recomp/emit_fps.cpp).
+
+# The frame rate's hooks (fps.cpp; docs/FRAME_RATE.md)
+37b8ca0  # sead::GameFramework::procFrame_ calling procCalc_ (blr x8): the updates of a drawn frame
+145d650  # FieldUnitMapDrawer draw (main+145d560): bl to its list's sort, the list built (an update that adds to the map)
+38b2b44  # gsys model group animation update (main+38b2b10): fmul s8, s1, s0, the step
+3a09414  # VfxMgr::calc (main+3a09210): the call to nn::vfx::System::Calculate, s0 its frame rate
+1afb2d4  # message window show sequence (main+1afb1c8): cmp w8, w9 before its countdown
+1afb2f8  # message window show sequence: lsl x8, x8, #4, the step it runs
+1afe04c  # message window typing (main+1afdd20): s0 = letters per update
+1afdfc0  # message window typing: str w9, [x8], a tag's pause counted down
+165184c  # Counter count up entry
+1651868  # Counter count down entry
+1b01e6c  # message window countdown entry
+1d458b0  # NpcActor vt+0x68 entry: villager AI
+1d45e00  # NpcActor vt+0x70 entry: villager awareness cooldowns
+3dbb268  # state machine runner entry: the villager's own from main+1d59e64
+292c0b0  # sound director entry (from AppSys::PostUICalc)
+28cadfc  # sound list producer entry
+28cfc64  # sound list producer entry
+28f58f4  # sound list producer entry
+28f5ca4  # sound list producer entry
+373c148  # per-actor sound update (main+373bc50): blr x8, the game-side sound object's vt+0x1a0
+28bdf10  # sound-effect entries' ageing entry, the last call of AppSys::PostGSys
+3b036bc  # EnlTask calc entry
+3b0291c  # EnlTask::calcAfterScene entry
+1b87374  # NetFramework::preSceneCalc entry
+1b87a90  # NetFramework::postSceneCalc entry
+1469c60  # river ripples (main+1469c10): cmp w9, w11, the global count's divisibility by 10
+1469050  # river foam spawner entry
+17147b8  # InsectAction calc (vtable +0x70) entry: the insects' state machine, and the move of some
+1714c20  # InsectAction calc2 (vtable +0x78) entry, the base: the move of the others (fps.cpp)
+1733ad8  # a kind's own InsectAction calc2 entry
+1736cd8  # a kind's own InsectAction calc2 entry
+173d064  # a kind's own InsectAction calc2 entry
+174b778  # a kind's own InsectAction calc2 entry
+1758c20  # a kind's own InsectAction calc2 entry
+175ffa8  # a kind's own InsectAction calc2 entry
+1769d9c  # a kind's own InsectAction calc2 entry
+1777130  # a kind's own InsectAction calc2 entry
+177a6ec  # a kind's own InsectAction calc2 entry
+17299cc  # a kind's own InsectAction calc2 entry
+1738a08  # a kind's own InsectAction calc2 entry
+177cf24  # a kind's own InsectAction calc2 entry
+1781d5c  # a kind's own InsectAction calc2 entry
+10c9d60  # field item fall (FgActorMulti calc main+10c9ac0): str s2, the new height
+10c9fd0  # field item launched (states 0x14-0x17): str s0, the new height
+10ca304  # field item drop (state 0x18): str s0, the new height
+10cb0bc  # field item hop (main+10caba0): cneg, after the new height in s0
+10cb110  # field item bounce (main+10caba0): stp s0, s1, the new height in s1
+10d09e0  # field item landing hop (main+10d0750): str s1, the new height
+2aeef0c  # input context update (vt+0x38): its hold repeat kept at the rate as it changes
+23b4d58  # fishing lure target (rodWaitHit, main+23b46a4): fmov s6, w8, the 0.2 of the water flow it drifts by
+23b4e10  # fishing lure target: str w8, its x (player +0x1900)
+23b4e2c  # fishing lure target: strh w8, its y (player +0x1904)
+23b4e34  # fishing lure target: stur w8, its z (player +0x1906)
+
+# Other hooks
 27d4c0  # nn::ui2d::Pane::Calculate entry (nvn_ultrawide.cpp)
 37e5b6c  # sead::OrthoProjection::doUpdateMatrix entry (nvn_ultrawide.cpp)
 37e5968  # sead::PerspectiveProjection::doUpdateMatrix entry (nvn_ultrawide.cpp)
@@ -18,3 +72,551 @@
 3c4b20c  # button handler input entry (pointer.cpp)
 33f5208  # amiibo camp gate entry, x0 = host (runtime/src/acnh_amiibo_hook.cpp)
 33f5340  # amiibo camp gate epilogue, w0 = the result (runtime/src/acnh_amiibo_hook.cpp)
+
+# Frame-rate rules (prepare/recomp/emit_fps.cpp; docs/FRAME_RATE.md). Made from a static study of main 3.0.3;
+# every line is checked by the recompiler against the instruction it names.
+
+# Steps of the update: character animation, the player's move, gravity, yaw and turn speed
+3dc32a8 step                 # character animation graph update (main+3dc3220): fmov s8, s0, the step it keeps for the update
+2212914 step s0              # player post-state update (main+2211ea0): fadd s0, s0, s2, gravity (+0x1830) added to the vertical speed
+22129f8 step                 # player post-state update: ldr s8, the vertical speed (+0x1828) this update moves by
+2212a00 step                 # player post-state update: ldr s9, the forward speed (+0x1820) this update moves by
+2212758 step                 # player yaw step (+0x1858), ldr w10: walking, diving and swimming turns
+221d660 step                 # player yaw step (+0x1858), ldr w10: a second turn
+221e520 step                 # player yaw step (+0x1858), ldr w10: a third turn
+2319894 step s2              # player turn speed: fadd s2, s0, s2, its change this update (fmadd s2 at 2319884) when speeding up
+23198e8 step s2              # player turn speed: fsub s2, s0, s2, the same change when slowing down
+230f1d8 step s8              # jump over a narrow river (exec 230eab0): fadd s0, s8, s0, its x step per update (+0x694)
+230f1f8 step s8              # the same jump: its z step per update (+0x69c)
+239d198 step s8              # vaulting pole jump (exec 239c7a0): fadd s0, s8, s0, its x step per update (+0x694)
+239d1b8 step s8              # the same jump: its z step per update (+0x69c)
+
+# Counts, steps and times set once (menu repeat, walk start, collider, environment clock, cloth, camera; the
+# autosave countdown steps once per 1/30 s, so a rate change applies to it at once)
+6ba51c tick_last 1           # subs w8,w8,#0x1: AppSys::PostGSys's 2 s countdown (re-armed to 60 at 6ba53c)
+604828 seconds 0.033333335   # movk w9,#0x3d08, LSL #16: cloth dt (cloth update 604410)
+6202dc seconds 0.033333335   # movk w9,#0x3d08, LSL #16: water/actor dt (6202b8 -> 3de71c8 / 3de6a80)
+7afd34 frames 30             # mov w10,#0x1e: camera main: counter +0x100 limit (in 7af9d0)
+7afd40 frames 6              # mov w9,#0x6: camera main counter limit
+7afd64 frames 10             # mov w8,#0xa: camera main countdown [x24+0x4c]
+153e090 divisor 30.0         # fmov s8,0x41f00000: env clock: tick counter [x8+0x150] / 30 = seconds (plant sway, wind phases)
+153eb58 divisor 30.0         # fmov s8,0x41f00000: env clock, second copy (fdiv 153ebe0 of a counter)
+2213020 divisor 20.0         # fmov s3,0x41a00000: collider radius chase +0x1bf0
+2317770 frames 5             # cmp w8,#0x5: walk-start held counter (in 23171c8)
+2317868 frames 6             # cmp w8,#0x6: stuck counter +0x17c4 (in 23171c8)
+25bf124 tick 1               # sub w8,w8,#0x1: autosave countdown +0x2f4 (5400 or the 300 retry), cIdle_Exec
+25bf4f4 tick 1               # sub w8,w8,#0x1: autosave countdown +0x2f4, cHostIdle_Exec
+25c0178 tick 1               # sub w8,w8,#0x1: autosave countdown +0x2f4, cWherearenIslandsIdle_Exec
+25c0330 tick 1               # sub w8,w8,#0x1: autosave countdown +0x2f4, cWherearenIslandsPrepareSave_Exec
+25c0738 tick 1               # sub w8,w8,#0x1: autosave countdown +0x2f4, cCloudIslandIdle_Exec
+25c0bc0 tick 1               # sub w8,w8,#0x1: autosave countdown +0x2f4, cCloudIslandHostIdle_Exec
+25bfeb4 tick 1               # subs w8,w8,#0x1: visitor autosave delay +0x444 (1-149), cVisitorAutoSave_Exec
+25c2184 tick_last 1          # sub w8,w8,#0x1: host save wait +0x448 (0-149), read by cbz before it (25c1fa4)
+25c36d8 tick 1               # subs w9,w8,#0x1: autosave busy hold +0x440 (3), checked after (calc 25c3400)
+1410f30 tick 1               # add w26,w26,#0x1: updates pushing into a chair, event +0x44 (1410b7c), the chair sits at 8 after it
+14172d8 tick_last 1          # add w9,w9,#0x1: updates pushing into a seat +0x274, sits at 10, read by cmp before it (1415e80)
+2aefb18 frames 6             # cmp w8,#0x6: input context cooldown counter +0x24 (2aeef0c)
+2b70b38 frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+2b8a598 frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+2b9fe8c frames2 0x600000006  # orr x9,xzr,#0x600000006: menu page repeat
+2c4e07c frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+2c8ad28 frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+2cf1140 frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+2e2c82c frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+2e49a30 frames2 0x200000007  # movk x9,#0x2, LSL #32: menu page repeat
+2e4aec0 frames2 0x40000000a  # movk x9,#0x4, LSL #32: menu page repeat
+2e5c8bc frames2 0x600000006  # orr x9,xzr,#0x600000006: menu page repeat
+2e916cc frames2 0x400000008  # movk x9,#0x4, LSL #32: menu page repeat
+2f91bb0 frames2 0x600000006  # orr x9,xzr,#0x600000006: menu page repeat
+30a63bc frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+31059a8 frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+3127e68 frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+34066a8 frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
+
+# Player state frames (+0x1c04): the limits its counter is compared with
+226b2e0 frames 5             # cmp w8,#0x5: stateFrames +0x1c04
+226e1a4 frames 1             # cmp w8,#0x1: stateFrames +0x1c04
+227b14c frames 11            # cmp w8,#0xb: stateFrames +0x1c04
+22b3a0c frames 12            # cmp w9,#0xc: stateFrames +0x1c04
+22bac74 frames 450           # cmp w9,#0x1c2: stateFrames +0x1c04
+22bb5a4 frames 6             # cmp w8,#0x6: stateFrames +0x1c04
+22c0cc8 frames w9            # cmp w8,w9: stateFrames +0x1c04
+22c108c frames 450           # cmp w9,#0x1c2: stateFrames +0x1c04
+22caf10 frames 5             # cmp w8,#0x5: stateFrames +0x1c04
+22cb0e8 frames               # ldr: stateFrames +0x1c04
+22d7224 frames 60            # cmp w8,#0x3c: stateFrames +0x1c04
+22d89ac frames 60            # cmp w8,#0x3c: stateFrames +0x1c04
+22dfcc0 frames               # fcvtzu w21,s0: stateFrames +0x1c04
+22e2690 frames 2             # cmp w8,#0x2: stateFrames +0x1c04
+22e2710 frames 10            # cmp w8,#0xa: stateFrames +0x1c04
+22e277c frames               # ldr: stateFrames +0x1c04
+22e3b0c frames 21            # ccmp w8,#0x15,#0x2,pl: stateFrames +0x1c04
+22e42c4 frames 21            # cmp w8,#0x15: stateFrames +0x1c04
+22e5a74 frames 21            # cmp w8,#0x15: stateFrames +0x1c04
+22e62ac frames 21            # cmp w8,#0x15: stateFrames +0x1c04
+22f93e8 frames 6             # cmp w8,#0x6: stateFrames +0x1c04
+22f9400 frames 6             # cmp w8,#0x6: stateFrames +0x1c04
+23016a8 frames 10            # cmp w8,#0xa: stateFrames +0x1c04
+23029a0 frames 90            # cmp w8,#0x5a: stateFrames +0x1c04
+2319f08 frames 5             # cmp w8,#0x5: stateFrames +0x1c04
+232cc38 frames 90            # cmp w8,#0x5a: stateFrames +0x1c04
+232cc48 frames 91            # cmp w8,#0x5b: stateFrames +0x1c04
+23371e0 frames 8             # cmp w8,#0x8: stateFrames +0x1c04
+233edac frames 91            # cmp w8,#0x5b: stateFrames +0x1c04
+23403f8 frames 151           # cmp w8,#0x97: stateFrames +0x1c04
+23414f8 frames 91            # cmp w8,#0x5b: stateFrames +0x1c04
+234569c frames 5             # cmp w8,#0x5: stateFrames +0x1c04
+234a218 frames 300           # cmp w8,#0x12c: stateFrames +0x1c04
+2350254 frames 20            # cmp w8,#0x14: stateFrames +0x1c04
+2350970 frames 15            # cmp w8,#0xf: stateFrames +0x1c04
+236c79c frames               # ldr: stateFrames +0x1c04
+23797e8 frames 20            # cmp w8,#0x14: stateFrames +0x1c04
+237c850 frames 11            # cmp w8,#0xb: stateFrames +0x1c04
+2384470 frames 2             # cmp w8,#0x2: stateFrames +0x1c04
+2385a00 frames w10           # cmp w9,w10: stateFrames +0x1c04
+238db98 frames               # fcvtzu w21,s0: stateFrames +0x1c04
+23a0dec frames 4             # cmp w8,#0x4: stateFrames +0x1c04
+23a521c frames 301           # cmp w8,#0x12d: stateFrames +0x1c04
+23a6b30 frames 13            # cmp w8,#0xd: stateFrames +0x1c04
+23a726c frames 5             # cmp w8,#0x5: stateFrames +0x1c04
+23b3ec8 frames 121           # cmp w8,#0x79: stateFrames +0x1c04
+23b41ac frames 120           # cmp w8,#0x78: stateFrames +0x1c04
+23b7dcc frames 4             # cmp w24,#0x4: stateFrames +0x1c04
+23b807c frames               # ldr w8,[x8]: stateFrames +0x1c04
+23bad44 frames 301           # cmp w8,#0x12d: stateFrames +0x1c04
+23c9f2c frames 150           # cmp w8,#0x96: stateFrames +0x1c04
+23ca010 frames 120           # cmp w8,#0x78: stateFrames +0x1c04
+23ca454 frames 5             # cmp w8,#0x5: stateFrames +0x1c04
+23d8508 frames               # ldr: stateFrames +0x1c04
+23df7d8 frames 61            # cmp w8,#0x3d: stateFrames +0x1c04
+23df868 frames 60            # cmp w8,#0x3c: stateFrames +0x1c04
+23df894 frames 239           # cmp w8,#0xef: stateFrames +0x1c04
+23e0750 frames 7             # cmp w8,#0x7: stateFrames +0x1c04
+23ebc54 frames 360           # cmp w8,#0x168: stateFrames +0x1c04
+23ed240 frames 150           # cmp w8,#0x96: stateFrames +0x1c04
+23edbf0 frames 150           # cmp w8,#0x96: stateFrames +0x1c04
+23ee760 frames               # ldr: stateFrames +0x1c04
+23ee78c frames               # ldr: stateFrames +0x1c04
+
+# Camera follow and main camera
+7afc98 chase 0.125           # fmov s4,0x3e000000: camera main 7af9d0 beach z-offset ease
+7afcac step 2.0              # fmov s4,0x40000000: camera main 7af9d0 beach ease clamp length
+7cb290 chase 0.1             # movk w8,#0x3dcc, LSL #16: camera follow 7cb1ac
+7cb2a0 step 0.5              # fmov s17,0x3f000000: camera follow 7cb1ac
+7cb2a8 step -0.5             # fmov s7,0xbf000000: camera follow 7cb1ac
+7cb31c chase 0.2             # movk w8,#0x3e4c, LSL #16: camera follow 7cb1ac
+7cb328 step 0.25             # fmov s5,0x3e800000: camera follow 7cb1ac
+7cb330 step -0.25            # fmov s3,0xbe800000: camera follow 7cb1ac
+7cb4e8 step 2.0              # fmov s1,0x40000000: camera follow 7cb1ac
+7cb518 step 1.0              # fmov s1,0x3f800000: camera follow 7cb1ac
+7cb520 step 2.0              # fmov s2,0x40000000: camera follow 7cb1ac
+7cb564 step 0.5              # fmov s4,0x3f000000: camera follow 7cb1ac
+7cb570 chase 0.25            # fmov s2,0x3e800000: camera follow 7cb1ac
+7cb584 step -0.5             # fmov s4,0xbf000000: camera follow 7cb1ac
+
+# The angle chases: each copy the compiler inlined of the turn toward an angle, in the function starting here
+# (prepare/recomp/emit_fps.cpp angle_chase_rules): the player's states, its preview's (65fd94), a state ObjectKKFesShip runs
+# (2438810), and 15d9f34
+65fd94 angle_chase
+15d9f34 angle_chase
+221a588 angle_chase
+22288a0 angle_chase
+2228b10 angle_chase
+2270028 angle_chase
+2279980 angle_chase
+227c32c angle_chase
+22b62d0 angle_chase
+22b7320 angle_chase
+22b8a50 angle_chase
+22ba0d0 angle_chase
+22ba258 angle_chase
+22ba4b8 angle_chase
+22ba778 angle_chase
+22bb3fc angle_chase
+22bdf50 angle_chase
+22bef20 angle_chase
+22c34bc angle_chase
+22c60cc angle_chase
+22cade0 angle_chase
+22cd2bc angle_chase
+22ced20 angle_chase
+22cf1b8 angle_chase
+22cf74c angle_chase
+22d24a0 angle_chase
+22d3afc angle_chase
+22d6d50 angle_chase
+22d74c8 angle_chase
+22d78e4 angle_chase
+22d84d4 angle_chase
+22d8d20 angle_chase
+22dc024 angle_chase
+22dc5c8 angle_chase
+22dcb88 angle_chase
+22dfbe0 angle_chase
+22e0d14 angle_chase
+22e210c angle_chase
+22e3060 angle_chase
+22e35fc angle_chase
+22e38c4 angle_chase
+22e40cc angle_chase
+22e45e0 angle_chase
+22e4b7c angle_chase
+22e4e48 angle_chase
+22e587c angle_chase
+22e60a8 angle_chase
+22e67a0 angle_chase
+22e6b1c angle_chase
+22e7288 angle_chase
+22e7994 angle_chase
+22e91e0 angle_chase
+22ed1e8 angle_chase
+22f1494 angle_chase
+22f4e34 angle_chase
+22f91dc angle_chase
+22fb79c angle_chase
+22fc624 angle_chase
+22ff51c angle_chase
+22ffc6c angle_chase
+23001c4 angle_chase
+2301510 angle_chase
+2302804 angle_chase
+23040e0 angle_chase
+2307a8c angle_chase
+230847c angle_chase
+230eab0 angle_chase
+230f79c angle_chase
+2312450 angle_chase
+2313a98 angle_chase
+2316248 angle_chase
+23178e0 angle_chase
+231bda8 angle_chase
+231c83c angle_chase
+231d1d8 angle_chase
+231dc3c angle_chase
+231e960 angle_chase
+231ee4c angle_chase
+231f270 angle_chase
+23209b4 angle_chase
+2323b10 angle_chase
+232aa90 angle_chase
+232b9e8 angle_chase
+233102c angle_chase
+2331790 angle_chase
+23320f0 angle_chase
+2333b40 angle_chase
+2333f54 angle_chase
+23342b4 angle_chase
+2335be4 angle_chase
+23368e4 angle_chase
+2336f1c angle_chase
+23380bc angle_chase
+2338f70 angle_chase
+2339774 angle_chase
+233f640 angle_chase
+2340198 angle_chase
+234272c angle_chase
+2345504 angle_chase
+2345d78 angle_chase
+2346e78 angle_chase
+2349560 angle_chase
+234e8ac angle_chase
+234fc18 angle_chase
+234ff70 angle_chase
+23507b0 angle_chase
+2355eac angle_chase
+235883c angle_chase
+235d834 angle_chase
+235dd5c angle_chase
+235e2b8 angle_chase
+2360fb0 angle_chase
+2361528 angle_chase
+2361bc4 angle_chase
+236233c angle_chase
+23628c0 angle_chase
+2362ffc angle_chase
+2365c70 angle_chase
+23693c8 angle_chase
+236a190 angle_chase
+237065c angle_chase
+237382c angle_chase
+2373d3c angle_chase
+2375ed0 angle_chase
+2379230 angle_chase
+237cd4c angle_chase
+237d5a8 angle_chase
+237e850 angle_chase
+2381e50 angle_chase
+2383978 angle_chase
+238428c angle_chase
+2385920 angle_chase
+2387e60 angle_chase
+2388b04 angle_chase
+23891a8 angle_chase
+23899fc angle_chase
+238b6ac angle_chase
+238bf9c angle_chase
+238dac0 angle_chase
+238fa80 angle_chase
+2390800 angle_chase
+2392be0 angle_chase
+2393adc angle_chase
+23945b0 angle_chase
+2397fe8 angle_chase
+2398bd0 angle_chase
+239c7a0 angle_chase
+239d9e8 angle_chase
+239f39c angle_chase
+23a0b90 angle_chase
+23a6880 angle_chase
+23a7008 angle_chase
+23a7ff0 angle_chase
+23a9550 angle_chase
+23aba9c angle_chase
+23ad970 angle_chase
+23ae568 angle_chase
+23aee64 angle_chase
+23afa84 angle_chase
+23b22e4 angle_chase
+23b2990 angle_chase
+23b3a58 angle_chase
+23b46a4 angle_chase
+23b58c4 angle_chase
+23b6404 angle_chase
+23b6ff4 angle_chase
+23b79c4 angle_chase
+23beb84 angle_chase
+23bf31c angle_chase
+23c0894 angle_chase
+23c15a4 angle_chase
+23c8d14 angle_chase
+23c9b78 angle_chase
+23c9ff4 angle_chase
+23ca1dc angle_chase
+23cb2c8 angle_chase
+23cd374 angle_chase
+23cf228 angle_chase
+23d10b4 angle_chase
+23d2d60 angle_chase
+23d3370 angle_chase
+23d3c60 angle_chase
+23d5ecc angle_chase
+23d9d6c angle_chase
+23dacdc angle_chase
+23dc780 angle_chase
+23e02d0 angle_chase
+23e2950 angle_chase
+23e9c64 angle_chase
+23ea320 angle_chase
+2438810 angle_chase
+
+# Environment (water, light flicker, cloud shadows, clouds, the sea's surface, stars, furniture in the wind, boats)
+14b9d5c seconds 0.033333335  # movk w8,#0x3d08, LSL #16: environment integrator 14b947c
+14c954c divisor 60.0         # mov w8,#0x42700000: environment water waves interval /60 (14c8d90)
+14eb6ec step 3.1415927       # movk w8,#0x4049, LSL #16: environment point light flicker 14eb250 (phase += pi*cycle per tick)
+39b6f64 step 6.2831855       # movk w9,#0x40c9, LSL #16: environment cloud shadow / projector oscillator 39b6e60
+39b6fa4 step 6.2831855       # movk w9,#0x40c9, LSL #16: environment cloud shadow oscillator, 2nd axis
+14e3b24 step s8              # sky clouds drawer 14e2610 (ParkVR_m, id 0 once per update): fadd s0,s8,s0, tex_srt0 x += wind
+14e3b5c step s0              # fmadd s3,s0,s2,s1: tex_srt0 y += wind z scroll (param +0x1200) * 0.01
+14e3c88 step s0              # fadd s0,s0,s1: tex_srt1 x += scroll speed (param +0x1230)
+14e3da0 step s8              # fadd s0,s8,s0: tex_srt2 x += wind
+14ca828 step s0              # sea surface (14ca64c, once per update): fmadd s1,s0,s9,s1, scroll +0xac8 += rate * cos
+14ca838 step s0              # fmsub s3,s0,s8,s1: +0xacc -= rate * sin (rate: the Choppy/SeaChoppy ScrollRate params)
+14ca924 step s0              # fmadd s1,s0,s8,s1: +0xad8
+14ca930 step s0              # fmsub s3,s0,s9,s1: +0xadc
+14caab8 step s0              # fmadd s1,s0,s8,s1: +0xad0
+14caac4 step s0              # fmsub s3,s0,s9,s1: +0xad4
+14caba8 step s0              # fmadd s1,s0,s8,s1: +0xae0
+14cabb4 step s0              # fmsub s0,s0,s9,s1: +0xae4
+1560714 step s0              # fadd s0,s0,s1: StarDrawer (15606b0) twinkle phase +0x37c += mAnimSpeed
+1332a70 step s0              # fadd s0,s9,s0: furniture's local wind power (FtrActionBase 13327bc) + mLocalWindAddCalcMaxIncrement
+1332a98 step s0              # fsub s0,s9,s0: the same - mLocalWindAddCalcMaxDecrement
+2131030 step 0.016666668       # movk w8,#0x3c88, LSL #16: boat bob (ObjectBoatBase 2131008, Kapp'n's) +0x428 -= 1/60
+2131054 step -0.016666668      # movk w8,#0xbc88, LSL #16: the same, from below
+21310b4 step s5                # fcvtzs x10,s5: phase +0x450 += (15 * +0x428 + 10) degrees (sailing)
+2131130 step 0x2222224         # movk w12,#0x222, LSL #16: phase +0x448 += 3 degrees (the bob)
+2131224 step 0x1c71c72         # movk w10,#0x1c7, LSL #16: phase +0x44c += 2.5 degrees
+2133270 step 0.05              # movk w8,#0x3d4c, LSL #16: Kapp'n's boat (213324c) +0x454 toward 0.5 (sailing) or 0
+2133298 step -0.05             # movk w8,#0xbd4c, LSL #16: the same, down
+
+# Creatures and items (insects, fish, fishing float, sea creatures, birds, balloons, field items)
+12e43a0 step s2              # fadd s1,s1,s2: fish shadow scale-in count +0x2a8 += 1 (FishFieldActor 12e4320, mScaleInFrame)
+74924c frames                # fcvtzu w8,s0: bird state duration
+74931c frames                # fcvtzu w8,s0: bird state duration
+749384 frames                # fcvtzu w8,s0: bird state duration
+749454 frames                # fcvtzu w8,s0: bird state duration
+749524 frames                # fcvtzu w8,s0: bird state duration
+7495f4 frames                # fcvtzu w8,s0: bird state duration
+7496c4 frames                # fcvtzu w8,s0: bird state duration
+749794 frames                # fcvtzu w8,s0: bird state duration
+766c28 frames                # fcvtzu w8,s0: bird state duration
+766cf8 frames                # fcvtzu w8,s0: bird state duration
+766dc8 frames                # fcvtzu w8,s0: bird state duration
+766e98 frames                # fcvtzu w8,s0: bird state duration
+766f68 frames                # fcvtzu w8,s0: bird state duration
+10c9d04 step s2              # fadd s1,s1,s2: field item fall x += vx (FgActorMulti calc 10c9ac0)
+10c9d0c step s4              # fadd s3,s3,s4: field item fall z += vz
+10c9d10 step s0              # fsub s0,s2,s0: field item fall vy -= gravity
+10c9d5c step s0              # fadd s2,s0,s2: field item fall y += vy
+10c9fb4 step s1              # fsub s1,s2,s1: field item launched vy -= gravity
+10c9fbc step s2              # fadd s0,s0,s2: field item launched x += vx
+10c9fcc step s1              # fadd s0,s1,s0: field item launched y += vy
+10c9fd4 step s3              # fadd s0,s4,s3: field item launched z += vz
+10ca1d4 tick_last 1          # sub w9,w10,#0x1: field item rest timer (state 0xe)
+10ca208 tick_last 1          # subs w10,w10,#0x1: field item flutter timer (state 0x10)
+10ca234 step s1              # fadd s0,s0,s1: field item flutter x += vx
+10ca23c step s1              # fadd s1,s2,s1: field item flutter y += vy
+10ca240 step s4              # fadd s2,s3,s4: field item flutter z += vz
+10ca2ec step s3              # fadd s0,s0,s3: field item drop x += vx (state 0x18)
+10ca2f0 step s1              # fsub s1,s2,s1: field item drop vy -= gravity
+10ca300 step s1              # fadd s0,s1,s0: field item drop y += vy
+10ca30c step s0              # fadd s0,s2,s0: field item drop z += vz
+10ca31c tick_last 1          # subs w8,w8,#0x1: field item drop timer
+10caf4c tick_last 1          # subs w10,w10,#0x1: field item timer (main+10caba0)
+10cb010 tick_last 1          # subs w8,w8,#0x1: field item timer (main+10caba0)
+10cb0a8 step s2              # fadd s0,s2,s0: field item hop x += vx (main+10caba0)
+10cb0b0 step s4              # fadd s3,s3,s4: field item hop z += vz
+10cb0b8 step s2              # fadd s0,s1,s2: field item hop y += vy
+10cb0c0 step w8              # add w8,w8,w9: field item hop spin +0xd8
+10cb0d4 step s0              # fsub s0,s2,s0: field item hop vy -= gravity
+10cb104 step s2              # fadd s0,s0,s2: field item bounce x += vx
+10cb10c step s2              # fadd s1,s1,s2: field item bounce y += vy
+10cb114 step s4              # fadd s0,s3,s4: field item bounce z += vz
+10cb120 step s0              # fsub s0,s2,s0: field item bounce vy -= gravity
+10cb1d8 tick_last 1          # subs w8,w8,#0x1: field item timer (main+10caba0)
+10d09b8 step s1              # fadd s1,s1,s3: field item landing hop x += vx (10d0750, from 10caba0)
+10d09bc step s0              # fadd s0,s0,s4: field item landing hop z += vz
+10d09c0 tick_last 1          # sub w8,w8,#0x1: field item landing hop timer +0x112
+10d09cc step s6              # fsub s2,s2,s6: field item landing hop vy -= gravity
+10d09d8 step s2              # fadd s1,s5,s2: field item landing hop y += vy
+12adbe8 step s8              # fadd s0,s0,s8: fish float frame counter
+12ae48c step s8              # fadd s0,s0,s8: fish float frame counter
+12ae520 step 0.2             # movk w8,#0x3e4c, LSL #16: fish cDriftRiver flow drift
+12aec8c step s9              # fadd s0,s0,s9: fish float frame counter
+12aed24 step 0.2             # movk w8,#0x3e4c, LSL #16: fish cDriftSea flow drift
+12aefc8 step 11930465.0      # movk w9,#0x4b36, LSL #16: fish cDriftSea yaw clamp
+12aefe4 chase 0.1            # movk w10,#0x3dcc, LSL #16: fish cDriftSea yaw
+12af06c step 0.2             # movk w8,#0x3e4c, LSL #16: fish cDriftSea swim
+12afd30 step s8              # fadd s0,s0,s8: fish float frame counter
+12afdd0 step s4              # fmul s3,s3,s4: fish cEscape swim x
+12afdd4 step s4              # fmul s5,s5,s4: fish cEscape swim z
+12afe24 chase 0.3            # movk w9,#0x3e99, LSL #16: fish cEscape yaw
+12b0e84 step -1.0            # fmov s1,0xbf800000: critters/items fishing bite window countdown 12b0df0
+12b1b08 chase 0.15           # movk w8,#0x3e19, LSL #16: critters/items fish approach to float 12b1710
+12b1b40 step 0.35            # movk w8,#0x3eb3, LSL #16: critters/items fish approach cap 12b1710
+12b1e84 step -1.0            # fmov s2,0xbf800000: fish float countdown (cPick/cWait, set as seconds*30 at 12b1ec8/12b2348/12b4198)
+12b2248 step -1.0            # fmov s2,0xbf800000: fish float countdown (cPick/cWait, set as seconds*30 at 12b1ec8/12b2348/12b4198)
+12b40a0 step 1.0             # fmov s1,0x3f800000: critters/items fish shadow Wait action counter 12b407c
+12b4158 step -1.0            # fmov s2,0xbf800000: fish float countdown (cPick/cWait, set as seconds*30 at 12b1ec8/12b2348/12b4198)
+12b4584 chase 0.03           # movk w8,#0x3cf5, LSL #16: fish cWait yaw
+12b47ec step 0.2             # movk w8,#0x3e4c, LSL #16: critters/items fish water-flow drift 12b407c
+12b345c step s1              # fadd s0,s0,s1: fish SpeedDown count +0x3b8 += 1.0 (compared with the 90.0 at +0x3bc, 12b371c)
+12b90f8 step 0.1             # movk w8,#0x3dcc, LSL #16: fish approach step cap (other branch of 12b910c)
+12b910c step 0.3             # movk w8,#0x3e99, LSL #16: critters/items fish shadow step cap (fcsel s11, cc on w22<4)
+12b9150 chase 0.2            # movk w9,#0x3e4c, LSL #16: fish approach yaw
+12b9158 chase s1             # fmul s0,s0,s1: critters/items fish shadow heading 12b90c8
+12b91b8 chase 0.05           # movk w8,#0x3d4c, LSL #16: critters/items fish shadow position chase 12b90c8
+12b9554 step 0.08            # movk w8,#0x3da3, LSL #16: critters/items fish drift swim 12b9488
+12b95ac chase s3             # fmul s1,s0,s3: fish swim yaw (12b9488)
+12b9328 step s0              # fsub s0,s8,s0: fish swim animation speed (12b92b8) -= +0x36c per update, toward +0x368
+12b9384 step s1              # fsub s0,s0,s1: the same toward mMoveAnimSpeedMin
+12b9440 step s1              # fadd s0,s0,s1: the same up, += +0x370 (toward mMoveAnimSpeedMax) or +0x36c
+12beb18 step -1.0            # fmov s11,0xbf800000: critters/items hooked fish fight counter +0x43c (12be7a0)
+12bf254 step -1.0            # fmov s2,0xbf800000: critters/items aquarium fish countdown 12bf080
+164085c tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cWait_Exec)
+1640974 tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cBackSwing_Exec)
+1640b38 chase 0.11           # movk w9,#0x3de1, LSL #16: fishing float cast (cCasting_Exec)
+1640b60 step 10.0            # fmov s3,0x41200000: fishing float cast
+1640b78 step 0.4             # movk w9,#0x3ecc, LSL #16: fishing float cast
+1640ba4 step -0.2            # movk w9,#0xbe4c, LSL #16: fishing float vy (+0x274)
+1640bbc step s0              # fadd s1,s10,s0: fishing float y
+1640cd4 chase 0.2            # movk w11,#0x3e4c, LSL #16: fishing float orientation
+1640ddc tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278
+1640f44 step 0.2             # movk w9,#0x3e4c, LSL #16: fishing float cDrift bob phase +0x2c8 (1640e18)
+1640f54 decay 0.4            # movk w10,#0x3ecc, LSL #16: fishing float cDrift phase2 +0x2cc *= 0.4
+1641014 chase 0.08           # movk w8,#0x3da3, LSL #16: fishing float cDrift approach fraction
+164103c step 10.0            # fmov s7,0x41200000: fishing float cDrift max step
+1641050 step 0.19999999      # movk w8,#0x3e4c, LSL #16: fishing float cDrift min step
+16410a8 tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cDrift_Exec)
+1641214 step 0.2             # movk w9,#0x3e4c, LSL #16: fishing float cFall_Exec 16410e4 phase +0x2c8 += 0.2
+164123c decay 0.4            # movk w9,#0x3ecc, LSL #16: fishing float cFall phase2 +0x2cc *= 0.4
+16412b4 chase 0.08           # movk w8,#0x3da3, LSL #16: fishing float cFall xz approach fraction
+16412e0 step 10.0            # fmov s5,0x41200000: fishing float cFall max step
+16412f4 step 0.2             # movk w8,#0x3e4c, LSL #16: fishing float cFall min step
+164134c step -0.2            # movk w8,#0xbe4c, LSL #16: fishing float cFall vy (+0x274)
+1641360 step s0              # fadd s1,s1,s0: fishing float cFall y += vy
+16413ec chase 0.08           # movk w8,#0x3da3, LSL #16: fishing float cFall second approach
+1641410 step 10.0            # fmov s3,0x41200000: fishing float cFall max step 2
+1641420 step 0.19999999      # movk w8,#0x3e4c, LSL #16: fishing float cFall min step 2
+164145c tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cFall_Exec)
+1641498 tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cPick_Exec)
+164176c tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cHit_Exec)
+16418d4 chase 0.04           # movk w8,#0x3d23, LSL #16: critters/items fishing float fight blend 164179c
+1641ac0 tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cFight_Exec)
+1642284 tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cBack_Exec)
+1642ba8 tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cCatch_Exec)
+1642be4 tick_last 1          # add w8,w8,#0x1: fishing float frames +0x278 (cCastingFail_Exec)
+1794db0 step s1              # fadd s0,s0,s1: critters/items insect vertical Euler 1794da8
+1794dc8 step s0              # fadd s0,s1,s0: critters/items insect vertical Euler
+17999e8 step 0x500000        # mov w9,#0x500000: critters/items insect turn 179995c
+1799f74 step 0x500000        # mov w9,#0x500000: critters/items insect turn 1799ef8
+212467c step s9              # fadd s0,s0,s9: balloon cFly +0x2fc frame counter
+2125870 step s0              # fdiv s3,s0,s10: balloon cFly_Exec 2124640 vx ramp toward -speed, speed/30 per update
+2125980 step s0              # fdiv s2,s0,s10: balloon vx ramp toward +speed
+21259d4 divisor 15.0         # fmov s2,0x41700000: balloon vz decays to 0 by speed/15 per update
+2125a7c step s0              # fadd s12,s0,s1: balloon speed multiplier +0x320 += +0x324
+2125a90 step s0              # fsub s12,s12,s0: balloon multiplier -= +0x324
+2125ac4 step s0              # fadd s0,s0,s3: balloon px +0x2bc += m*vx
+2125ac8 step s1              # fadd s1,s1,s4: balloon py +0x2c0 += m*vy
+2125ad8 step s2              # fadd s0,s2,s0: balloon pz +0x2c4 += m*vz
+2125b80 step s9              # fadd s0,s9,s1: balloon bob dy accumulated in +0x304
+2125c08 step s1              # fadd s0,s0,s1: balloon px += bob dx (+0x2e4)
+2125c1c step s3              # fadd s2,s2,s3: balloon py += bob dy (+0x2e8)
+2125c20 step w8              # add w8,w9,w8: balloon rotation +0x2c8 += +0x2f0
+2125c3c step w10             # add w9,w9,w10: balloon rotation +0x2cc += +0x2f4
+2125c40 step s3              # fadd s1,s1,s3: balloon pz += bob dz (+0x2ec)
+2125c58 step w8              # add w8,w9,w8: balloon rotation +0x2d0 += +0x2f8
+2125f68 step s2              # fadd s0,s2,s0: balloon py += climb (target height +0x2dc)
+28431e4 tick 1               # add w8,w8,#0x1: sea creature state frames +0x304 (cWait_Exec)
+284375c tick 1               # add w8,w8,#0x1: sea creature state frames +0x304 (cLookout_Exec)
+2843404 step s0              # fsub s0,s1,s0: sea creature cWait_Exec 28431c0 countdown +0x300 -= param (vcall +0xf0) per update
+2843c80 tick 1               # add w8,w8,#0x1: sea creature state frames +0x304 (cFlicker_Exec)
+2843d24 tick_last 1          # add w9,w8,#0x1: sea creature +0x308 (cFlicker)
+2843e70 step s0              # fmadd s0,s0,s11,s1: sea creature cFlicker_Exec 2843c54 vx +0x398 += accel
+2843f58 step s0              # fmsub s0,s0,s11,s1: sea creature cFlicker vx -= accel
+2843ff0 step s0              # fmadd s0,s0,s11,s1: sea creature cFlicker vz +0x3a0 += accel
+28440d8 step s0              # fmsub s0,s0,s11,s1: sea creature cFlicker vz -= accel
+2844124 step s2              # fadd s1,s1,s2: sea creature cFlicker px +0x2a8 += vx
+2844134 step s2              # fadd s1,s1,s2: sea creature cFlicker py +0x2ac += vy
+2844140 step s0              # fadd s0,s1,s0: sea creature cFlicker pz +0x2b0 += vz
+2844198 step s0              # fmadd s3,s0,s9,s1: sea creature cFlicker px += sway
+2844204 step s0              # fmadd s3,s0,s9,s1: sea creature cFlicker px += sway (other branch)
+2844244 step s0              # fmadd s0,s0,s9,s1: sea creature cFlicker pz += sway
+284458c tick 1               # add w8,w8,#0x1: sea creature state frames +0x304 (cGoStop_Exec)
+28445f0 step s2              # fadd s1,s1,s2: sea creature cGoStop_Exec 2844570 px += v(1-t/T)
+28445f4 step s3              # fadd s2,s3,s7: sea creature cGoStop py
+2844604 step s0              # fadd s0,s0,s1: sea creature cGoStop pz
+
+# Interface counters (NookPhone badge, timer, number roll, dialogue choice)
+1afb0c0 frames 14            # cmp w8,#0xe: UI counters dialogue choice wait counter [x19+0xb0] (1afac9c)
+1afa53c tick 2               # sub w12,w11,#0x2: message wait tag countdown +0x2464 (1/60 s units, set by tag handlers 1afe4c8/1afe4f4), 1afa4a4
+30012c8 tick 1               # subs w8,w8,#0x1: UI timer HUD hold +0x23c (90 from 2e07f94/2e080d8/2e082b8/30013e4), FUN_7103001270
+2e0e688 frames 8             # mov w8,#0x8: HUD button-25 hold flag +0x2b1 kept 8 updates after release (2e0e4f8, +0x2b4)
+2e2785c frames 8             # mov w8,#0x8: UI button-25 hold +0x23c kept 8 updates after release (2e276b8 subs 2e27868, cPlay_Exec 2e27274)
+2fbfce0 tick_last 1          # sub w8,w8,#0x1: UI fade countdown +0x3f8 (2fbfcb0), alpha = count x +0x3fc
+2fc4844 tick_last 1          # sub w9,w8,#0x1: UI fade countdown +0x21c from 8 (2fc47d8), alpha from the count
+312dd80 frames 200           # mov w8,#0xc8: UI counters NookPhone badge cycle (str +0x328)
+3353b5c divisor 15.0         # fmov s1,0x41700000: UI counters number roll 3353b14 (fdiv 3353b7c)
+
+# Remote players' steering (2316248)
+231663c step 3.5             # fmov s1,0x40600000: remote steering 2316248 +0x183c ramp
+2316958 step -3.5            # fmov s1,0xc0600000: remote steering 2316248 +0x183c ramp
+2316c78 step 3.5             # fmov s2,0x40600000: remote steering 2316248 +0x183c ramp
+2316c90 step -3.5            # fmov s2,0xc0600000: remote steering 2316248 +0x183c ramp
+2316d38 step 0.1             # movk w8,#0x3dcc, LSL #16: remote steering 2316248 +0x1824 chase
+2316d58 chase s9             # fmul s2,s1,s9: remote steering 2316248 +0x1824 chase
+2316d64 step -5.0            # fmov s3,0xc0a00000: remote steering 2316248 +0x1824 chase
+2316d6c step -0.1            # movk w8,#0xbdcc, LSL #16: remote steering 2316248 +0x1824 chase
+2316d70 step 5.0             # fmov s4,0x40a00000: remote steering 2316248 +0x1824 chase
+
+# The peak the sync packet sends (22295ec, from 225ad50): the max of 30 samples of +0x2dc of the object at +0x4c8
+2212c7c tick_last 1          # add w8,w8,#0x1: sample index +0x2050, one sample per 1/30 s (written before the step)

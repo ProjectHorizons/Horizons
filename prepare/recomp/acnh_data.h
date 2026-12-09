@@ -1,6 +1,5 @@
 // ACNH's files the game folder's preparation needs, embedded at build time (recomp.cmake: acnh_data.inc):
-// acnh/versions.txt and hooks*.txt (which hooks the recompiled main gets per build) and tmouh's SpeedFix for main
-// (acnh/speedfix-*.pchtxt, licence in acnh/SPEEDFIX.md). File name -> content.
+// acnh/versions.txt and hooks*.txt (which hooks the recompiled main gets per build). File name -> content.
 #pragma once
 
 #include <map>

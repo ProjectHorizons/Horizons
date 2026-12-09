@@ -22,7 +22,7 @@ which can be edited by hand; environment variables override it.
 | `video.shadows` | `on`, `low`, `off` | `NX_SHADOWS` |
 | `video.aspect` | `16:9`, `auto`, `16:10`, `4:3`, `21:9`, `32:9`, any `W:H` | `NX_ULTRAWIDE` |
 | `video.gpu` | `auto`, `discrete`, `integrated` | `NX_GPU` |
-| `video.frame_rate` | `30`, `60` (60 needs a folder prepared with *Native 60 FPS*) | `NX_PRESENT_INTERVAL` |
+| `video.frame_rate` | `30`, `60`, `120` (read live, [FRAME_RATE.md](FRAME_RATE.md)) | |
 | `video.frame_gen` | `off`, `builtin`, `lsfg` | `NX_FRAMEGEN` |
 | `audio.reverb` | `0`, `1` | `NX_AUDIO_REVERB` |
 | `input.layout` | `console`, `xbox` | |

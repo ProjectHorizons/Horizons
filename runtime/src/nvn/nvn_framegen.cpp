@@ -22,6 +22,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <nx/fps.h>
+
 #include "config.h"
 #include "nvn_vk.h"
 #include "platform.h"
@@ -302,11 +304,10 @@ void framegen_update() {
     bool on;
     if (const char* e = config_env_override("NX_FRAMEGEN")) on = e[0] == '1';
     else on = config_get("video.frame_gen", "off") == "builtin";
-    // 60 presents a second already (video.frame_rate = 60): nothing to fill in.
-    const char* i = std::getenv("NX_PRESENT_INTERVAL");
-    if (on && i && std::atoi(i) == 1) {
+    // The game presents 60 or more a second already (video.frame_rate, acnh/fps.cpp): nothing to fill in.
+    if (on && fps::k() > 1) {
         static bool logged = false;
-        if (!logged) log("nvn/fg: the game presents at 60 fps (NX_PRESENT_INTERVAL=1): frame generation off"), logged = true;
+        if (!logged) log("nvn/fg: the game presents at %d fps: frame generation off", fps::rate()), logged = true;
         on = false;
     }
     if (on != g_fg_on.load(std::memory_order_relaxed)) log("nvn/fg: frame generation %s", on ? "on" : "off");

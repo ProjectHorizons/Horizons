@@ -49,7 +49,7 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
   host pointers.
 - **NVN to Vulkan**, with the game's Maxwell shaders translated offline to SPIR-V by Ryujinx's (Ryubing's) shader
   translator.
-- **Native 60 FPS** at the game's normal speed (tmouh's SpeedFix, built into the game's code when it is prepared),
+- **Native 60 and 120 FPS** at the game's normal speed (the game's own updates, [docs/FRAME_RATE.md](docs/FRAME_RATE.md)),
   wider aspect ratios (16:10, 21:9, 32:9, phone ratios), FSR 1, and on Windows FSR 3.1/4 and DLSS (DLAA).
 - **In-game settings screen** (F1, or Minus + Plus on a controller) in 12 languages.
 - **Controllers** (anything SDL3 recognises), remappable keyboard, the mouse as the touch screen, and **Party Play**
@@ -137,7 +137,7 @@ Press **F1** (controller: **Minus + Plus**) in game for the settings screen.
 |---|---|
 | [Building from source](docs/BUILDING.md) | Build notes, the shader translator, repository layout, how it works |
 | [The game](docs/ACNH.md) | The game's modules, RomFS and shaders |
-| [Native 60 Hz](docs/NATIVE60.md) | The game's logic at 60 per second |
+| [Frame rate](docs/FRAME_RATE.md) | The game's logic at 60 or 120 updates a second |
 | [Native Metal](docs/NATIVE_METAL.md) | Metal on Apple, Vulkan elsewhere |
 | [Parallel replay](docs/PARALLEL_REPLAY.md) | `NX_PARALLEL_REPLAY` |
 | [UI design](docs/UI_DESIGN.md) | The design every menu follows |
@@ -148,8 +148,7 @@ Press **F1** (controller: **Minus + Plus**) in game for the settings screen.
 Project Horizons is released under the [MIT License](LICENSE). Code inherited from SuperMarioWonderRecomp keeps its
 original copyright notice. Third-party code and data keep their own licenses: Capstone (`third_party/capstone/`,
 BSD-3-Clause and LLVM's), Ryubing's DLLs (`third_party/ryubing/`, MIT: `third_party/licenses/LICENSE-Ryubing.txt`,
-`LICENSE-Spv.Generator.txt`), tmouh's SpeedFix (`prepare/recomp/acnh/speedfix-3.0.3.pchtxt`, CC BY-NC 4.0:
-`prepare/recomp/acnh/SPEEDFIX.md`), and the menus' fonts in `assets/fonts/` (SIL OFL 1.1, ISC; `IconsLucide.h` zlib).
+`LICENSE-Spv.Generator.txt`), and the menus' fonts in `assets/fonts/` (SIL OFL 1.1, ISC; `IconsLucide.h` zlib).
 
 This license covers the project's own source code only. It grants no rights to *Animal Crossing: New Horizons*,
 which is the property of Nintendo.

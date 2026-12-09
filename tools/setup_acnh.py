@@ -508,9 +508,8 @@ def main():
                      "FORCE=game to use the game folder in its place (the imported copy is then deleted)")
             for d in ("analysis", "gen", "spirv", "shaders_extracted"):
                 shutil.rmtree(os.path.join(G, d), ignore_errors=True)
-            for f in ("version.ini", "speedfix_main.pchtxt"):
-                if os.path.exists(os.path.join(G, f)):
-                    os.remove(os.path.join(G, f))
+            if os.path.exists(os.path.join(G, "version.ini")):
+                os.remove(os.path.join(G, "version.ini"))
         link(g_exefs, exefs)
         link(g_romfs, romfs)
         if g_aoc:
@@ -615,9 +614,6 @@ def main():
         h = []
         if mod == "main":
             h = ["--hooks", hooks]  # instructions that call the runtime first
-        pch = os.path.join(G, "speedfix_main.pchtxt")
-        if mod == "main" and os.path.exists(pch):
-            h += ["--variant", pch]  # the native 60 FPS variant (tools/setup_60fps.sh)
         profile = " ".join(h) or "none"
         gen = os.path.join(G, "gen", mod)
         table, prof_file = os.path.join(gen, "table.cpp"), os.path.join(gen, "profile.txt")

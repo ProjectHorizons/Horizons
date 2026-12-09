@@ -2,8 +2,8 @@
 //
 //   welcome   two ways in: prepare the game from the files extracted with an emulator, or pick a game folder prepared
 //             before (a release); from a checkout, set up from the game folder or pick a build folder made before
-//   prepare   the preparation's picks: the extracted ExeFS and RomFS, add-on content, the game folder, the platforms and
-//             60 FPS; each pick checked by prepare/io's probe (prepare_job.h), its findings shown translated
+//   prepare   the preparation's picks: the extracted ExeFS and RomFS, add-on content, the game folder and the
+//             platforms; each pick checked by prepare/io's probe (prepare_job.h), its findings shown translated
 //   preparing the preparation running (prepare/prepare.h): stages, progress, log, stop; the error explained; then home
 //   files     step 1: the game folder's card: Browse…, Search (the usual folders, results to pick from) or a folder
 //             dropped on it, checked when chosen (the pt-BR translation comes with the files: setup_acnh.py installs it)
@@ -303,7 +303,6 @@ struct PrepPicks {
     std::string prod_keys, title_keys;  // NSP and XCI files: the player's keys
     std::string out;                  // the game folder to write
     bool in_place = false;            // the extraction folder becomes the game folder (its RomFS stays loose there)
-    bool fps60 = true;
     std::vector<std::string> extra;   // platforms besides this computer's
     int serial = 0;                   // the probe's answer shown
     bool probed = false;              // `probe` is the answer to the picks as they are
@@ -1327,8 +1326,6 @@ float text_middle(ImFont* font, float size) {
 
 // A mod's kinds as chips under its name: RomFS (files replaced as they are), NookKit (JSON patches applied by the
 // runtime), Luau (a script), ExeFS (code the pack had, not run here). Wrapped to `width`; the room they take (drawn when `draw`).
-const char* managed_mod_text(const std::string& id);
-
 ImVec2 mod_chips(const nx::mod_manager::ModInfo& m, float width, bool draw) {
     struct Chip {
         const char* text;
@@ -1337,7 +1334,8 @@ ImVec2 mod_chips(const nx::mod_manager::ModInfo& m, float width, bool draw) {
     } chips[5];
     int n = 0;
     // Bundled with the Native release; what turns it on or off is in the chip's tooltip.
-    if (m.managed) chips[n++] = {"Native", rgb(253, 232, 196), rgb(170, 105, 20), managed_mod_text(m.id)};
+    if (m.managed)  // the pt-BR translation, the only one
+        chips[n++] = {"Native", rgb(253, 232, 196), rgb(170, 105, 20), tr("launcher.mods.managed.language")};
     if (m.has_romfs) chips[n++] = {"RomFS", rgb(216, 230, 248), rgb(40, 90, 170)};
     if (m.has_nookkit) chips[n++] = {"NookKit", rgb(214, 238, 204), rgb(50, 120, 50)};
     if (m.has_luau) chips[n++] = {"Luau", rgb(226, 218, 246), rgb(90, 60, 160), tr("launcher.mods.script_warn")};
@@ -2105,7 +2103,6 @@ void prep_open(const std::vector<std::string>& inputs, const std::string& out, b
     g_prep.dlc.clear();
     g_prep.in_place = in_place;
     g_prep.out = !out.empty() ? out : s.get("prepare.out", default_game_dir());
-    g_prep.fps60 = s.get("prepare.60fps", "1") != "0";
     g_prep.extra.clear();
     const std::string extra = s.get("prepare.platforms");
     for (size_t a = 0; a < extra.size();) {
@@ -2151,7 +2148,6 @@ void prep_start() {
     a.out = prep_out_dir(&here);
     a.in_place = g_prep.in_place && here;
     a.platforms = prep_platforms_chosen();
-    a.variant_60fps = g_prep.fps60;
     std::string err;
     g_prep_log.clear();
     if (!prepare_start(a, err)) {
@@ -2160,7 +2156,6 @@ void prep_start() {
     }
     Ini& s = settings();
     if (!here) s.set("prepare.out", a.out);
-    s.set("prepare.60fps", g_prep.fps60 ? "1" : "0");
     std::string extra;
     for (const std::string& p : g_prep.extra) extra += (extra.empty() ? "" : ",") + p;
     s.set("prepare.platforms", extra);
@@ -2217,7 +2212,7 @@ void card_title(const char* title) {
     ImGui::PopFont();
 }
 
-// The platforms the game's code is compiled for (this computer's always) and the native 60 FPS.
+// The platforms the game's code is compiled for (this computer's always).
 void prep_options_card() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(g_portrait ? 14 : 20), S(16)));
@@ -2258,10 +2253,6 @@ void prep_options_card() {
         nav_item();
         ImGui::EndDisabled();
     }
-    ImGui::Dummy(ImVec2(0, S(4)));
-    bool fps = g_prep.fps60;
-    if (toggle(tr("launcher.prep.fps60"), &fps)) g_prep.fps60 = fps;
-    text_small(tr("launcher.prep.fps60.desc"));
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
     ImGui::EndChild();
@@ -3196,12 +3187,6 @@ void saves_popup() {
     ImGui::PopStyleVar();
 }
 
-const char* managed_mod_text(const std::string& id) {
-    if (id == "ptbr") return tr("launcher.mods.managed.language");
-    if (id == "speedfix60") return tr("launcher.mods.managed.fps");
-    return tr("launcher.mods.managed");
-}
-
 const std::string& mod_name(const nx::mod_manager::ModInfo& m) { return m.name.empty() ? m.id : m.name; }
 
 const std::string& mod_name(const std::string& id) {
@@ -3236,7 +3221,7 @@ bool mod_row(const nx::mod_manager::ModInfo& mod, int order, int enabled_count, 
 
     ImGui::SetCursorScreenPos(ImVec2(at.x + 2 * br + S(10), at.y));
     bool enabled = mod.enabled;
-    // Bundled mods (ptbr / speedfix60) are driven by language / 60 FPS settings — not toggled here.
+    // The bundled mod (ptbr) is driven by the language setting — not toggled here.
     ImGui::BeginDisabled(mod.managed);
     const ImVec2 sw = ImGui::GetCursorScreenPos();
     const bool toggled = nav_card("##on", ImVec2(S(60), fh));  // the switch's width (hz_switch)
@@ -3329,7 +3314,7 @@ void mod_details(const nx::mod_manager::ModInfo& mod, bool with_chips) {
     for (const std::string& tag : mod.tags) add(tag);
     if (!facts.empty()) wrapped(facts.c_str(), kInk);
     if (!mod.failed.empty()) wrapped(trf("launcher.mods.failed", mod.failed).c_str(), kDanger);
-    if (mod.managed) wrapped(managed_mod_text(mod.id), kInkSoft);
+    if (mod.managed) wrapped(tr("launcher.mods.managed.language"), kInkSoft);
     if (mod.has_luau) wrapped(tr("launcher.mods.script_warn"), kInkSoft);
     if (mod.has_exefs) wrapped(tr("launcher.mods.exefs_warn"), kInkSoft);
     if (!mod.managed && mod.name.empty()) {  // bundled mods keep their name, as those that say it
@@ -3890,10 +3875,9 @@ void page_settings() {
                 {{"docked", tr("video.render.docked")}, {"handheld", tr("video.render.handheld")}});
     setting_row("video.upscaler", nullptr, "video.upscaler", "linear",
                 {{"linear", tr("video.upscaler.linear")}, {"fsr", tr("video.upscaler.fsr")}});
-    // No choice yet: 60 when the SpeedFix is in the game folder, as the game itself (config.cpp).
-    setting_row("video.framerate", "video.framerate.desc", "video.frame_rate",
-                is_dir(g_build.data + "/mods/speedfix60/romfs") ? "60" : "30",
-                {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")}});
+    setting_row("video.framerate", "video.framerate.desc", "video.frame_rate", "30",
+                {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")},
+                 {"120", tr("video.framerate.120")}});
     // Read by play(), not by the game: the builder runs before it (shader_popup).
     bool precompile = g_game_ini.get("video.precompile_shaders", "1") != "0";
     if (on_off_row(tr("launcher.settings.precompile"), tr("launcher.settings.precompile.desc"), &precompile)) {
@@ -4127,8 +4111,6 @@ void page_credits() {
     credit_entry("Dear ImGui", tr("launcher.credits.ref.imgui"), "https://github.com/ocornut/imgui");
     credit_entry("MHGURecomp", tr("launcher.credits.ref.mhgu"), "https://github.com/morerokk/MHGURecomp");
     credit_entry("RenoDX", tr("launcher.credits.ref.renodx"), "https://github.com/clshortfuse/renodx");
-    credit_entry("ACNH 60 FPS + SpeedFix", tr("launcher.credits.ref.speedfix"),
-                 "https://github.com/tmouh/acnh-60fps");
     credit_entry("NookKit", tr("launcher.credits.ref.nookkit"), "https://github.com/acnhmodding/nookkit");
     credit_entry("SDL3, Capstone, libvpx, libvorbis, FSR 1", tr("launcher.credits.ref.libs"));
     credit_entry("Fredoka, Nunito, Lucide, IconFontCppHeaders", tr("launcher.credits.ref.fonts"));

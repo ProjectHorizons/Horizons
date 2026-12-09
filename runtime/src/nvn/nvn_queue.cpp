@@ -17,6 +17,7 @@
 #include <atomic>
 #include <vector>
 
+#include <nx/fps.h>
 #include <nx/guest.h>
 
 #include "nvn.h"
@@ -32,7 +33,7 @@ void cpu_profile_register(const char* name);  // cpu_profile.cpp (NX_CPU_PROFILE
 void svc_frame_take(uint64_t& total, uint64_t& top_ns, uint32_t& top_imm, uint64_t& top_pc);
 uint64_t display_period_ns();
 uint64_t tick_period_ns();               // the display's measured 60 Hz tick (hle_vi.cpp)
-void set_present_interval(int interval);  // for vblank_hold (hle_vi.cpp)
+void set_present_interval(double ticks);  // for vblank_hold (hle_vi.cpp)
 }
 namespace nx::nvn {
 
@@ -356,7 +357,7 @@ void WindowSetPresentInterval(CPU& c) {
 // the game's own interval after it (scripted test runs: the logic steps per frame, so the intro of a new save plays
 // twice as fast and what follows is measured at the game's pace; unpaced, loads that follow the clock would take
 // thousands of frames and a frame-numbered input script would lose its place).
-void pace_present(int interval) {
+void pace_present(double interval) {
     static const bool off = std::getenv("NX_NO_FRAME_LIMIT") != nullptr;
     static const uint64_t fast_until = std::getenv("NX_FAST_UNTIL") ? std::strtoull(std::getenv("NX_FAST_UNTIL"), nullptr, 10) : 0;
     static uint64_t next = 0;
@@ -365,7 +366,7 @@ void pace_present(int interval) {
     set_present_interval(interval);  // also when paced by vsync: vblank_hold (hle_vi.cpp) holds each image this long
     uint64_t now = plat::monotonic_ns();
     if (present_vsync_paced()) {
-        const uint64_t at = vsync_frame_cap(now, uint64_t(interval) * tick_period_ns());
+        const uint64_t at = vsync_frame_cap(now, uint64_t(interval * double(tick_period_ns())));
         if (at > now) plat::sleep_ns(at - now);
         return;
     }
@@ -374,7 +375,7 @@ void pace_present(int interval) {
     at2 += interval >= 2;
     if (++presents % 600 == 0)
         log("nvn: %llu of the last 600 presents at interval >= 2", (unsigned long long)at2), at2 = 0, log_wait_sites();
-    uint64_t period = uint64_t(interval) * tick_period_ns();
+    uint64_t period = uint64_t(interval * double(tick_period_ns()));
     next = (next > now || now - next < period ? next : now) + period;
 }
 
@@ -402,7 +403,9 @@ void QueuePresentTexture(CPU& c) {
         cpu_from = cpu;
     }
     if (auto* w = get<Window>(c.x[1])) {
-        plat::frame_period(int64_t(std::max(w->interval, 1)) * int64_t(tick_period_ns()));  // thermal.cpp, ADPF
+        // Above 30 updates a second the game presents each one it draws (docs/FRAME_RATE.md): 1 tick at 60, 1/2 at 120
+        const double interval = fps::k() > 1 ? 2.0 / fps::k() : double(w->interval);
+        plat::frame_period(int64_t(std::max(interval, 0.5) * double(tick_period_ns())));  // thermal.cpp, ADPF
         // At most two presents queued: the game runs at most two frames ahead of the replay.
         static uint64_t queued[2] = {};
         static int next_slot = 0;
@@ -412,12 +415,11 @@ void QueuePresentTexture(CPU& c) {
         if (int(c.x[2]) >= 0 && size_t(c.x[2]) < w->textures.size()) {
             uint64_t texture = w->textures[size_t(c.x[2])];
             std::array<int32_t, 4> crop{w->crop[0], w->crop[1], w->crop[2], w->crop[3]};
-            const int interval = w->interval;
             queued[next_slot] = worker_run([texture, crop, interval] { gpu_present(texture, crop.data(), interval); });
             next_slot ^= 1;
         }
         uint64_t p0 = plat::monotonic_ns();
-        pace_present(w->interval);
+        pace_present(interval);
         t_paced = plat::monotonic_ns() - p0;
     }
     // NX_FRAME_PROFILE=1: every frame of the presenting thread that took over 36 ms, taken apart: the game's work

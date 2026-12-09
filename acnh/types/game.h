@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "agl.h"
 #include "nn.h"
 #include "sead.h"
 
@@ -229,6 +230,100 @@ struct PlayReportMgr {
 static_assert(offsetof(PlayReportMgr, thread) == 0x8);
 static_assert(offsetof(PlayReportMgr, wait_from) == 0x18);
 static_assert(offsetof(PlayReportMgr, flags) == 0xb0);
+// The game's small counter: main+165184c and main+1651868 return its value one up or one down, within its limits
+// (either order); the caller stores it. Insects, villagers, the player's blends and other actors count frames with it.
+struct Counter {
+    uint8_t _unk_0[0x8];
+    int32_t value;
+    int32_t limit_a, limit_b;
+};
+static_assert(offsetof(Counter, value) == 0x8);
+
+// An actor's body (ActorBody, every actor's +0x68): where it is and which way it faces; its world matrix is made from
+// these each update
+struct ActorBody {
+    uint8_t _unk_0[0x278];
+    float position[3];
+    uint8_t _unk_284[0x30];
+    uint32_t yaw;  // 2^32 a turn
+};
+static_assert(offsetof(ActorBody, position) == 0x278);
+static_assert(offsetof(ActorBody, yaw) == 0x2b4);
+
+// A field insect's action (InsectAction, about 40 kinds), which moves its body
+struct InsectAction {
+    uint8_t _unk_0[0x300];
+    ActorBody* body;
+};
+static_assert(offsetof(InsectAction, body) == 0x300);
+
+// An input context (main+2aeee64 builds it, main+2aeef0c updates it each update): a held direction repeats after
+// repeat_delay updates, then every repeat_interval. The common one lives all session.
+struct InputContext {
+    uint8_t _unk_0[0x18];
+    int32_t repeat_delay;
+    int32_t repeat_interval;
+};
+static_assert(offsetof(InputContext, repeat_delay) == 0x18);
+static_assert(offsetof(InputContext, repeat_interval) == 0x1c);
+
+// An item the field throws or drops (tree fruit, rock and balloon drops, a shaken leaf) as FgActorMulti's motion code
+// reads it: its record (this + i * 0x120) from +0x278 on (FgActorMulti calc main+10c9ac0, launch and hop main+10caba0)
+struct FieldItemMotion {
+    uint8_t _unk_0[0xb8];
+    float position[3];
+    float velocity[3];  // per 30 Hz frame
+    uint8_t _unk_d0[0x24];
+    float gravity;  // taken off the vertical velocity each 30 Hz frame (a leaf's flutter offset instead)
+    uint8_t _unk_f8[0x1a];
+    int16_t timer;  // 30 Hz frames left in the hop, rest or flutter
+};
+static_assert(offsetof(FieldItemMotion, position) == 0xb8);
+static_assert(offsetof(FieldItemMotion, gravity) == 0xf4);
+static_assert(offsetof(FieldItemMotion, timer) == 0x112);
+
+// The player actor, as far as the hooks read it: the fishing lure's target, kept in fixed point (x and z in 1/1000,
+// y in 1/4) and drifted with the water by main+23b46a4 while the lure waits for a bite
+#pragma pack(push, 1)
+struct LureTarget {
+    int32_t x;
+    int16_t y;
+    int32_t z;
+};
+#pragma pack(pop)
+struct PlayerActor {
+    uint8_t _unk_0[0x1900];
+    LureTarget lure_target;
+};
+static_assert(offsetof(PlayerActor, lure_target) == 0x1900);
+static_assert(offsetof(PlayerActor, lure_target) + offsetof(LureTarget, z) == 0x1906);
+
+// The UI's singleton (sInstance main+59eaba8, created at main+3a1eba0): the step its layout animations and controls
+// take each update, 1 as created and read live (main+3a1e554)
+struct UiSystem {
+    uint8_t _unk_0[0x408];
+    float step;
+};
+static_assert(offsetof(UiSystem, step) == 0x408);
+
+// The parameter sets by id (main+241e98c(id) looks one up; the pointer to it at main+4ab2f58). Id 1 is the player's
+// tuning (PlayerActor's set, made by main+225e000); until it is there the getter falls back to a default one built
+// in place at main+53f1368.
+struct ParamRegistry {
+    struct Entry {
+        agl::utl::ParamSet* set;
+        uint64_t _unk_8;
+    } entries[0xec];
+};
+static_assert(sizeof(ParamRegistry::Entry) == 0x10);
+
+// The island map's draw list (FieldUnitMapDrawer+0xa68): the field units its draw (main+145d560) adds to the map
+// texture this update, those flagged as changed in it
+struct MapDrawList {
+    uint8_t _unk_0[0x3c];
+    int32_t count;
+};
+static_assert(offsetof(MapDrawList, count) == 0x3c);
 
 // What ActorMgr's spawn (main+6402e0: manager, params, 0, 1) takes to start a system flow, the launcher actor; it
 // copies them. Filled as the GrowUp selector (main+61b680) fills them for System_GrowUp/<entry>.

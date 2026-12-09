@@ -129,8 +129,7 @@ struct Analysis {
     const Function* function_at(uint64_t a) const;
 };
 
-// analysis.analyze(m, log, patched); jobs: the disassembly's threads (0: one per processor), same result with any
-void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log,
-             const std::vector<uint64_t>& patched = {}, unsigned jobs = 0);
+// analysis.analyze(m, log); jobs: the disassembly's threads (0: one per processor), same result with any
+void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log, unsigned jobs = 0);
 
 }  // namespace rc

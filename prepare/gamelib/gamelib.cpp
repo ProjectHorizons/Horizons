@@ -556,7 +556,8 @@ std::vector<std::string> opt_flags(const std::string& opt) {
 
 const char* abi() { return GL_GAME_ABI; }
 
-const char* const kToolchainFault = "the toolchain files the preparation carries";
+// The start of the error build() gives when the toolchain's own files are at fault (toolchain_broken)
+static const char* const kToolchainFault = "the toolchain files the preparation carries";
 
 // The revision written beside each library (rev.txt), the Importer's numbering continued. A library below
 // first_good_revision is built again: raise both when the recompiler or the hooks change the generated code (6: main
@@ -736,7 +737,6 @@ int build(const Options& o, std::string& error) {
     // the error of a step: what the log says, after a word on the toolchain when its own files are at fault
     auto failed = [&](const std::string& what) {
         if (!still_broken) return what;
-        // kToolchainFault is matched: prepare.cpp (no second cycle without the 60 FPS variant)
         return std::string(kToolchainFault) + " (" + lib_dir + ") are damaged or blocked: an antivirus or a cleaner " +
                "is probably removing or changing them. Check that the package's SHA-256 is the one on its GitHub " +
                "release page, restore only those files in the antivirus, or put the toolchain back " +

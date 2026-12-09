@@ -1,6 +1,5 @@
 // ACNHRecomp's recomp/__main__.py, ported: analysis, emission on worker threads (one Emitter each, as the Python's
-// forked workers each have their own), the --variant patch (a second body per changed function), table.cpp and
-// report.txt.
+// forked workers each have their own), table.cpp and report.txt.
 #include "recomp.h"
 
 #include <algorithm>
@@ -9,12 +8,11 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <memory>
 #include <mutex>
-#include <regex>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 
 #include "emitter.h"
 
@@ -49,96 +47,6 @@ void write_if_changed(const std::string& path, const std::string& text) {
 
 std::string cstr_lit(const std::string& s) { return "\"" + replace_all(replace_all(s, "\\", "\\\\"), "\"", "\\\"") + "\""; }
 
-// read_pchtxt: (module offset, 32-bit word) pairs of the enabled sections of a .pchtxt (IPS text) patch
-std::vector<std::pair<uint64_t, uint32_t>> read_pchtxt(const std::string& path) {
-    std::ifstream f(upath(path));
-    if (!f) throw std::runtime_error("cannot open " + path);
-    bool enabled = false;
-    std::vector<std::pair<uint64_t, uint32_t>> words;
-    std::string raw;
-    static const std::regex line_re(R"(([0-9A-Fa-f]{8})\s+([0-9A-Fa-f]+))");
-    while (std::getline(f, raw)) {
-        std::string line(strip(raw.substr(0, raw.find("//"))));
-        if (line.empty()) continue;
-        if (line == "@enabled") enabled = true;
-        else if (line == "@disabled") enabled = false;
-        else if (line == "@stop") break;
-        else {
-            std::smatch mm;
-            if (enabled && std::regex_match(line, mm, line_re)) {
-                uint64_t off = std::stoull(mm[1].str(), nullptr, 16);
-                std::string hexd = mm[2].str();
-                if (hexd.size() % 2) throw std::runtime_error(path + ": " + line + ": odd hex");  // bytes.fromhex
-                std::vector<uint8_t> data;
-                for (size_t k = 0; k < hexd.size(); k += 2) data.push_back(uint8_t(std::stoul(hexd.substr(k, 2), nullptr, 16)));
-                if (data.size() % 4) throw std::runtime_error(path + ": " + line + ": not whole words");
-                for (size_t k = 0; k < data.size(); k += 4)
-                    words.push_back({off + k, uint32_t(data[k]) | uint32_t(data[k + 1]) << 8 | uint32_t(data[k + 2]) << 16 |
-                                                  uint32_t(data[k + 3]) << 24});
-            }
-        }
-    }
-    return words;
-}
-
-struct Variant {
-    Module m2;
-    Analysis an2;
-    std::map<uint64_t, Function> changed;  // start -> the patched function
-    std::vector<Function> fresh;           // only in the patched code
-    std::vector<std::pair<uint64_t, uint32_t>> words;
-};
-
-std::unique_ptr<Variant> build_variant(const Module& m, const Analysis& an, std::vector<std::pair<uint64_t, uint32_t>> words,
-                                       const std::function<void(const std::string&)>& log, unsigned jobs) {
-    auto t = std::chrono::steady_clock::now();
-    auto v = std::make_unique<Variant>();
-    v->m2 = m;
-    for (auto& [off, w] : words)
-        for (int k = 0; k < 4; k++) v->m2.image.at(off + uint64_t(k)) = uint8_t(w >> (8 * k));
-    std::vector<uint64_t> patched, text;
-    for (auto& [off, _] : words)
-        if (m.in_text(off)) patched.push_back(off);
-    text = patched;
-    std::sort(text.begin(), text.end());
-    analyze(v->m2, v->an2, [](const std::string&) {}, patched, jobs);
-    auto touched = [&](const Function& f) {
-        auto k = std::lower_bound(text.begin(), text.end(), f.start);
-        return k != text.end() && *k < f.end;
-    };
-    std::set<uint64_t> base;
-    for (auto& f : an.functions) base.insert(f.start);
-    std::map<uint64_t, const Function*> by_start;
-    for (auto& f : v->an2.functions) by_start[f.start] = &f;  // a later start overwrites, as the dict does
-    for (auto& f : an.functions) {
-        auto it = by_start.find(f.start);
-        if (it != by_start.end() && (touched(f) || touched(*it->second))) v->changed[f.start] = *it->second;
-    }
-    for (auto& f : v->an2.functions)
-        if (!base.count(f.start)) v->fresh.push_back(f);
-    v->words = std::move(words);
-    double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
-    char b[96];
-    std::snprintf(b, sizeof b, "  variant analysis: %zu functions (%.0fs)", v->an2.functions.size(), s);
-    log(b);
-    return v;
-}
-
-// variant_function: f's code; with the variant and f changed by the patch, both bodies and a dispatcher under f's symbol
-std::string variant_function(Emitter& e, Emitter* e2, const Variant* v, const Function& f) {
-    std::string code = e.function(f);
-    if (!v) return code;
-    auto it = v->changed.find(f.start);
-    if (it == v->changed.end()) return code;
-    std::string sym = e.fn(f.start);
-    std::string head = cat("void ", sym, "(nx::CPU& NX_RESTRICT c) {");
-    std::string v1 = e2->function(it->second);
-    if (!contains(code, head) || !contains(v1, head)) throw std::runtime_error("--variant: no header for " + sym);
-    return replace_first(code, head, cat("static void ", sym, "__v0(nx::CPU& NX_RESTRICT c) {")) + "\n\n" +
-           replace_first(v1, head, cat("static void ", sym, "__v1(nx::CPU& NX_RESTRICT c) {")) + "\n\n" +
-           cat(head, "\n    if (nx_variant_on && nx_variant_ok(", hxu(f.start), ")) ", sym, "__v1(c); else ", sym, "__v0(c);\n}");
-}
-
 std::string fmt_s(double s) {  // f"{s:.0f}"
     char b[32];
     std::snprintf(b, sizeof b, "%.0f", s);
@@ -156,7 +64,7 @@ RecompResult recompile(const RecompOptions& opt) {
     const std::string& name = opt.name;
     Module m = load_nso(opt.nso, name);
     Analysis an;
-    analyze(m, an, log, {}, opt.jobs);
+    analyze(m, an, log, opt.jobs);
     {
         char b[160];
         std::snprintf(b, sizeof b, "analysis: %zu functions, %zu jump tables (%.1fs)", an.functions.size(),
@@ -173,6 +81,7 @@ RecompResult recompile(const RecompOptions& opt) {
     for (size_t k = 0; k < notes.size() && k < 200; k++) log(notes[k]);
     std::filesystem::create_directories(upath(opt.out_dir));
     std::set<uint64_t> hooks;
+    std::map<uint64_t, std::vector<Rule>> rules;
     if (!opt.hooks.empty() || !opt.hooks_text.empty()) {
         std::istringstream text(opt.hooks_text);
         std::ifstream hf;
@@ -181,24 +90,11 @@ RecompResult recompile(const RecompOptions& opt) {
             if (!hf) throw std::runtime_error("cannot open " + opt.hooks);
         }
         std::istream& in = opt.hooks.empty() ? static_cast<std::istream&>(text) : hf;
-        std::string ln;
-        while (std::getline(in, ln)) {
-            std::string a(strip(ln.substr(0, ln.find('#'))));
-            if (!a.empty()) hooks.insert(std::stoull(a, nullptr, 16));
-        }
-        log("  " + std::to_string(hooks.size()) + " hooks from " + (opt.hooks.empty() ? std::string("the game's list") : opt.hooks));
+        std::tie(hooks, rules) = parse_hooks(in);
+        log("  " + std::to_string(hooks.size()) + " hooks and " + std::to_string(rules.size()) + " frame-rate rules from " +
+            (opt.hooks.empty() ? std::string("the game's list") : opt.hooks));
     }
-    std::unique_ptr<Variant> variant;
-    if (!opt.variant.empty()) variant = build_variant(m, an, read_pchtxt(opt.variant), log, opt.jobs);
     Clobbers clobbers = analyze_clobbers(an);
-    if (variant) {  // a function either body of which clobbers does
-        Clobbers own2, new2;
-        for (bool first = true; (new2 = analyze_clobbers(variant->an2, clobbers)) != own2 || first; first = false) {
-            own2 = std::move(new2);
-            clobbers = analyze_clobbers(an, own2);
-        }
-        for (auto& [a, m2] : own2) clobbers[a] |= m2;
-    }
     log("  " + std::to_string(clobbers.size()) + " functions may change callee-saved registers (" + fmt_s(since()) + "s)");
     std::vector<Function> funcs = an.functions;
     if (!opt.only.empty()) {
@@ -208,21 +104,15 @@ RecompResult recompile(const RecompOptions& opt) {
     Emitter e0(an, name);  // names only (fn)
     std::vector<uint64_t> starts;
     for (auto& f : an.functions) starts.push_back(f.start);
-    if (variant)
-        for (auto& f : variant->fresh) starts.push_back(f.start);
     std::sort(starts.begin(), starts.end());
     std::map<uint64_t, size_t> index;
     for (size_t k = 0; k < starts.size(); k++) index[starts[k]] = k;
 
     {
-        std::string h = cat("#pragma once\n#include <nx/cpu.h>\n\n#undef NXB\n#define NXB (NX_BASE + ", hx(int64_t(opt.base - REF_BASE)),
-                            "ull)\n\n");
+        std::string h = cat("#pragma once\n#include <nx/cpu.h>\n",
+                            rules.empty() ? "" : "#include <nx/fps.h>\n",  // the frame-rate rules' helpers
+                            "\n#undef NXB\n#define NXB (NX_BASE + ", hx(int64_t(opt.base - REF_BASE)), "ull)\n\n");
         h += cat("extern uint8_t ", name, "_hooked[];\nbool nx_detour(nx::CPU& c, uint64_t pc);\n\n");
-        if (variant) {
-            h += "extern \"C\" bool nx_variant_on;  // the runtime's NX_SPEEDFIX: the --variant bodies\n";
-            h += "extern \"C\" uint64_t nx_variant_lo, nx_variant_hi;  // NX_VARIANT_RANGE: only these (bisecting)\n";
-            h += "static inline bool nx_variant_ok(uint64_t a) { return a >= nx_variant_lo && a < nx_variant_hi; }\n";
-        }
         write_if_changed(opt.out_dir + "/funcs.h", h);
     }
 
@@ -250,6 +140,7 @@ RecompResult recompile(const RecompOptions& opt) {
         std::string nm = old.path().filename().string();
         bool code = starts_with(nm, "code_") && ends_with(nm, ".cpp") && nm.size() > 9;
         for (size_t k = 5; code && k < nm.size() - 4; k++) code = nm[k] >= '0' && nm[k] <= '9';
+        code |= nm == "code_variant.cpp";  // an older recompiler's
         std::error_code ec;
         if (code && !files.count(nm)) std::filesystem::remove(old.path(), ec);
     }
@@ -268,13 +159,8 @@ RecompResult recompile(const RecompOptions& opt) {
         try {
             Emitter e(an, name);
             e.hooks = hooks, e.index = index;
+            e.rules = rules;
             e.clobbers = &clobbers;
-            std::unique_ptr<Emitter> e2;
-            if (variant) {
-                e2 = std::make_unique<Emitter>(variant->an2, name);
-                e2->hooks = hooks, e2->index = index;
-                e2->clobbers = &clobbers;
-            }
             for (;;) {
                 if (opt.cancel && opt.cancel->load()) return;
                 size_t c = next++;
@@ -282,7 +168,7 @@ RecompResult recompile(const RecompOptions& opt) {
                 const Chunk& ch = chunks[c];
                 e.handled = 0, e.unhandled.clear();
                 std::vector<std::string> code;
-                for (size_t k = ch.lo; k < ch.hi; k++) code.push_back(variant_function(e, e2.get(), variant.get(), funcs[k]));
+                for (size_t k = ch.lo; k < ch.hi; k++) code.push_back(e.function(funcs[k]));
                 write_if_changed(opt.out_dir + "/" + file_name(ch.i), "#include \"funcs.h\"\n\n" + join(code, "\n\n") + "\n");
                 std::lock_guard<std::mutex> l(mx);
                 handled += e.handled;
@@ -304,21 +190,6 @@ RecompResult recompile(const RecompOptions& opt) {
     for (auto& th : pool) th.join();
     if (!error.empty()) throw std::runtime_error(error);
     if (opt.cancel && opt.cancel->load()) throw std::runtime_error("cancelled");
-
-    std::string variant_path = opt.out_dir + "/code_variant.cpp";
-    if (variant) {
-        Emitter e2(variant->an2, name);
-        e2.hooks = hooks, e2.index = index;
-        e2.clobbers = &clobbers;
-        std::vector<std::string> code;
-        for (const Function& f : variant->fresh) code.push_back(e2.function(f));
-        write_if_changed(variant_path, "#include \"funcs.h\"\n\n" + join(code, "\n\n") + "\n");
-        log("  variant: " + std::to_string(variant->changed.size()) + " functions with two bodies, " +
-            std::to_string(variant->fresh.size()) + " only in the patched code, " + std::to_string(variant->words.size()) + " words");
-    } else {
-        std::error_code ec;
-        std::filesystem::remove(upath(variant_path), ec);
-    }
 
     // table.cpp
     {
@@ -353,14 +224,6 @@ RecompResult recompile(const RecompOptions& opt) {
         o += cat("    init_array, ", dec(int64_t(m.init_array.size())), ", fini_array, ", dec(int64_t(m.fini_array.size())), ",\n");
         o += cat("    ", name, "_hooked,\n");
         o += "};\n";
-        if (variant) {  // (offset, word) pairs, written into the image by the loader when the variant is on
-            o += "\n#include <nx/runtime.h>\n";
-            std::vector<std::string> w;
-            for (auto& [off, x] : variant->words) w.push_back(cat(hxu(off), ", ", hx010(x)));
-            o += cat("\nstatic const uint32_t variant_words[] = {", join(w, ", "), "};\n");
-            o += cat("static nx::VariantRegistrar variant_registrar(", cstr_lit(name), ", variant_words, ",
-                     dec(int64_t(variant->words.size())), ");\n");
-        }
         write_if_changed(opt.out_dir + "/table.cpp", o);
     }
 

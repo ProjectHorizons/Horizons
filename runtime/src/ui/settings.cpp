@@ -1240,9 +1240,11 @@ void page_video() {
               w);
     });
     row("video.framerate", "video.framerate.desc", [&](float w) {
-        // No choice yet: 30, as config.cpp applies.
+        // Read live (acnh/fps.cpp): the next drawn frame runs at the new rate
         combo("video.frame_rate", "30",
-              {{"30", console("video.framerate.30")}, {"60", tr("video.framerate.60")}}, w);
+              {{"30", console("video.framerate.30")}, {"60", tr("video.framerate.60")},
+               {"120", tr("video.framerate.120")}},
+              w);
     });
     // Anti-aliasing method stays essential; its quality knobs live under Advanced.
     const std::string temporal = config_get("video.temporal", "off"), aa = config_get("video.antialiasing", "off");

@@ -261,13 +261,6 @@ Tree tree_of(const fs::path& dir) {
 
 // ---- ACNH's data ------------------------------------------------------------------------------------------------
 
-// tmouh's SpeedFix for main 3.0.3 (prepare/recomp/acnh/SPEEDFIX.md), "" for any other build
-std::string speedfix_for(const std::string& build_id) {
-    if (build_id != "FF1D1C05670DB6021C85B624A710B963") return "";  // main 3.0.3
-    auto it = rc::acnh_data().find("speedfix-3.0.3.pchtxt");
-    return it == rc::acnh_data().end() ? "" : it->second;
-}
-
 // The hooks of main for this build id ("" when it is not 3.0.3's), and the hooks file's name in Project Horizons (acnh/...).
 void hooks_for(const std::string& build_id, std::string& text, std::string& repo_path) {
     std::istringstream in(rc::acnh_data().at("versions.txt"));
@@ -296,50 +289,23 @@ public:
         check();
         exefs();
         const bool built = !fs::exists(gen_ / "main" / "table.cpp") && chosen_libraries_built();
-        bool variant = o_.variant_60fps;
         if (built) {
             log("every platform chosen has its library built from this main for this version of Project Horizons: kept");
         } else if (skip_recompile_) {
             log("recompile skipped (NX_PREPARE_SKIP_RECOMP): " +
                 std::string(fs::exists(gen_ / "main" / "table.cpp") ? "the code in gen/ is built as it is"
                                                                      : "no code in gen/, no library is built"));
-        } else {
-            int rc = recompile_all(variant, false);
-            if (rc != 0 && !cancel_ && variant && variant_applies()) {  // the 60 FPS variant would not build: without it
-                log("the 60 FPS variant could not be recompiled (" + err_ + "): main without it");
-                variant = false;
-                err_.clear();
-                rc = recompile_all(false, false);
-            }
-            if (rc) throw Failure{rc, err_};
+        } else if (int rc = recompile_all()) {
+            throw Failure{rc, err_};
         }
         shaders();
         packs();
-        if (!built && fs::exists(gen_ / "main" / "table.cpp")) {
-            int rc = compile_all(false);
-            // Not when the toolchain itself is at fault: without the variant it fails the same way after a second full
-            // cycle, or, if the fault was passing, the libraries come out without 60 FPS and are kept so.
-            const bool toolchain = err_.find(gl::kToolchainFault) != std::string::npos ||
-                                   err_.find(gl::kBlockedProgram) != std::string::npos;
-            if (rc != 0 && rc != 4 && !cancel_ && !toolchain && variant && !skip_recompile_ && variant_applies()) {
-                log("compiling with the 60 FPS variant failed (" + err_.substr(0, 300) + "): main again without it");
-                err_.clear();
-                rc = recompile_all(false, true);
-                if (rc == 0) rc = compile_all(true);
-            }
-            if (rc) throw Failure{rc, err_};
-        }
+        if (!built && fs::exists(gen_ / "main" / "table.cpp"))
+            if (int rc = compile_all()) throw Failure{rc, err_};
         finish();
     }
 
 private:
-    // Whether main of this build gets the 60 FPS variant: 3.0.3, whose hooks and SpeedFix are known.
-    bool variant_applies() const {
-        std::string text, path;
-        hooks_for(build_id_, text, path);
-        return !path.empty() && !speedfix_for(build_id_).empty();
-    }
-
     // ---- status ----
     void stage(Stage s, const std::string& item = "") {
         if (cancel_) throw Failure{4, "cancelled"};
@@ -705,14 +671,10 @@ private:
     // ---- Recompile ----
     // The game's code as C++ (the recompile stage): gen/{sdk,subsdk0,main}, with the profile.txt and
     // recomp_source.txt that tools/setup_acnh.py checks before using it.
-    int recompile_all(bool with_variant, bool main_only) {
+    int recompile_all() {
         stage(Stage::Recompile, "main");
         std::string hooks_text, hooks_path;
         hooks_for(build_id_, hooks_text, hooks_path);
-        // The native 60 FPS: main gets a second body for every function the SpeedFix changes (Project Horizons plays it
-        // when its frame rate is 60; at 30 it runs the game's own code)
-        const std::string speedfix = with_variant && !hooks_path.empty() ? speedfix_for(build_id_) : "";
-        const fs::path speedfix_file = gen_ / "speedfix_main.pchtxt";
         struct Mod {
             const char* name;
             uint64_t base;
@@ -724,14 +686,8 @@ private:
             mark_own(gen_);
             std::error_code ec;
             fs::remove_all(gen_ / "split", ec);  // regrouped from the files written now (gamelib split())
-            fs::remove(speedfix_file, ec);
-            if (!speedfix.empty()) write_text_atomic(speedfix_file, speedfix);
             for (int k = 0; k < 3; k++) {
                 const Mod& m = mods[k];
-                if (main_only && std::string(m.name) != "main") {
-                    before += weight[k];
-                    continue;
-                }
                 rc::RecompOptions ro;
                 ro.nso = str(out_ / "exefs" / m.name);
                 ro.out_dir = str(gen_ / m.name);
@@ -740,15 +696,13 @@ private:
                 ro.cancel = &cancel_;
                 const bool main = std::string(m.name) == "main";
                 if (main) ro.hooks_text = hooks_text;
-                if (main && !speedfix.empty()) ro.variant = str(speedfix_file);
                 ro.log = [](const std::string& s) { log(s); };
                 ro.progress = [this, before, w = weight[k], name = m.name](uint64_t done, uint64_t total) {
                     progress(before + w * (total ? double(done) / double(total) : 1.0), name);
                 };
                 progress(before, m.name);
                 rc::recompile(ro);
-                std::string profile = main && !hooks_path.empty() ? "--hooks " + hooks_path : "none";
-                if (main && !ro.variant.empty()) profile += " --variant " + str(speedfix_file);
+                const std::string profile = main && !hooks_path.empty() ? "--hooks " + hooks_path : "none";
                 write_text_atomic(gen_ / m.name / "profile.txt", profile + "\n");
                 before += weight[k];
             }
@@ -1085,9 +1039,8 @@ private:
 
     // The game's code for each chosen platform: game/<platform>/libacnh_game (gamelib.h), then the recompiled
     // sources go (the player needs the library only). A chosen platform whose library is already built from this
-    // main for this runtime is kept, unless every one must be built again (all: main recompiled without the 60 FPS
-    // variant, so that the platforms do not end up some with it and some without).
-    int compile_all(bool all) {
+    // main for this runtime is kept.
+    int compile_all() {
         stage(Stage::Compile);
         const bool own_cache = o_.cache.empty();
         const std::string cache = own_cache ? str(out_ / ".import" / "zig-cache") : o_.cache;
@@ -1097,7 +1050,7 @@ private:
                 std::lock_guard<std::mutex> l(job().m);
                 job().st.platform = int(k + 1), job().st.platforms = int(n);
             }
-            if (!all && gl::library_current(str(out_), targets_[k], build_id_, o_.x86_level)) {  // from an earlier preparation
+            if (gl::library_current(str(out_), targets_[k], build_id_, o_.x86_level)) {  // from an earlier preparation
                 log(targets_[k] + ": its library is already built from this game's main, kept");
                 continue;
             }

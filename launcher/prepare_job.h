@@ -55,7 +55,7 @@ struct PrepareArgs {
     std::string prod_keys, title_keys;   // NSP and XCI files: the player's keys
     std::string out;                     // the game folder ("" with in_place: the folder holding the RomFS)
     std::vector<std::string> platforms;  // empty: this computer's
-    bool variant_60fps = true, in_place = false;
+    bool in_place = false;
 };
 bool prepare_start(const PrepareArgs& a, std::string& error);
 void prepare_cancel();
