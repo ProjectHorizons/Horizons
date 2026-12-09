@@ -4,12 +4,11 @@
 //             before (a release); from a checkout, set up from the game folder or pick a build folder made before
 //   prepare   the preparation's picks: the extracted ExeFS and RomFS, add-on content, the game folder, the platforms and
 //             60 FPS; each pick checked by prepare/io's probe (prepare_job.h), its findings shown translated
-//   preparing the preparation running (prepare/prepare.h): stages, progress, log, stop; the error explained; then Play
+//   preparing the preparation running (prepare/prepare.h): stages, progress, log, stop; the error explained; then home
 //   files     step 1: the game folder's card: Browse…, Search (the usual folders, results to pick from) or a folder
 //             dropped on it, checked when chosen (the pt-BR translation comes with the files: setup_acnh.py installs it)
 //   install   step 2: where the build goes, and what this computer has (with the command to install the rest)
-//   build     step 3: tools/setup_acnh.py running: stages, progress, log, stop; the error state
-//   done      step 4: Play
+//   build     step 3: tools/setup_acnh.py running: stages, progress, log, stop; the error state; then home
 //   home      later starts, with a valid build remembered: Play; rows for Rebuild (or Prepare again), the islands, mods
 //             and add-ons, the desktop shortcut, Change build folder and Set up again
 //   settings  the launcher's language and a few of the game's config.ini settings (the rest is in the game, F1)
@@ -48,6 +47,7 @@
 #include "save_log.h"
 #include "save_profiles.h"
 #include "save_storage.h"
+#include "saves.h"
 
 #include "ui/i18n.h"
 #include "ui/theme.h"
@@ -81,7 +81,7 @@ ImVec4 col4(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 void draw_icon(ImDrawList* dl, int icon, ImVec2 c, float r, ImU32 col) { nx::ui::theme_icon(dl, icon, c, r, col); }
 
 enum class Page {
-    Welcome, Files, Install, Build, Done, Home, Settings, Online, Credits, Prepare, Preparing, Source, Count
+    Welcome, Files, Install, Build, Home, Settings, Online, Credits, Prepare, Preparing, Source, Count
 };
 
 Page g_page = Page::Welcome;
@@ -217,6 +217,13 @@ double g_saves_since = 0;
 std::string g_saves_delete_id;
 std::string g_saves_partial_id;  // its save isn't whole: waits for the player's yes to start a new island
 nx::save_storage::Replaced g_saves_replaced;  // the copies kept in user/replaced/
+bool g_saves_import_open = false;  // Import save asked: a folder of the player's, or a save found on this computer
+struct SaveScan {
+    std::mutex lock;
+    bool scanning = false, scanned = false;
+    std::vector<nx::saves::Found> found;
+};
+SaveScan g_save_scan;  // saves.h's detection, on a thread of its own: mounted network drives can be slow
 bool g_profiles_notice = false;  // g_banner says something about the islands: no start by itself
 void select_save_profile(const std::string& id, bool start_empty = false);
 std::vector<nx::mod_manager::ModInfo> g_mods;
@@ -281,12 +288,6 @@ std::vector<Picked> g_picked;
 // Build page.
 std::vector<std::string> g_log;
 bool g_rebuild = false;  // started from home: no files page to go back to
-// Opened with a build: the game starts after a short countdown, which a click or a key stops (-2: from the first frame).
-double g_autostart_at = -1;
-// Snapshot for the frame: countdown was active before click-cancel, so the Play button does not also launch.
-bool g_autostart_ui = false;
-// After cancelling the countdown, keep Play green until the pointer leaves.
-bool g_play_calm = false;
 void start_setup(bool rebuild);
 bool prereqs_block();
 void play();
@@ -509,6 +510,23 @@ void use_build_folder(const std::string& folder) {
     g_page = Page::Home;
 }
 
+// Into a new profile, which becomes the island in play.
+void import_new_save(const std::string& from) {
+    std::string err;
+    std::string id = nx::save_profiles::create_empty_profile(g_build.data, &err);
+    if (id.empty()) {
+        refresh_save_profiles();
+        g_banner = trf("launcher.saves.import_failed", err);
+        return;
+    }
+    if (nx::save_profiles::import_into_profile(g_build.data, id, from, &err)) {
+        toast(tr("launcher.saves.import_ok"));
+        select_save_profile(id);
+        refresh_save_profiles();
+    } else
+        g_banner = trf("launcher.saves.import_failed", err);
+}
+
 void apply_picks() {
     std::vector<Picked> picked;
     {
@@ -521,22 +539,7 @@ void apply_picks() {
         switch (p.target) {
             case kPickInstall: g_install = first, g_prereqs = check_prerequisites(g_install); break;
             case kPickBuild: use_build_folder(first); break;
-            case kPickSaveImport: {
-                std::string err;
-                std::string id = nx::save_profiles::create_empty_profile(g_build.data, &err);
-                if (id.empty()) {
-                    refresh_save_profiles();
-                    g_banner = trf("launcher.saves.import_failed", err);
-                    break;
-                }
-                if (nx::save_profiles::import_into_profile(g_build.data, id, first, &err)) {
-                    toast(tr("launcher.saves.import_ok"));
-                    select_save_profile(id);
-                    refresh_save_profiles();
-                } else
-                    g_banner = trf("launcher.saves.import_failed", err);
-                break;
-            }
+            case kPickSaveImport: import_new_save(first); break;
             case kPickModImportFolder:
             case kPickModImportZip: {
                 std::string err, id;
@@ -1039,7 +1042,6 @@ int step_of(Page p) {
         case Page::Source: case Page::Files: case Page::Prepare: return 0;
         case Page::Install: case Page::Preparing: return 1;
         case Page::Build: return 2;
-        case Page::Done: return g_prep_flow ? 2 : 3;
         default: return -1;
     }
 }
@@ -1086,12 +1088,11 @@ void card_header(const nx::ui::HzRect& in, float height, bool controller) {
         if (picked >= 0) open_tab(pages[size_t(picked)]);
         right = left.x + nx::ui::hz_tabs_width(n, l, r, s);
     } else if (step >= 0) {
-        const char* setup[] = {tr("launcher.step.files"), tr("launcher.step.install"), tr("launcher.step.build"),
-                               tr("launcher.step.done")};
-        const char* prep[] = {tr("launcher.step.files"), tr("launcher.step.prepare"), tr("launcher.step.done")};
-        const int setup_icons[] = {nx::ui::kIconFolder, nx::ui::kIconBox, nx::ui::kIconHammer, nx::ui::kIconPlay};
-        const int prep_icons[] = {nx::ui::kIconFolder, nx::ui::kIconHammer, nx::ui::kIconPlay};
-        const int n = g_prep_flow ? 3 : 4;
+        const char* setup[] = {tr("launcher.step.files"), tr("launcher.step.install"), tr("launcher.step.build")};
+        const char* prep[] = {tr("launcher.step.files"), tr("launcher.step.prepare")};
+        const int setup_icons[] = {nx::ui::kIconFolder, nx::ui::kIconBox, nx::ui::kIconHammer};
+        const int prep_icons[] = {nx::ui::kIconFolder, nx::ui::kIconHammer};
+        const int n = g_prep_flow ? 2 : 3;
         nx::ui::hz_tabs(left, n, step, g_prep_flow ? prep_icons : setup_icons, (g_prep_flow ? prep : setup)[step],
                         nullptr, nullptr, s, g_fonts);
         right = left.x + nx::ui::hz_tabs_width(n, nullptr, nullptr, s);
@@ -1883,7 +1884,8 @@ void page_build() {
     if (s.finished && s.exit_code == 0 && !s.cancelled) {
         set_build(g_rebuild ? g_build.data : g_install, true);
         load_game_ini();
-        g_page = Page::Done;
+        g_page = Page::Home;
+        toast(tr("launcher.done.title"));
         return;
     }
     const bool failed = s.finished && !s.cancelled, stopped = s.finished && s.cancelled;
@@ -2513,7 +2515,9 @@ void prep_done(const PrepareState& s) {
         if (*g_build_problem == 0) {
             load_game_ini();
             contents(true);
-            g_page = Page::Done;
+            g_prep_flow = false;
+            g_page = Page::Home;  // Play is there, with the rest a prepared game offers
+            toast(tr("launcher.done.title"));
         } else {
             g_banner = trf("launcher.build_invalid", tr(g_build_problem));
             g_page = Page::Prepare;
@@ -2587,7 +2591,6 @@ void play() {
     if (g_opening_since >= 0) return;  // already starting
     if (const char* missing = cpu_missing_feature()) {  // the game would stop at once
         g_banner = trf("launcher.cpu_unsupported", missing);
-        g_autostart_at = -1;
         return;
     }
     std::string err;
@@ -2686,8 +2689,7 @@ bool big_button(const char* label, int icon, ImU32 color, float w, float h, cons
     const float lip = S(5);
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool clicked = nav_card("##play", ImVec2(w, h + lip), true);
-    if (g_play_calm && !ImGui::IsItemHovered()) g_play_calm = false;
-    const bool live = !sub && !g_autostart_ui && !g_play_calm;
+    const bool live = !sub;
     float t = hover_anim();
     if (sub) t = 1;
     else if (!live) t = 0;
@@ -2777,37 +2779,10 @@ void select_save_profile(const std::string& id, bool start_empty) {
     g_banner.clear();
 }
 
-// Same size for countdown and Play so cancel does not resize/recolor the control.
 void play_button(float w, float h = 0) {
     if (h <= 0) h = S(80);
-    if (g_autostart_at >= 0) {
-        int left = std::max(1, int(std::ceil(g_autostart_at - ImGui::GetTime())));
-        std::string label = trf("launcher.autostart", std::to_string(left));
-        big_button(label.c_str(), nx::ui::kIconPlay, kOk, w, h, tr("launcher.autostart.stay"));
-    } else if (big_button(tr("launcher.play"), nx::ui::kIconPlay, kOk, w, h) && !g_autostart_ui) {
-        play();
-    }
+    if (big_button(tr("launcher.play"), nx::ui::kIconPlay, kOk, w, h)) play();
 }
-
-void play_block() {
-    float w = std::min(ImGui::GetContentRegionAvail().x, S(420));
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - w) * 0.5f);
-    play_button(w);
-    ImGui::Dummy(ImVec2(0, S(8)));
-}
-
-void page_done() {
-    if (!g_banner.empty()) heading("", "");
-    ImGui::Dummy(ImVec2(0, S(10)));
-    hero(nx::ui::kIconCheck, kOk, S(48));
-    centered(tr("launcher.done.title"), g_title, 1.15f, kInk);
-    ImGui::Dummy(ImVec2(0, S(4)));
-    centered(trf(g_prep_flow ? "launcher.prep.done.text" : "launcher.done.text", g_build.data).c_str(), g_body, 1.0f,
-             kInkSoft);
-    ImGui::Dummy(ImVec2(0, S(18)));
-    play_block();
-}
-
 
 // A row of the home page's list, as the settings screen's (setting_line): a tinted badge with its icon, the name, what
 // it holds now at the right (`note`). Lit (hovered, or focused while a controller drives), the focus bar lies under it
@@ -2933,6 +2908,74 @@ void addons_popup() {
         ImGui::EndPopup();
     }
     ImGui::PopStyleVar();
+}
+
+// Import save: a folder or .zip the player picks, or one of the saves found on this computer (emulators, Project Dodo,
+// other Project Horizons copies, JKSV / Checkpoint on an SD card: saves.h). Over the Saves window.
+void save_import_popup() {
+    SaveScan& d = g_save_scan;
+    if (!ImGui::IsPopupOpen("import_save")) {
+        ImGui::OpenPopup("import_save");
+        std::lock_guard lk(d.lock);
+        if (!d.scanning) {  // again each time it opens: a card put in, an emulator played since
+            d.scanning = true;
+            std::thread([&d] {
+                std::vector<nx::saves::Found> found = nx::saves::detect_emulator_saves();
+                std::lock_guard lk(d.lock);
+                d.scanned = true, d.found = std::move(found), d.scanning = false;
+            }).detach();
+        }
+    }
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.9f, S(640)), std::min(ds.y * 0.9f, S(620))));
+    if (!ImGui::BeginPopupModal("import_save", nullptr,
+                                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+        return;
+    bool scanning, scanned;
+    std::vector<nx::saves::Found> found;
+    {
+        std::lock_guard lk(d.lock);
+        scanning = d.scanning, scanned = d.scanned, found = d.found;
+    }
+    bool done = false;
+    ImGui::TextUnformatted(tr("launcher.saves.import_new"));
+    ImGui::Dummy(ImVec2(0, S(6)));
+    ImGui::TextUnformatted(tr("launcher.saves.import_manual"));
+    text_small(tr("launcher.saves.import_manual_hint"));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (button(tr("launcher.saves.import_choose"), kBlue)) pick(kPickSaveImport), done = true;
+    ImGui::Dummy(ImVec2(0, S(6)));
+    ImGui::TextUnformatted(tr("launcher.saves.import_found"));
+    text_small(tr("launcher.saves.import_found_hint"));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    const char* import_l = tr("launcher.saves.import_this");
+    const float footer = S(16) + ImGui::GetFrameHeight();
+    ImGui::BeginChild("##found", ImVec2(0, std::max(S(140), ImGui::GetContentRegionAvail().y - footer)),
+                      ImGuiChildFlags_Borders);
+    if (found.empty())
+        text_small(tr(scanning || !scanned ? "launcher.saves.import_scanning" : "launcher.saves.import_none"));
+    for (size_t k = 0; k < found.size() && !done; ++k) {
+        ImGui::PushID(int(k));
+        const float bw = button_width(import_l), x = ImGui::GetCursorPosX();
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(x + ImGui::GetContentRegionAvail().x - bw - S(12));
+        ImGui::TextUnformatted(found[k].label.c_str());
+        text_small(found[k].path.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        ImGui::SameLine(x + ImGui::GetContentRegionAvail().x - bw);
+        if (button(import_l, kMint, true, bw)) import_new_save(found[k].path), done = true;
+        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::Dummy(ImVec2(0, S(4)));
+    align_right({tr("common.cancel")});
+    if (button(tr("common.cancel"), kWhite) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+        done = true;
+    if (done) g_saves_import_open = false, ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void saves_popup() {
@@ -3120,10 +3163,12 @@ void saves_popup() {
                 select_save_profile(id);
         }
         ImGui::SameLine();
-        if (button(import_l, kBlue, true, pair_w)) pick(kPickSaveImport);
+        if (button(import_l, kBlue, true, pair_w)) g_saves_import_open = true;
+        const bool import_escape = g_saves_import_open;  // Escape or B there closes the choice, not the Saves window
+        if (g_saves_import_open) save_import_popup();
         align_right({close_l});
-        if (button(close_l, kWhite) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+        const bool back = ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+        if (button(close_l, kWhite) || (!import_escape && back))
             g_saves_open = false, g_saves_delete_id.clear(), g_saves_partial_id.clear(), ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -3816,13 +3861,6 @@ void page_settings() {
                 if (check) update_check_start();
             }
         }
-        bool autostart = li.get("launcher.autostart", "1") != "0";
-        bool autostart_changed = on_off_row(tr("launcher.autostart.setting"), nullptr, &autostart);
-        if (autostart_changed) {
-            li.set("launcher.autostart", autostart ? "1" : "0");
-            if (!li.save()) toast(tr("launcher.settings.save_failed"));
-            if (!autostart) g_autostart_at = -1, g_autostart_ui = false;
-        }
         bool fullscreen = li.get("launcher.fullscreen", "0") == "1";
         bool fullscreen_changed = on_off_row(tr("launcher.fullscreen"), nullptr, &fullscreen);
         if (fullscreen_changed) {
@@ -4190,10 +4228,6 @@ void pages_init(SDL_Window* window) {
         load_game_ini();
         g_page = Page::Home;
     }
-    if (!std::getenv("NX_LAUNCHER_PAGE") && !std::getenv("NX_LAUNCHER_SEARCH")) {
-        if (!build.empty() && *g_build_problem == 0 && s.get("launcher.autostart", "1") != "0")
-            g_autostart_at = -2;
-    }
     // Tests: a card's search shown, a page directly (main.cpp).
     if (const char* q = std::getenv("NX_LAUNCHER_SEARCH"); q && std::strcmp(q, "game") == 0) search(kSlotGame);
     if (const char* p = std::getenv("NX_LAUNCHER_PAGE")) {
@@ -4203,10 +4237,10 @@ void pages_init(SDL_Window* window) {
         if (n == "source") g_page = Page::Source;
         if (n == "install") g_prereqs = check_prerequisites(g_install), g_page = Page::Install;
         if (n == "build") start_setup(false);
-        if (n == "done") g_page = Page::Done;
         if (n == "home") g_page = Page::Home;
         if (n == "addons") g_page = Page::Home, g_addons_open = true, g_addons_since = -1;  // the add-on panel open
         if (n == "saves") g_page = Page::Home, g_saves_open = true, g_saves_since = -1;  // the save files open
+        if (n == "saves_import") g_page = Page::Home, g_saves_open = g_saves_import_open = true, g_saves_since = -1;
         if (n == "mods") g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1;
         if (n == "mod_info")  // every mod with its details
             for (const auto& m : (g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1, g_mods))
@@ -4304,7 +4338,7 @@ void go_back() {
     if (!back_label()) return;
     const Page from = g_page;
     switch (g_page) {
-        case Page::Welcome: case Page::Settings: case Page::Online: case Page::Credits: case Page::Done:
+        case Page::Welcome: case Page::Settings: case Page::Online: case Page::Credits:
             g_page = Page::Home;
             break;
         case Page::Files: case Page::Source: g_page = Page::Welcome; break;
@@ -4395,30 +4429,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     static bool first = true;
     if (first) {
         first = false;
-        if (g_autostart_at == -2) g_autostart_at = g_profiles_notice ? -1 : ImGui::GetTime() + 3;
         update_check_start();
-    }
-    g_autostart_ui = g_autostart_at >= 0;
-    if (g_autostart_at >= 0) {
-        // A new release found stops it too: the notice stays on the home page to be read.
-        bool stop = g_page != Page::Home || ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) ||
-                    update_info().available || g_profiles_notice;
-        for (int k = ImGuiKey_NamedKey_BEGIN; !stop && k < ImGuiKey_NamedKey_END; k++)
-            if (ImGui::IsKeyPressed(ImGuiKey(k), false) && !(k >= ImGuiKey_ReservedForModCtrl && k <= ImGuiKey_ReservedForModSuper))
-                stop = true;
-        if (stop) {
-            g_autostart_at = -1;
-            g_play_calm = true;
-            // Drop click/nav highlight so Play returns to green instead of staying yellow.
-            ImGui::ClearActiveID();
-            ctx.NavId = 0;
-            ctx.NavIdIsAlive = false;
-            ImGui::SetNavCursorVisible(false);
-        } else if (ImGui::GetTime() >= g_autostart_at) {
-            g_autostart_at = -1;
-            g_autostart_ui = false;
-            play();
-        }
     }
     apply_picks();
     if (prepare_running()) prepare_state();  // follows the job (its end) whatever the page
@@ -4493,7 +4504,6 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         case Page::Files: page_files(); break;
         case Page::Install: page_install(); break;
         case Page::Build: page_build(); break;
-        case Page::Done: page_done(); break;
         case Page::Home: page_home(); break;
         case Page::Settings: page_settings(); break;
         case Page::Online: page_online(); break;
@@ -4570,3 +4580,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
 }
 
 }  // namespace launcher
+
+// saves.cpp's data root: its device save, the island in play here, is never offered for import.
+namespace nx::plat {
+std::string data_root() { return launcher::g_build.data; }
+}  // namespace nx::plat
