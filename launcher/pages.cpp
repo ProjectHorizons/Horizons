@@ -3717,6 +3717,11 @@ void page_home() {
 #endif
     acts.push_back({"##change", nx::ui::kIconFolder, kBlue, tr(player ? "launcher.home.change_game" : "launcher.home.change"),
                     nullptr, true, 2});
+    // The folder prepared again by this launcher's version, without the preparation's pages: what it brings (new game
+    // code, shader lists) is made, the rest kept. The stale folder's own row above says the same.
+    if (player && !again && prepare_built() && is_prepared_folder(folder))
+        acts.push_back({"##rebuild", nx::ui::kIconRefresh, kBlue, tr("launcher.home.rebuild"),
+                        tr("launcher.home.rebuild.desc"), true, 9});
     if (!player)  // a release has no setup to start over
         acts.push_back({"##again_setup", nx::ui::kIconLeaf, kBlue, tr("launcher.home.start_over"),
                         nullptr, true, 4});
@@ -3781,6 +3786,7 @@ void page_home() {
         if (a.action == 1) start_setup(true);
         if (a.action == 2) pick(kPickBuild);
         if (a.action == 5) g_prep_back = Page::Home, prep_open({folder}, folder, false);
+        if (a.action == 9) g_prep_back = Page::Home, prep_open({folder}, folder, false), prep_start();
         if (a.action == 3) {
             DesktopResult r = add_to_desktop();
             toast(r.ok ? trf("launcher.desktop.done", r.where)
