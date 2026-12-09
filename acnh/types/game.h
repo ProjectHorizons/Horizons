@@ -438,4 +438,19 @@ struct SceneMgr {
 };
 static_assert(offsetof(SceneMgr, state) == 0x690);
 
+// A talking actor's voice: the sound object with vtable main+4a49df8, whose vt+0x278 (main+369d774) hands the letters
+// to the Animalese sequencer (main+28b4be0). Its input holds the letters the message window typed in this update
+// (written every update: 1 or 2 at 30 fps, 0 between letters).
+struct VoiceInput {
+    uint8_t _unk_0[0x1c];
+    int32_t letters;
+};
+// The per-actor sound update's second argument to the sound object's vt+0x1a0 (main+373c148)
+struct SoundObjectArgs {
+    uint8_t _unk_0[0x10];
+    VoiceInput* input;
+};
+static_assert(offsetof(VoiceInput, letters) == 0x1c);
+static_assert(offsetof(SoundObjectArgs, input) == 0x10);
+
 }  // namespace acnh

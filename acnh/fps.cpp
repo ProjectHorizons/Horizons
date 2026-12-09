@@ -507,8 +507,29 @@ NX_HOOK(0x10d09e0, landing_hop);
 // an update that was skipped would loop) and each actor's game-side sound object (the island tune, villager voices).
 // The rest of the per-actor sound update (main+373bc50) runs every update: its XLink user instances are stepped by
 // the XLink system every update, and an instance freed on a skipped update was then still in its list (a crash).
+// A voice reads only the letters typed in its own update: those of the updates in between are added to them, or the
+// voice falls behind the text and stops with it.
+constexpr uint64_t kVoiceVtable = 0x4a49df8;
+std::mutex g_voice_lock;
+std::unordered_map<const acnh::VoiceInput*, std::pair<uint64_t, int32_t>> g_voice_letters;  // its 1/30 s, letters
+
+void voice_letters(acnh::VoiceInput& in) {
+    const uint64_t period = fps::tick() / uint64_t(fps::k());
+    std::lock_guard l(g_voice_lock);
+    auto& [at, letters] = g_voice_letters[&in];
+    if (at != period) at = period, letters = 0;
+    if (!fps::last_tick()) {
+        letters += in.letters;
+        return;
+    }
+    in.letters += letters;
+    g_voice_letters.erase(&in);
+}
+
 void sound_object_update(CPU& c) {  // blr x8: the sound object's vt+0x1a0, its result unused
     static const uint64_t skip = hle_address_or("acnh_sound_object_skipped", [](CPU&) {});
+    if (*as<uint64_t>(c.x[0]) == kModuleBase + kVoiceVtable && fps::k() > 1)
+        if (acnh::VoiceInput* in = as<acnh::SoundObjectArgs>(c.x[1])->input) voice_letters(*in);
     if (!fps::last_tick()) c.x[8] = skip;
 }
 NX_GATE(0x292c0b0, on_last_tick);
