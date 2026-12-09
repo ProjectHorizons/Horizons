@@ -625,6 +625,55 @@ void scan_recomps(Scan& s) {
         }
 }
 
+// Project Dodo (formerly ACNH Recomp), the project this one came from, keeps the same layout in its game folder:
+// user/device_save for the island in play, user/profiles/<id>/device_save for the others. Its launcher names the folder
+// in launcher.ini ("game = ...", in SDL's pref path for "ACNHRecomp"); unless moved it is <install dir>/Game (its
+// launcher/files.cpp).
+void scan_acnh_recomp(Scan& s) {
+    fs::path h = home();
+#if defined(_WIN32)
+    std::string local = env("LOCALAPPDATA"), roaming = env("APPDATA");
+    fs::path install = local.empty() ? (h.empty() ? fs::path() : h / "AppData" / "Local" / "ACNHRecomp")
+                                     : u8(local) / "ACNHRecomp";
+    fs::path pref = roaming.empty() ? fs::path() : u8(roaming) / "ACNHRecomp";
+#elif defined(__APPLE__)
+    fs::path install = h.empty() ? fs::path() : h / "Library" / "Application Support" / "ACNHRecomp", pref = install;
+#else
+    std::string data = env("XDG_DATA_HOME");
+    if (data.empty() && !h.empty()) data = utf8(h / ".local" / "share");
+    fs::path install = data.empty() ? fs::path() : u8(data) / "ACNHRecomp", pref = install;
+#endif
+    std::vector<fs::path> roots;
+    if (!pref.empty()) {
+        std::ifstream ini(pref / "launcher.ini");
+        for (std::string line; std::getline(ini, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            auto trim = [](std::string v) {
+                v.erase(0, v.find_first_not_of(" \t"));
+                v.erase(v.find_last_not_of(" \t") + 1);
+                return v;
+            };
+            if (trim(line.substr(0, eq)) == "game")
+                if (std::string g = trim(line.substr(eq + 1)); !g.empty()) roots.push_back(u8(g));
+        }
+    }
+    // Older copies played from the install dir itself.
+    if (!install.empty()) roots.insert(roots.end(), {install / "Game", install});
+    for (const fs::path& r : roots) {
+        // The island in play is also in its profile, often older: the profile's id tells the two apart.
+        std::vector<std::pair<fs::path, std::string>> saves{{r / "user" / "device_save", ""}};
+        for (const fs::path& p : subdirs(r / "user" / "profiles"))
+            saves.push_back({p / "device_save", ", profile " + utf8(p.filename())});
+        for (const auto& [p, profile] : saves) {
+            if (!flat_save(p, nullptr)) continue;
+            std::string island = save_storage::island_display_name(p);
+            s.add("Project Dodo (" + (island.empty() ? std::string("no name") : island) + profile + ")", p);
+        }
+    }
+}
+
 }  // namespace
 
 std::string save_dir() {
@@ -690,6 +739,7 @@ std::vector<Found> detect_emulator_saves() {
             }
 #endif
         scan_recomps(s);
+        scan_acnh_recomp(s);
         for (const fs::path& v : volumes())
             scan_volume(s, v, v.filename().empty() ? utf8(v) : utf8(v.filename()));
         return s.out;
