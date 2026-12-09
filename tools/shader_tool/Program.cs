@@ -88,7 +88,11 @@ namespace SpirvHarness
                 if (valued.Contains(args[i]) && i + 1 < args.Length) batch.AddRange(new[] { args[i], args[++i] });
                 else if (args[i] is "--no-val" or "--no-retry" or "--debug-mode") batch.Add(args[i]);
             }
-            return Batch(batch.ToArray());
+            rc = Batch(batch.ToArray());
+            // Beside results.tsv: the game folder keeps spirv/ after packing, and the pipeline builder reads it there.
+            string programs = Path.Combine(outDir, "programs.tsv");
+            if (rc == 0 && File.Exists(programs)) File.Copy(programs, Path.Combine(spirv, "programs.tsv"), true);
+            return rc;
         }
 
         static string Opt(string[] args, string name, string def)

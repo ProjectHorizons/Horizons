@@ -795,6 +795,7 @@ bool vk_depth_clip_control() { return g_depth_clip_control; }
 bool vk_fragment_interlock() { return g_fragment_interlock; }
 bool vk_object_motion() { return g_object_motion; }
 bool vk_pipeline_libraries() { return g_pipeline_libraries; }
+bool vk_open() { return init(); }
 bool vk_dynamic_rendering() { return g_dynamic_rendering; }
 bool vk_intel_windows_legacy() { return g_intel_windows_legacy; }
 const VkPhysicalDeviceFeatures& vk_features() { return g_features; }

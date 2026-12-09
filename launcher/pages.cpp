@@ -2580,6 +2580,8 @@ void actions_preparing() {
 
 // Set by play(): the launcher stays up, saying so, until the game's window is there to take its place.
 double g_opening_since = -1;
+bool g_shader_open = false;    // the shader cache builder runs (shader_popup)
+bool g_shaders_ready = false;  // it has finished: the next play() starts the game
 
 void play() {
     if (g_opening_since >= 0) return;  // already starting
@@ -2617,6 +2619,19 @@ void play() {
         return;
     }
     if (settled) told.clear();
+    // The shader cache first when the player asked for it (Settings); shader_popup plays when it has finished.
+    if (!g_shaders_ready) {
+        Ini ini;
+        ini.load(g_build.data + "/config.ini");
+        if (ini.get("video.precompile_shaders", "0") == "1") {
+            if (shader_build_start(g_build, err))
+                g_shader_open = true;
+            else
+                g_banner = trf("launcher.launch_failed", err);
+            return;
+        }
+    }
+    g_shaders_ready = false;
     if (launch_game(g_build, err, g_window))
         g_opening_since = ImGui::GetTime(), start_sound_play();
     else
@@ -3782,6 +3797,12 @@ void page_settings() {
     setting_row("video.framerate", "video.framerate.desc", "video.frame_rate",
                 is_dir(g_build.data + "/mods/speedfix60/romfs") ? "60" : "30",
                 {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")}});
+    // Read by play(), not by the game: the builder runs before it (shader_popup).
+    bool precompile = g_game_ini.get("video.precompile_shaders", "0") == "1";
+    if (on_off_row(tr("launcher.settings.precompile"), tr("launcher.settings.precompile.desc"), &precompile)) {
+        g_game_ini.set("video.precompile_shaders", precompile ? "1" : "0");
+        if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+    }
     // The launcher's own: new releases looked for at each start (launcher.ini), and the version in use.
     {
         Ini& li = settings();
@@ -4051,6 +4072,56 @@ void page_credits() {
 
 // ---- popups ---------------------------------------------------------------------------------------------------
 
+// The shader cache builder that Play started (play()): its progress, then Play again. Stop keeps what it compiled
+// (saved every minute); Play now stops it and starts the game.
+void shader_popup() {
+    if (!g_shader_open) return;
+    static bool stopping = false, play_after = false;
+    const ShaderBuild s = shader_build_state();
+    if (s.finished && (s.exit_code == 0 || stopping)) {
+        g_shader_open = false;
+        const bool go = s.exit_code == 0 || play_after;
+        stopping = play_after = false;
+        if (go) g_shaders_ready = true, play();
+        return;
+    }
+    ImGui::OpenPopup("shaders");
+    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(560)), 0));
+    if (!ImGui::BeginPopupModal("shaders", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) return;
+    g_animating = true;  // the count moves
+    ImGui::PushFont(g_title);
+    ImGui::SetWindowFontScale(0.72f * g_title_em);
+    ImGui::TextWrapped("%s", tr("launcher.shaders.title"));
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
+    ImGui::TextWrapped("%s", tr("launcher.shaders.text"));
+    ImGui::Dummy(ImVec2(0, S(6)));
+    // Preparing is quick next to compiling: a tenth of the bar.
+    const float part = s.total ? float(double(s.done) / double(s.total)) : 0.0f;
+    const bool failed = s.finished;
+    progress_bar(s.phase >= 2 ? 1.0f : s.phase == 1 ? 0.1f + 0.9f * part : 0.1f * part, failed);
+    const char* what = s.phase == 0 ? "launcher.shaders.preparing" : "launcher.shaders.compiling";
+    if (failed)
+        ImGui::TextColored(col4(kDanger), "%s",
+                           translate("launcher.shaders.failed", {std::to_string(s.exit_code)}, "").c_str());
+    else if (!s.total)
+        ImGui::TextUnformatted(tr("launcher.shaders.starting"));
+    else
+        ImGui::TextUnformatted(translate(what, {std::to_string(s.done), std::to_string(s.total)}, "").c_str());
+    ImGui::Dummy(ImVec2(0, S(6)));
+    if (failed) {
+        if (button(tr("launcher.shaders.skip"), kOk)) g_shader_open = false, g_shaders_ready = true, play();
+        ImGui::SameLine();
+        if (button(tr("common.close"), kWhite)) g_shader_open = false;
+    } else if (!stopping) {
+        if (button(tr("launcher.stop"), kDanger)) stopping = true, shader_build_cancel();
+        ImGui::SameLine();
+        if (button(tr("launcher.shaders.skip"), kWhite)) stopping = play_after = true, shader_build_cancel();
+    }
+    if (!g_shader_open) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void popups() {
     g_nav_section = 3;
     if (g_confirm_stop) ImGui::OpenPopup("stop");
@@ -4096,6 +4167,7 @@ void popups() {
         ImGui::EndPopup();
     }
     if (g_quit_after_stop && !setup_state().running && !prepare_running()) g_exit = true;
+    shader_popup();
     addons_popup();
     saves_popup();
     mods_popup();
@@ -4209,7 +4281,7 @@ void pages_close_requested() {
     if (setup_state().running || prepare_running())
         g_confirm_quit = true;
     else
-        g_exit = true;
+        shader_build_cancel(), g_exit = true;  // the builder has saved what it compiled each minute
 }
 
 bool pages_busy() {
@@ -4307,7 +4379,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     for (int key = ImGuiKey_GamepadStart; key <= ImGuiKey_GamepadRStickDown; ++key)
         if (ImGui::IsKeyPressed(ImGuiKey(key), false)) controller_navigation = true;
     const bool popup_before = popup_last_frame || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ||
-                              g_confirm_stop || g_confirm_quit || g_addons_open || g_saves_open || g_mods_open;
+                              g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open ||
+                              g_mods_open;
     auto direction = [](ImGuiKey dpad, ImGuiKey stick) {
         return ImGui::IsKeyPressed(dpad, true) || ImGui::IsKeyPressed(stick, true);
     };
@@ -4315,7 +4388,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
                    int(direction(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft));
     const int dy = int(direction(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown)) -
                    int(direction(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp));
-    const bool popup_requested = g_confirm_stop || g_confirm_quit || g_addons_open || g_saves_open || g_mods_open;
+    const bool popup_requested =
+        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open;
     const bool move = controller_navigation && (!popup_before || popup_requested) && ctx.ActiveId == 0 && (dx || dy);
     if (move) ImGui::NavMoveRequestCancel();
     static bool first = true;
@@ -4449,7 +4523,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     footer_extra = footer(in, guide_y, footer_top, connected);
     g_nav_section = -1;
     popups();
-    const bool popup_active = g_confirm_stop || g_confirm_quit || g_addons_open || g_saves_open || g_mods_open;
+    const bool popup_active =
+        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open;
     if (controller_navigation && popup_active && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
         drawn_page == g_page && !g_nav_items.empty()) {
         auto first_popup_item = std::find_if(g_nav_items.begin(), g_nav_items.end(), [](const NavItem& item) {
@@ -4465,7 +4540,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
                 nav_move(dx, dx ? 0 : dy, 3);
         }
     } else if (controller_navigation && !popup_before && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
-        !g_confirm_stop && !g_confirm_quit && !g_addons_open && !g_saves_open && !g_mods_open &&
+        !g_confirm_stop && !g_confirm_quit && !g_shader_open && !g_addons_open && !g_saves_open && !g_mods_open &&
         drawn_page == g_page && !g_nav_items.empty()) {
         const bool page_changed = !nav_page_valid || nav_page != g_page;
         auto focused = std::find_if(g_nav_items.begin(), g_nav_items.end(), [&](const NavItem& item) { return item.id == ctx.NavId; });
@@ -4487,6 +4562,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         saved_focus[int(g_page)] = ctx.NavId;
     }
     popup_last_frame = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || g_confirm_stop || g_confirm_quit ||
+                       g_shader_open ||
                        g_addons_open || g_saves_open || g_mods_open;
     opening_overlay();
     ImGui::End();

@@ -82,21 +82,35 @@ std::atomic<bool> g_saving{false};
 
 static void warm_save();
 
+static void write_cache() {  // g_saving taken
+    size_t n = 0;
+    if (p_vkGetPipelineCacheData(vk_device(), g_cache, &n, nullptr) == VK_SUCCESS && n > g_saved_size) {
+        std::vector<uint8_t> data(n);
+        if (p_vkGetPipelineCacheData(vk_device(), g_cache, &n, data.data()) == VK_SUCCESS &&
+            save_storage::write_whole(std::filesystem::u8path(g_path),
+                                      std::string_view(reinterpret_cast<const char*>(data.data()), n)))
+            g_saved_size = n;
+    }
+    g_saving = false;
+}
+
 void pipeline_cache_save() {
     if (!g_cache) return;
     warm_save();
     if (g_saving.exchange(true)) return;
-    std::thread([] {
-        size_t n = 0;
-        if (p_vkGetPipelineCacheData(vk_device(), g_cache, &n, nullptr) == VK_SUCCESS && n > g_saved_size) {
-            std::vector<uint8_t> data(n);
-            if (p_vkGetPipelineCacheData(vk_device(), g_cache, &n, data.data()) == VK_SUCCESS &&
-                save_storage::write_whole(std::filesystem::u8path(g_path),
-                                          std::string_view(reinterpret_cast<const char*>(data.data()), n)))
-                g_saved_size = n;
-        }
-        g_saving = false;
-    }).detach();
+    std::thread(write_cache).detach();
+}
+
+// The pipeline builder's: written when it returns (the process ends next).
+void pipeline_cache_save_now() {
+    if (!g_cache) return;
+    while (g_saving.exchange(true)) std::this_thread::yield();  // after a save already under way
+    write_cache();
+}
+
+std::string pipeline_cache_sibling(const char* ext) {
+    pipeline_cache();  // sets g_path
+    return (g_path.size() > 4 ? g_path.substr(0, g_path.size() - 4) : g_path) + ext;
 }
 
 // What the replay built or waited for since the last present, for the hitch lines (present_hitch_check).
@@ -120,10 +134,7 @@ void note_pipeline_prewarmed() { g_prewarmed++; }
 // ---- the keys of earlier sessions (<cache path minus .bin>.keys) ---------------------------------------------------
 // Header {magic, sizeof(WarmRec)} then WarmRec records. A file of another layout is ignored (and rewritten).
 
-static std::string keys_path() {
-    pipeline_cache();  // sets g_path
-    return (g_path.size() > 4 ? g_path.substr(0, g_path.size() - 4) : g_path) + ".keys";
-}
+static std::string keys_path() { return pipeline_cache_sibling(".keys"); }
 
 static uint64_t rec_hash(const WarmRec& r) { return hash_bytes(reinterpret_cast<const unsigned char*>(&r), sizeof r); }
 

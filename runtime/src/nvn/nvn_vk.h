@@ -209,6 +209,11 @@ Upload staging_alloc(uint64_t size);
 // nvn_pipeline_cache.cpp: the on-disk pipeline cache, and the cost of what the replay creates (logged per window).
 VkPipelineCache pipeline_cache();
 void pipeline_cache_save();
+void pipeline_cache_save_now();                      // the pipeline builder's: written when it returns
+std::string pipeline_cache_sibling(const char* ext);  // the cache file's path with `ext` in place of .bin
+// The instance, a surface (of a hidden window under NX_HEADLESS) and the device, as the game would get them: the
+// pipeline builder's, which never submits.
+bool vk_open();
 void note_pipeline_created(uint64_t ns, bool worker);  // worker: compiled off the replay thread
 void note_pipeline_alias();               // a new raw key that maps to a pipeline already built (canonical_key)
 void note_texture_uploaded(uint64_t ns, uint64_t bytes);  // a texture copied from guest memory (the hitch lines)
