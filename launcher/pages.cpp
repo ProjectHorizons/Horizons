@@ -281,12 +281,6 @@ std::vector<Picked> g_picked;
 // Build page.
 std::vector<std::string> g_log;
 bool g_rebuild = false;  // started from home: no files page to go back to
-// Opened with a build: the game starts after a short countdown, which a click or a key stops (-2: from the first frame).
-double g_autostart_at = -1;
-// Snapshot for the frame: countdown was active before click-cancel, so the Play button does not also launch.
-bool g_autostart_ui = false;
-// After cancelling the countdown, keep Play green until the pointer leaves.
-bool g_play_calm = false;
 void start_setup(bool rebuild);
 bool prereqs_block();
 void play();
@@ -2585,7 +2579,6 @@ void play() {
     if (g_opening_since >= 0) return;  // already starting
     if (const char* missing = cpu_missing_feature()) {  // the game would stop at once
         g_banner = trf("launcher.cpu_unsupported", missing);
-        g_autostart_at = -1;
         return;
     }
     std::string err;
@@ -2671,8 +2664,7 @@ bool big_button(const char* label, int icon, ImU32 color, float w, float h, cons
     const float lip = S(5);
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool clicked = nav_card("##play", ImVec2(w, h + lip), true);
-    if (g_play_calm && !ImGui::IsItemHovered()) g_play_calm = false;
-    const bool live = !sub && !g_autostart_ui && !g_play_calm;
+    const bool live = !sub;
     float t = hover_anim();
     if (sub) t = 1;
     else if (!live) t = 0;
@@ -2762,16 +2754,9 @@ void select_save_profile(const std::string& id, bool start_empty) {
     g_banner.clear();
 }
 
-// Same size for countdown and Play so cancel does not resize/recolor the control.
 void play_button(float w, float h = 0) {
     if (h <= 0) h = S(80);
-    if (g_autostart_at >= 0) {
-        int left = std::max(1, int(std::ceil(g_autostart_at - ImGui::GetTime())));
-        std::string label = trf("launcher.autostart", std::to_string(left));
-        big_button(label.c_str(), nx::ui::kIconPlay, kOk, w, h, tr("launcher.autostart.stay"));
-    } else if (big_button(tr("launcher.play"), nx::ui::kIconPlay, kOk, w, h) && !g_autostart_ui) {
-        play();
-    }
+    if (big_button(tr("launcher.play"), nx::ui::kIconPlay, kOk, w, h)) play();
 }
 
 void play_block() {
@@ -3795,13 +3780,6 @@ void page_settings() {
                 if (check) update_check_start();
             }
         }
-        bool autostart = li.get("launcher.autostart", "1") != "0";
-        bool autostart_changed = on_off_row(tr("launcher.autostart.setting"), nullptr, &autostart);
-        if (autostart_changed) {
-            li.set("launcher.autostart", autostart ? "1" : "0");
-            if (!li.save()) toast(tr("launcher.settings.save_failed"));
-            if (!autostart) g_autostart_at = -1, g_autostart_ui = false;
-        }
         bool fullscreen = li.get("launcher.fullscreen", "0") == "1";
         bool fullscreen_changed = on_off_row(tr("launcher.fullscreen"), nullptr, &fullscreen);
         if (fullscreen_changed) {
@@ -4118,10 +4096,6 @@ void pages_init(SDL_Window* window) {
         load_game_ini();
         g_page = Page::Home;
     }
-    if (!std::getenv("NX_LAUNCHER_PAGE") && !std::getenv("NX_LAUNCHER_SEARCH")) {
-        if (!build.empty() && *g_build_problem == 0 && s.get("launcher.autostart", "1") != "0")
-            g_autostart_at = -2;
-    }
     // Tests: a card's search shown, a page directly (main.cpp).
     if (const char* q = std::getenv("NX_LAUNCHER_SEARCH"); q && std::strcmp(q, "game") == 0) search(kSlotGame);
     if (const char* p = std::getenv("NX_LAUNCHER_PAGE")) {
@@ -4321,30 +4295,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     static bool first = true;
     if (first) {
         first = false;
-        if (g_autostart_at == -2) g_autostart_at = g_profiles_notice ? -1 : ImGui::GetTime() + 3;
         update_check_start();
-    }
-    g_autostart_ui = g_autostart_at >= 0;
-    if (g_autostart_at >= 0) {
-        // A new release found stops it too: the notice stays on the home page to be read.
-        bool stop = g_page != Page::Home || ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1) ||
-                    update_info().available || g_profiles_notice;
-        for (int k = ImGuiKey_NamedKey_BEGIN; !stop && k < ImGuiKey_NamedKey_END; k++)
-            if (ImGui::IsKeyPressed(ImGuiKey(k), false) && !(k >= ImGuiKey_ReservedForModCtrl && k <= ImGuiKey_ReservedForModSuper))
-                stop = true;
-        if (stop) {
-            g_autostart_at = -1;
-            g_play_calm = true;
-            // Drop click/nav highlight so Play returns to green instead of staying yellow.
-            ImGui::ClearActiveID();
-            ctx.NavId = 0;
-            ctx.NavIdIsAlive = false;
-            ImGui::SetNavCursorVisible(false);
-        } else if (ImGui::GetTime() >= g_autostart_at) {
-            g_autostart_at = -1;
-            g_autostart_ui = false;
-            play();
-        }
     }
     apply_picks();
     if (prepare_running()) prepare_state();  // follows the job (its end) whatever the page
