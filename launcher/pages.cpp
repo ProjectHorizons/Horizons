@@ -2626,7 +2626,7 @@ void play() {
     if (!g_shaders_ready) {
         Ini ini;
         ini.load(g_build.data + "/config.ini");
-        if (ini.get("video.precompile_shaders", "0") == "1") {
+        if (ini.get("video.precompile_shaders", "1") != "0") {
             if (shader_build_start(g_build, err))
                 g_shader_open = true;
             else
@@ -3843,7 +3843,7 @@ void page_settings() {
                 is_dir(g_build.data + "/mods/speedfix60/romfs") ? "60" : "30",
                 {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")}});
     // Read by play(), not by the game: the builder runs before it (shader_popup).
-    bool precompile = g_game_ini.get("video.precompile_shaders", "0") == "1";
+    bool precompile = g_game_ini.get("video.precompile_shaders", "1") != "0";
     if (on_off_row(tr("launcher.settings.precompile"), tr("launcher.settings.precompile.desc"), &precompile)) {
         g_game_ini.set("video.precompile_shaders", precompile ? "1" : "0");
         if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
