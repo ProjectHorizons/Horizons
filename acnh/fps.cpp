@@ -195,6 +195,25 @@ void map_added(CPU& c) {  // bl main+38f6c50 in the drawer's draw, x0 = its list
     if (as<acnh::MapDrawList>(c.x[0])->count > 0) g_map_added.store(true, std::memory_order_relaxed);
 }
 
+// The map's layer when it is known (and drawn in this scene), 0 if every layer must draw
+uint64_t map_layer_known() {
+    return g_map.layer && g_map.scene == g_scene.load(std::memory_order_relaxed) ? g_map.layer : 0;
+}
+
+// Before it, gsys prepares the drawing of an update (culling, lights and shadows, the layers' commands) only when its
+// frame flag says so: an update that is not shown clears it, as gsys's own mode does on the updates it does not draw,
+// unless the map adds to its texture in it (its layer draws then) or the screen capture is asked for.
+void post_calc(CPU& c) {  // gsys::SystemTask::postCalc_'s first instruction, x0 = the task
+    if (!g_hidden.load(std::memory_order_relaxed)) return;
+    auto& t = *as<acnh::SystemTask>(c.x[0]);
+    if (t.frame_flags & 0x20) return;
+    {
+        std::lock_guard l(g_map_lock);
+        if (!map_layer_known() || map_changes(*g_map.units)) return;
+    }
+    t.frame_flags &= ~0x4u;
+}
+
 bool layer_draw(CPU& c) {  // its first instruction: x0 = the display, x1 = the layer
     if (t_layer_entered) {  // called from below
         t_layer_entered = false;
@@ -202,8 +221,8 @@ bool layer_draw(CPU& c) {  // its first instruction: x0 = the display, x1 = the 
     }
     if (g_hidden.load(std::memory_order_relaxed)) {
         std::lock_guard l(g_map_lock);
-        const bool known = g_map.layer && g_map.scene == g_scene.load(std::memory_order_relaxed);
-        if (known && (c.x[1] != g_map.layer || !map_changes(*g_map.units))) return false;
+        const uint64_t map = map_layer_known();
+        if (map && (c.x[1] != map || !map_changes(*g_map.units))) return false;
     }
     const uint64_t outer = t_layer;
     t_layer = c.x[1], t_layer_entered = true;
@@ -375,6 +394,7 @@ NX_HOOK(0x37b8ca0, updates);
 NX_HOOK(0x145d650, map_added);
 NX_HOOK(0x3b3e8b0, scene_mgr_calc);
 NX_GATE(kLayerDraw, layer_draw);
+NX_HOOK(0x3a00b10, post_calc);
 
 // Systems with one step: model group animation (fmul s8, s1, s0) and particles (nn::vfx::System::Calculate's frame
 // rate). Character animation, cloth, the player's move, turn and gravity are rules (hooks.txt). The UI's is a
