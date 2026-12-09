@@ -54,8 +54,8 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
 - **In-game settings screen** (F1, or Minus + Plus on a controller) in 12 languages.
 - **Controllers** (anything SDL3 recognises), remappable keyboard, the mouse as the touch screen, and **Party Play**
   (up to four controllers) on macOS and Linux.
-- **Saves:** import from JKSV, Checkpoint, yuzu and its forks, Ryujinx/Ryubing or another Project Horizons; export
-  for JKSV and Checkpoint; automatic backups and save profiles.
+- **Saves:** import from JKSV, Checkpoint, yuzu and its forks, Ryujinx/Ryubing, Project Dodo or another Project
+  Horizons; export for JKSV and Checkpoint; automatic backups and save profiles.
 - **Mods:** RomFS (LayeredFS) mods, NookKit JSON patch mods and Luau script mods ([modkit](modkit/README.md)),
   managed in the launcher.
 - **Online:** Nextendo Online for Dodo Codes ([docs/NEXTENDO.md](docs/NEXTENDO.md)), the self-hostable Rustendo

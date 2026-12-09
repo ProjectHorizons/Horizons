@@ -47,6 +47,7 @@
 #include "save_log.h"
 #include "save_profiles.h"
 #include "save_storage.h"
+#include "saves.h"
 
 #include "ui/i18n.h"
 #include "ui/theme.h"
@@ -216,6 +217,13 @@ double g_saves_since = 0;
 std::string g_saves_delete_id;
 std::string g_saves_partial_id;  // its save isn't whole: waits for the player's yes to start a new island
 nx::save_storage::Replaced g_saves_replaced;  // the copies kept in user/replaced/
+bool g_saves_import_open = false;  // Import save asked: a folder of the player's, or a save found on this computer
+struct SaveScan {
+    std::mutex lock;
+    bool scanning = false, scanned = false;
+    std::vector<nx::saves::Found> found;
+};
+SaveScan g_save_scan;  // saves.h's detection, on a thread of its own: mounted network drives can be slow
 bool g_profiles_notice = false;  // g_banner says something about the islands: no start by itself
 void select_save_profile(const std::string& id, bool start_empty = false);
 std::vector<nx::mod_manager::ModInfo> g_mods;
@@ -502,6 +510,23 @@ void use_build_folder(const std::string& folder) {
     g_page = Page::Home;
 }
 
+// Into a new profile, which becomes the island in play.
+void import_new_save(const std::string& from) {
+    std::string err;
+    std::string id = nx::save_profiles::create_empty_profile(g_build.data, &err);
+    if (id.empty()) {
+        refresh_save_profiles();
+        g_banner = trf("launcher.saves.import_failed", err);
+        return;
+    }
+    if (nx::save_profiles::import_into_profile(g_build.data, id, from, &err)) {
+        toast(tr("launcher.saves.import_ok"));
+        select_save_profile(id);
+        refresh_save_profiles();
+    } else
+        g_banner = trf("launcher.saves.import_failed", err);
+}
+
 void apply_picks() {
     std::vector<Picked> picked;
     {
@@ -514,22 +539,7 @@ void apply_picks() {
         switch (p.target) {
             case kPickInstall: g_install = first, g_prereqs = check_prerequisites(g_install); break;
             case kPickBuild: use_build_folder(first); break;
-            case kPickSaveImport: {
-                std::string err;
-                std::string id = nx::save_profiles::create_empty_profile(g_build.data, &err);
-                if (id.empty()) {
-                    refresh_save_profiles();
-                    g_banner = trf("launcher.saves.import_failed", err);
-                    break;
-                }
-                if (nx::save_profiles::import_into_profile(g_build.data, id, first, &err)) {
-                    toast(tr("launcher.saves.import_ok"));
-                    select_save_profile(id);
-                    refresh_save_profiles();
-                } else
-                    g_banner = trf("launcher.saves.import_failed", err);
-                break;
-            }
+            case kPickSaveImport: import_new_save(first); break;
             case kPickModImportFolder:
             case kPickModImportZip: {
                 std::string err, id;
@@ -2885,6 +2895,74 @@ void addons_popup() {
     ImGui::PopStyleVar();
 }
 
+// Import save: a folder or .zip the player picks, or one of the saves found on this computer (emulators, Project Dodo,
+// other Project Horizons copies, JKSV / Checkpoint on an SD card: saves.h). Over the Saves window.
+void save_import_popup() {
+    SaveScan& d = g_save_scan;
+    if (!ImGui::IsPopupOpen("import_save")) {
+        ImGui::OpenPopup("import_save");
+        std::lock_guard lk(d.lock);
+        if (!d.scanning) {  // again each time it opens: a card put in, an emulator played since
+            d.scanning = true;
+            std::thread([&d] {
+                std::vector<nx::saves::Found> found = nx::saves::detect_emulator_saves();
+                std::lock_guard lk(d.lock);
+                d.scanned = true, d.found = std::move(found), d.scanning = false;
+            }).detach();
+        }
+    }
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.9f, S(640)), std::min(ds.y * 0.9f, S(620))));
+    if (!ImGui::BeginPopupModal("import_save", nullptr,
+                                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+        return;
+    bool scanning, scanned;
+    std::vector<nx::saves::Found> found;
+    {
+        std::lock_guard lk(d.lock);
+        scanning = d.scanning, scanned = d.scanned, found = d.found;
+    }
+    bool done = false;
+    ImGui::TextUnformatted(tr("launcher.saves.import_new"));
+    ImGui::Dummy(ImVec2(0, S(6)));
+    ImGui::TextUnformatted(tr("launcher.saves.import_manual"));
+    text_small(tr("launcher.saves.import_manual_hint"));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    if (button(tr("launcher.saves.import_choose"), kBlue)) pick(kPickSaveImport), done = true;
+    ImGui::Dummy(ImVec2(0, S(6)));
+    ImGui::TextUnformatted(tr("launcher.saves.import_found"));
+    text_small(tr("launcher.saves.import_found_hint"));
+    ImGui::Dummy(ImVec2(0, S(2)));
+    const char* import_l = tr("launcher.saves.import_this");
+    const float footer = S(16) + ImGui::GetFrameHeight();
+    ImGui::BeginChild("##found", ImVec2(0, std::max(S(140), ImGui::GetContentRegionAvail().y - footer)),
+                      ImGuiChildFlags_Borders);
+    if (found.empty())
+        text_small(tr(scanning || !scanned ? "launcher.saves.import_scanning" : "launcher.saves.import_none"));
+    for (size_t k = 0; k < found.size() && !done; ++k) {
+        ImGui::PushID(int(k));
+        const float bw = button_width(import_l), x = ImGui::GetCursorPosX();
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(x + ImGui::GetContentRegionAvail().x - bw - S(12));
+        ImGui::TextUnformatted(found[k].label.c_str());
+        text_small(found[k].path.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+        ImGui::SameLine(x + ImGui::GetContentRegionAvail().x - bw);
+        if (button(import_l, kMint, true, bw)) import_new_save(found[k].path), done = true;
+        ImGui::Dummy(ImVec2(0, S(4)));
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::Dummy(ImVec2(0, S(4)));
+    align_right({tr("common.cancel")});
+    if (button(tr("common.cancel"), kWhite) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+        done = true;
+    if (done) g_saves_import_open = false, ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void saves_popup() {
     static bool saves_shown = false;  // counted once each time it opens: there can be many files
     if (g_saves_open && !saves_shown) g_saves_replaced = nx::save_storage::replaced(g_build.data);
@@ -3070,10 +3148,12 @@ void saves_popup() {
                 select_save_profile(id);
         }
         ImGui::SameLine();
-        if (button(import_l, kBlue, true, pair_w)) pick(kPickSaveImport);
+        if (button(import_l, kBlue, true, pair_w)) g_saves_import_open = true;
+        const bool import_escape = g_saves_import_open;  // Escape or B there closes the choice, not the Saves window
+        if (g_saves_import_open) save_import_popup();
         align_right({close_l});
-        if (button(close_l, kWhite) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
-            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+        const bool back = ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+        if (button(close_l, kWhite) || (!import_escape && back))
             g_saves_open = false, g_saves_delete_id.clear(), g_saves_partial_id.clear(), ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -4088,6 +4168,7 @@ void pages_init(SDL_Window* window) {
         if (n == "home") g_page = Page::Home;
         if (n == "addons") g_page = Page::Home, g_addons_open = true, g_addons_since = -1;  // the add-on panel open
         if (n == "saves") g_page = Page::Home, g_saves_open = true, g_saves_since = -1;  // the save files open
+        if (n == "saves_import") g_page = Page::Home, g_saves_open = g_saves_import_open = true, g_saves_since = -1;
         if (n == "mods") g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1;
         if (n == "mod_info")  // every mod with its details
             for (const auto& m : (g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1, g_mods))
@@ -4423,3 +4504,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
 }
 
 }  // namespace launcher
+
+// saves.cpp's data root: its device save, the island in play here, is never offered for import.
+namespace nx::plat {
+std::string data_root() { return launcher::g_build.data; }
+}  // namespace nx::plat

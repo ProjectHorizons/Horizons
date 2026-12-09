@@ -19,8 +19,8 @@ struct Found {
     std::string label;  // "Ryujinx", "Yuzu (Flatpak)", "Sudachi", "JKSV (SD card)", ...
     std::string path;   // a folder holding main.dat (or a .zip): pass it to import_save
 };
-// ACNH saves of emulators installed on this computer, of other Project Horizons copies, and the newest JKSV / Checkpoint
-// backup on mounted volumes (SD cards).
+// ACNH saves of emulators installed on this computer, of other Project Horizons copies, of Project Dodo (each profile),
+// and the newest JKSV / Checkpoint backup on mounted volumes (SD cards).
 std::vector<Found> detect_emulator_saves();
 
 // main.dat, mainHeader.dat and Villager0/personal.dat, in `dir` or in exactly one folder one or two levels below it

@@ -24,6 +24,7 @@ add_executable(projecthorizons_launcher WIN32
     runtime/src/rustendo.cpp
     runtime/src/nextendo_http.cpp
     launcher/save_log_stub.cpp
+    runtime/src/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.rc>
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.manifest>
@@ -45,7 +46,8 @@ foreach(font Fredoka-600 Nunito-700 Lucide-launcher)
     configure_file("${NX_LAUNCHER_GEN}/${font}.tmp" "${NX_LAUNCHER_GEN}/${font}.inc" COPYONLY)
 endforeach()
 set_target_properties(projecthorizons_launcher PROPERTIES OUTPUT_NAME "Project Horizons Launcher")
-target_include_directories(projecthorizons_launcher PRIVATE launcher runtime/src ${NX_LAUNCHER_IMGUI} ${NX_LAUNCHER_GEN})
+target_include_directories(projecthorizons_launcher PRIVATE launcher runtime/src runtime/include ${NX_LAUNCHER_IMGUI}
+    ${NX_LAUNCHER_GEN})
 nx_ui_icons(projecthorizons_launcher "${NX_LAUNCHER_GEN}")
 # No /arch:AVX2 (the top CMakeLists.txt adds it on Windows) in the launcher and the libraries it links: on a CPU
 # without AVX2 it must start, and tell the player why the game cannot run (cpu_check.cpp), instead of crashing.
