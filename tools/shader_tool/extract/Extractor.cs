@@ -4,6 +4,8 @@
 // programs.tsv: the vertex and fragment block of every program the containers declare, models' included (their
 // manifest drops blocks other groups have, and with them the pairing). The pairs a pipeline can be built from without
 // the game running; main's blocks are paired in its code, so none of them is listed.
+// compute.tsv: what a compute block's pipeline needs of its control section (work-group size at +0x748, shared memory
+// at +0x754), which only the game hands the driver: the pipeline builder prepares compute pipelines with it.
 
 using System;
 using System.Collections.Concurrent;
@@ -101,6 +103,7 @@ namespace SpirvHarness.Extract
                 list.Append($"{v}\t{f}\n");
             File.WriteAllText(Path.Combine(o, "programs.tsv"), list.ToString(), Utf8);
             Console.WriteLine($"programs: {pairs.Count} vertex+fragment pairs");
+            WriteCompute(o);
 
             int ngroups = Directory.GetDirectories(o).Length;
             int nblocks = Directory.EnumerateFiles(o, "*", SearchOption.AllDirectories).Select(Path.GetFileName)
@@ -151,6 +154,29 @@ namespace SpirvHarness.Extract
                 if (File.Exists(Path.Combine(d, "tools", "maxwell", "containers.py")))
                     return real.StartsWith(Path.Combine(d, "private") + Path.DirectorySeparatorChar, StringComparison.Ordinal);
             return true;
+        }
+
+        static void WriteCompute(string o)
+        {
+            var found = new SortedDictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            foreach (string m in Directory.GetFiles(o, "manifest.tsv", SearchOption.AllDirectories))
+                foreach (string line in File.ReadLines(m).Skip(1))
+                {
+                    string[] f = line.Split('\t');
+                    if (f.Length < 13 || f[1] != "compute") continue;
+                    byte[] c = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(m), f[12]));
+                    if (c.Length < 0x758) continue;
+                    string v = $"{Py.U32(c, 0x748)}\t{Py.U32(c, 0x74C)}\t{Py.U32(c, 0x750)}\t{Py.U32(c, 0x754)}";
+                    if (!found.TryGetValue(f[10], out var vs)) found[f[10]] = vs = new HashSet<string>();
+                    vs.Add(v);
+                }
+            var list = new StringBuilder("compute\tlocal_x\tlocal_y\tlocal_z\tshared_size\n");
+            int differ = 0;
+            foreach (var (h, vs) in found)
+                if (vs.Count == 1) list.Append($"{h}\t{vs.First()}\n");
+                else differ++;  // one code, control sections that disagree: the game's own at run time decides
+            File.WriteAllText(Path.Combine(o, "compute.tsv"), list.ToString(), Utf8);
+            Console.WriteLine($"compute: {found.Count - differ} blocks with their control values, {differ} that disagree");
         }
 
         // A program's vertex block and its fragment block ("" without one). Compute-only programs have no pipeline key.

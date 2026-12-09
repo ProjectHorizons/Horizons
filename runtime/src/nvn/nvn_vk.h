@@ -69,6 +69,7 @@ VkDevice vk_device();
 bool vk_depth_clip_control();
 bool vk_fragment_interlock();
 bool vk_pipeline_libraries();  // VK_EXT_graphics_pipeline_library with fast linking, enabled (nvn_pipeline.cpp)
+bool vk_cache_control();       // pipelineCreationCacheControl: a create can fail instead of compiling
 bool vk_object_motion();  // the GPU has what nvn_spirv_motion.cpp's patch needs
 // The core features the device was created with (all the GPU has): depthClamp, depthBiasClamp, depthBounds, ...
 const VkPhysicalDeviceFeatures& vk_features();
@@ -220,6 +221,7 @@ void note_texture_uploaded(uint64_t ns, uint64_t bytes);  // a texture copied fr
 void note_module_created(uint64_t ns);    // a shader module built (SPIR-V patches + vkCreateShaderModule)
 void note_pipeline_waited(uint64_t ns);   // the replay waited this long for a compile in flight
 void note_pipeline_skipped();             // a draw skipped because its pipeline compiles (NX_ASYNC_PIPELINES)
+void note_pipeline_cached(bool linked);   // an async draw's stages looked up in the pipeline cache (link_cached)
 void note_pipeline_prewarmed();           // a pipeline of an earlier session sent to a worker
 void note_astc_decoded(uint64_t ns);
 void creation_log(uint64_t frames);

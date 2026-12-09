@@ -99,8 +99,10 @@ int pipeline_builder_main() {
     auto digest = [](const std::string& s) {
         return std::to_string(hash_bytes(reinterpret_cast<const unsigned char*>(s.data()), s.size()));
     };
-    stamp += "\nprograms " + digest(programs_text) + "\nkeys " + digest(read_text(pipeline_cache_sibling(".keys"))) +
-             "\nconfig " + digest(read_text(root + "/config.ini")) + "\n";
+    const std::string compute_path = root + "/spirv/compute.tsv";
+    stamp += "\nprograms " + digest(programs_text) + "\ncompute " + digest(read_text(compute_path)) + "\nkeys " +
+             digest(read_text(pipeline_cache_sibling(".keys"))) + "\nconfig " + digest(read_text(root + "/config.ini")) +
+             "\n";
     const std::string stamp_path = pipeline_cache_sibling(".built");
     if (read_text(stamp_path) == stamp) {
         log("pipeline builder: the pipeline cache is complete for this driver and these settings");
@@ -131,6 +133,19 @@ int pipeline_builder_main() {
     std::vector<std::vector<const ShaderInfo*>> programs;
     for (const auto& [vs, fs] : pairs) programs.push_back(fs ? std::vector{vs, fs} : std::vector{vs});
 
+    // compute.tsv (the shader tool, from the control sections): hash, work-group size, shared memory bytes.
+    std::vector<const ShaderInfo*> computes;
+    for (const auto& r : read_tsv(compute_path)) {
+        if (r.size() < 5) continue;
+        ShaderControl c;
+        c.valid = true;
+        for (int i = 0; i < 3; i++) c.local_size[i] = uint32_t(std::strtoul(r[1 + i].c_str(), nullptr, 10));
+        c.shared_size = uint32_t(std::strtoul(r[4].c_str(), nullptr, 10));
+        const ShaderInfo* s = shader_from_spirv(r[0], &c);
+        missing += !s;
+        if (s && s->stage == ShaderStage::Compute) computes.push_back(s);
+    }
+
     std::vector<WarmRec> recs;
     warm_load(recs);
     std::vector<PipelineKey> keys;
@@ -140,15 +155,15 @@ int pipeline_builder_main() {
         if (k.vs && (k.fs || !r.fs[0])) keys.push_back(k);
     }
     const bool motion = temporal_object_motion_on() && temporal_on();  // as temporal_allow sets it for each submit
-    log("pipeline builder: %zu programs listed, %zu pairing main's blocks, %zu recorded pipelines; %zu stages without "
-        "SPIR-V; %u threads, %s, object motion %s",
-        listed, programs.size() - listed, keys.size(), missing, std::max(1u, std::thread::hardware_concurrency()),
+    log("pipeline builder: %zu programs listed, %zu pairing main's blocks, %zu compute shaders, %zu recorded pipelines; "
+        "%zu stages without SPIR-V; %u threads, %s, object motion %s",
+        listed, programs.size() - listed, computes.size(), keys.size(), missing, std::max(1u, std::thread::hardware_concurrency()),
         vk_pipeline_libraries() ? "stage libraries" : "no stage libraries (whole pipelines only)",
         motion ? "on" : "off");
 
     const uint64_t t0 = plat::monotonic_ns();
     uint64_t shown = 0, saved = t0;
-    build_offline(programs, keys, motion, [&](int phase, size_t done, size_t total) {
+    build_offline(programs, computes, keys, motion, [&](int phase, size_t done, size_t total) {
         const uint64_t now = plat::monotonic_ns();
         if (done != total && now - shown < 100'000'000ull) return;
         shown = now;

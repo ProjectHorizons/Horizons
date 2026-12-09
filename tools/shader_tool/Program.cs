@@ -90,8 +90,9 @@ namespace SpirvHarness
             }
             rc = Batch(batch.ToArray());
             // Beside results.tsv: the game folder keeps spirv/ after packing, and the pipeline builder reads it there.
-            string programs = Path.Combine(outDir, "programs.tsv");
-            if (rc == 0 && File.Exists(programs)) File.Copy(programs, Path.Combine(spirv, "programs.tsv"), true);
+            foreach (string name in new[] { "programs.tsv", "compute.tsv" })
+                if (rc == 0 && File.Exists(Path.Combine(outDir, name)))
+                    File.Copy(Path.Combine(outDir, name), Path.Combine(spirv, name), true);
             return rc;
         }
 

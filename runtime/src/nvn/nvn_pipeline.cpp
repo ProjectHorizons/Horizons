@@ -804,6 +804,33 @@ VkPipeline compile_linked(PipeBuild& b) {
     return p;  // the libraries are kept: they must outlive it, and no pipeline here is destroyed
 }
 
+// compile_linked when the pipeline cache already holds both stages' code (the pipeline builder's, or an earlier
+// session's): nothing compiles, so an async draw is drawn at once instead of skipped (the object would flash invisible).
+// Null when a stage would compile (VK_PIPELINE_COMPILE_REQUIRED): the draw is skipped and a worker builds it.
+VkPipeline link_cached(PipeBuild& b) {
+    if (!vk_cache_control() || !linkable(b)) return VK_NULL_HANDLE;
+    const uint64_t t0 = plat::monotonic_ns();
+    make_modules(b);
+    VkPipeline libs[4] = {}, p = VK_NULL_HANDLE;
+    b.ci.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+    bool ok = true;
+    for (uint32_t k = 0; k < 4 && ok; k++) ok = (libs[k] = library(b, 1u << k)) != VK_NULL_HANDLE;
+    b.ci.flags &= ~VkPipelineCreateFlags(VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+    if (ok) {
+        VkPipelineLibraryCreateInfoKHR pl{VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR};
+        pl.libraryCount = 4, pl.pLibraries = libs;
+        VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        ci.pNext = &pl, ci.layout = b.ci.layout;
+        if (p_vkCreateGraphicsPipelines(vk_device(), b.cache, 1, &ci, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    } else {
+        for (VkPipeline l : libs)
+            if (l) p_vkDestroyPipeline(vk_device(), l, nullptr);
+    }
+    note_pipeline_cached(p != VK_NULL_HANDLE);
+    if (p) note_pipeline_created(plat::monotonic_ns() - t0, false);
+    return p;
+}
+
 // NX_PIPE_VERIFY=1: what the pipeline create info says, without pointers, for comparing the raw key's build with the
 // canonical key's (canonical_key must change nothing Vulkan reads).
 std::string serialize_build(const PipeBuild& b) {
@@ -971,6 +998,13 @@ VkPipeline pipeline_for(const PipelineKey& canon, const ProgramLayout& layout, b
     auto build = prepare_graphics_pipeline(canon, layout);
     if (async_skip()) {
         auto t = std::make_shared<PipeTask>();
+        if (VkPipeline p = link_cached(*build)) {
+            t->build = std::move(build);
+            enqueue(t);
+            g_linked.push_back({ck, p, t});
+            g_canon.emplace(ck, p);
+            return p;
+        }
         t->build = std::move(build);
         t->wanted_ns = plat::monotonic_ns();
         g_inflight.emplace(ck, t);
@@ -1090,8 +1124,9 @@ void build_bound_programs() {
     g_bound_programs = {};
 }
 
-void build_offline(const std::vector<std::vector<const ShaderInfo*>>& programs, const std::vector<PipelineKey>& keys,
-                   bool motion, const std::function<void(int, size_t, size_t)>& progress) {
+void build_offline(const std::vector<std::vector<const ShaderInfo*>>& programs,
+                   const std::vector<const ShaderInfo*>& computes, const std::vector<PipelineKey>& keys, bool motion,
+                   const std::function<void(int, size_t, size_t)>& progress) {
     g_pool_threads = std::max(1u, std::thread::hardware_concurrency());
     pipeline_cache();
     std::mutex lock;
@@ -1113,6 +1148,13 @@ void build_offline(const std::vector<std::vector<const ShaderInfo*>>& programs, 
     if (vk_pipeline_libraries())
         for (const auto& shaders : programs)
             prep([&shaders, motion](auto& out) { queue_stages(shaders, motion, &out); });
+    for (const ShaderInfo* cs : computes)
+        prep([cs](auto& out) {
+            auto t = std::make_shared<PipeTask>();
+            t->other = [cs] { return build_compute(cs, shared_layout({cs}).second.layout, pipeline_cache()); };
+            enqueue(t);
+            out.push_back(t);
+        });
     // A recorded key: its whole pipeline, and its stages as a draw links them (its vertex format's module).
     for (const PipelineKey& k : keys)
         prep([&k, motion](auto& out) {

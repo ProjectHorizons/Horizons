@@ -419,7 +419,7 @@ const ShaderInfo* shader_for(uint64_t code_host, uint64_t control) {
 // What the pipeline builder (nvn_pipeline_builder.cpp) builds from: what shader_for makes of a stage, without its code
 // block (the game folder keeps only the SPIR-V). No constants and no control section, which draws and compute need:
 // for a process that never runs the game, and graphics stages only.
-const ShaderInfo* shader_from_spirv(const std::string& hash) {
+const ShaderInfo* shader_from_spirv(const std::string& hash, const ShaderControl* control) {
     Cache& k = cache();
     std::lock_guard lk(k.lock);
     if (auto it = k.by_hash.find(hash); it != k.by_hash.end()) return it->second.get();
@@ -436,7 +436,12 @@ const ShaderInfo* shader_from_spirv(const std::string& hash) {
         return nullptr;
     }
     info->stage = info->refl.stage;
-    if (info->stage != ShaderStage::Vertex && info->stage != ShaderStage::Fragment) return nullptr;
+    if (info->stage == ShaderStage::Compute && control) {
+        info->control = *control;
+        for (int i = 0; i < 3; i++) info->local_size[i] = std::max<uint32_t>(1, control->local_size[i]);
+    } else if (info->stage != ShaderStage::Vertex && info->stage != ShaderStage::Fragment) {
+        return nullptr;
+    }
     if (auto res = k.resources.find(hash); res != k.resources.end()) {
         std::vector<HarnessResource> list;
         if (!parse_harness_resources(res->second, list) || !apply_harness(info->refl, list)) {

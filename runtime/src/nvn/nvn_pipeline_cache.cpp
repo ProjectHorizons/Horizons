@@ -31,6 +31,7 @@ std::string g_path;
 uint64_t g_alias = 0, g_modules = 0, g_module_ns = 0, g_astc = 0, g_astc_ns = 0;
 std::atomic<uint64_t> g_pipelines{0}, g_pipeline_ns{0}, g_worker_pipelines{0}, g_worker_ns{0};  // also counted from the compile worker threads
 uint64_t g_waited = 0, g_waited_ns = 0, g_skipped = 0, g_prewarmed = 0;
+uint64_t g_cached_links = 0, g_cache_misses = 0;  // link_cached
 std::unordered_set<uint64_t> g_known;  // hashes of the records in the .keys file or already queued to it
 std::vector<WarmRec> g_new_recs;
 constexpr uint32_t kKeysMagic = 0x314b5750;  // "PWK1"
@@ -126,6 +127,7 @@ void note_pipeline_created(uint64_t ns, bool worker) {
 }
 void note_pipeline_waited(uint64_t ns) { g_waited++, g_waited_ns += ns, g_frame_cost.waited++, g_frame_cost.waited_ns += ns; }
 void note_pipeline_skipped() { g_skipped++; }
+void note_pipeline_cached(bool linked) { (linked ? g_cached_links : g_cache_misses)++; }
 void note_texture_uploaded(uint64_t ns, uint64_t bytes) {
     g_frame_cost.textures++, g_frame_cost.texture_ns += ns, g_frame_cost.texture_bytes += bytes;
 }
@@ -238,6 +240,10 @@ void creation_log(uint64_t frames) {
             (unsigned long long)frames, (unsigned long long)g_prewarmed, (unsigned long long)g_worker_pipelines.load(),
             double(g_worker_ns.load()) / 1e6, (unsigned long long)g_waited, double(g_waited_ns) / 1e6,
             (unsigned long long)g_skipped);
+    if (g_cached_links || g_cache_misses)
+        log("nvn/vk: over %llu frames: %llu new pipelines linked from the pipeline cache, %llu not in it",
+            (unsigned long long)frames, (unsigned long long)g_cached_links, (unsigned long long)g_cache_misses);
+    g_cached_links = g_cache_misses = 0;
     g_worker_pipelines = 0, g_worker_ns = 0;
     g_prewarmed = g_waited = g_waited_ns = g_skipped = 0;
     g_pipelines = 0, g_pipeline_ns = 0, g_astc = g_astc_ns = 0;
