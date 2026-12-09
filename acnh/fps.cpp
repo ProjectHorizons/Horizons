@@ -171,6 +171,10 @@ void updates(CPU& c) {
         s.tick = next++;
         c.x[0] = fw;
         g_map_added.store(false, std::memory_order_relaxed);
+        // The game starts an update only once the last frame's submit was replayed (it waits for that frame's
+        // present, NX_TRACE_TIMELINE): the update writes the vertex and uniform data that submit reads. An extra
+        // update does the same, or its data reaches the frame still being replayed (UI quads across the screen).
+        if (ran > 0) nvn::wait_submits_so_far(nvn::kWaitSync);
         const uint64_t t0 = plat::monotonic_ns();
         guest_call(c, calc);
         g_stats.timed++, g_stats.timed_ns += plat::monotonic_ns() - t0;
