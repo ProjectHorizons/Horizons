@@ -7,6 +7,8 @@
 # The frame rate's hooks (fps.cpp; docs/FRAME_RATE.md)
 37b8ca0  # sead::GameFramework::procFrame_ calling procCalc_ (blr x8): the updates of a drawn frame
 145d650  # FieldUnitMapDrawer draw (main+145d560): bl to its list's sort, the list built (an update that adds to the map)
+3b3e8b0  # SceneMgr calc entry: its state, which counts scene changes (where the map changes layer)
+386d4d0  # agl::lyr layer draw job entry: none on an update that is not shown (the map's when it adds)
 38b2b44  # gsys model group animation update (main+38b2b10): fmul s8, s1, s0, the step
 3a09414  # VfxMgr::calc (main+3a09210): the call to nn::vfx::System::Calculate, s0 its frame rate
 1afb2d4  # message window show sequence (main+1afb1c8): cmp w8, w9 before its countdown

@@ -392,4 +392,50 @@ struct NetSingleton {
 static_assert(offsetof(NetSingleton, manager) == 0x10);
 static_assert(offsetof(NetSingleton, online) == 0x80);
 
+// The units that draw picks from (its fifth argument +0x3e8, main+145d5c8): a unit flagged 0x80 at +0xa changed in
+// this update, and is added unless its material's flags have 0x2000
+struct MapUnitMaterials {
+    uint8_t _unk_0[0x10];
+    const uint32_t* flags;  // by material
+};
+struct MapUnitResource {
+    uint8_t _unk_0[0x70];
+    MapUnitMaterials* materials;
+};
+struct MapUnitShape {
+    uint8_t _unk_0[0x8];
+    MapUnitResource* resource;
+    uint8_t _unk_10[0x6];
+    uint16_t material;
+};
+struct MapUnit {
+    MapUnitShape* shape;
+    uint8_t _unk_8[0x2];
+    uint8_t flags;
+};
+struct MapUnitList {
+    uint8_t _unk_0[0x28];
+    MapUnit** units;
+    uint8_t _unk_30[0xc];
+    int32_t count;
+};
+struct MapDrawInfo {
+    uint8_t _unk_0[0x3e8];
+    MapUnitList* units;
+};
+static_assert(offsetof(MapUnitMaterials, flags) == 0x10);
+static_assert(offsetof(MapUnitResource, materials) == 0x70);
+static_assert(offsetof(MapUnitShape, resource) == 0x8 && offsetof(MapUnitShape, material) == 0x16);
+static_assert(offsetof(MapUnit, flags) == 0xa);
+static_assert(offsetof(MapUnitList, units) == 0x28 && offsetof(MapUnitList, count) == 0x3c);
+static_assert(offsetof(MapDrawInfo, units) == 0x3e8);
+
+// The scene manager task (made at main+5c8bd0, its calc main+3b3e8b0): 0 while it makes the next scene, 1 and 2 while
+// that scene runs (it ends in 2), 3 as it is destroyed; the scene is made again at the same address
+struct SceneMgr {
+    uint8_t _unk_0[0x690];
+    int32_t state;
+};
+static_assert(offsetof(SceneMgr, state) == 0x690);
+
 }  // namespace acnh

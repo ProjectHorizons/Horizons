@@ -34,6 +34,7 @@ constexpr uint64_t kParamRegistry = 0x4ab2f58;       // the pointer to the param
 constexpr uint64_t kDefaultTuning = 0x53f1368;       // the player's default parameter set, built in place
 constexpr uint64_t kDefaultTuningGuard = 0x53f4258;  // ... and its static guard
 constexpr uint64_t kVillagerUpdateReturn = 0x1d59e68;  // after the villager update's call to its state machine
+constexpr uint64_t kLayerDraw = 0x386d4d0;             // agl::lyr's draw job for one layer
 
 // video.frame_rate as updates per 1/30 s, read again when a setting changes. With VSync a display shows at most one
 // frame per refresh: a rate above it ran its frames' extra updates for nothing (120 on a 60 Hz display drew 60 frames
@@ -135,8 +136,64 @@ struct Stats {
 // what an earlier update added never reached the texture (the map in stripes, one band of rows per update lost). An
 // update that adds to the map therefore ends its frame's updates; the time still owed runs in the next frames.
 std::atomic<bool> g_map_added{false};
-void map_added(CPU& c) {  // bl main+38f6c50 in the drawer's draw, x0 = its list, built
+
+// An update before the frame's last one is never shown: the drawn frame submits the last update's recording. Its
+// layers' draw jobs (agl::lyr's, main+386d4d0, from the gsys post-calc's RenderDisplay::draw: about a quarter of an
+// update on the game thread, NX_SAMPLE) are therefore left out, as on the console, which records once per drawn frame.
+// The map's layer draws when the map will add to its texture in that update: the units it picks are flagged as
+// changed by then (map_changes, the drawer's test at main+145d5c8). The map moves to another layer as a scene is made
+// (SceneMgr state 0): what is known of it holds while the scene it was seen in runs, and every layer draws until the
+// map has drawn in the next one.
+struct MapHost {
+    uint64_t layer = 0;  // the layer whose draw job draws the map
+    acnh::MapUnitList* units = nullptr;
+    uint64_t scene = 0;  // g_scene when seen
+};
+std::mutex g_map_lock;
+MapHost g_map;
+std::atomic<uint64_t> g_scene{1};  // advanced on each update while a scene is made or destroyed
+std::atomic<bool> g_hidden{false};  // this update is not the frame's last
+thread_local uint64_t t_layer = 0;  // the layer whose draw job this thread runs, 0 outside one
+thread_local bool t_layer_entered = false;
+
+bool map_changes(const acnh::MapUnitList& list) {
+    for (int32_t i = 0; i < list.count; i++) {
+        const acnh::MapUnit& u = *list.units[i];
+        if (!(u.flags & 0x80)) continue;
+        const acnh::MapUnitResource* r = u.shape->resource;
+        if (r && r->materials && !(r->materials->flags[u.shape->material] & 0x2000)) return true;
+    }
+    return false;
+}
+
+void scene_mgr_calc(CPU& c) {  // its first instruction
+    const int32_t state = as<acnh::SceneMgr>(c.x[0])->state;
+    if (state != 1 && state != 2) g_scene.fetch_add(1, std::memory_order_relaxed);
+}
+
+void map_added(CPU& c) {  // bl main+38f6c50 in the drawer's draw, x0 = its list, built; x21 = its fifth argument
+    if (t_layer) {
+        std::lock_guard l(g_map_lock);
+        g_map = {t_layer, as<acnh::MapDrawInfo>(c.x[21])->units, g_scene.load(std::memory_order_relaxed)};
+    }
     if (as<acnh::MapDrawList>(c.x[0])->count > 0) g_map_added.store(true, std::memory_order_relaxed);
+}
+
+bool layer_draw(CPU& c) {  // its first instruction: x0 = the display, x1 = the layer
+    if (t_layer_entered) {  // called from below
+        t_layer_entered = false;
+        return true;
+    }
+    if (g_hidden.load(std::memory_order_relaxed)) {
+        std::lock_guard l(g_map_lock);
+        const bool known = g_map.layer && g_map.scene == g_scene.load(std::memory_order_relaxed);
+        if (known && (c.x[1] != g_map.layer || !map_changes(*g_map.units))) return false;
+    }
+    const uint64_t outer = t_layer;
+    t_layer = c.x[1], t_layer_entered = true;
+    call(c, kModuleBase + kLayerDraw);
+    t_layer = outer;
+    return false;
 }
 
 // sead::GameFramework::procFrame_ calling procCalc_ (blr x8, x0 = the framework): the controller update and the whole
@@ -171,6 +228,7 @@ void updates(CPU& c) {
         s.tick = next++;
         c.x[0] = fw;
         g_map_added.store(false, std::memory_order_relaxed);
+        g_hidden.store(ran + 1 < n, std::memory_order_relaxed);
         // The game starts an update only once the last frame's submit was replayed (it waits for that frame's
         // present, NX_TRACE_TIMELINE): the update writes the vertex and uniform data that submit reads. An extra
         // update does the same, or its data reaches the frame still being replayed (UI quads across the screen).
@@ -184,6 +242,7 @@ void updates(CPU& c) {
             break;
         }
     }
+    g_hidden.store(false, std::memory_order_relaxed);
     c.x[0] = fw;
     static const uint64_t done = hle_address_or("acnh_updates_done", [](CPU&) {});
     c.x[8] = done;  // the frame's updates ran above
@@ -297,6 +356,8 @@ bool villager_state_machine(CPU& c) {
 
 NX_HOOK(0x37b8ca0, updates);
 NX_HOOK(0x145d650, map_added);
+NX_HOOK(0x3b3e8b0, scene_mgr_calc);
+NX_GATE(kLayerDraw, layer_draw);
 
 // Systems with one step: model group animation (fmul s8, s1, s0) and particles (nn::vfx::System::Calculate's frame
 // rate). Character animation, cloth, the player's move, turn and gravity are rules (hooks.txt). The UI's is a
