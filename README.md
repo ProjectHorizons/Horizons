@@ -88,9 +88,7 @@ blocks, none invalid) are complete, and the game plays from the opening to free 
 
 **Known issues**
 
-- Some villagers (birds) may render with part of the head black.
-- At 60 FPS, shooting down a balloon can crash the game: switch to 30 FPS for balloons.
-- Nintendo's online services are never used; use Nextendo Online or local play instead.
+- First launch can cause a few more stutters than follow on launches this is due to shaders being compiled while you’re playing subsequent plays will see more consistent FPS
 
 **Platforms**
 
