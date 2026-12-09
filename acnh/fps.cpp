@@ -59,6 +59,22 @@ void set_ui_step(uint32_t k) {
     if (auto* ui = *as<acnh::UiSystem*>(kModuleBase + kUiSystem)) ui->step = 1.0f / float(k);
 }
 
+// The NookPhone home's hold repeat (its cursor between apps): the phone is made before the first update sets the rate,
+// so the count rule there (main+2e5c8bc) only ever saw 30 fps. Kept at the rate each frame, while it still holds 6 at
+// some rate (the phone is made once; a pair that no longer does is left alone).
+constexpr int32_t kPhoneRepeat = 6;
+uint64_t g_phone_repeat = 0;
+void phone_repeat_made(CPU& c) { g_phone_repeat = c.x[8]; }  // after stur x9, [x8, #0x5c] (main+2e5c8c0)
+
+void keep_phone_repeat(uint32_t k) {
+    if (!g_phone_repeat) return;
+    auto* r = as<acnh::PageRepeat>(g_phone_repeat);
+    const int32_t was = r->counts[0];
+    if (!r->on || r->counts[1] != was || !(was == kPhoneRepeat || was == 2 * kPhoneRepeat || was == 4 * kPhoneRepeat))
+        return;
+    r->counts[0] = r->counts[1] = kPhoneRepeat * int32_t(k);
+}
+
 // The player's tuning values that are amounts per update (the ramps toward a walk or run speed, the stick's smoothing,
 // the speed steps of swimming and diving, read by their states, main+236bea0, 236db00, 236b77c, 236cf20, 236c6d8 and
 // 236ea80, and by the walk start 23178e0): from their 30 Hz values, again when the rate changes or the set is loaded
@@ -210,6 +226,7 @@ void updates(CPU& c) {
         s.k = k, owed = 0, last = 0;
     }
     set_ui_step(k);
+    keep_phone_repeat(k);
     scale_player_tuning(k);
     if (k == 1) {  // the console's: one update per frame, paced by the game's own present interval
         s.tick = next++;
@@ -366,6 +383,7 @@ NX_HOOK(0x38b2b44, step_s0);
 NX_HOOK(0x3a09414, step_s0);
 
 NX_HOOK(0x2aeef0c, input_repeat);
+NX_HOOK(0x2e5c8c4, phone_repeat_made);
 
 // The message window
 NX_HOOK(0x1afb2d4, window_countdown);

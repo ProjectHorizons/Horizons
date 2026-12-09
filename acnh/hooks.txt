@@ -56,6 +56,7 @@
 10cb110  # field item bounce (main+10caba0): stp s0, s1, the new height in s1
 10d09e0  # field item landing hop (main+10d0750): str s1, the new height
 2aeef0c  # input context update (vt+0x38): its hold repeat kept at the rate as it changes
+2e5c8c4  # NookPhone home made (main+2e5bfe0), its hold repeat pair just set: kept at the rate (fps.cpp)
 23b4d58  # fishing lure target (rodWaitHit, main+23b46a4): fmov s6, w8, the 0.2 of the water flow it drifts by
 23b4e10  # fishing lure target: str w8, its x (player +0x1900)
 23b4e2c  # fishing lure target: strh w8, its y (player +0x1904)
@@ -127,7 +128,6 @@
 2e2c82c frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
 2e49a30 frames2 0x200000007  # movk x9,#0x2, LSL #32: menu page repeat
 2e4aec0 frames2 0x40000000a  # movk x9,#0x4, LSL #32: menu page repeat
-2e5c8bc frames2 0x600000006  # orr x9,xzr,#0x600000006: menu page repeat
 2e916cc frames2 0x400000008  # movk x9,#0x4, LSL #32: menu page repeat
 2f91bb0 frames2 0x600000006  # orr x9,xzr,#0x600000006: menu page repeat
 30a63bc frames2 0x300000007  # movk x9,#0x3, LSL #32: menu page repeat
@@ -201,6 +201,9 @@
 23ee78c frames               # ldr: stateFrames +0x1c04
 
 # Camera follow and main camera
+7bfcf4 frames               # ldr w8,[x0]: camera interpolation frames +0x30954 (7bf770), its count +0x30950 counts updates
+7c4cd0 frames               # ldr w9,[x0]: camera interpolation frames +0x30954 (7c4aa0, a camera change)
+7c5b60 frames               # ldr w8,[x0]: camera interpolation frames +0x30954 (7c5690)
 7afc98 chase 0.125           # fmov s4,0x3e000000: camera main 7af9d0 beach z-offset ease
 7afcac step 2.0              # fmov s4,0x40000000: camera main 7af9d0 beach ease clamp length
 7cb290 chase 0.1             # movk w8,#0x3dcc, LSL #16: camera follow 7cb1ac

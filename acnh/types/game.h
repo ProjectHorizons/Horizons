@@ -267,6 +267,14 @@ struct InputContext {
 static_assert(offsetof(InputContext, repeat_delay) == 0x18);
 static_assert(offsetof(InputContext, repeat_interval) == 0x1c);
 
+// A menu page's hold repeat: two counts of 30 Hz frames (the phone home's, main+2e5c8bc, are 6 and 6) and its switch
+struct PageRepeat {
+    uint8_t _unk_0[0x5c];
+    int32_t counts[2];
+    bool on;
+};
+static_assert(offsetof(PageRepeat, counts) == 0x5c && offsetof(PageRepeat, on) == 0x64);
+
 // An item the field throws or drops (tree fruit, rock and balloon drops, a shaken leaf) as FgActorMulti's motion code
 // reads it: its record (this + i * 0x120) from +0x278 on (FgActorMulti calc main+10c9ac0, launch and hop main+10caba0)
 struct FieldItemMotion {
