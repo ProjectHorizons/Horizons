@@ -539,7 +539,13 @@ NX_HOOK(0x10d09e0, landing_hop);
 // the XLink system every update, and an instance freed on a skipped update was then still in its list (a crash).
 // A voice reads only the letters typed in its own update: those of the updates in between are added to them, or the
 // voice falls behind the text and stops with it.
+// Two updates that keep no count of their own run on every update, as on the console:
+// - the one-shot player (main+369c50c, vtable main+4a49b80: the house doors' sounds) plays when its input's flag rises,
+//   which the actor raises for one update: on the last update alone the door played 1 to 2 times in 5 at 120;
+// - main+371d590 (vtable main+4a5c150) plays the requests queued since its last update, from a ring of 9 that drops
+//   what does not fit (sead::RingBuffer at +0x1b0): four updates' requests filled it on the title and loading screens.
 constexpr uint64_t kVoiceVtable = 0x4a49df8;
+constexpr uint64_t kEveryUpdate[] = {0x369c50c, 0x371d590};
 std::mutex g_voice_lock;
 std::unordered_map<const acnh::VoiceInput*, std::pair<uint64_t, int32_t>> g_voice_letters;  // its 1/30 s, letters
 
@@ -560,7 +566,9 @@ void sound_object_update(CPU& c) {  // blr x8: the sound object's vt+0x1a0, its 
     static const uint64_t skip = hle_address_or("acnh_sound_object_skipped", [](CPU&) {});
     if (*as<uint64_t>(c.x[0]) == kModuleBase + kVoiceVtable && fps::k() > 1)
         if (acnh::VoiceInput* in = as<acnh::SoundObjectArgs>(c.x[1])->input) voice_letters(*in);
-    if (!fps::last_tick()) c.x[8] = skip;
+    const uint64_t update = c.x[8] - kModuleBase;
+    if (!fps::last_tick() && std::find(std::begin(kEveryUpdate), std::end(kEveryUpdate), update) == std::end(kEveryUpdate))
+        c.x[8] = skip;
 }
 NX_GATE(0x292c0b0, on_last_tick);
 NX_GATE(0x28cadfc, on_last_tick);
