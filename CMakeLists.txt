@@ -891,6 +891,15 @@ target_sources(acnh PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp run
     runtime/src/nextendo_status.cpp runtime/src/rustendo_status.cpp runtime/src/save_unlink.cpp)
 target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
 target_sources(acnh PRIVATE runtime/src/nookkit.cpp)
+# Our online flows (acnh/eventflow/PH_Online.evfl, compiled outside the build), served by runtime/src/online_flows.cpp:
+# the .bfevfl's bytes as kOnlineFlow in <build>/gen_inc/online_flow.inc
+set(NX_ONLINE_FLOW "${CMAKE_SOURCE_DIR}/acnh/eventflow/PH_Online.bfevfl")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NX_ONLINE_FLOW}")
+file(READ "${NX_ONLINE_FLOW}" hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," hex "${hex}")
+file(WRITE "${CMAKE_BINARY_DIR}/gen_inc/online_flow.tmp" "static const unsigned char kOnlineFlow[] = {${hex}};\n")
+configure_file("${CMAKE_BINARY_DIR}/gen_inc/online_flow.tmp" "${CMAKE_BINARY_DIR}/gen_inc/online_flow.inc" COPYONLY)
+target_include_directories(acnh PRIVATE "${CMAKE_BINARY_DIR}/gen_inc")
 target_link_libraries(acnh PRIVATE libzstd_static)
 if(WIN32)
     set(ZLIB_USE_STATIC_LIBS ON)  # vcpkg's static zlib (tools/setup_acnh.py): zs.lib
