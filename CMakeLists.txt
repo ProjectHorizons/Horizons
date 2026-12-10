@@ -265,6 +265,12 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(glyph_font_test tests/glyph_font_test.cpp runtime/src/glyph_font.cpp runtime/src/nookkit.cpp)
     target_include_directories(glyph_font_test PRIVATE runtime/src runtime/include)
     target_link_libraries(glyph_font_test PRIVATE libzstd_static)
+    add_executable(byml_test tests/byml_test.cpp runtime/src/byml.cpp)
+    target_include_directories(byml_test PRIVATE runtime/src)
+    add_test(NAME byml COMMAND byml_test)
+    # Needs the game's RomFS: run by hand, byml_dump_test <data root>/extract/romfs.
+    add_executable(byml_dump_test tests/byml_dump_test.cpp runtime/src/byml.cpp)
+    target_include_directories(byml_dump_test PRIVATE runtime/src)
     add_executable(tiling_test tests/tiling_test.cpp runtime/src/nvn/nvn_tiling.cpp)
     target_include_directories(tiling_test PRIVATE runtime/src/nvn)
     add_test(NAME tiling COMMAND tiling_test --selftest)
@@ -890,7 +896,7 @@ target_sources(acnh PRIVATE runtime/src/hle_olsc.cpp)  # the Island Backup, kept
 target_sources(acnh PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/nextendo_token.cpp
     runtime/src/nextendo_status.cpp runtime/src/rustendo_status.cpp runtime/src/save_unlink.cpp)
 target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
-target_sources(acnh PRIVATE runtime/src/nookkit.cpp)
+target_sources(acnh PRIVATE runtime/src/nookkit.cpp runtime/src/byml.cpp)
 # Our online flows (acnh/eventflow/PH_Online.evfl, compiled outside the build), served by runtime/src/online_flows.cpp:
 # the .bfevfl's bytes as kOnlineFlow in <build>/gen_inc/online_flow.inc
 set(NX_ONLINE_FLOW "${CMAKE_SOURCE_DIR}/acnh/eventflow/PH_Online.bfevfl")
