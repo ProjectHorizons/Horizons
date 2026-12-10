@@ -35,6 +35,7 @@ constexpr uint64_t kDefaultTuning = 0x53f1368;       // the player's default par
 constexpr uint64_t kDefaultTuningGuard = 0x53f4258;  // ... and its static guard
 constexpr uint64_t kVillagerUpdateReturn = 0x1d59e68;  // after the villager update's call to its state machine
 constexpr uint64_t kLayerDraw = 0x386d4d0;             // agl::lyr's draw job for one layer
+constexpr uint64_t kLayoutLayerVtable = 0x4a7e208;     // the game's layout (UI) layers' class (made at main+3b2120c)
 
 // video.frame_rate as updates per 1/30 s, read again when a setting changes. With VSync a display shows at most one
 // frame per refresh: a rate above it ran its frames' extra updates for nothing (120 on a 60 Hz display drew 60 frames
@@ -156,6 +157,9 @@ std::atomic<bool> g_map_added{false};
 // An update before the frame's last one is never shown: the drawn frame submits the last update's recording. Its
 // layers' draw jobs (agl::lyr's, main+386d4d0, from the gsys post-calc's RenderDisplay::draw: about a quarter of an
 // update on the game thread, NX_SAMPLE) are therefore left out, as on the console, which records once per drawn frame.
+// The layout (UI) layers still draw: a page started in an update needs that update's layout draw (the circle wipe that
+// opens a scene, started on the scene's first update, lost its black cover until the circle began to open: the new
+// scene showed for about 0.25 s at 120).
 // The map's layer draws when the map will add to its texture in that update: the units it picks are flagged as
 // changed by then (map_changes, the drawer's test at main+145d5c8). The map moves to another layer as a scene is made
 // (SceneMgr state 0): what is known of it holds while the scene it was seen in runs, and every layer draws until the
@@ -200,26 +204,12 @@ uint64_t map_layer_known() {
     return g_map.layer && g_map.scene == g_scene.load(std::memory_order_relaxed) ? g_map.layer : 0;
 }
 
-// Before it, gsys prepares the drawing of an update (culling, lights and shadows, the layers' commands) only when its
-// frame flag says so: an update that is not shown clears it, as gsys's own mode does on the updates it does not draw,
-// unless the map adds to its texture in it (its layer draws then) or the screen capture is asked for.
-void post_calc(CPU& c) {  // gsys::SystemTask::postCalc_'s first instruction, x0 = the task
-    if (!g_hidden.load(std::memory_order_relaxed)) return;
-    auto& t = *as<acnh::SystemTask>(c.x[0]);
-    if (t.frame_flags & 0x20) return;
-    {
-        std::lock_guard l(g_map_lock);
-        if (!map_layer_known() || map_changes(*g_map.units)) return;
-    }
-    t.frame_flags &= ~0x4u;
-}
-
 bool layer_draw(CPU& c) {  // its first instruction: x0 = the display, x1 = the layer
     if (t_layer_entered) {  // called from below
         t_layer_entered = false;
         return true;
     }
-    if (g_hidden.load(std::memory_order_relaxed)) {
+    if (g_hidden.load(std::memory_order_relaxed) && *as<uint64_t>(c.x[1]) != kModuleBase + kLayoutLayerVtable) {
         std::lock_guard l(g_map_lock);
         const uint64_t map = map_layer_known();
         if (map && (c.x[1] != map || !map_changes(*g_map.units))) return false;
@@ -394,13 +384,13 @@ NX_HOOK(0x37b8ca0, updates);
 NX_HOOK(0x145d650, map_added);
 NX_HOOK(0x3b3e8b0, scene_mgr_calc);
 NX_GATE(kLayerDraw, layer_draw);
-NX_HOOK(0x3a00b10, post_calc);
 
-// Systems with one step: model group animation (fmul s8, s1, s0) and particles (nn::vfx::System::Calculate's frame
-// rate). Character animation, cloth, the player's move, turn and gravity are rules (hooks.txt). The UI's is a
-// field (set_ui_step).
+// Systems with one step: model group animation (fmul s8, s1, s0), particles (nn::vfx::System::Calculate's frame
+// rate) and the cloud shadows (the step the function copies to s8 for their scroll, turn and sway). Character
+// animation, cloth, the player's move, turn and gravity are rules (hooks.txt). The UI's is a field (set_ui_step).
 NX_HOOK(0x38b2b44, step_s0);
 NX_HOOK(0x3a09414, step_s0);
+NX_HOOK(0x39b6e70, step_s0);
 
 NX_HOOK(0x2aeef0c, input_repeat);
 NX_HOOK(0x2e5c8c4, phone_repeat_made);

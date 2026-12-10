@@ -438,15 +438,6 @@ static_assert(offsetof(MapUnit, flags) == 0xa);
 static_assert(offsetof(MapUnitList, units) == 0x28 && offsetof(MapUnitList, count) == 0x3c);
 static_assert(offsetof(MapDrawInfo, units) == 0x3e8);
 
-// gsys::SystemTask's flags for the update it runs: bit 2 has its post-calc prepare the drawing (CalcWorld, CalcView,
-// CalcCommand, RenderDisplay::draw: main+3a011a4), cleared by its own mode that draws every other update (preCalc_,
-// main+3a00508); bit 5 asks for the screen capture (set by preCalc_ only with bit 2, main+3a00728)
-struct SystemTask {
-    uint8_t _unk_0[0x46c];
-    uint32_t frame_flags;
-};
-static_assert(offsetof(SystemTask, frame_flags) == 0x46c);
-
 // The scene manager task (made at main+5c8bd0, its calc main+3b3e8b0): 0 while it makes the next scene, 1 and 2 while
 // that scene runs (it ends in 2), 3 as it is destroyed; the scene is made again at the same address
 struct SceneMgr {

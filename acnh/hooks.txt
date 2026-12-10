@@ -9,8 +9,8 @@
 145d650  # FieldUnitMapDrawer draw (main+145d560): bl to its list's sort, the list built (an update that adds to the map)
 3b3e8b0  # SceneMgr calc entry: its state, which counts scene changes (where the map changes layer)
 386d4d0  # agl::lyr layer draw job entry: none on an update that is not shown (the map's when it adds)
-3a00b10  # gsys::SystemTask::postCalc_ entry: no drawing prepared on an update that is not shown
 38b2b44  # gsys model group animation update (main+38b2b10): fmul s8, s1, s0, the step
+39b6e70  # cloud shadows (main+39b6e60, every update): fmov s8, s0, the step of their scroll, turn and sway
 3a09414  # VfxMgr::calc (main+3a09210): the call to nn::vfx::System::Calculate, s0 its frame rate
 1afb2d4  # message window show sequence (main+1afb1c8): cmp w8, w9 before its countdown
 1afb2f8  # message window show sequence: lsl x8, x8, #4, the step it runs
@@ -419,8 +419,6 @@
 14b9d5c seconds 0.033333335  # movk w8,#0x3d08, LSL #16: environment integrator 14b947c
 14c954c divisor 60.0         # mov w8,#0x42700000: environment water waves interval /60 (14c8d90)
 14eb6ec step 3.1415927       # movk w8,#0x4049, LSL #16: environment point light flicker 14eb250 (phase += pi*cycle per tick)
-39b6f64 step 6.2831855       # movk w9,#0x40c9, LSL #16: environment cloud shadow / projector oscillator 39b6e60
-39b6fa4 step 6.2831855       # movk w9,#0x40c9, LSL #16: environment cloud shadow oscillator, 2nd axis
 14e3b24 step s8              # sky clouds drawer 14e2610 (ParkVR_m, id 0 once per update): fadd s0,s8,s0, tex_srt0 x += wind
 14e3b5c step s0              # fmadd s3,s0,s2,s1: tex_srt0 y += wind z scroll (param +0x1200) * 0.01
 14e3c88 step s0              # fadd s0,s0,s1: tex_srt1 x += scroll speed (param +0x1230)
