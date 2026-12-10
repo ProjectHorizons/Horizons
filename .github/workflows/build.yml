@@ -2,8 +2,8 @@
 # ExeFS and RomFS, the player, which plays it, the libraries they need, and the preparation's tools (tools/zig, from
 # ziglang.org checked against its SHA-256, and tools/shaders, the shader tool built here with .NET NativeAOT) with
 # acnh_prepare; nothing of the game. One per system, each built on the oldest one it should run on (about 100 MB
-# each, far under GitHub's 2 GB per release file). Run from the Actions tab (Build > Run workflow); each package is an
-# artifact of the run. A pull request is built when asked (/build: build-command.yml), and pr-artifacts.yml comments the
+# each, far under GitHub's 2 GB per release file), and the Android app (the APK, without the game). Run from the
+# Actions tab (Build > Run workflow); each package is an artifact of the run. A pull request is built when asked (/build: build-command.yml), and pr-artifacts.yml comments the
 # packages on it. A compiler cache (ccache) and vcpkg's binary cache keep what the last run compiled; the daily run on
 # the default branch saves the caches every pull request's build restores.
 name: Build
@@ -18,7 +18,7 @@ on:
   schedule:
     - cron: "23 4 * * *"
   pull_request:
-    paths-ignore: ["docs/**", "**.md", "android/**", "tests/**", ".github/labeler.yml"]
+    paths-ignore: ["docs/**", "**.md", "tests/**", ".github/labeler.yml"]
 
 permissions:
   contents: read
@@ -223,5 +223,71 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           path: private/release/ProjectHorizons-${{ env.VERSION }}-linux-x64.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  android:
+    name: Android arm64
+    needs: version
+    runs-on: ubuntu-24.04  # the shader tool the APK carries is built on Linux (tools/android/build_android.sh)
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NX_RELEASE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the APK's version (git describe --tags)
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build bison flex glslang-tools  # the last three: Turnip (Mesa)
+          # as docs/ANDROID.md "What you need"
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "build-tools;35.0.0" \
+              "platforms;android-35" > /dev/null
+      - uses: actions/setup-dotnet@v5  # the shader tool (NativeAOT for linux-bionic-arm64)
+        with:
+          dotnet-version: ${{ env.DOTNET }}
+      - name: Vulkan headers, Dear ImGui
+        run: |
+          mkdir -p private/third_party/imgui
+          curl -fsSL "https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v$VK_HEADERS.tar.gz" |
+            tar -xz -C private/third_party
+          # the settings screen, as tools/setup_acnh.py fetches it (the other packages: tools/package_release_*.sh)
+          curl -fsSL https://github.com/ocornut/imgui/archive/refs/tags/v1.91.9.tar.gz |
+            tar -xz --strip-components=1 -C private/third_party/imgui
+      - uses: actions/cache@v6
+        id: turnip
+        with:
+          path: private/third_party/mesa/build-android/src/freedreno/vulkan/libvulkan_freedreno.so
+          key: turnip-${{ hashFiles('tools/android/build_turnip.sh', 'tools/android/patches/**') }}
+      - name: Turnip
+        if: steps.turnip.outputs.cache-hit != 'true'
+        run: tools/android/build_turnip.sh
+      - uses: actions/cache@v6
+        with:
+          path: private/third_party/libvpx-android
+          key: libvpx-android-${{ hashFiles('tools/android/build_libvpx_android.sh') }}
+      - name: libvpx
+        run: tools/android/build_libvpx_android.sh  # nothing to do when the cache has it
+      - uses: actions/cache@v6  # zig as tools/fetch_zig.py fetches (checked against its SHA-256) and trims it
+        with:
+          path: private/android-tools/zig
+          key: zig-android-${{ hashFiles('tools/fetch_zig.py') }}
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          max-size: 1G
+          evict-old-files: job  # keeps what this build used
+      - name: Package
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          JAVA_HOME=$JAVA_HOME_17_X64 tools/android/build_android.sh --no-game
+          mkdir -p private/release
+          cp private/acnh/apk-app/acnh.apk "private/release/ProjectHorizons-$VERSION-android.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: private/release/ProjectHorizons-${{ env.VERSION }}-android.apk
           archive: false
           if-no-files-found: error
