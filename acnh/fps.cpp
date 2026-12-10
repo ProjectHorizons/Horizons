@@ -373,11 +373,63 @@ bool counter_step(CPU& c) {
     c.x[0] = uint32_t(as<acnh::Counter>(c.x[0])->value);
     return false;
 }
+// In code a gate runs once per 1/30 s (villagers, insects): what the player shares with it (the step chase below) is
+// scaled only outside it
+thread_local bool t_30hz = false;
+struct At30Hz {
+    bool was = t_30hz;
+    At30Hz() { t_30hz = true; }
+    ~At30Hz() { t_30hz = was; }  // a guest longjmp too
+};
+// A gate's function on the first update of each 1/30 s, run here under t_30hz; skipped on the others
+bool at_30hz(CPU& c) {
+    if (t_30hz || fps::k() == 1) return true;
+    if (!fps::first_tick()) {
+        c.x[0] = 0;
+        return false;
+    }
+    const uint64_t entry = hook_offset();
+    At30Hz in;
+    call(c, kModuleBase + entry);
+    return false;
+}
 // The state machine runner (main+3dbb268) as the villager's update calls it (main+1d59e64): the villager's own
 // state machine, whose state frames and steps are 30 Hz ones. Every other caller runs it each update.
 bool villager_state_machine(CPU& c) {
     if (c.x[30] != kModuleBase + kVillagerUpdateReturn) return true;
-    return on_first_tick(c);
+    return at_30hz(c);
+}
+
+// The step chase the game calls (main+3db4b60(x0 point, x1 target, s0 rate, s1 most, s2 least), an out-of-line copy
+// of the template the recompiler scales where it is inlined, emit_fps.cpp step_chase_rules; 179 calls in the player's
+// code): the rate chases and the bounds step, but a point nearer than the least step jumps to the target (the compare
+// at main+3db4b9c, before the template), which is a distance. That point runs as it is; any other is past the least
+// step, so its scaled least step never jumps.
+bool step_chase_call(CPU& c) {
+    if (t_30hz || fps::k() == 1) return true;
+    const float* p = as<float>(c.x[0]);
+    const float* t = as<float>(c.x[1]);
+    const float dx = p[0] - t[0], dy = p[1] - t[1], dz = p[2] - t[2];
+    const float d = std::sqrt(std::fma(dz, dz, std::fma(dx, dx, dy * dy)));  // as main+3db4b80..3db4b98
+    if (d < c.v[2].f32[0]) return true;
+    c.v[0].f32[0] = fps::chase(c.v[0].f32[0]);
+    c.v[1].f32[0] = fps::step(c.v[1].f32[0]);
+    c.v[2].f32[0] = fps::step(c.v[2].f32[0]);
+    return true;
+}
+// The same template inlined in the chair, stump and bed stand-up (main+15d8dfc, 15da7c0), which villagers run too:
+// the rate s18 at its first read, s7 at each bound's read. The division takes s7 from the most step (scaled at its
+// compare) or from a new copy of the least step's bits in w8 (0.2, also the jump distance, so w8 stays).
+void chase_rate_s18(CPU& c) {
+    if (!t_30hz) c.v[18].f32[0] = fps::chase(c.v[18].f32[0]);
+}
+void chase_bound_s7(CPU& c) {
+    if (!t_30hz) c.v[7].f32[0] = fps::step(c.v[7].f32[0]);
+}
+void chase_divisor_s7(CPU& c) {
+    uint32_t bits;
+    std::memcpy(&bits, &c.v[7].f32[0], 4);
+    if (!t_30hz && bits == uint32_t(c.x[8])) c.v[7].f32[0] = fps::step(c.v[7].f32[0]);
 }
 
 }  // namespace
@@ -405,9 +457,18 @@ NX_HOOK(0x1afdfc0, typing_pause);
 
 // Villagers think at 30 Hz: their AI (NpcActor vt+0x68), awareness cooldowns (vt+0x70: +0xf5b4/+0xf5b8) and state
 // machine. They walk by animation, which runs every update. vt+0x70 runs in pool jobs: the update number is set before.
-NX_GATE("%NpcActor.13", on_first_tick);
-NX_GATE("%NpcActor.14", on_first_tick);
+NX_GATE("%NpcActor.13", at_30hz);
+NX_GATE("%NpcActor.14", at_30hz);
 NX_GATE(0x3dbb268, villager_state_machine);
+NX_GATE(0x3db4b60, step_chase_call);
+NX_HOOK(0x15d9268, chase_rate_s18);
+NX_HOOK(0x15d928c, chase_bound_s7);
+NX_HOOK(0x15d9298, chase_bound_s7);
+NX_HOOK(0x15d92a4, chase_divisor_s7);
+NX_HOOK(0x15dac30, chase_rate_s18);
+NX_HOOK(0x15dac54, chase_bound_s7);
+NX_HOOK(0x15dac60, chase_bound_s7);
+NX_HOOK(0x15dac6c, chase_divisor_s7);
 
 // Counts of 30 Hz frames: the game's Counter (insects, villagers, the player's blends, other actors) and the message
 // window's countdowns (main+1b01e6c: the two 20-frame waits it starts at main+1afa2e0 and main+1b01e58)
@@ -446,7 +507,6 @@ struct InsectPoses {
 };
 std::mutex g_insects_lock;  // the stages may run in pool jobs
 std::unordered_map<const acnh::ActorBody*, InsectPoses> g_insects;
-thread_local bool t_insect_stage = false;
 
 void show(acnh::ActorBody& body, InsectPoses& e, float share) {
     for (int i = 0; i < 3; i++)
@@ -460,7 +520,7 @@ void show(acnh::ActorBody& body, InsectPoses& e, float share) {
 // insect shown 1/k of the way
 bool insect_stage(CPU& c) {
     const uint64_t entry = hook_offset(), k = uint64_t(fps::k());
-    if (t_insect_stage || k == 1) return true;
+    if (t_30hz || k == 1) return true;
     const uint64_t tick = fps::tick(), span = tick / k, update = tick % k;
     acnh::ActorBody* body = as<acnh::InsectAction>(c.x[0])->body;
     if (update != 0) {
@@ -483,9 +543,10 @@ bool insect_stage(CPU& c) {
         if (same(now, e.shown)) write_pose(*body, e.to), now = e.to;
         if (e.span != span || !same(now, e.to)) e.from = now, e.span = span;
     }
-    t_insect_stage = true;
-    call(c, kModuleBase + entry);
-    t_insect_stage = false;
+    {
+        At30Hz in;
+        call(c, kModuleBase + entry);
+    }
     if (body) {
         std::lock_guard l(g_insects_lock);
         InsectPoses& e = g_insects[body];

@@ -27,6 +27,15 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 %NpcActor.13  # NpcActor vt+0x68 entry: villager AI
 %NpcActor.14  # NpcActor vt+0x70 entry: villager awareness cooldowns
 3dbb268  # state machine runner entry: the villager's own from main+1d59e64
+3db4b60  # the step chase the game calls (an out-of-line copy of the template): scaled unless at 30 Hz (fps.cpp)
+15d9268  # chair/stump stand-up step chase (main+15d8dfc): fmul by the rate s18, scaled unless at 30 Hz
+15d928c  # fcmp s6, s7: the most step
+15d9298  # fcmp s6, s7: the least step
+15d92a4  # fdiv s6, s7, s6: the bound it divides by
+15dac30  # bed stand-up step chase (main+15da7c0): fmul by the rate s18
+15dac54  # fcmp s6, s7: the most step
+15dac60  # fcmp s6, s7: the least step
+15dac6c  # fdiv s6, s7, s6: the bound it divides by
 292c0b0  # sound director entry (from AppSys::PostUICalc)
 28cadfc  # sound list producer entry
 28cfc64  # sound list producer entry
@@ -91,6 +100,12 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 22129f8 step                 # player post-state update: ldr s8, the vertical speed (+0x1828) this update moves by
 2212a00 step                 # player post-state update: ldr s9, the forward speed (+0x1820) this update moves by
 2212758 step                 # player yaw step (+0x1858), ldr w10: walking, diving and swimming turns
+15f2e40 chase 0.35           # movk w8,#0x3eb3: player height step-up 15f2c30 (from 2212d40): y += clamp(0.35 d), the rate
+15f2e4c step -5.0            # fmov s2,#-5.0: its most step down
+15f2e50 step s4              # fcsel s2,s4,s2: its least step up 0.25 (s4 is also the snap distance at 15f2e30, kept)
+15f2e54 step 5.0             # fmov s4,#5.0: its most step up
+15f2e5c step -0.25           # fmov s3,#-0.25: its least step down
+37e3bf0 step                 # ldr s8, 1.0: sead controller hold time +0x30 per update; also the repeat window (fmod < 1)
 221d660 step                 # player yaw step (+0x1858), ldr w10: a second turn
 221e520 step                 # player yaw step (+0x1858), ldr w10: a third turn
 2319894 step s2              # player turn speed: fadd s2, s0, s2, its change this update (fmadd s2 at 2319884) when speeding up
@@ -166,7 +181,8 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 # between a least and a most step, in each function of a range that has one (prepare/recomp/emit_fps.cpp
 # step_chase_rules): the fish approaching the lure and its shadow, the fishing float's cast, drift, fall and fly back,
 # the player's (a fish's catch, the dive in and out, the jump out of the water). The chair, stump and bed copies
-# (15d8dfc, 15da7c0) are left out: villagers run them too, at 30 Hz (fps.cpp)
+# (15d8dfc, 15da7c0), which villagers run too, and the copy the game calls (3db4b60) are hooks: fps.cpp scales them
+# outside the code it runs at 30 Hz
 12b0000 step_chase 12c0000           # fish
 1640000 step_chase 1643000           # the fishing float
 220e000 step_chase 23f0000           # the player
@@ -190,6 +206,14 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 14e3c88 step s0              # fadd s0,s0,s1: tex_srt1 x += scroll speed (param +0x1230)
 14e3da0 step s8              # fadd s0,s8,s0: tex_srt2 x += wind
 14ca828 step s0              # sea surface (14ca64c, once per update): fmadd s1,s0,s9,s1, scroll +0xac8 += rate * cos
+1468c40 frames               # ldr w8: river UV scroll period a x b x this (14681fc), in updates of the env count +0x150
+1468c7c step s8              # fdiv s9,s8,s0: the count within the period / a, UV +0x66c/+0x670
+1468cc4 step s8              # fdiv s9,s8,s0: UV +0x674/+0x678
+1468d0c step s8              # fdiv s8,s8,s0: UV +0x67c/+0x680
+39043a0 step s0              # fadd s1,s0,s1: gsys model scene timer x24+4 += speed x the task's step (3904220)
+39043c4 step s0              # fadd: timer x24+0xc
+39043e4 step s0              # fadd: timer x24+0x14
+3904404 step s0              # fadd: timer x24+0x1c
 14ca838 step s0              # fmsub s3,s0,s8,s1: +0xacc -= rate * sin (rate: the Choppy/SeaChoppy ScrollRate params)
 14ca924 step s0              # fmadd s1,s0,s8,s1: +0xad8
 14ca930 step s0              # fmsub s3,s0,s9,s1: +0xadc
@@ -247,6 +271,9 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 %FgActorMulti.14+574 step s4              # fadd s0,s3,s4: field item bounce z += vz
 %FgActorMulti.14+580 step s0              # fsub s0,s2,s0: field item bounce vy -= gravity
 %FgActorMulti.14+638 tick_last 1          # subs w8,w8,#0x1: field item timer (main+10caba0)
+%FgActorMulti.14+160 step s12             # fadd s1,s1,s12: field item fade count +0x1c += 1 toward +0x20
+%FgActorMulti.14+3c8 step w10             # add w10,w9,#0x10000000: field item wobble phase +0xd4 (a sine table)
+%FgActorMulti.14+4cc step w8              # add w8,w9,w8: field item spin +0xd0 += rate x 2^32/360
 10d09b8 step s1              # fadd s1,s1,s3: field item landing hop x += vx (10d0750, from 10caba0)
 10d09bc step s0              # fadd s0,s0,s4: field item landing hop z += vz
 10d09c0 tick_last 1          # sub w8,w8,#0x1: field item landing hop timer +0x112
@@ -352,6 +379,9 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 # Interface counters (NookPhone badge, timer, number roll, dialogue choice)
 @cState_Choice.update+424 frames 14            # cmp w8,#0xe: UI counters dialogue choice wait counter [x19+0xb0] (1afac9c)
 @cState_Pause.update+98 tick 2               # sub w12,w11,#0x2: message wait tag countdown +0x2464 (1/60 s units, set by tag handlers 1afe4c8/1afe4f4), 1afa4a4
+# Talk start: the message window's show countdown +0x2408 is the camera's updates left in its change (801c6c:
+# +0x30954 - +0x30950, counted in updates) and counts down once per 1/30 s (fps.cpp window_countdown): in 30 Hz frames
+9d8d74 step w0               # str w0,[x22,#0x2408]: the bubble waited 2.3 s more at 120
 30012c8 tick 1               # subs w8,w8,#0x1: UI timer HUD hold +0x23c (90 from 2e07f94/2e080d8/2e082b8/30013e4), FUN_7103001270
 2e0e688 frames 8             # mov w8,#0x8: HUD button-25 hold flag +0x2b1 kept 8 updates after release (2e0e4f8, +0x2b4)
 2e2785c frames 8             # mov w8,#0x8: UI button-25 hold +0x23c kept 8 updates after release (2e276b8 subs 2e27868, cPlay_Exec 2e27274)
@@ -359,6 +389,7 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 2fc4844 tick_last 1          # sub w9,w8,#0x1: UI fade countdown +0x21c from 8 (2fc47d8), alpha from the count
 312dd80 frames 200           # mov w8,#0xc8: UI counters NookPhone badge cycle (str +0x328)
 3353b5c divisor 15.0         # fmov s1,0x41700000: UI counters number roll 3353b14 (fdiv 3353b7c)
+3c891c0 step                 # ldr s0,[x20,#0x18], 1.0: UIMgr tempo (+0x428) beat phase +0x14 += step x a/(60 N) (3c890b4)
 
 # Remote players' steering (2316248)
 231663c step 3.5             # fmov s1,0x40600000: remote steering 2316248 +0x183c ramp
