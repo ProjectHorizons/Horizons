@@ -3690,9 +3690,6 @@ void page_home() {
     } else if (!g_banner.empty()) {
         heading("", "");
     }
-    if (again)
-        acts.push_back({"##again", nx::ui::kIconRefresh, kOk, tr("launcher.home.prepare_again"),
-                        tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"), true, 5});
     if (valid) {
         std::string island = tr("launcher.profiles.empty");
         for (const nx::save_profiles::ProfileInfo& p : g_save_profiles)
@@ -3717,6 +3714,9 @@ void page_home() {
 #endif
     acts.push_back({"##change", nx::ui::kIconFolder, kBlue, tr(player ? "launcher.home.change_game" : "launcher.home.change"),
                     nullptr, true, 2});
+    if (again)
+        acts.push_back({"##again", nx::ui::kIconRefresh, kOk, tr("launcher.home.prepare_again"),
+                        tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"), true, 5});
     // The folder prepared again by this launcher's version, without the preparation's pages: what it brings (new game
     // code, shader lists) is made, the rest kept. The stale folder's own row above says the same.
     if (player && !again && prepare_built() && is_prepared_folder(folder))
