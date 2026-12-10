@@ -15,6 +15,7 @@
 #include <tuple>
 
 #include "emitter.h"
+#include "states.h"
 
 namespace rc {
 
@@ -82,6 +83,7 @@ RecompResult recompile(const RecompOptions& opt) {
     std::filesystem::create_directories(upath(opt.out_dir));
     std::set<uint64_t> hooks;
     std::map<uint64_t, std::vector<Rule>> rules;
+    std::vector<std::pair<std::string, uint64_t>> named;  // the hooks file's names, for the runtime (table.cpp)
     if (!opt.hooks.empty() || !opt.hooks_text.empty()) {
         std::istringstream text(opt.hooks_text);
         std::ifstream hf;
@@ -90,7 +92,22 @@ RecompResult recompile(const RecompOptions& opt) {
             if (!hf) throw std::runtime_error("cannot open " + opt.hooks);
         }
         std::istream& in = opt.hooks.empty() ? static_cast<std::istream&>(text) : hf;
-        std::tie(hooks, rules) = parse_hooks(in);
+        std::istringstream resolved(resolve_names(
+            std::string(std::istreambuf_iterator<char>(in), {}), &an,
+            [&](uint64_t init, uint64_t set_name) {
+                auto ms = harvest_states(m, init, set_name);
+                write_if_changed(opt.out_dir + "/states.txt", states_text(ms));
+                log(cat("  ", dec(int64_t(ms.size())), " state machines (", fmt_s(since()), "s)"));
+                return ms;
+            },
+            [&] {
+                auto vs = harvest_vtables(m);
+                write_if_changed(opt.out_dir + "/vtables.txt", vtables_text(vs));
+                log(cat("  ", dec(int64_t(vs.size())), " vtables (", fmt_s(since()), "s)"));
+                return vs;
+            },
+            &named));
+        std::tie(hooks, rules) = parse_hooks(resolved);
         log("  " + std::to_string(hooks.size()) + " hooks and " + std::to_string(rules.size()) + " frame-rate rules from " +
             (opt.hooks.empty() ? std::string("the game's list") : opt.hooks));
     }
@@ -224,6 +241,11 @@ RecompResult recompile(const RecompOptions& opt) {
         fa.push_back("0x0");
         o += cat("static const uint64_t init_array[] = {", join(ia, ", "), "};\n");
         o += cat("static const uint64_t fini_array[] = {", join(fa, ", "), "};\n\n");
+        if (!named.empty()) {
+            o += "static const nx::NamedOffset names[] = {\n";
+            for (auto& [n, a] : named) o += cat("    {", cstr_lit(n), ", ", hxu(a), "},\n");
+            o += "};\n\n";
+        }
         o += cat("extern const nx::ModuleInfo nx_module_", name, " = {\n");
         o += cat("    ", cstr_lit(name), ", NX_BASE + ", hx(int64_t(opt.base - REF_BASE)), "ull,\n");
         o += cat("    ", hxu(m.text[0]), ", ", hxu(m.text[1]), ", ", hxu(m.ro[0]), ", ", hxu(m.ro[1]), ", ", hxu(m.data[0]), ", ",
@@ -233,6 +255,7 @@ RecompResult recompile(const RecompOptions& opt) {
         o += cat("    symbols, ", dec(int64_t(m.symbols.size())), ",\n");
         o += cat("    init_array, ", dec(int64_t(m.init_array.size())), ", fini_array, ", dec(int64_t(m.fini_array.size())), ",\n");
         o += cat("    ", name, "_hooked,\n");
+        o += named.empty() ? "    nullptr, 0,\n" : cat("    names, ", dec(int64_t(named.size())), ",\n");
         o += "};\n";
         write_if_changed(opt.out_dir + "/table.cpp", o);
     }

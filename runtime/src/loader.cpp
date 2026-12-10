@@ -242,15 +242,41 @@ std::unordered_map<uint64_t, GateFn>& gates() {
     static std::unordered_map<uint64_t, GateFn> g;
     return g;
 }
+// Hooks and gates by name, until main is loaded (bind_named_hooks)
+std::vector<std::pair<const char*, HleFn>>& named_hooks() {
+    static std::vector<std::pair<const char*, HleFn>> h;
+    return h;
+}
+std::vector<std::pair<const char*, GateFn>>& named_gates() {
+    static std::vector<std::pair<const char*, GateFn>> g;
+    return g;
+}
+thread_local uint64_t t_hook_offset = 0;
 }  // namespace
 
 HookRegistrar::HookRegistrar(uint64_t offset, HleFn fn) { hooks()[offset] = fn; }
+HookRegistrar::HookRegistrar(const char* name, HleFn fn) { named_hooks().push_back({name, fn}); }
 GateRegistrar::GateRegistrar(uint64_t offset, GateFn fn) { gates()[offset] = fn; }
+GateRegistrar::GateRegistrar(const char* name, GateFn fn) { named_gates().push_back({name, fn}); }
+uint64_t hook_offset() { return t_hook_offset; }
+
+static void bind_named_hooks(const ModuleInfo& main) {
+    const auto offset = [&](const char* name) {
+        for (size_t k = 0; k < main.name_count; k++)
+            if (std::strcmp(main.names[k].name, name) == 0) return main.names[k].offset;
+        fatal("hook %s: main's hooks file names no instruction so (acnh/hooks.txt): the game library was built from "
+              "another list", name);
+    };
+    for (auto& [name, fn] : named_hooks()) hooks()[offset(name)] = fn;
+    for (auto& [name, fn] : named_gates()) gates()[offset(name)] = fn;
+    log("hooks: %zu bound by name", named_hooks().size() + named_gates().size());
+}
 
 }  // namespace nx
 
 // Called by the generated code (declared there: prepare/recomp/emit.cpp).
 NX_GAME_API void nx_hook(nx::CPU& c, uint64_t pc) {
+    nx::t_hook_offset = pc - nx::kModuleBase;
     auto it = nx::hooks().find(pc - nx::kModuleBase);
     if (it != nx::hooks().end()) [[likely]]
         it->second(c);
@@ -268,7 +294,7 @@ NX_GAME_API void nx_hook(nx::CPU& c, uint64_t pc) {
 NX_GAME_API void nx_hook_entry(nx::CPU& c, uint64_t pc, bool& run) {
     auto it = nx::gates().find(pc - nx::kModuleBase);
     if (it != nx::gates().end())
-        run = it->second(c);
+        nx::t_hook_offset = pc - nx::kModuleBase, run = it->second(c);
     else
         nx_hook(c, pc);
 }
@@ -607,6 +633,8 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
     }
     log("linked: %zu to HLE, %zu across modules, %zu unresolved", hle, linked, missing);
     register_hle_call_overrides();
+    for (auto& lm : g_modules)
+        if (std::strcmp(lm.info->name, "main") == 0) bind_named_hooks(*lm.info);
 }
 
 }  // namespace nx

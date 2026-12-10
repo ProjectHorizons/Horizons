@@ -405,8 +405,8 @@ NX_HOOK(0x1afdfc0, typing_pause);
 
 // Villagers think at 30 Hz: their AI (NpcActor vt+0x68), awareness cooldowns (vt+0x70: +0xf5b4/+0xf5b8) and state
 // machine. They walk by animation, which runs every update. vt+0x70 runs in pool jobs: the update number is set before.
-NX_GATE(0x1d458b0, on_first_tick);
-NX_GATE(0x1d45e00, on_first_tick);
+NX_GATE("%NpcActor.13", on_first_tick);
+NX_GATE("%NpcActor.14", on_first_tick);
 NX_GATE(0x3dbb268, villager_state_machine);
 
 // Counts of 30 Hz frames: the game's Counter (insects, villagers, the player's blends, other actors) and the message
@@ -458,9 +458,8 @@ void show(acnh::ActorBody& body, InsectPoses& e, float share) {
 
 // A stage's first instruction: on the first update the stage is run here (the gate lets the call through), then the
 // insect shown 1/k of the way
-template <uint64_t kEntry>
 bool insect_stage(CPU& c) {
-    const uint64_t k = uint64_t(fps::k());
+    const uint64_t entry = hook_offset(), k = uint64_t(fps::k());
     if (t_insect_stage || k == 1) return true;
     const uint64_t tick = fps::tick(), span = tick / k, update = tick % k;
     acnh::ActorBody* body = as<acnh::InsectAction>(c.x[0])->body;
@@ -485,7 +484,7 @@ bool insect_stage(CPU& c) {
         if (e.span != span || !same(now, e.to)) e.from = now, e.span = span;
     }
     t_insect_stage = true;
-    call(c, kModuleBase + kEntry);
+    call(c, kModuleBase + entry);
     t_insect_stage = false;
     if (body) {
         std::lock_guard l(g_insects_lock);
@@ -498,21 +497,21 @@ bool insect_stage(CPU& c) {
 
 }  // namespace
 
-NX_GATE(0x17147b8, insect_stage<0x17147b8>);
-NX_GATE(0x1714c20, insect_stage<0x1714c20>);
-NX_GATE(0x1733ad8, insect_stage<0x1733ad8>);
-NX_GATE(0x1736cd8, insect_stage<0x1736cd8>);
-NX_GATE(0x173d064, insect_stage<0x173d064>);
-NX_GATE(0x174b778, insect_stage<0x174b778>);
-NX_GATE(0x1758c20, insect_stage<0x1758c20>);
-NX_GATE(0x175ffa8, insect_stage<0x175ffa8>);
-NX_GATE(0x1769d9c, insect_stage<0x1769d9c>);
-NX_GATE(0x1777130, insect_stage<0x1777130>);
-NX_GATE(0x177a6ec, insect_stage<0x177a6ec>);
-NX_GATE(0x17299cc, insect_stage<0x17299cc>);
-NX_GATE(0x1738a08, insect_stage<0x1738a08>);
-NX_GATE(0x177cf24, insect_stage<0x177cf24>);
-NX_GATE(0x1781d5c, insect_stage<0x1781d5c>);
+NX_GATE("%InsectActionFieldAnt.14", insect_stage);
+NX_GATE("%InsectActionFieldAnt.15", insect_stage);
+NX_GATE("%InsectActionFieldButterfly.15", insect_stage);
+NX_GATE(0x1736cd8, insect_stage);
+NX_GATE("%InsectActionFieldDragonfly.15", insect_stage);
+NX_GATE(0x174b778, insect_stage);
+NX_GATE("%InsectActionFieldHoneybee.15", insect_stage);
+NX_GATE("%InsectActionFieldLocust.15", insect_stage);
+NX_GATE("%InsectActionFieldMoth.15", insect_stage);
+NX_GATE("%InsectActionFieldAttacker.15", insect_stage);
+NX_GATE(0x177a6ec, insect_stage);
+NX_GATE(0x17299cc, insect_stage);
+NX_GATE(0x1738a08, insect_stage);
+NX_GATE(0x177cf24, insect_stage);
+NX_GATE(0x1781d5c, insect_stage);
 
 // The fishing lure's target
 NX_HOOK(0x23b4d58, lure_drift);
@@ -525,11 +524,11 @@ NX_HOOK(0x1469c60, river_ripples);
 NX_GATE(0x1469050, on_first_tick);
 
 // Items the field throws or drops: the height of each motion step (the others are rules)
-NX_HOOK(0x10c9d60, fall_new_velocity);
-NX_HOOK(0x10c9fd0, launch_new_velocity);
-NX_HOOK(0x10ca304, drop_new_velocity);
-NX_HOOK(0x10cb0bc, hop_old_velocity);
-NX_HOOK(0x10cb110, bounce_old_velocity);
+NX_HOOK("%FgActorMulti.13+2a0", fall_new_velocity);
+NX_HOOK("%FgActorMulti.13+510", launch_new_velocity);
+NX_HOOK("%FgActorMulti.13+844", drop_new_velocity);
+NX_HOOK("%FgActorMulti.14+51c", hop_old_velocity);
+NX_HOOK("%FgActorMulti.14+570", bounce_old_velocity);
 NX_HOOK(0x10d09e0, landing_hop);
 
 // Sound runs once per 1/30 s, after its last update (docs/FRAME_RATE.md): the director (from AppSys::PostUICalc), the

@@ -29,6 +29,12 @@ struct Symbol {
     uint8_t imported;
 };
 
+// A hooks-file address named after a state or a vtable (prepare/recomp/states.h), as the recompiler resolved it
+struct NamedOffset {
+    const char* name;  // as the hooks file writes it: "%NpcActor.13"
+    uint64_t offset;
+};
+
 struct ModuleInfo {
     const char* name;
     uint64_t base;  // load address the code was generated for
@@ -44,6 +50,8 @@ struct ModuleInfo {
     const uint64_t* fini_array;
     size_t fini_count;
     uint8_t* hooked;  // one per function of funcs: nx_detour is called first (detours.cpp)
+    const NamedOffset* names;  // the names its hooks file gave addresses, for NX_HOOK and NX_GATE by name
+    size_t name_count;
 };
 
 constexpr uint32_t R_AARCH64_ABS64 = 257;
