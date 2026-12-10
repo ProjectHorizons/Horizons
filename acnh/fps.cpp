@@ -47,11 +47,11 @@ uint32_t wanted_k() {
     if (uint64_t g = config_generation(); g != generation) {
         generation = g;
         const int rate = config_get_int("video.frame_rate", 30);
-        asked = rate >= 120 ? 4 : rate >= 60 ? 2 : 1;
+        asked = uint32_t(std::clamp(rate / 30, 1, 4));  // 30, 60, 90 or 120
     }
     uint32_t k = asked;
     if (const int hz = nvn::vsync_display_hz(); hz > 0)
-        while (k > 1 && 30.0 * k > hz * 1.03) k /= 2;
+        while (k > 1 && 30.0 * k > hz * 1.03) k--;
     return k;
 }
 

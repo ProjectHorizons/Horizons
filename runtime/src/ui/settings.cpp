@@ -1243,7 +1243,7 @@ void page_video() {
         // Read live (acnh/fps.cpp): the next drawn frame runs at the new rate
         combo("video.frame_rate", "30",
               {{"30", console("video.framerate.30")}, {"60", tr("video.framerate.60")},
-               {"120", tr("video.framerate.120")}},
+               {"90", tr("video.framerate.90")}, {"120", tr("video.framerate.120")}},
               w);
     });
     // Anti-aliasing method stays essential; its quality knobs live under Advanced.

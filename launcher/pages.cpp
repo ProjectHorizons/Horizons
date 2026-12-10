@@ -3877,7 +3877,7 @@ void page_settings() {
                 {{"linear", tr("video.upscaler.linear")}, {"fsr", tr("video.upscaler.fsr")}});
     setting_row("video.framerate", "video.framerate.desc", "video.frame_rate", "30",
                 {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")},
-                 {"120", tr("video.framerate.120")}});
+                 {"90", tr("video.framerate.90")}, {"120", tr("video.framerate.120")}});
     // Read by play(), not by the game: the builder runs before it (shader_popup).
     bool precompile = g_game_ini.get("video.precompile_shaders", "1") != "0";
     if (on_off_row(tr("launcher.settings.precompile"), tr("launcher.settings.precompile.desc"), &precompile)) {

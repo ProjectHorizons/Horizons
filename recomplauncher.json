@@ -375,7 +375,7 @@
       "id": "frame_rate",
       "label": "Frame Rate",
       "group": "Video",
-      "help": "30 is the console's own; 60 and 120 run the game itself that often, at its normal speed (3.0.3).",
+      "help": "30 is the console's own; 60, 90 and 120 run the game itself that often, at its normal speed (3.0.3).",
       "choices": [
         {
           "label": "30 FPS",
@@ -387,6 +387,12 @@
           "label": "60 FPS",
           "set": {
             "video/frame_rate": "60"
+          }
+        },
+        {
+          "label": "90 FPS",
+          "set": {
+            "video/frame_rate": "90"
           }
         },
         {
