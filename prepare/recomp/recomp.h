@@ -24,6 +24,7 @@ struct RecompOptions {
     std::string hooks;      // file of instruction addresses that call nx_hook first ("" none)
     std::string hooks_text; // or the same list as text
     std::vector<uint64_t> only;  // debug: only these functions
+    bool probe_fstores = false;  // debug: each 32-bit float store calls nx_probe_fstore first (acnh/fps_probe.cpp)
     std::atomic<bool>* cancel = nullptr;
     std::function<void(const std::string&)> log;                  // its progress lines
     std::function<void(uint64_t done, uint64_t total)> progress;  // functions emitted

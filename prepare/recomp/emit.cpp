@@ -188,7 +188,7 @@ std::string Emitter::function(const Function& f) {
     called.clear();
     setjmp_sites.clear();
     rule_spans.clear(), rule_skip.clear();
-    expand_angle_chase(f);
+    expand_function_rules(f);
     std::vector<std::pair<uint64_t, std::string>> body;
     std::vector<uint8_t> code(m.image.begin() + long(f.start), m.image.begin() + long(f.end));
     bool last_term = false;
@@ -496,6 +496,11 @@ std::string Emitter::ldst(const Insn& i, const Ops& ops, int size, bool signed_,
     auto [a, wb] = address(i, *mo.mem, mo.after);
     std::vector<std::string> parts = {cat("uint64_t a = ", a, ";")};
     if (store) {
+        const std::string base = i.reg_name(mo.mem->mem.base);
+        if (probe_fstores && sz == 4 && !rs[0].gp() && base != "sp" && base != "x29")  // not a stack slot
+            for (size_t k = 0; k < rs.size(); k++)
+                parts.push_back(cat("nx_probe_fstore(", hx(int64_t(i.address)), "ull, a + ", dec(int64_t(k) * sz), ", c.v[",
+                                    dec(rs[k].n), "].u32[0]);"));
         for (size_t k = 0; k < rs.size(); k++) parts.push_back(store_from(rs[k], k ? cat("a + ", dec(int64_t(k) * sz)) : "a", sz));
         parts.push_back(wb);
     } else if (pair) {

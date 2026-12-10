@@ -71,6 +71,7 @@ public:
     std::string prefix;
     std::set<uint64_t> trace_sp;  // NX_TRACE_SP (debug)
     std::set<uint64_t> hooks;
+    bool probe_fstores = false;  // each 32-bit float store calls nx_probe_fstore first (debug)
     std::map<uint64_t, size_t> index;  // function start -> its place in table.cpp's funcs (and in the hooked flags)
     // Frame-rate rules (emit_fps.cpp); while one instruction is emitted, the immediate operand / the source register
     // it rewrites
@@ -127,7 +128,14 @@ public:
                      bool pair = false);
     std::string acq(const Insn& i, const Ops& ops, int size);
     // ---- emit_fps.py: frame-rate rules ----
-    void expand_angle_chase(const Function& f);  // a function's angle_chase line becomes its rules
+    void expand_function_rules(const Function& f);  // the function-level and range lines: their rules
+    struct Counter {
+        uint64_t first, end, field;
+        std::string kind;  // counter, repeat_pair, anim_length, tick, tick_last
+    };
+    std::vector<Counter> counters;
+    bool counters_taken = false;
+    std::vector<std::pair<uint64_t, std::string>> auto_rules;  // the rules the kinds above made (auto_rules.txt)
     bool decode(const Function& f, uint64_t a, Insn& out);  // the instruction at a in f (insns.get(a))
     std::set<int> gp_mentioned(const Insn& i) const;
     uint64_t def_before(const Function& f, uint64_t a, const Reg& r);

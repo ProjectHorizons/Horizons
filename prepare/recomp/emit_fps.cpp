@@ -13,6 +13,19 @@
 // A rule its instruction cannot take is an error, never a guess.
 //   offset angle_chase     a function's angle chases (angle_chase_rules): the rules of each copy the compiler inlined
 //                          of the game's turn toward an angle, found in the function that starts at offset
+//   offset step_chase      a function's step chases (step_chase_rules): the rules of each copy of the move of a point
+//                          toward a target by a part of the distance, held between a least and a most step
+//   first angle_chase|step_chase end  the same in each function starting in [first, end) that has one
+//   first counter field end  a count of updates in a field (counter_rules): in each function starting in [first, end),
+//                          every compare of a 32-bit load of [x, #field] with a constant (not 0) takes frames
+//   first repeat_pair field end  a hold-repeat pair (repeat_pair_rules): in each function starting in [first, end),
+//                          a 64-bit constant stored to [x, #field] right before the pair is turned on (mov w, #1; strb
+//                          w, [x, #field+8]) takes frames2, where each path into the store sets it
+//   first tick|tick_last field end  a count of updates in a field (tick_field_rules): in each function starting in
+//                          [first, end), each add or sub of 1 to a load of [x, #field] stored back there takes the rule
+//   first anim_length field end  a length in updates (anim_length_rules): in each function starting in [first, end),
+//                          an fcvtzu to a general register of a difference whose start is loaded from [x, #field]
+//                          takes frames (an animation's frames from its start frame +field to its end)
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -27,7 +40,7 @@ namespace rc {
 namespace {
 
 const char* const KINDS[] = {"frames", "frames2", "step", "seconds", "chase", "decay", "divisor", "tick", "tick_last",
-                             "angle_chase"};
+                             "angle_chase", "step_chase", "counter", "repeat_pair", "anim_length"};
 
 // How a value is read through each rule: {general 32-bit register, float register}; "" where it does not apply
 std::pair<std::string, std::string> wrap_of(const std::string& kind) {
@@ -127,19 +140,27 @@ bool writes(const Text& i, int n) {
     return false;
 }
 
-// The instruction before a that last sets float register n, within 16 instructions, or null
-const Text* fp_def(const Texts& t, uint64_t start, uint64_t a, int n) {
+int fp_no(const std::string& d) {  // a float or vector register's number (b, h, s, d, q, v<n>[.lanes]), else -1
+    const std::string num = d.size() > 1 ? d.substr(1, d.find('.') == std::string::npos ? std::string::npos : d.find('.') - 1) : "";
+    return d.size() > 1 && std::string_view("bhsdqv").find(d[0]) != std::string_view::npos && !num.empty() && isdigits(num)
+               ? std::stoi(num)
+               : -1;
+}
+
+// Where the instruction before a that last sets float register n is, within 16 instructions, or 0
+uint64_t fp_def_at(const Texts& t, uint64_t start, uint64_t a, int n) {
     const uint64_t lo = std::max<uint64_t>(start, a >= 64 ? a - 64 : 0);
     for (uint64_t b = a - 4; b >= lo && b < a; b -= 4) {
         auto it = t.find(b);
         if (it == t.end() || no_write(it->second.mn)) continue;
-        const std::string& d = it->second.ops[0];
-        const std::string num = d.size() > 1 ? d.substr(1, d.find('.') == std::string::npos ? std::string::npos : d.find('.') - 1) : "";
-        if (d.size() > 1 && std::string_view("bhsdqv").find(d[0]) != std::string_view::npos && !num.empty() && isdigits(num) &&
-            std::stoi(num) == n)
-            return &it->second;
+        if (fp_no(it->second.ops[0]) == n) return b;
     }
-    return nullptr;
+    return 0;
+}
+
+const Text* fp_def(const Texts& t, uint64_t start, uint64_t a, int n) {  // that instruction, or null
+    const uint64_t b = fp_def_at(t, start, a, n);
+    return b ? &t.at(b) : nullptr;
 }
 
 bool is_sreg(const std::string& r) { return r.size() > 1 && r[0] == 's' && isdigits(std::string_view(r).substr(1)); }
@@ -176,7 +197,7 @@ std::optional<std::pair<uint64_t, uint32_t>> const_of(const Texts& t, uint64_t s
 //     else: angle += clamp(int(rate * diff), min, max), a sign's bounds picked by two selects
 // Per update at k updates per 1/30 s: the window, the bias and the bounds step by 1/k, the rate chases. A copy may have
 // no snap (a target compared another way) or no bounds (the selects pick 0 and the most a step can be).
-std::vector<std::pair<uint64_t, Rule>> angle_chase_rules(const Texts& t, uint64_t start, uint64_t end) {
+std::vector<std::pair<uint64_t, Rule>> angle_chase_rules(const Texts& t, uint64_t start, uint64_t end, bool must) {
     auto at = [&](uint64_t a) -> const Text* {
         auto it = a >= start && a < end ? t.find(a) : t.end();
         return it == t.end() ? nullptr : &it->second;
@@ -250,7 +271,7 @@ std::vector<std::pair<uint64_t, Rule>> angle_chase_rules(const Texts& t, uint64_
             if (const Text* d = fp_def(t, start, a - 4, std::stoi(r.substr(1))); d && d->mn == "scvtf") diff.push_back(r);
         if (diff.size() == 1) out.push_back({a - 4, {"chase", diff[0] == x ? y : x, ""}});
     }
-    if (clamps.empty()) fail(cat(ax(start), ": no angle chase in the function"));
+    if (clamps.empty() && must) fail(cat(ax(start), ": no angle chase in the function"));
     std::vector<std::pair<uint64_t, Rule>> once;  // a window two snaps compare with: its rule once
     for (auto& r : out)
         if (std::none_of(once.begin(), once.end(), [&](auto& o) {
@@ -261,20 +282,261 @@ std::vector<std::pair<uint64_t, Rule>> angle_chase_rules(const Texts& t, uint64_
     return once;
 }
 
+// The rules of the step chases in a function, each a copy of one inlined template that moves a point toward a target
+// by a part of the distance, that move held between a least and a most step. In 30 Hz units:
+//     m = |p - target| * rate                       an fmul of an fsqrt
+//     if |m| > FLT_EPSILON:                         fcmp and fccmp #2, ge with movi #0xb4 and #0x34 << 24
+//         v = (p - target) * rate                   fmuls by the rate
+//         v *= most / m if m > most, least / m if m < least      fcmp m with each bound, fdiv of it by m
+//         p -= v
+// Per update at k updates per 1/30 s: the rate chases, the least and the most step by 1/k. A distance under which
+// the point jumps to the target, compared before the template, is a distance and stays.
+std::vector<std::pair<uint64_t, Rule>> step_chase_rules(const Texts& t, uint64_t start, uint64_t end, bool must) {
+    auto at = [&](uint64_t a) -> const Text* {
+        auto it = a >= start && a < end ? t.find(a) : t.end();
+        return it == t.end() ? nullptr : &it->second;
+    };
+    auto movi_eps = [&](uint64_t a, const std::string& r, const char* imm) {  // r set by movi r.2s, #imm, lsl #24
+        const Text* d = is_sreg(r) ? fp_def(t, start, a, fp_no(r)) : nullptr;
+        return d && d->mn == "movi" && d->ops.size() == 3 && d->ops[1] == imm && d->ops[2] == "lsl #24";
+    };
+    std::vector<std::pair<uint64_t, Rule>> out;
+    for (uint64_t a = start; a < end; a += 4) {
+        const Text* c = at(a);
+        if (!(c && c->mn == "fccmp" && c->ops.size() == 4 && c->ops[2] == "#2" && c->ops[3] == "ge" && is_sreg(c->ops[0]) &&
+              movi_eps(a, c->ops[1], "#0x34")))
+            continue;
+        const std::string m = c->ops[0];
+        uint64_t lo = 0;  // the fcmp of m with -FLT_EPSILON
+        for (uint64_t b = a - 4; b >= start && b + 48 > a && !lo; b -= 4)
+            if (const Text* j = at(b); j && j->mn == "fcmp" && j->ops.size() == 2 && j->ops[0] == m && movi_eps(b, j->ops[1], "#0xb4"))
+                lo = b;
+        const uint64_t mul = lo ? fp_def_at(t, start, lo, fp_no(m)) : 0;
+        const Text* mu = mul ? at(mul) : nullptr;
+        if (!(mu && mu->mn == "fmul" && mu->ops.size() == 3 && is_sreg(mu->ops[1]) && is_sreg(mu->ops[2]))) continue;
+        auto sqrt_of = [&](const std::string& r) {
+            const Text* d = fp_def(t, start, mul, fp_no(r));
+            return d && d->mn == "fsqrt";
+        };
+        const bool d1 = sqrt_of(mu->ops[1]), d2 = sqrt_of(mu->ops[2]);
+        if (d1 == d2) continue;  // not a distance times a rate
+        const std::string rate = d1 ? mu->ops[2] : mu->ops[1];
+        bool rated = true, divided = false;
+        for (uint64_t b = mul; b < end && b < mul + 0x80; b += 4) {  // the template, to its first fsub after a division
+            const Text* j = at(b);
+            if (!j || j->mn == "bl" || j->mn == "blr" || j->mn == "br" || j->mn == "ret" || (divided && j->mn == "fsub")) break;
+            if (rated && j->mn == "fmul" && j->ops.size() == 3 && (j->ops[1] == rate || j->ops[2] == rate))
+                out.push_back({b, {"chase", rate, ""}});
+            if (b > a && j->mn == "fcmp" && j->ops.size() == 2 && j->ops[0] == m && is_sreg(j->ops[1]))
+                out.push_back({b, {"step", j->ops[1], ""}});
+            if (j->mn == "fdiv" && j->ops.size() == 3 && j->ops[2] == m && is_sreg(j->ops[1])) {
+                out.push_back({b, {"step", j->ops[1], ""}});
+                divided = true;
+            }
+            if (!no_write(j->mn) && !j->ops.empty() && fp_no(j->ops[0]) == fp_no(rate)) rated = false;
+        }
+        if (!divided) fail(cat(ax(a), ": a step chase's epsilon test with no bound after it"));
+    }
+    if (out.empty() && must) fail(cat(ax(start), ": no step chase in the function"));
+    return out;
+}
+
+// The compares (cmp, ccmp) with a constant other than 0 of a 32-bit load of [x, #field], on every path in the
+// function while its register holds it (branches followed; a call ends it only for the registers it need not keep)
+// The instruction in the same block before a that last sets general register n, or 0 (none, or a branch lands between
+// them; at a itself too unless entered is set)
+uint64_t gp_def_in_block(const Texts& t, const std::set<uint64_t>& targets, uint64_t a, int n, bool entered = false) {
+    for (uint64_t p = a; (entered && p == a) || !targets.count(p);) {
+        auto j = t.find(p - 4);
+        if (j == t.end() || j->second.mn == "b" || j->second.mn == "br" || j->second.mn == "ret") return 0;
+        p -= 4;
+        if (writes(j->second, n)) return j->second.mn == "bl" || j->second.mn == "blr" ? 0 : p;
+    }
+    return 0;
+}
+
+std::set<uint64_t> branch_targets(const Texts& t) {
+    std::set<uint64_t> out;
+    for (auto& [a, i] : t)
+        if (is_branch(i.mn) && i.mn != "bl" && i.mn != "blr" && !i.ops.empty() && starts_with(i.ops.back(), "#0x"))
+            out.insert(std::stoull(i.ops.back().substr(1), nullptr, 16));
+    return out;
+}
+
+std::vector<std::pair<uint64_t, Rule>> counter_rules(const Texts& t, uint64_t field) {
+    std::set<uint64_t> found;
+    const std::string mem = cat("#", hxu(field), "]");
+    for (auto& [a, i] : t) {
+        if (i.mn != "ldr" || i.ops.size() != 3 || i.ops[0][0] != 'w' || i.ops[2] != mem) continue;
+        const int n = gp_no(i.ops[0]);
+        std::vector<uint64_t> todo = {a + 4};
+        std::set<uint64_t> seen;
+        while (!todo.empty()) {
+            const uint64_t from = todo.back();
+            todo.pop_back();
+            for (auto j = t.find(from); j != t.end() && seen.insert(j->first).second; ++j) {
+                const Text& u = j->second;
+                if ((u.mn == "cmp" || u.mn == "ccmp") && u.ops.size() > 1 && u.ops[0] == i.ops[0] && u.ops[1][0] == '#' &&
+                    u.ops[1] != "#0")
+                    found.insert(j->first);
+                if (writes(u, n) || u.mn == "br" || u.mn == "ret") break;
+                if (is_branch(u.mn) && u.mn != "bl" && u.mn != "blr" && starts_with(u.ops.back(), "#0x"))
+                    todo.push_back(std::stoull(u.ops.back().substr(1), nullptr, 16));
+                if (u.mn == "b") break;
+            }
+        }
+    }
+    std::vector<std::pair<uint64_t, Rule>> out;
+    for (uint64_t a : found) out.push_back({a, {"frames", "", ""}});
+    return out;
+}
+
+// Straight on from a load of [x, #field] (no branch away): an add/sub of 1 to it, then its store to [x, #field]
+std::vector<std::pair<uint64_t, Rule>> tick_field_rules(const Texts& t, uint64_t field, const std::string& kind) {
+    std::vector<std::pair<uint64_t, Rule>> out;
+    const std::string mem = cat("#", hxu(field), "]");
+    for (auto& [a, i] : t) {
+        if (!starts_with(i.mn, "ldr") || i.ops.size() != 3 || i.ops[0][0] != 'w' || i.ops[2] != mem) continue;
+        uint64_t step = 0;
+        std::string val = i.ops[0];
+        for (auto j = t.upper_bound(a); j != t.end() && j->first < a + 0x40; ++j) {
+            const Text& u = j->second;
+            if (!step && (u.mn == "add" || u.mn == "sub" || u.mn == "subs") && u.ops.size() == 3 && u.ops[1] == val &&
+                u.ops[2] == "#1") {
+                step = j->first, val = u.ops[0];
+                continue;
+            }
+            if (step && starts_with(u.mn, "st") && u.ops.size() == 3 && u.ops[0] == val && u.ops[2] == mem) {
+                out.push_back({step, {kind, "", "1"}});
+                break;
+            }
+            if (writes(u, gp_no(val)) || u.mn == "b" || u.mn == "br" || u.mn == "ret") break;
+        }
+    }
+    return out;
+}
+
+std::vector<std::pair<uint64_t, Rule>> anim_length_rules(const Texts& t, uint64_t start, uint64_t field) {
+    std::vector<std::pair<uint64_t, Rule>> out;
+    const std::string mem = cat("#", hxu(field), "]");
+    for (auto& [a, i] : t) {
+        if (i.mn != "fcvtzu" || i.ops.size() != 2 || i.ops[0][0] != 'w') continue;
+        const Text* d = fp_def(t, start, a, fp_no(i.ops[1]));
+        if (!d || d->mn != "fsub" || d->ops.size() != 3) continue;
+        const Text* b = fp_def(t, start, fp_def_at(t, start, a, fp_no(i.ops[1])), fp_no(d->ops[2]));
+        if (b && starts_with(b->mn, "ldr") && b->ops.size() == 3 && b->ops[2] == mem) out.push_back({a, {"frames", "", ""}});
+    }
+    return out;
+}
+
+std::vector<std::pair<uint64_t, Rule>> repeat_pair_rules(const Texts& t, uint64_t field) {
+    std::vector<std::pair<uint64_t, Rule>> out;
+    const std::string mem = cat("#", hxu(field), "]"), flag = cat("#", hxu(field + 8), "]");
+    const std::set<uint64_t> targets = branch_targets(t);
+    for (auto& [a, i] : t) {
+        if ((i.mn != "stur" && i.mn != "str") || i.ops.size() != 3 || i.ops[0][0] != 'x' || i.ops[2] != mem) continue;
+        auto on = t.find(a + 4), st = t.find(a + 8);
+        if (on == t.end() || st == t.end() || on->second.mn != "mov" || on->second.ops.size() != 2 ||
+            on->second.ops[1] != "#1" || st->second.mn != "strb" || st->second.ops.size() != 3 ||
+            st->second.ops[0] != on->second.ops[0] || st->second.ops[1] != i.ops[1] || st->second.ops[2] != flag)
+            continue;
+        const int n = gp_no(i.ops[0]);
+        std::vector<uint64_t> into;  // the ends of the paths into the store: the block above it, and each branch to it
+        if (auto p = t.find(a - 4); p != t.end() && p->second.mn != "b" && p->second.mn != "br" && p->second.mn != "ret")
+            into.push_back(a);
+        for (auto& [b, j] : t)
+            if (is_branch(j.mn) && j.mn != "bl" && j.mn != "blr" && !j.ops.empty() && j.ops.back() == cat("#", hxu(a)))
+                into.push_back(b);
+        for (uint64_t e : into) {
+            const uint64_t d = gp_def_in_block(t, targets, e, n, true);
+            if (!d) fail(cat(ax(a), ": a path into the hold-repeat pair's store with no count set in its block"));
+            out.push_back({d, {"frames2", "", ""}});
+        }
+    }
+    return out;
+}
+
+// A rule a kind made, as a hooks-file line with the instruction it rewrites and what made it (auto_rules.txt)
+std::string auto_line(uint64_t a, const Rule& r, const Text& i, const std::string& from) {
+    std::string s = cat(ax(a), " ", r.kind, r.reg.empty() ? "" : " " + r.reg);
+    s.resize(std::max<size_t>(s.size(), 29), ' ');
+    return cat(s, "# ", i.mn, " ", join(i.ops, ", "), ": ", from);
+}
+
 }  // namespace
 
-void Emitter::expand_angle_chase(const Function& f) {
-    auto it = rules.find(f.start);
-    if (it == rules.end() || it->second.size() != 1 || it->second[0].kind != "angle_chase") return;
-    rules.erase(it);
+void Emitter::expand_function_rules(const Function& f) {
+    if (!counters_taken) {  // the range lines, out of the rules: they cover functions, not one instruction
+        counters_taken = true;
+        for (auto it = rules.begin(); it != rules.end();) {
+            auto& rs = it->second;
+            for (auto r = rs.begin(); r != rs.end();)
+                if (r->kind == "counter" || r->kind == "repeat_pair" || r->kind == "anim_length" ||
+                    r->want.find(' ') != std::string::npos) {
+                    const size_t sp = r->want.find(' ');
+                    counters.push_back({it->first, std::stoull(r->want.substr(sp + 1), nullptr, 16),
+                                        std::stoull(r->want.substr(0, sp), nullptr, 16), r->kind});
+                    r = rs.erase(r);
+                } else ++r;
+            it = rs.empty() ? rules.erase(it) : std::next(it);
+        }
+    }
+    const auto chase = [](const std::string& k) { return k == "angle_chase" || k == "step_chase"; };
+    for (const Counter& c : counters)
+        if (!chase(c.kind) && c.first <= f.start && f.start < c.end) {
+            Texts t;
+            Insn i;
+            for (uint64_t a = f.start; a < f.end; a += 4)
+                if (decode(f, a, i)) t[a] = {i.mnemonic, split_ops(i.op_str)};
+            const auto made = c.kind == "counter"       ? counter_rules(t, c.field)
+                              : c.kind == "repeat_pair" ? repeat_pair_rules(t, c.field)
+                              : c.kind == "anim_length" ? anim_length_rules(t, f.start, c.field)
+                                                        : tick_field_rules(t, c.field, c.kind);
+            for (auto& [a, r] : made) {
+                if (rules.count(a))
+                    fail(cat(prefix, "+", ax(a), ": a rule of its own where the ", c.kind, " +", ax(c.field), " (",
+                             ax(c.first), ") puts one"));
+                rules[a].push_back(r);
+                auto_rules.push_back({a, auto_line(a, r, t.at(a), cat(c.kind, " +", ax(c.field), " (", ax(c.first), ")"))});
+            }
+        }
+    std::vector<std::pair<std::string, bool>> kinds;  // the function's chase kinds: must it have one (its own line)
+    for (const Counter& c : counters)
+        if (chase(c.kind) && c.first <= f.start && f.start < c.end) kinds.push_back({c.kind, false});
+    if (auto it = rules.find(f.start);
+        it != rules.end() && !it->second.empty() && std::all_of(it->second.begin(), it->second.end(), [&](const Rule& r) {
+            return chase(r.kind);
+        })) {
+        for (const Rule& r : it->second) kinds.push_back({r.kind, true});
+        rules.erase(it);
+    }
+    if (kinds.empty()) return;
     Texts t;
     Insn i;
     for (uint64_t a = f.start; a < f.end; a += 4)
         if (decode(f, a, i)) t[a] = {i.mnemonic, split_ops(i.op_str)};
     std::map<uint64_t, std::vector<Rule>> add;
-    for (auto& [a, r] : angle_chase_rules(t, f.start, f.end)) add[a].push_back(r);
-    for (auto& [a, r] : add)
-        if (rules.count(a)) fail(cat(prefix, "+", ax(a), ": a rule of its own in the angle chases of ", ax(f.start)));
+    for (auto& [kind, must] : kinds)
+        for (auto& [a, r] : (kind == "angle_chase" ? angle_chase_rules : step_chase_rules)(t, f.start, f.end, must)) {
+            for (const Rule& o : add[a])
+                if (o.reg.empty() || o.reg == r.reg) fail(cat(prefix, "+", ax(a), ": two rules from the ", kind, " of ", ax(f.start)));
+            add[a].push_back(r);
+            auto_rules.push_back({a, auto_line(a, r, t.at(a), cat(kind, " ", ax(f.start)))});
+        }
+    for (auto& [a, rs] : add) {
+        if (rules.count(a)) fail(cat(prefix, "+", ax(a), ": a rule of its own in the function rules of ", ax(f.start)));
+        for (const Rule& r : rs) {  // a register's value scaled where it is set too would be scaled twice
+            if (r.kind != "chase" && !(r.kind == "step" && is_sreg(r.reg))) continue;
+            const uint64_t d = fp_def_at(t, f.start, a, fp_no(r.reg));
+            std::vector<uint64_t> sets = {d};
+            if (const Text* j = d ? &t.at(d) : nullptr; j && j->mn == "fmov" && j->ops.size() == 2 && gp_no(j->ops[1]) >= 0)
+                if (auto c = const_of(t, f.start, d, gp_no(j->ops[1]))) sets.push_back(c->first);
+            for (uint64_t s : sets)
+                if (s && rules.count(s))
+                    fail(cat(prefix, "+", ax(s), ": a rule of its own on what ", r.reg, " at ", ax(a), " reads, in the ",
+                             "function rules of ", ax(f.start)));
+        }
+    }
     rules.insert(add.begin(), add.end());
 }
 
@@ -294,22 +556,41 @@ std::pair<std::set<uint64_t>, std::map<uint64_t, std::vector<Rule>>> parse_hooks
         }
         if (w.empty()) continue;
         uint64_t a = std::stoull(w[0], nullptr, 16);
+        const auto range = [&](const std::string& end) {  // a range line: its end past its first, another kind's start
+            if (std::stoull(end, nullptr, 16) <= a) fail(cat("line ", dec(n), ": '", strip(ln), "': an empty range"));
+            for (const Rule& r : rules[a])
+                if (r.want.find(' ') == std::string::npos || r.kind == w[1])
+                    fail(cat("line ", dec(n), ": '", strip(ln), "': a second rule for ", ax(a)));
+        };
         bool kind = false;
         for (const char* k : KINDS) kind |= w.size() > 1 && w[1] == k;
         if (w.size() == 1) {
             hooks.insert(a);
-        } else if (kind && w.size() <= (w[1] == "angle_chase" ? 2u : 3u)) {
+        } else if (kind && (w[1] == "angle_chase" || w[1] == "step_chase") && w.size() == 3) {
+            range(w[2]);
+            rules[a].push_back({w[1], "", "0 " + w[2]});
+        } else if (kind && (w[1] == "counter" || w[1] == "repeat_pair" || w[1] == "anim_length" || w[1] == "tick" ||
+                            w[1] == "tick_last") && w.size() == 4) {
+            range(w[3]);
+            rules[a].push_back({w[1], "", w[2] + " " + w[3]});
+        } else if (kind && w[1] != "counter" && w[1] != "repeat_pair" && w[1] != "anim_length" && w.size() <= (w[1] == "angle_chase" || w[1] == "step_chase" ? 2u : 3u)) {
             bool reg = w.size() == 3 && is_source(w[2]);
             std::vector<Rule>& have = rules[a];
+            const auto whole = [](const std::string& k) { return k == "angle_chase" || k == "step_chase"; };
             bool again = !have.empty() && (!reg || have[0].reg.empty());
             for (const Rule& r : have) again |= reg && r.reg == w[2];
+            if (whole(w[1])) {  // a function's two kinds add up
+                again = false;
+                for (const Rule& r : have) again |= !whole(r.kind) || r.kind == w[1];
+            }
             if (again)
                 fail(cat("line ", dec(n), ": '", strip(ln), "': a second rule for ", ax(a),
-                         " (only reads of other registers may add up)"));
+                         " (only reads of other registers, or a function's angle_chase and step_chase, may add up)"));
             have.push_back({w[1], reg ? w[2] : "", w.size() == 3 && !reg ? w[2] : ""});
         } else {
             fail(cat("line ", dec(n), ": '", strip(ln), "': not `offset [rule [register | value]]`, rule one of ",
-                     "frames, frames2, step, seconds, chase, decay, divisor, tick, tick_last, angle_chase"));
+                     "frames, frames2, step, seconds, chase, decay, divisor, tick, tick_last, angle_chase, step_chase ",
+                     "(or `first counter|repeat_pair|anim_length|tick|tick_last field end`)"));
         }
     }
     return {hooks, rules};
@@ -460,7 +741,8 @@ Emitter::RuleConst Emitter::rule_const(const Function& f, const Insn& i) {
 std::string Emitter::rule_stmt(const Function& f, const Insn& i) {
     const uint64_t a = i.address;
     const std::vector<Rule>& all = rules.at(a);
-    if (all[0].kind == "angle_chase") fail(cat(prefix, "+", ax(a), " angle_chase: no function starts there"));
+    if (all[0].kind == "angle_chase" || all[0].kind == "step_chase")
+        fail(cat(prefix, "+", ax(a), " ", all[0].kind, ": no function starts there"));
     if (!all[0].reg.empty()) {  // reads
         rule_reads.clear(), rule_uses.clear();
         for (const Rule& r : all) {

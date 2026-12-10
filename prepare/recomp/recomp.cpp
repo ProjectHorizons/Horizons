@@ -113,6 +113,7 @@ RecompResult recompile(const RecompOptions& opt) {
                             rules.empty() ? "" : "#include <nx/fps.h>\n",  // the frame-rate rules' helpers
                             "\n#undef NXB\n#define NXB (NX_BASE + ", hx(int64_t(opt.base - REF_BASE)), "ull)\n\n");
         h += cat("extern uint8_t ", name, "_hooked[];\nbool nx_detour(nx::CPU& c, uint64_t pc);\n\n");
+        if (opt.probe_fstores) h += "void nx_probe_fstore(uint64_t pc, uint64_t a, uint32_t v);\n\n";
         write_if_changed(opt.out_dir + "/funcs.h", h);
     }
 
@@ -153,12 +154,14 @@ RecompResult recompile(const RecompOptions& opt) {
     std::atomic<size_t> next{0};
     uint64_t handled = 0;
     std::map<std::string, uint64_t> unhandled;
+    std::vector<std::pair<uint64_t, std::string>> auto_rules;
     size_t done = 0;
     std::string error;
     auto worker = [&] {
         try {
             Emitter e(an, name);
             e.hooks = hooks, e.index = index;
+            e.probe_fstores = opt.probe_fstores;
             e.rules = rules;
             e.clobbers = &clobbers;
             for (;;) {
@@ -166,13 +169,14 @@ RecompResult recompile(const RecompOptions& opt) {
                 size_t c = next++;
                 if (c >= chunks.size()) return;
                 const Chunk& ch = chunks[c];
-                e.handled = 0, e.unhandled.clear();
+                e.handled = 0, e.unhandled.clear(), e.auto_rules.clear();
                 std::vector<std::string> code;
                 for (size_t k = ch.lo; k < ch.hi; k++) code.push_back(e.function(funcs[k]));
                 write_if_changed(opt.out_dir + "/" + file_name(ch.i), "#include \"funcs.h\"\n\n" + join(code, "\n\n") + "\n");
                 std::lock_guard<std::mutex> l(mx);
                 handled += e.handled;
                 for (auto& [k, v] : e.unhandled) unhandled[k] += v;
+                auto_rules.insert(auto_rules.end(), e.auto_rules.begin(), e.auto_rules.end());
                 size_t count = ch.hi - ch.lo;
                 done += count;
                 if (done / 8000 != (done - count) / 8000)
@@ -190,6 +194,12 @@ RecompResult recompile(const RecompOptions& opt) {
     for (auto& th : pool) th.join();
     if (!error.empty()) throw std::runtime_error(error);
     if (opt.cancel && opt.cancel->load()) throw std::runtime_error("cancelled");
+    if (!rules.empty()) {  // the rules the function-level and counter kinds made, to review (tools/setup_acnh.py)
+        std::sort(auto_rules.begin(), auto_rules.end());
+        std::string o = "# The frame-rate rules the hooks file's angle_chase, step_chase and counter lines made\n";
+        for (auto& [a, ln] : auto_rules) o += ln + "\n";
+        write_if_changed(opt.out_dir + "/auto_rules.txt", o);
+    }
 
     // table.cpp
     {
