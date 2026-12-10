@@ -9,7 +9,7 @@
 # (prepare/recomp/states.h), so the line follows its function to another build.
 states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 
-# The frame rate's hooks (fps.cpp; docs/FRAME_RATE.md)
+# The frame rate's hooks (fps.cpp)
 37b8ca0  # sead::GameFramework::procFrame_ calling procCalc_ (blr x8): the updates of a drawn frame
 145d650  # FieldUnitMapDrawer draw (main+145d560): bl to its list's sort, the list built (an update that adds to the map)
 3b3e8b0  # SceneMgr calc entry: its state, which counts scene changes (where the map changes layer)
@@ -91,7 +91,7 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 33f5208  # amiibo camp gate entry, x0 = host (runtime/src/acnh_amiibo_hook.cpp)
 33f5340  # amiibo camp gate epilogue, w0 = the result (runtime/src/acnh_amiibo_hook.cpp)
 
-# Frame-rate rules (prepare/recomp/emit_fps.cpp; docs/FRAME_RATE.md). Made from a static study of main 3.0.3;
+# Frame-rate rules (prepare/recomp/emit_fps.cpp). Made from a static study of main 3.0.3;
 # every line is checked by the recompiler against the instruction it names.
 
 # Steps of the update: character animation, the player's move, gravity, yaw and turn speed

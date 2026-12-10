@@ -49,7 +49,7 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
   host pointers.
 - **NVN to Vulkan**, with the game's Maxwell shaders translated offline to SPIR-V by Ryujinx's (Ryubing's) shader
   translator.
-- **Native 60 and 120 FPS** at the game's normal speed (the game's own updates, [docs/FRAME_RATE.md](docs/FRAME_RATE.md)),
+- **Native 60 and 120 FPS** at the game's normal speed (the game's own updates),
   wider aspect ratios (16:10, 21:9, 32:9, phone ratios), FSR 1, and on Windows FSR 3.1/4 and DLSS (DLAA).
 - **In-game settings screen** (F1, or Minus + Plus on a controller) in 12 languages.
 - **Controllers** (anything SDL3 recognises), remappable keyboard, the mouse as the touch screen, and **Party Play**
@@ -137,7 +137,6 @@ Press **F1** (controller: **Minus + Plus**) in game for the settings screen.
 |---|---|
 | [Building from source](docs/BUILDING.md) | Build notes, the shader translator, repository layout, how it works |
 | [The game](docs/ACNH.md) | The game's modules, RomFS and shaders |
-| [Frame rate](docs/FRAME_RATE.md) | The game's logic at 60 or 120 updates a second |
 | [Native Metal](docs/NATIVE_METAL.md) | Metal on Apple, Vulkan elsewhere |
 | [Parallel replay](docs/PARALLEL_REPLAY.md) | `NX_PARALLEL_REPLAY` |
 | [UI design](docs/UI_DESIGN.md) | The design every menu follows |

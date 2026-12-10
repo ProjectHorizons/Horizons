@@ -1,4 +1,4 @@
-// ACNH 3.0.3 at 60 or 120 updates a second (video.frame_rate; docs/FRAME_RATE.md). The game steps everything by a
+// ACNH 3.0.3 at 60 or 120 updates a second (video.frame_rate). The game steps everything by a
 // fixed amount per update, made for 30: here each drawn frame runs as many updates as real time owes at the rate
 // (procCalc_, below), and what the game does once per update is scaled where it is applied (nx/fps.h): the systems
 // whose step lives in one place get step / k, and the ones that must keep the console's pace (villager thinking,
@@ -592,7 +592,7 @@ NX_HOOK("%FgActorMulti.14+51c", hop_old_velocity);
 NX_HOOK("%FgActorMulti.14+570", bounce_old_velocity);
 NX_HOOK(0x10d09e0, landing_hop);
 
-// Sound runs once per 1/30 s, after its last update (docs/FRAME_RATE.md): the director (from AppSys::PostUICalc), the
+// Sound runs once per 1/30 s, after its last update: the director (from AppSys::PostUICalc), the
 // four producers that add a changed source to its lists (they never check for one already there: a list walked by
 // an update that was skipped would loop) and each actor's game-side sound object (the island tune, villager voices).
 // The rest of the per-actor sound update (main+373bc50) runs every update: its XLink user instances are stepped by

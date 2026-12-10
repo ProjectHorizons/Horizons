@@ -403,7 +403,7 @@ void QueuePresentTexture(CPU& c) {
         cpu_from = cpu;
     }
     if (auto* w = get<Window>(c.x[1])) {
-        // Above 30 updates a second the game presents each one it draws (docs/FRAME_RATE.md): 1 tick at 60, 1/2 at 120
+        // Above 30 updates a second the game presents each one it draws: 1 tick at 60, 1/2 at 120
         const double interval = fps::k() > 1 ? 2.0 / fps::k() : double(w->interval);
         plat::frame_period(int64_t(std::max(interval, 0.5) * double(tick_period_ns())));  // thermal.cpp, ADPF
         // At most two presents queued: the game runs at most two frames ahead of the replay.

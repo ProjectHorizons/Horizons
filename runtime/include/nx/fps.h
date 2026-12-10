@@ -1,4 +1,4 @@
-// The game's update rate (docs/FRAME_RATE.md). A game made for 30 updates a second runs k of them in each 1/30 s of
+// The game's update rate. A game made for 30 updates a second runs k of them in each 1/30 s of
 // real time; what it does once per update is scaled where it is applied: an amount per update / k, a count of updates
 // x k, and whole systems that must keep the console's pace run on one update of each 1/30 s only. k changes only
 // between two updates, on the game's main thread. The generated code reads it too (recompiler rules), so this header
