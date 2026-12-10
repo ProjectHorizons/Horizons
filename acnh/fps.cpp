@@ -131,18 +131,20 @@ void scale_player_tuning(uint32_t k) {
     done = k;
 }
 
-// NX_FPS_LOG=1: every 600 drawn frames, how many updates they ran and what one update cost
+// NX_FPS_LOG=1: every 600 drawn frames, how many updates they ran and what one update cost (time passed, and the game
+// thread's CPU time of it: the rest it waited for its jobs, the kernel or the replay)
 struct Stats {
-    uint64_t frames = 0, updates = 0, timed = 0, timed_ns = 0, by_n[kMostUpdates + 1] = {};
+    uint64_t frames = 0, updates = 0, timed = 0, timed_ns = 0, timed_cpu_ns = 0, by_n[kMostUpdates + 1] = {};
     void frame(int n) {
         static const bool on = std::getenv("NX_FPS_LOG") != nullptr;
         if (!on) return;
         frames++, updates += n, by_n[n]++;
         if (frames % 600) return;
-        log("fps: %d updates/s, 600 frames ran %llu updates (0: %llu, 1: %llu, 2: %llu, 3: %llu, 4: %llu), %.2f ms each",
+        log("fps: %d updates/s, 600 frames ran %llu updates (0: %llu, 1: %llu, 2: %llu, 3: %llu, 4: %llu), %.2f ms each, "
+            "%.2f on the CPU",
             fps::rate(), (unsigned long long)updates, (unsigned long long)by_n[0], (unsigned long long)by_n[1],
             (unsigned long long)by_n[2], (unsigned long long)by_n[3], (unsigned long long)by_n[4],
-            timed ? double(timed_ns) / double(timed) / 1e6 : 0.0);
+            timed ? double(timed_ns) / double(timed) / 1e6 : 0.0, timed ? double(timed_cpu_ns) / double(timed) / 1e6 : 0.0);
         *this = {};
     }
 } g_stats;
@@ -259,9 +261,9 @@ void updates(CPU& c) {
         // present, NX_TRACE_TIMELINE): the update writes the vertex and uniform data that submit reads. An extra
         // update does the same, or its data reaches the frame still being replayed (UI quads across the screen).
         if (ran > 0) nvn::wait_submits_so_far(nvn::kWaitSync);
-        const uint64_t t0 = plat::monotonic_ns();
+        const uint64_t t0 = plat::monotonic_ns(), cpu0 = plat::thread_cpu_ns();
         guest_call(c, calc);
-        g_stats.timed++, g_stats.timed_ns += plat::monotonic_ns() - t0;
+        g_stats.timed++, g_stats.timed_ns += plat::monotonic_ns() - t0, g_stats.timed_cpu_ns += plat::thread_cpu_ns() - cpu0;
         ran++;
         if (g_map_added.load(std::memory_order_relaxed) && ran < n) {  // the island map grew: the frame ends here
             owed += int64_t(n - ran) * period;

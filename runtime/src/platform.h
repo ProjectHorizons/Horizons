@@ -55,6 +55,13 @@ void start_thread(ThreadFn fn, void* arg, size_t stack_size);
 [[noreturn]] void exit_thread();
 [[noreturn]] void exit_process(int code);
 void sleep_ns(int64_t ns);
+// sleep_ns for a caller that keeps its own schedule and can be late: on Windows no spin for the last 0.5 ms (the
+// high-resolution timer wakes 0.2-0.5 ms late, more 1 time in 10; sleep_ns spins through that). Elsewhere sleep_ns.
+#if defined(_WIN32)
+void sleep_coarse_ns(int64_t ns);
+#else
+inline void sleep_coarse_ns(int64_t ns) { sleep_ns(ns); }
+#endif
 void yield();
 void set_thread_name(const char* name);  // the host thread's name (debuggers, profilers, top)
 int64_t current_thread_id();  // the host OS thread id
@@ -64,6 +71,7 @@ int64_t current_thread_id();  // the host OS thread id
 // False where not implemented.
 bool profile(const int64_t* tids, const uint64_t* const* guest_lr, size_t count, int seconds, const std::string& path);
 uint64_t monotonic_ns();
+uint64_t thread_cpu_ns();  // the calling thread's CPU time; 0 where there is none to read
 
 // ---- files ----
 FILE* fopen_utf8(const std::string& path, const char* mode);

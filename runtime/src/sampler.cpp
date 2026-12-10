@@ -5,7 +5,8 @@
 // their stacks (NX_SAMPLE_THREADS=<name>,...: the threads whose name contains one, default "replay": the thread that
 // replays and presents); the report names each function by module and start (acnh.exe+0x...: tools/symbolize.py with
 // acnh.map), both where the thread was (self) and the first function of acnh.exe on its stack (ours: where time in
-// the driver comes from).
+// the driver comes from), and, for samples outside acnh.exe, the two together (pair: which waits, locks or heap calls
+// are whose).
 #if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -287,7 +288,7 @@ void report(uint64_t from, uint64_t to, const std::vector<Target>& ts) {
                                   reinterpret_cast<LPCSTR>(pc), &m) && uint64_t(m) == exe;
     };
     std::map<uint32_t, uint64_t> per_thread;
-    std::map<std::pair<uint32_t, std::string>, uint64_t> self, ours, modules;
+    std::map<std::pair<uint32_t, std::string>, uint64_t> self, ours, modules, pairs;
     for (uint64_t k = from; k < to; k++) {
         const Sample& s = g_ring[k % kRing];
         per_thread[s.tid]++;
@@ -297,6 +298,7 @@ void report(uint64_t from, uint64_t to, const std::vector<Target>& ts) {
         for (int i = 0; i < s.n; i++)
             if (in_exe(s.pc[i])) {
                 ours[{s.tid, where(s.pc[i])}]++;
+                if (i > 0) pairs[{s.tid, leaf + " <- " + where(s.pc[i])}]++;
                 break;
             }
     }
@@ -307,13 +309,13 @@ void report(uint64_t from, uint64_t to, const std::vector<Target>& ts) {
         nx::log("sample: thread %u (%s): %llu samples", tid, name.c_str(), (unsigned long long)n);
         for (auto& [k, v] : modules)
             if (k.first == tid && v * 50 >= n) nx::log("sample:   module %s: %.1f%%", k.second.c_str(), 100.0 * v / n);
-        for (int pass = 0; pass < 2; pass++) {
-            auto& m = pass ? ours : self;
+        for (int pass = 0; pass < 3; pass++) {
+            auto& m = pass == 2 ? pairs : pass ? ours : self;
             std::vector<std::pair<uint64_t, std::string>> top;
             for (auto& [k, v] : m) if (k.first == tid) top.push_back({v, k.second});
             std::sort(top.rbegin(), top.rend());
             for (size_t i = 0; i < top.size() && i < 40 && top[i].first * 200 >= n; i++)
-                nx::log("sample:   %s %5.1f%% %s", pass ? "ours" : "self", 100.0 * top[i].first / n, top[i].second.c_str());
+                nx::log("sample:   %s %5.1f%% %s", pass == 2 ? "pair" : pass ? "ours" : "self", 100.0 * top[i].first / n, top[i].second.c_str());
         }
     }
 }

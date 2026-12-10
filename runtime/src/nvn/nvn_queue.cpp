@@ -398,7 +398,7 @@ void QueuePresentTexture(CPU& c) {
     // also counts its waits for the replay and the GPU: frames late because of the GPU would look like a busy CPU and
     // keep the big cores at their top clock for nothing, heating the phone until it throttles the GPU.
     static uint64_t cpu_from = 0;
-    if (const uint64_t cpu = thread_cpu_ns(); cpu) {
+    if (const uint64_t cpu = plat::thread_cpu_ns(); cpu) {
         if (cpu_from && cpu >= cpu_from) plat::thermal_main_work(int64_t(cpu - cpu_from));
         cpu_from = cpu;
     }

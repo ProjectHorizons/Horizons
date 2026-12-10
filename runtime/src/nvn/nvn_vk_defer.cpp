@@ -1,4 +1,4 @@
-// The replay's Vulkan recording on a thread of its own (NX_VK_DEFER=1; off by default, see enabled()). The replay
+// The replay's Vulkan recording on a thread of its own (NX_VK_DEFER; on by default on Windows only, see enabled()). The replay
 // thread decides every draw (state, uploads, sets, pipelines); the vkCmd* and vkUpdateDescriptorSets calls, which on
 // MoltenVK build its command objects and argument buffers, are costly enough to move off it (NX_DRAW_TIMING shows
 // them). While a submit is replayed (VkDeferScope), those calls made on the replay thread are copied, with
@@ -569,11 +569,17 @@ VKAPI_ATTR void VKAPI_CALL W_UpdateDescriptorSets(VkDevice d, uint32_t nw, const
 
 bool enabled() {
     static const bool on = [] {
-        // Off by default: the replay gets faster, but frames then wait on fences instead and the frame rate does not
+        // On by default on Windows: the driver's share of the replay leaves the replay thread (island at 120 fps, RTX
+        // 4060 Ti, headless, two pairs of runs: replay 7.2-7.3 -> 6.0-6.1 ms a frame, 97-100 -> 109-111 fps).
+        // Off elsewhere: the replay gets faster, but frames then wait on fences instead and the frame rate does not
         // rise; on Android, with the present off the replay thread (nvn_vk.cpp, the presenter), the replay waits for
-        // the recording thread at every submit and frame pacing gets worse. NX_VK_DEFER=1: on.
+        // the recording thread at every submit and frame pacing gets worse. NX_VK_DEFER=1: on, 0: off.
         const char* e = std::getenv("NX_VK_DEFER");
+#if defined(_WIN32)
+        return !(e && e[0] == '0');
+#else
         return e && e[0] == '1';
+#endif
     }();
     return on;
 }
@@ -600,7 +606,7 @@ void vk_defer_install() {
 #undef SWAP
     g_ring = static_cast<uint8_t*>(std::malloc(kRingBytes));
     std::thread(recorder).detach();
-    log("nvn/vk: Vulkan recording on its own thread (NX_VK_DEFER=1)");
+    log("nvn/vk: Vulkan recording on its own thread (NX_VK_DEFER)");
 }
 
 void vk_defer_drain() {
