@@ -312,8 +312,22 @@ public class Picker extends Activity {
         }
     }
     // As Home.pathOf: "primary:Games/ACNH" is the phone's storage, "7EFF-EC74:ACNH" a memory card.
-    static String pathOf(Uri tree) {
-        String id = DocumentsContract.getTreeDocumentId(tree);
+    static String pathOf(Uri tree) { return volumePath(DocumentsContract.getTreeDocumentId(tree)); }
+
+    // A file from the system picker (ACTION_OPEN_DOCUMENT) as a path: the storage's own provider, or Downloads' "raw:"
+    // ids; null from any other (an app's, a cloud's), whose files have no path.
+    static String pathOfDocument(Uri doc) {
+        String id;
+        try {
+            id = DocumentsContract.getDocumentId(doc);
+        } catch (Exception e) {
+            return null;
+        }
+        if (id.startsWith("raw:")) return id.substring("raw:".length());
+        return "com.android.externalstorage.documents".equals(doc.getAuthority()) ? volumePath(id) : null;
+    }
+
+    private static String volumePath(String id) {
         int colon = id.indexOf(':');
         String volume = colon < 0 ? id : id.substring(0, colon), rest = colon < 0 ? "" : id.substring(colon + 1);
         String base = volume.equals("primary") ? Environment.getExternalStorageDirectory().getAbsolutePath()

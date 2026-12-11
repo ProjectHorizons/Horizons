@@ -1,10 +1,11 @@
-// The game folder prepared on the phone (prepare/README.md), from the folder Home was given: the ExeFS and RomFS the
-// player extracted from their own copy of the game with their emulator (never keys, NSP or XCI). Shows the check of
+// The game folder prepared on the phone (prepare/README.md), from what Home was given: the ExeFS and RomFS the player
+// extracted from their own copy of the game with their emulator, or their NX or NUP file, or their NSP and XCI files
+// with the keys they dumped (prod.keys, title.keys: copied into the app's own folder). Shows the check of
 // those files (PrepareNative.probe, its findings translated), the game folder it will write (by default "Project
 // Horizons Game" beside the extracted one, on shared storage: the app's own folders go when it is uninstalled), an optional
 // add-on folder and Start; then the stages, the progress and Cancel while PrepareService runs it, and Play once done.
 //
-// Intent extras: "source" the folder picked on Home; "out" a game folder to prepare again where it is (one prepared
+// Intent extras: "source" the folder picked on Home, or the files (one path a line); "out" a game folder to prepare again where it is (one prepared
 // for another version of the app). Opened with neither (the notification), it shows the preparation as it stands.
 package io.github.projecthorizons;
 
@@ -40,12 +41,13 @@ import java.util.regex.Pattern;
 import static io.github.projecthorizons.Screen.t;
 
 public class Prepare extends Activity {
-    private static final int PICK_OUT = 1, PICK_DLC = 2, ASK_NOTIFY = 3;
+    private static final int PICK_OUT = 1, PICK_DLC = 2, ASK_NOTIFY = 3, PICK_KEYS = 4;
+    private static final long MAX_KEYS = 1L << 20;  // a title.keys is a few KB
     private static final String GAME_NAME = "Project Horizons Game";
     private static final String[] STAGES = {"check", "exefs", "recompile", "shaders", "packs", "compile", "finish"};
 
     private SharedPreferences prefs;
-    private String source, out, dlc = "";
+    private String source, out, dlc = "";  // source: a folder, or game files one a line
     private boolean inPlace, fps60 = true, again;
     private JSONObject probe;  // the last check of the files (null while it runs)
     private long logNext;
@@ -132,7 +134,7 @@ public class Prepare extends Activity {
         } else {
             out = same ? prefs.getString("out", null) : null;
             inPlace = same && prefs.getBoolean("in_place", false);
-            if (out == null || out.isEmpty()) out = defaultOut(new File(src));
+            if (out == null || out.isEmpty()) out = defaultOut(new File(first()));
         }
     }
 
@@ -162,9 +164,32 @@ public class Prepare extends Activity {
         return new File(f, "game.ini").exists() || new File(f, ".import").exists() || new File(f, "exefs").exists();
     }
 
+    private String first() { return source.split("\n")[0]; }
+
+    private boolean files() { return Home.gameFile(first()); }
+
+    // NSP and XCI files: decrypted with the player's keys.
+    private boolean packages() {
+        String n = first().toLowerCase(Locale.ROOT);
+        return n.endsWith(".nsp") || n.endsWith(".xci");
+    }
+
+    private File keys(boolean prod) { return new File(getFilesDir(), prod ? "prod.keys" : "title.keys"); }
+
+    // The request's input= lines, and the keys' when they are needed.
+    private String inputs() {
+        StringBuilder r = new StringBuilder();
+        for (String p : source.split("\n")) r.append("input=").append(p).append('\n');
+        if (packages()) {
+            if (keys(true).isFile()) r.append("prod_keys=").append(keys(true).getPath()).append('\n');
+            if (keys(false).isFile()) r.append("title_keys=").append(keys(false).getPath()).append('\n');
+        }
+        return r.toString();
+    }
+
     private void check() {
         probe = null;
-        final String req = "input=" + source + "\n" + (dlc.isEmpty() ? "" : "dlc=" + dlc + "\n");
+        final String req = inputs() + (dlc.isEmpty() ? "" : "dlc=" + dlc + "\n");
         new Thread(() -> {
             final JSONObject p = PrepareNative.probe(req);
             runOnUiThread(() -> {
@@ -184,12 +209,15 @@ public class Prepare extends Activity {
                     + "it is, from its own files: what is still right is kept.",
                     "Esta pasta do jogo foi preparada para outra versão do app. O celular a prepara de novo onde ela "
                     + "está, a partir dos arquivos dela: o que ainda está certo fica.")
+                : files()
+                ? t("The phone prepares the game folder from the files of your own copy of the game (update "
+                    + "3.0.3): they are unpacked into it. Nothing is downloaded.",
+                    "O celular prepara a pasta do jogo a partir dos arquivos da sua cópia do jogo (atualização "
+                    + "3.0.3): eles são desempacotados nela. Nada é baixado.")
                 : t("The phone prepares the game folder from the ExeFS and RomFS you extracted from your own copy of "
-                    + "the game (update 3.0.3) with your emulator. Nothing is downloaded, and no keys, NSP or XCI "
-                    + "are used.",
+                    + "the game (update 3.0.3) with your emulator. Nothing is downloaded.",
                     "O celular prepara a pasta do jogo a partir do ExeFS e do RomFS que você extraiu da sua cópia do "
-                    + "jogo (atualização 3.0.3) com o seu emulador. Nada é baixado, e não são usadas chaves, NSP "
-                    + "nem XCI."), 16, Screen.TEXT));
+                    + "jogo (atualização 3.0.3) com o seu emulador. Nada é baixado."), 16, Screen.TEXT));
         TextView note = Screen.text(this, t("It takes long on a phone: often an hour or more, most of it compiling "
                         + "the game's code, and the phone gets warm. Keep it charging; you can leave the app, a "
                         + "notification shows how it goes. A computer does it much faster: Project Horizons's launcher "
@@ -204,6 +232,16 @@ public class Prepare extends Activity {
 
         box.addView(Screen.heading(this, t("Your files", "Os seus arquivos")));
         box.addView(Screen.text(this, source, 14, Screen.TEXT));
+        if (packages() && !again) {
+            box.addView(Screen.heading(this, t("Your keys", "As suas chaves")));
+            box.addView(Screen.text(this, (keys(true).isFile() ? "✓ prod.keys" : t("✕ prod.keys: needed", "✕ prod.keys: necessário"))
+                    + "\n" + (keys(false).isFile() ? "✓ title.keys" : t("· title.keys: when a file has no ticket",
+                    "· title.keys: quando um arquivo não tem ticket")) + "\n"
+                    + t("Dumped from your own Switch with Lockpick_RCM. Both can be picked at once.",
+                    "Extraídas do seu próprio Switch com o Lockpick_RCM. As duas podem ser escolhidas juntas."), 14, Screen.TEXT));
+            box.addView(Screen.button(this, t("Choose your keys (prod.keys, title.keys)", "Escolher as suas chaves (prod.keys, title.keys)"),
+                    Screen.WHITE, v -> pickKeys()));
+        }
         if (probe == null) {
             box.addView(Screen.text(this, t("Checking the files (on a phone this can take a minute)...",
                     "Verificando os arquivos (no celular pode levar um minuto)..."), 15, Screen.TEXT));
@@ -215,7 +253,12 @@ public class Prepare extends Activity {
         if (!again) {
             box.addView(Screen.heading(this, t("Add-on (optional)", "Conteúdo adicional (opcional)")));
             box.addView(Screen.text(this, dlc.isEmpty()
-                    ? t("Happy Home Paradise: the RomFS of the add-on, extracted like the game's. An aoc folder beside "
+                    ? files()
+                      ? t("Happy Home Paradise: one in the files picked is found on its own; else the RomFS of the "
+                          + "add-on, extracted with your emulator.",
+                          "Happy Home Paradise: um nos arquivos escolhidos é encontrado sozinho; senão, o RomFS do "
+                          + "conteúdo adicional, extraído com o seu emulador.")
+                      : t("Happy Home Paradise: the RomFS of the add-on, extracted like the game's. An aoc folder beside "
                         + "exefs and romfs is found on its own.",
                         "Happy Home Paradise: o RomFS do conteúdo adicional, extraído como o do jogo. Uma pasta aoc "
                         + "ao lado de exefs e romfs é encontrada sozinha.")
@@ -284,11 +327,12 @@ public class Prepare extends Activity {
 
     // In place: the RomFS is <source>/romfs (or <source>/extract/romfs), so the game folder is the extracted one.
     private boolean inPlacePossible() {
+        if (files()) return false;  // unpacked into the game folder
         File r = new File(probe.optString("romfs"));
         if (!r.getName().equalsIgnoreCase("romfs") || r.getParentFile() == null) return false;
         File p = r.getParentFile();
         if (p.getName().equalsIgnoreCase("extract") && p.getParentFile() != null) p = p.getParentFile();
-        return p.getAbsolutePath().equals(new File(source).getAbsolutePath());
+        return p.getAbsolutePath().equals(new File(first()).getAbsolutePath());
     }
 
     private String folderInPlace() {
@@ -338,9 +382,66 @@ public class Prepare extends Activity {
         }
     }
 
+    private void pickKeys() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(i, PICK_KEYS);
+        } catch (Exception e) {
+            box.addView(Screen.text(this, t("This phone has no file picker.", "Este celular não tem seletor de arquivos."), 15, Screen.RED));
+        }
+    }
+
+    // The keys picked, copied into the app's own folder (a provider's file has no path the preparation can open): as
+    // the launcher tells them apart, prod.keys names header_key, title.keys holds rights ids only. "" or why not.
+    private String copyKeys(List<android.net.Uri> uris) {
+        for (android.net.Uri u : uris) {
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            try (java.io.InputStream in = getContentResolver().openInputStream(u)) {
+                if (in == null) return t("A keys file cannot be read.", "Um arquivo de chaves não pode ser lido.");
+                byte[] buf = new byte[1 << 16];
+                for (int n; (n = in.read(buf)) > 0;) {
+                    b.write(buf, 0, n);
+                    if (b.size() > MAX_KEYS)
+                        return t("That file is too large to be keys: pick prod.keys and title.keys.",
+                                "Esse arquivo é grande demais para ser de chaves: escolha prod.keys e title.keys.");
+                }
+            } catch (Exception e) {
+                return e.toString();
+            }
+            byte[] bytes = b.toByteArray();
+            boolean prod = new String(bytes, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT).contains("header_key");
+            File to = keys(prod), tmp = new File(to.getPath() + ".tmp");
+            try (FileOutputStream o = new FileOutputStream(tmp)) {
+                o.write(bytes);
+            } catch (Exception e) {
+                tmp.delete();
+                return e.toString();
+            }
+            if (!tmp.renameTo(to)) return t("The keys cannot be saved.", "As chaves não podem ser salvas.");
+        }
+        return "";
+    }
+
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PICK_KEYS && result == RESULT_OK && data != null && source != null) {
+            final List<android.net.Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null)
+                for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
+            else if (data.getData() != null)
+                uris.add(data.getData());
+            new Thread(() -> {  // a provider's copy off the main thread
+                final String why = copyKeys(uris);
+                runOnUiThread(() -> {
+                    showForm();
+                    if (!why.isEmpty()) box.addView(Screen.text(this, why, 15, Screen.RED), 3);
+                    check();
+                });
+            }, "keys").start();
+            return;
+        }
         if (result != RESULT_OK || data == null || data.getData() == null || source == null) return;
         String path;
         try {
@@ -383,7 +484,7 @@ public class Prepare extends Activity {
         prefs.edit().putString("source", source).putString("dlc", dlc).putString("out", again ? "" : out)
                 .putBoolean("in_place", inPlace).putBoolean("fps60", fps60).apply();
         StringBuilder r = new StringBuilder();
-        r.append("input=").append(source).append('\n');
+        r.append(inputs());
         if (!dlc.isEmpty()) r.append("dlc=").append(dlc).append('\n');
         r.append("out=").append(inPlace ? "" : out).append('\n');
         r.append("in_place=").append(inPlace ? "1" : "0").append('\n');
@@ -515,7 +616,12 @@ public class Prepare extends Activity {
             final String folder = st.optString("out");
             box = Screen.page(this, t("The game is ready", "O jogo está pronto"));
             box.addView(Screen.text(this, t("Prepared in:", "Preparado em:") + "\n" + folder, 15, Screen.TEXT));
-            box.addView(Screen.text(this, t("The extracted ExeFS and RomFS are no longer needed to play: you can "
+            boolean fromFiles = Home.gameFile(prefs.getString("source", "").split("\n")[0]);
+            box.addView(Screen.text(this, fromFiles
+                    ? t("The game files you picked are no longer needed to play: keep them as your copy of the game.",
+                        "Os arquivos do jogo que você escolheu não são mais necessários para jogar: guarde-os como a "
+                        + "sua cópia do jogo.")
+                    : t("The extracted ExeFS and RomFS are no longer needed to play: you can "
                             + "delete them" + (inPlaceDone(folder) ? ", except the romfs folder inside the game folder."
                             : " to free the space.") ,
                     "O ExeFS e o RomFS extraídos não são mais necessários para jogar: você pode apagá-los"
@@ -634,17 +740,30 @@ public class Prepare extends Activity {
 
     private static final Map<String, String> PT = new HashMap<>();
     static {
-        String extract = " (Ryujinx: clique com o botão direito no jogo, Extract Data; yuzu ou Eden: Dump RomFS, e Dump "
-                + "ExeFS nas configurações de depuração)";
         PT.put("prepare.input.found", "ExeFS: {} · RomFS: {}");
         PT.put("prepare.input.missing", "{} não existe");
         PT.put("prepare.input.not_folder", "{} é um arquivo: escolha a pasta em que o seu emulador extraiu");
-        PT.put("prepare.input.container", "{} é um pacote do jogo (NSP, XCI, NSZ, XCZ ou NCA). O Project Horizons não lê "
-                + "esses arquivos: extraia o ExeFS e o RomFS com o seu emulador" + extract + " e escolha as pastas "
-                + "que ele criou");
-        PT.put("prepare.input.container_ignored", "{} é um pacote do jogo (NSP, XCI, NSZ, XCZ ou NCA): o Project Horizons "
-                + "nunca lê esses arquivos e o deixa onde está. O jogo é preparado só a partir do ExeFS e do RomFS "
-                + "extraídos" + extract);
+        PT.put("prepare.input.container", "{} é um pacote do jogo que o Project Horizons não lê (NSZ, XCZ, uma parte de "
+                + "um XCI dividido, ou um NCA): escolha o próprio NSP ou XCI com as suas chaves, ou as pastas do ExeFS e "
+                + "do RomFS extraídos dele");
+        PT.put("prepare.input.container_ignored", "{} é um pacote do jogo (NSP, XCI, NSZ, XCZ ou NCA) entre os arquivos "
+                + "extraídos: ele não é usado aqui e fica onde está. Para preparar o jogo a partir de um NSP ou XCI, "
+                + "escolha-o como arquivos do jogo, com as suas chaves");
+        PT.put("prepare.input.archive", "{} ({}) tem o jogo ({}), {} atualização(ões) e {} conteúdo(s) adicional(is): "
+                + "eles são desempacotados na pasta do jogo");
+        PT.put("prepare.input.archive_bad", "{} não pode ser lido como um arquivo NX ou NUP: {}");
+        PT.put("prepare.input.archive_no_game", "{} não tem o Animal Crossing: New Horizons (01006F8002326000) nem uma "
+                + "atualização dele");
+        PT.put("prepare.input.archive_others", "{} tem também {} outro(s) título(s): deixados de lado");
+        PT.put("prepare.input.keys_missing", "Arquivos NSP e XCI são criptografados: escolha antes o seu prod.keys "
+                + "(extraído do seu próprio Switch com o Lockpick_RCM)");
+        PT.put("prepare.input.title_keys_missing", "{}: a chave do título dele não está em nenhum ticket dos arquivos "
+                + "escolhidos: escolha também o seu title.keys (extraído com o Lockpick_RCM)");
+        PT.put("prepare.input.package_bad", "Os arquivos NSP e XCI não podem ser lidos: {}");
+        PT.put("prepare.input.package_alone", "{} não é um arquivo NSP nem XCI: escolha os arquivos NSP e XCI sozinhos "
+                + "(pastas e arquivos NX e NUP são preparados sozinhos)");
+        PT.put("prepare.input.archive_alone", "Escolha o arquivo NX ou NUP {} sozinho: ele tem o ExeFS e o RomFS (pastas "
+                + "de conteúdo adicional podem ser adicionadas ao lado)");
         PT.put("prepare.input.layout", "{} não tem um ExeFS (main, sdk, subsdk0, main.npdm), nem um RomFS (Shader, "
                 + "Bcsv, ...), nem as pastas exefs e romfs");
         PT.put("prepare.input.no_exefs", "Nenhum ExeFS foi encontrado: escolha a pasta que tem também o ExeFS "

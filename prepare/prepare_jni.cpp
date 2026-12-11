@@ -12,8 +12,8 @@
 //   status(since)    prep::status() as JSON, with the log lines numbered `since` and after
 //   cancel()         prep::cancel()
 // A request is "key=value" lines: input= (repeated: one folder holding exefs/ and romfs/, or two), dlc= (repeated),
-// out=, in_place=1, platforms= (default android-arm64), fps60=0|1, zig=, zig_lib=, shader_tool=, cache=, log=, and for
-// tests skip_recompile=1 (prepare.h: synthetic modules are no program; the app never sends it).
+// out=, in_place=1, platforms= (default android-arm64), fps60=0|1, zig=, zig_lib=, shader_tool=, cache=, log=,
+// prod_keys= and title_keys= (NSP and XCI inputs: the player's keys files), and for tests skip_recompile=1 (prepare.h: synthetic modules are no program; the app never sends it).
 #include <android/log.h>
 #include <jni.h>
 
@@ -51,7 +51,7 @@ jbyteArray bytes_out(JNIEnv* env, const std::string& s) {
 
 struct Request {
     std::vector<std::string> inputs, dlc;
-    std::string out, platforms = "android-arm64", zig, zig_lib, shader_tool, cache, log;
+    std::string out, platforms = "android-arm64", zig, zig_lib, shader_tool, cache, log, prod_keys, title_keys;
     bool in_place = false, fps60 = true, skip_recompile = false;
 };
 
@@ -77,6 +77,8 @@ Request parse(const std::string& text) {
         else if (k == "shader_tool") r.shader_tool = v;
         else if (k == "cache") r.cache = v;
         else if (k == "log") r.log = v;
+        else if (k == "prod_keys") r.prod_keys = v;
+        else if (k == "title_keys") r.title_keys = v;
         else if (k == "skip_recompile") r.skip_recompile = v == "1";
     }
     return r;
@@ -185,6 +187,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_io_github_projecthorizons_PrepareNa
     const Request r = parse(bytes_in(env, req));
     np::ProbeOptions po;
     po.dlc = r.dlc;
+    po.prod_keys = r.prod_keys, po.title_keys = r.title_keys;
     const np::ProbeResult p = np::probe(r.inputs, po);
     Json j;
     j.boolean("ok", p.ok);
@@ -222,6 +225,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_io_github_projecthorizons_PrepareNati
     o.variant_60fps = r.fps60;
     o.zig = r.zig, o.zig_lib = r.zig_lib, o.shader_tool = r.shader_tool, o.cache = r.cache;
     o.skip_recompile = r.skip_recompile;
+    o.probe.prod_keys = r.prod_keys, o.probe.title_keys = r.title_keys;
     Shared& s = shared();
     std::lock_guard<std::mutex> l(s.m);
     if (!prep::start(o)) return JNI_FALSE;
