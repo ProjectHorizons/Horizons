@@ -58,28 +58,24 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
   Horizons; export for JKSV and Checkpoint; automatic backups and save profiles.
 - **Mods:** RomFS (LayeredFS) mods, NookKit JSON patch mods and Luau script mods ([modkit](modkit/README.md)),
   managed in the launcher.
-- **Online:** Nextendo Online for Dodo Codes ([docs/NEXTENDO.md](docs/NEXTENDO.md)), the self-hostable Rustendo
-  server ([docs/RUSTENDO.md](docs/RUSTENDO.md)) and local play with PCs or a Switch running ldn_mitm
-  ([docs/LOCAL_PLAY.md](docs/LOCAL_PLAY.md)).
+- **Online:** the self-hostable Rustendo server for Dodo Codes ([docs/RUSTENDO.md](docs/RUSTENDO.md)) and local play
+  with PCs or a Switch running ldn_mitm ([docs/LOCAL_PLAY.md](docs/LOCAL_PLAY.md)).
 - **amiibo** through a virtual reader, **DLC** from the game folder's `aoc/`, the island clock from the computer's.
 
-**Online services compared:**
+**Online services on Rustendo:**
 
-| Service | Rustendo | Nextendo Online |
-| --- | :---: | :---: |
-| Account sign-in | ✅ | ✅ |
-| Dodo & Friend visits | ✅ | ✅ |
-| Design uploads & browsing | ✅ User uploads plus 18,000+ imported designs¹ | ✅ User uploads only |
-| Dream visits & uploading | ✅ | ✅ |
-| Slumber islands | ✅ | ❌ Not offered by Nextendo² |
-| Cloud saving | ✅ | ❌ Not offered by Nextendo² |
-| Friend postcards | ✅ | ✅ |
-| Happy Home Network sharing and visiting | ✅ | ✅ |
+| Service| Rustendo |
+| --- | :---: |
+| Account sign-in | ✅ |
+| Dodo & Friend visits | ✅ |
+| Design uploads & browsing | ✅ User uploads plus 18,000+ imported designs¹ |
+| Dream visits & uploading | ✅ |
+| Slumber islands | ✅ |
+| Cloud saving | ✅ |
+| Friend postcards | ✅ |
+| Happy Home Network sharing and visiting | ✅ |
 
 ¹ Imported from the ACNH Pattern Dump Index and, in collaboration with ACPatterns, from ACPatterns.
-
-² The Nextendo Online servers do not provide these services; Project Horizons supports them and they work with
-Rustendo.
 
 ## Status
 
@@ -130,8 +126,7 @@ Press **F1** (controller: **Minus + Plus**) in game for the settings screen.
 | [Playing and settings](docs/PLAYING.md) | Launch presets, the settings screen, `config.ini`, the default keyboard |
 | [Saves](docs/SAVES.md) | Importing, exporting, save profiles and backups |
 | [Languages and mods](docs/MODS.md) | Game languages, the pt-BR fan translation, RomFS, NookKit and Luau mods |
-| [Nextendo Online](docs/NEXTENDO.md) | Dodo Codes and Search for a friend |
-| [Rustendo](docs/RUSTENDO.md) | A self-hostable online server, as an alternative to Nextendo |
+| [Rustendo](docs/RUSTENDO.md) | Dodo Codes, Search for a friend, and a self-hostable online server |
 | [Local play](docs/LOCAL_PLAY.md) | Visits over the local network with PCs or a Switch running ldn_mitm |
 | [Android](docs/ANDROID.md) | The Android app |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Bug reports, Windows Defender, common errors, logs |
