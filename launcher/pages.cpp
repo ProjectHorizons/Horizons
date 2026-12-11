@@ -3978,9 +3978,10 @@ void page_online() {
     heading(tr("tab.online"), nullptr);
     std::string mode = g_game_ini.get("online.mode", "rustendo");
     if (mode != "local" && mode != "nextendo" && mode != "rustendo") mode = "rustendo";
-    choice_row(tr("online.mode"), tr("online.mode.desc"), mode,
-               {{"rustendo", tr("online.mode.rustendo")}, {"nextendo", tr("online.mode.nextendo")},
-                {"local", tr("online.mode.local")}},
+    // Nextendo is unavailable for now: offered only to a player who has it chosen, so they can see it and leave.
+    Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
+    if (mode == "nextendo") modes.insert(modes.begin() + 1, {"nextendo", tr("online.mode.nextendo")});
+    choice_row(tr("online.mode"), tr("online.mode.desc"), mode, modes,
                [](const std::string& v) { save_game_ini("online.mode", v); });
     if (mode != "local") online_server_rows(mode == "rustendo");
     section_line(tr("online.section.local"));
