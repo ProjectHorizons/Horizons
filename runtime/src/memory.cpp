@@ -94,4 +94,11 @@ VmInfo vm_query(uint64_t addr) {
     return {gap_start, gap_end - gap_start, kMemFree, 0};
 }
 
+// Not free is not readable: kMemInaccessible covers host memory reserved but not committed (the gaps memory_init marks,
+// the heap past its size, the kernel region past kernel_alloc), where a read faults. Only read permission says mapped.
+bool vm_readable(uint64_t addr, uint64_t size) {
+    const VmInfo v = vm_query(addr);
+    return (v.perm & 1) && size <= v.addr + v.size - addr;
+}
+
 }  // namespace nx
