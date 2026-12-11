@@ -578,7 +578,7 @@ bool register_discord_url(const std::string& client_id) {
     return set(key, nullptr, L"URL:Run game " + std::wstring(client_id.begin(), client_id.end()) + L" protocol") &&
            set(key, L"URL Protocol", L"") && set(key + L"\\DefaultIcon", nullptr, exe.wstring()) &&
            set(key + L"\\shell\\open\\command", nullptr, command);
-#else
+#elif defined(__linux__)
     const fs::path apps = home() / ".local" / "share" / "applications";
     const fs::path file = apps / "io.github.projecthorizons-discord.desktop";
     const std::string entry = discord_desktop_entry(s8(exe), client_id);
@@ -588,6 +588,8 @@ bool register_discord_url(const std::string& client_id) {
     if (!(std::ofstream(file, std::ios::binary) << entry)) return false;
     run_ok({"update-desktop-database", s8(apps)});
     return run_ok({"xdg-mime", "default", "io.github.projecthorizons-discord.desktop", "x-scheme-handler/discord-" + client_id});
+#else
+    return false;
 #endif
 }
 
