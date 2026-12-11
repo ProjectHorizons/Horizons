@@ -38,7 +38,7 @@ extern const nx::ModuleInfo nx_module_subsdk0;
 namespace nx {
 
 void discord_presence_start();  // discord_presence.cpp
-namespace nextendo {
+namespace rustendo {
 void load_account();
 void presence_start();
 }
@@ -180,9 +180,9 @@ static void nn_main(CPU& c) {
     save_unlink::run_if_requested();  // "Fix Save Linked Account" restarted us: before the game opens the save
     log("entering nnMain");
     // The account before Discord: a game Discord started for a join gets it as soon as it connects (discord_presence.cpp)
-    nextendo::load_account();  // Nextendo OAuth session from nextendo_account.json
+    rustendo::load_account();  // Rustendo OAuth session (rustendo::account_file())
     discord_presence_start();  // [discord] in config.ini; enabled = 0 turns it off
-    nextendo::presence_start();  // POST /api/presence every 60 s while online; nothing when signed out or Local Only
+    rustendo::presence_start();  // POST /api/presence every 60 s while online; nothing when signed out or Local Only
     cpu_profile_register("main");  // NX_CPU_PROFILE (cpu_profile.cpp)
     uint64_t real = 0;
     for (size_t k = 0; k < nx_module_main.symbol_count; k++)

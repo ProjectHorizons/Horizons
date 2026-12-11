@@ -152,8 +152,8 @@ FetchContent_Declare(zstd
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(zstd)
 
-# Mbed TLS (Apache-2.0): the game's nn::ssl connections (NEX, the island services), the signed account id_token for
-# Nextendo Online (docs/NEXTENDO.md), and the AES of NSP and XCI files (prepare/io/package.cpp, the launcher's too).
+# Mbed TLS (Apache-2.0): the game's nn::ssl connections (NEX, the island services) and the AES of NSP and XCI files
+# (prepare/io/package.cpp, the launcher's too).
 # Fetched as a release archive on the first configure.
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)
@@ -194,16 +194,17 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(pad_choice_test tests/pad_choice_test.cpp)
     target_include_directories(pad_choice_test PRIVATE runtime/src)
     add_test(NAME pad_choice COMMAND pad_choice_test)
-    add_executable(nextendo_test tests/nextendo_test.cpp runtime/src/nextendo.cpp runtime/src/rustendo.cpp runtime/src/nextendo_http.cpp)
-    target_compile_definitions(nextendo_test PRIVATE NX_LAUNCHER_UI)
-    target_include_directories(nextendo_test PRIVATE runtime/src)
+    add_executable(rustendo_test tests/rustendo_test.cpp runtime/src/rustendo_client.cpp runtime/src/rustendo.cpp
+        runtime/src/rustendo_http.cpp)
+    target_compile_definitions(rustendo_test PRIVATE NX_LAUNCHER_UI)
+    target_include_directories(rustendo_test PRIVATE runtime/src)
     if(WIN32)
-        target_link_libraries(nextendo_test PRIVATE ws2_32 bcrypt shell32)
+        target_link_libraries(rustendo_test PRIVATE ws2_32 bcrypt shell32)
     else()
         find_package(Threads REQUIRED)
-        target_link_libraries(nextendo_test PRIVATE Threads::Threads)
+        target_link_libraries(rustendo_test PRIVATE Threads::Threads)
     endif()
-    add_test(NAME nextendo COMMAND nextendo_test)
+    add_test(NAME rustendo COMMAND rustendo_test)
     add_executable(driver_trial_test tests/driver_trial_test.cpp launcher/save_log_stub.cpp)
     target_link_libraries(driver_trial_test PRIVATE nx_save_storage)
     add_test(NAME driver_trial COMMAND driver_trial_test)
@@ -571,9 +572,9 @@ set(NX_RUNTIME_SOURCES
     runtime/src/hle_vsock.cpp
     runtime/src/ldn_link.cpp
     runtime/src/ldn_lan.cpp
-    runtime/src/nextendo.cpp
+    runtime/src/rustendo_client.cpp
     runtime/src/rustendo.cpp
-    runtime/src/nextendo_http.cpp
+    runtime/src/rustendo_http.cpp
     runtime/src/hle_audio.cpp
     runtime/src/hle_pl.cpp
     runtime/src/hle_album.cpp
@@ -919,9 +920,9 @@ modkit_embed(acnh modkit_libs.h "struct=${CMAKE_SOURCE_DIR}/modkit/lib/struct.lu
 target_link_libraries(acnh PRIVATE nx_save_storage)
 target_sources(acnh PRIVATE runtime/src/hle_olsc.cpp)  # the Island Backup, kept with the saves (saves.cpp)
 
-# Mbed TLS (fetched above): the game's nn::ssl connections and the Nextendo Online id_token.
-target_sources(acnh PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/nextendo_token.cpp
-    runtime/src/nextendo_status.cpp runtime/src/rustendo_status.cpp runtime/src/save_unlink.cpp)
+# Mbed TLS (fetched above): the game's nn::ssl connections.
+target_sources(acnh PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/rustendo_status.cpp
+    runtime/src/save_unlink.cpp)
 target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
 target_sources(acnh PRIVATE runtime/src/nookkit.cpp runtime/src/byml.cpp runtime/src/online_flows.cpp
     runtime/src/online_join.cpp runtime/src/discord_join.cpp)

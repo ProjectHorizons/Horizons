@@ -40,7 +40,7 @@
 #include "config.h"
 #include "discord_join.h"
 #include "hle_ldn.h"
-#include "nextendo.h"
+#include "rustendo.h"
 #include "ui/i18n.h"
 #include "ui/ui.h"
 #include "platform.h"
@@ -294,7 +294,7 @@ constexpr const char* kLogo = "horizonslogo";
 void on_join(const std::string& event) {
     const std::string secret = discord::json_string(event, "secret").value_or("");
     const OnlineHost h = online_host();
-    switch (discord::check_join(secret, discord::join_network(), nextendo::signed_in(), join_busy(h, ldn_net_up()))) {
+    switch (discord::check_join(secret, discord::join_network(), rustendo::signed_in(), join_busy(h, ldn_net_up()))) {
     case discord::JoinCheck::Ok:
         log("discord: joining a friend's island");
         g_joined = *discord::parse_secret(secret);

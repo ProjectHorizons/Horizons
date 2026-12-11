@@ -28,7 +28,7 @@ input:
 network:
 - changed-files:
   - any-glob-to-any-file: ['runtime/src/*ldn*', 'runtime/src/hle_net.cpp', 'runtime/src/hle_hostnet*', 'runtime/src/hle_ssl.cpp',
-                           'runtime/src/nextendo*', 'runtime/src/mbedtls/**']
+                           'runtime/src/rustendo*', 'runtime/src/mbedtls/**']
 
 launcher:
 - changed-files:

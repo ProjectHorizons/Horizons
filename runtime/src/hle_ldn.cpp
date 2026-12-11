@@ -24,7 +24,7 @@
 #include "hle_hostnet.h"
 #include "hle_ldn.h"
 #include "kernel.h"
-#include "nextendo.h"
+#include "rustendo.h"
 #include "ui/ui.h"
 
 namespace nx {
@@ -47,8 +47,8 @@ const char* state_name(uint32_t s) {
 std::atomic<bool> g_session{false};
 
 bool wanted() {
-    // Local-mode peer visits only (docs/LOCAL_PLAY.md). Nextendo mode uses Nintendo Online → Nextendo instead.
-    return nextendo::ldn_wanted();
+    // Local-mode peer visits only (docs/LOCAL_PLAY.md). Rustendo mode uses Nintendo Online → Rustendo instead.
+    return rustendo::ldn_wanted();
 }
 
 bool enabled() { return g_session; }
