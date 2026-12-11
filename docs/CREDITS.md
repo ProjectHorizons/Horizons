@@ -3,8 +3,8 @@
 ## Credits
 
 - [SirOMGitsYOU](https://github.com/SirOMGitsYOU): creator and maintainer of Project Horizons: amiibo / NFC, time
-  travel, auto-start, the mod manager, NookKit mods, save profiles, Discord Rich Presence, the camera app, Nextendo
-  online, the ultrawide flicker fix, FidelityFX / DLSS on Windows.
+  travel, auto-start, the mod manager, NookKit mods, save profiles, Discord Rich Presence, the camera app, the
+  ultrawide flicker fix, FidelityFX / DLSS on Windows.
 - [Rafacasari](https://github.com/Rafacasari): creator and maintainer of Project Horizons: the release workflow.
 - [Nycolazs](https://github.com/Nycolazs): creator of the forked recomp, Project Dodo: recompilation, runtime,
   launcher and releases.
