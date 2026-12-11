@@ -2,8 +2,8 @@
 # Refuses to let game data, keys or recompiled code into a commit. Run before every push
 # (or install as a hook: ln -s ../../tools/check_no_game_data.sh .git/hooks/pre-commit).
 # Checks the staged files: no private/ or refs/ paths, no dump/key/shader/binary extensions, no binary blobs (the
-# app's icon, an original drawing, and its desktop forms are the only ones allowed), no pictures of the game, no generated
-# recompiler output (function bodies named after guest addresses), no key material.
+# app's icon, an original drawing, its desktop forms and our compiled online flow are the only ones allowed), no pictures
+# of the game, no generated recompiler output (function bodies named after guest addresses), no key material.
 # With a commit range (tools/check_no_game_data.sh <base>...HEAD, as .github/workflows/tests.yml runs it): the files
 # that range adds or changes instead.
 cd "$(git rev-parse --show-toplevel)" || exit 1
@@ -25,6 +25,7 @@ while IFS= read -r f; do
     android/res/mipmap-*/*.png) continue ;;  # the launcher icon (the emblem, tools/make_emblem.py)
     assets/projecthorizons.png|assets/projecthorizons.ico|assets/projecthorizons.icns) continue ;;  # the same
     assets/icons/*.png|assets/ui_icons/*.png) continue ;;  # our own drawings (docs/UI_DESIGN.md)
+    acnh/eventflow/ph_online.bfevfl) continue ;;  # our own flow, compiled from PH_Online.evfl beside it
   esac
   if [ "$(head -c 8000 "$f" | LC_ALL=C tr -d '\000' | wc -c)" -ne "$(head -c 8000 "$f" | wc -c)" ]; then
     echo "BLOCKED (binary content): $f"; bad=1; continue
