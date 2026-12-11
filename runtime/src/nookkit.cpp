@@ -31,6 +31,7 @@
 //   { "file": "Param/NpcHouse/wol13.byml", "archive": "StaticParam", "data": { ...the whole file as plain JSON... } }
 // An integer is an Int (an Int64 past 32 bits), a number with a point or an exponent a Float.
 #include "nookkit.h"
+#include "online_flows.h"
 #include "json.h"
 #include "zip.h"
 
@@ -1348,11 +1349,15 @@ int load_patches(const char* kind, Set& set) {
     return read;
 }
 
+}  // namespace
+
 // What a file that grew from `before` to `after` bytes adds to its ResourceSizeTable entry: whole blocks of the
 // largest load alignment (0x2000, archives), at least what any smaller alignment needs.
 void grew(std::map<std::string, int64_t>& growth, const std::string& name, size_t before, size_t after) {
     if (after > before) growth[name] = int64_t((after - before + 0x1FFF) & ~size_t(0x1FFF));
 }
+
+namespace {
 
 void install_bcsv(std::map<std::string, int64_t>& growth) {
     nookkit::BcsvPatches patches;
@@ -1450,6 +1455,7 @@ void install_messages(std::map<std::string, int64_t>& growth) {
 
 void install() {
     std::map<std::string, int64_t> growth;  // RSTB name -> bytes to add
+    install_online_flows(growth);
     install_messages(growth);
     install_bcsv(growth);
     install_pack(growth);

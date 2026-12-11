@@ -17,6 +17,9 @@ std::vector<std::string> romfs_mod_roots();
 // ResourceSizeTable raised to fit them where resource_sizes_hooked is not set). Once, when the RomFS mounts; nothing when no mod has patches.
 void nookkit_install();
 
+// Records in `growth` (ResourceSizeTable name -> bytes to add) a served file that grew from `before` to `after` bytes
+void grew(std::map<std::string, int64_t>& growth, const std::string& name, size_t before, size_t after);
+
 namespace nookkit {
 
 // ---- NookKit/Message: MSBT messages ------------------------------------------------------------------------------
