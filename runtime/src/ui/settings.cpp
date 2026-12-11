@@ -1112,6 +1112,7 @@ void page_online() {
                                         : p == OnlineProblem::Peer ? "online.error.peer"
                                                                    : "online.error.other"));
         }
+        row("online.auto_open", "online.auto_open.desc", [&](float w) { toggle("online.auto_open", false, w); });
         const std::string sdesc = status_text();  // asks whichever server is chosen
         row("online.server", sdesc.c_str(), [&](float w) {
             if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"), ImVec2(w, 0)))
@@ -1868,6 +1869,12 @@ void presence_section() {
     if (g_friends_view || g_fix_link_view) return;  // page_online showed a view of its own
     section("tab.discord");
     row("discord.presence", "discord.presence.desc", [&](float w) { toggle("discord.enabled", true, w); });
+    row("discord.join", "discord.join.desc", [&](float w) {
+        combo("discord.join", "private",
+              {{"private", tr("discord.join.private")}, {"invite", tr("discord.join.invite")},
+               {"public", tr("discord.join.public")}},
+              w);
+    });
 #endif
 }
 
