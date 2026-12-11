@@ -26,24 +26,32 @@ namespace {
 std::atomic<uint32_t> g_online_host{0};
 std::atomic<int> g_ms{kPingNotVisiting};
 
-// One echo to `ip` (host byte order): the round trip in ms, or kPingNoAnswer.
+// One echo to `ip` (host byte order): the round trip in ms, or kPingNoAnswer with why in `why` (for the log: the
+// platform's status or error number, 0 for a timeout).
 #if defined(_WIN32)
-int icmp_echo(uint32_t ip, int timeout_ms) {
+int icmp_echo(uint32_t ip, int timeout_ms, unsigned& why) {
     static const HANDLE h = IcmpCreateFile();
+    why = GetLastError();
     if (h == INVALID_HANDLE_VALUE) return kPingNoAnswer;
     char data[16] = "ProjectHorizons";
     alignas(ICMP_ECHO_REPLY) char reply[sizeof(ICMP_ECHO_REPLY) + sizeof data + 8];
-    if (!IcmpSendEcho(h, htonl(ip), data, WORD(sizeof data), nullptr, reply, DWORD(sizeof reply), DWORD(timeout_ms)))
+    if (!IcmpSendEcho(h, htonl(ip), data, WORD(sizeof data), nullptr, reply, DWORD(sizeof reply), DWORD(timeout_ms))) {
+        why = GetLastError();
+        if (why == IP_REQ_TIMED_OUT) why = 0;
         return kPingNoAnswer;
+    }
     const auto* r = reinterpret_cast<const ICMP_ECHO_REPLY*>(reply);
+    why = r->Status == IP_REQ_TIMED_OUT ? 0 : r->Status;
     return r->Status == IP_SUCCESS ? int(r->RoundTripTime) : kPingNoAnswer;
 }
 #else
 // An unprivileged ICMP socket (Linux: net.ipv4.ping_group_range, which Android opens to apps; macOS). Linux hands back
 // the ICMP message alone and sets the identifier itself; macOS includes the IP header.
-int icmp_echo(uint32_t ip, int timeout_ms) {
+int icmp_echo(uint32_t ip, int timeout_ms, unsigned& why) {
+    why = 0;
     const sock_t s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
     if (s == kBadSock) {
+        why = unsigned(errno);
         static std::once_flag once;
         std::call_once(once, [] { log("ping: no ICMP socket (errno %d): the ping overlay shows no reading", errno); });
         return kPingNoAnswer;
@@ -61,7 +69,9 @@ int icmp_echo(uint32_t ip, int timeout_ms) {
     using clock = std::chrono::steady_clock;
     const auto start = clock::now(), deadline = start + std::chrono::milliseconds(timeout_ms);
     int result = kPingNoAnswer;
-    if (::sendto(s, pkt, sizeof pkt, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == ssize_t(sizeof pkt)) {
+    if (::sendto(s, pkt, sizeof pkt, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) != ssize_t(sizeof pkt)) {
+        why = unsigned(errno);
+    } else {
         for (auto now = start; now < deadline && result == kPingNoAnswer; now = clock::now()) {
             pollfd p{s, POLLIN, 0};
             const int wait = int(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count()) + 1;
@@ -81,6 +91,20 @@ int icmp_echo(uint32_t ip, int timeout_ms) {
 }
 #endif
 
+// Each change between answers and no answer, with the host's network (its address without the last part: the log
+// is shared in reports, and the network says whether it is the host's router, a LAN or a relay).
+void log_outcome(uint32_t ip, int ms, unsigned why) {
+    static uint32_t last_ip = 0;
+    static int last = 0;  // 1 answers, -1 no answer
+    const int now = ms >= 0 ? 1 : -1;
+    if (ip == last_ip && now == last) return;
+    last_ip = ip, last = now;
+    const unsigned a = ip >> 24, b = ip >> 16 & 0xFF, c = ip >> 8 & 0xFF;
+    if (ms >= 0) log("ping: the host on %u.%u.%u.x answers: %d ms", a, b, c, ms);
+    else if (why) log("ping: no answer from the host on %u.%u.%u.x (error %u)", a, b, c, why);
+    else log("ping: no answer from the host on %u.%u.%u.x within 1 s: it or its router drops pings", a, b, c);
+}
+
 void ping_thread() {
     for (;;) {
         const auto start = std::chrono::steady_clock::now();
@@ -88,7 +112,8 @@ void ping_thread() {
         if (config_show_ping()) {
             uint32_t ip = g_online_host.load();
             if (!ip) ip = ldn_visited_host_ip();
-            if (ip) ms = icmp_echo(ip, 1000);
+            unsigned why = 0;
+            if (ip) ms = icmp_echo(ip, 1000, why), log_outcome(ip, ms, why);
         }
         g_ms = ms;
         std::this_thread::sleep_until(start + std::chrono::seconds(1));
