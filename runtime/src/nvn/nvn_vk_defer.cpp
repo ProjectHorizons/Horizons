@@ -109,7 +109,10 @@ void recorder() {
             tail += h->size;
             g_tail.store(tail, std::memory_order_release);
         }
-        g_cv.notify_all();  // a drain may be waiting
+        // A drain may be waiting. The lock orders the tail before its check: between its check and its wait, a
+        // notify without the lock was lost and the drain slept out its timeout (1 ms with the timer's resolution).
+        { std::lock_guard lk(g_lock); }
+        g_cv.notify_all();
     }
 }
 
