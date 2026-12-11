@@ -8,7 +8,7 @@
 //
 // config.ini, [discord]: enabled (default 1; the settings' Discord page, applied within 2 s), client_id (the
 // Application ID of a Discord application, default ACNHRecomp's: its name is what Discord shows), island (the island's
-// name; else the save's), hemisphere (north / south), large_image (default kEmblem) and the small images winter,
+// name; else the save's), hemisphere (north / south), large_image (default kLogo) and the small images winter,
 // spring, summer, autumn (defaults: those names): Rich Presence art assets of that application, or image URLs.
 // trace = 1 logs the models that set the place to <data root>/discord_trace.txt. The texts are in the settings screen's
 // language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within 20 s. join (private, invite or
@@ -285,9 +285,9 @@ std::string activity_json(const Settings& s, int64_t start) {
     return j + "}";
 }
 
-// The project's emblem, which Discord fetches (tools/make_emblem.py writes it).
-constexpr const char* kEmblem =
-    "https://raw.githubusercontent.com/ProjectHorizons/Horizons/main/assets/projecthorizons.png";
+// The project's logo, a Rich Presence art asset of the Project Horizons application: Discord serves it itself, where an
+// image URL went through its media proxy, which kept an old copy for a while.
+constexpr const char* kLogo = "horizonslogo";
 
 // A friend's Join on Discord (ACTIVITY_JOIN): the Dodo Code goes to the game (acnh/online.cpp), which flies when the
 // player is free; a join that can't be made here says why
@@ -405,7 +405,7 @@ void discord_presence_start() {
     s.client_id = config_get("discord.client_id", "1578181248260505620");  // the Project Horizons Discord application
     if (s.client_id.empty()) return;
     s.island = config_get("discord.island");  // else the save's landname.dat (island_name)
-    s.large_image = config_get("discord.large_image", kEmblem);
+    s.large_image = config_get("discord.large_image", kLogo);
     std::string hemi = config_get("discord.hemisphere", "north");
     s.south = hemi == "south" || hemi == "sud";
     g_place_trace = config_get_bool("discord.trace", false);
