@@ -20,9 +20,9 @@ add_executable(projecthorizons_launcher WIN32
     launcher/main.cpp launcher/pages.cpp launcher/files.cpp launcher/ini.cpp launcher/pipeline.cpp launcher/desktop.cpp
     launcher/cpu_check.cpp launcher/prepare_job.cpp
     runtime/src/ldn_lan.cpp
-    runtime/src/nextendo.cpp
+    runtime/src/rustendo_client.cpp
     runtime/src/rustendo.cpp
-    runtime/src/nextendo_http.cpp
+    runtime/src/rustendo_http.cpp
     launcher/save_log_stub.cpp
     runtime/src/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
@@ -60,7 +60,7 @@ foreach(t projecthorizons_launcher nx_save_storage nx_mod_manager)
 endforeach()
 target_link_libraries(projecthorizons_launcher PRIVATE SDL3::SDL3 Threads::Threads nx_save_storage nx_mod_manager)
 if(WIN32)
-    target_link_libraries(projecthorizons_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt advapi32)  # desktop + Nextendo PKCE
+    target_link_libraries(projecthorizons_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt advapi32)  # desktop + Rustendo PKCE
 endif()
 # A release build (.github/workflows/build.yml) names its version: git describe would give the previous tag when the
 # packages are built before the release's tag exists.

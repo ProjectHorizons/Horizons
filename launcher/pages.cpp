@@ -20,7 +20,6 @@
 #include "brand.h"
 #include "launcher.h"
 #include "ldn_lan.h"
-#include "nextendo.h"
 #include "rustendo.h"
 #include "prepare_job.h"
 #include "archive.h"
@@ -3894,67 +3893,44 @@ void actions_settings() {
 
 // ---- online: local play over the network (ldn_mitm's protocol), the same settings as the game's Online page ------
 
-// Rustendo: the account (browser sign-in); signed out, under it the live server or a custom one (domain + IP).
-// The chosen online server (Nextendo, or Rustendo's), as the settings screen's Online page: the account, signed in or
-// not, and Rustendo's own server when the player runs or picks one.
-void online_server_rows(bool rustendo) {
-    nx::nextendo::set_data_root(g_build.data);
-    nx::nextendo::set_mode_override(rustendo ? "rustendo" : "nextendo");
+// Rustendo: the account (browser sign-in); signed out, under it the live server or a custom one (domain + IP), as
+// the settings screen's Online page.
+void online_server_rows() {
+    nx::rustendo::set_data_root(g_build.data);
+    nx::rustendo::set_mode_override("rustendo");
     bool custom = g_game_ini.get("online.rustendo.custom", "0") == "1";
-    if (rustendo) {
-        nx::rustendo::set_api_override(g_game_ini.get("online.rustendo_api", ""));
-        nx::rustendo::set_custom_override(custom);
-    } else {
-        nx::nextendo::set_client_id_override(g_game_ini.get("online.nextendo.client_id", ""));
-    }
+    nx::rustendo::set_api_override(g_game_ini.get("online.rustendo_api", ""));
+    nx::rustendo::set_custom_override(custom);
     const BuildContents& c = contents();  // cached: not a scan of the game folder every frame
-    if (!c.version.empty()) nx::nextendo::set_game_version(c.version);
+    if (!c.version.empty()) nx::rustendo::set_game_version(c.version);
     static double account_read = -1.0;  // the account file again once a second (a sign-in elsewhere shows up)
     if (const double now = ImGui::GetTime(); account_read < 0.0 || now - account_read >= 1.0)
-        account_read = now, nx::nextendo::load_account();
-    section_line(tr(rustendo ? "online.section.rustendo" : "online.section.nextendo"));
-    if (!nx::nextendo::version_ok_for_nextendo()) {
-        text_small(tr("online.nextendo.need_303"));
+        account_read = now, nx::rustendo::load_account();
+    section_line(tr("online.section.rustendo"));
+    if (!nx::rustendo::version_ok_for_online()) {
+        text_small(tr("online.rustendo.need_303"));
         return;
     }
-    const char* account = tr(rustendo ? "online.rustendo.account" : "online.nextendo.account");
-    const char* requirements = tr(rustendo ? "online.rustendo.requirements" : "online.nextendo.requirements");
-    const std::string error = nx::nextendo::last_error();
-    const auto acc = nx::nextendo::account();
+    const char* account = tr("online.rustendo.account");
+    const char* requirements = tr("online.rustendo.requirements");
+    const std::string error = nx::rustendo::last_error();
+    const auto acc = nx::rustendo::account();
     if (acc.signed_in) {
-        std::string desc = trf("online.nextendo.signed_in", acc.username);
-        if (!acc.friend_code.empty()) desc += "\n" + trf("online.nextendo.friend_code", acc.friend_code);
+        std::string desc = trf("online.rustendo.signed_in", acc.username);
+        if (!acc.friend_code.empty()) desc += "\n" + trf("online.rustendo.friend_code", acc.friend_code);
         desc += std::string("\n") + requirements;
         if (!error.empty()) desc += "\n" + error;
-        if (button_row(account, desc.c_str(), tr("online.nextendo.sign_out"))) {
-            nx::nextendo::sign_out();
-            toast(tr("online.nextendo.sign_out"));
+        if (button_row(account, desc.c_str(), tr("online.rustendo.sign_out"))) {
+            nx::rustendo::sign_out();
+            toast(tr("online.rustendo.sign_out"));
         }
         return;
     }
-    std::string desc = rustendo ? requirements : std::string(tr("online.nextendo.desc")) + "\n" + requirements;
-    std::string cid = g_game_ini.get("online.nextendo.client_id", "");
-    if (cid.empty()) cid = nx::nextendo::client_id();
-    const bool need_cid = !rustendo && cid.empty();
-    if (need_cid) desc += std::string("\n") + tr("online.nextendo.need_client_id");
+    std::string desc = requirements;
     if (!error.empty()) desc += "\n" + error;
-    const bool busy = nx::nextendo::sign_in_busy();
-    if (button_row(account, desc.c_str(),
-                   tr(busy ? "online.nextendo.signing_in" : rustendo ? "online.rustendo.sign_in" : "online.nextendo.sign_in"),
-                   !busy))
-        nx::nextendo::sign_in_start();
-    if (need_cid) {
-        static char client_id[128] = {};
-        static bool loaded = false;
-        if (!loaded) {
-            loaded = true;
-            std::snprintf(client_id, sizeof client_id, "%s", g_game_ini.get("online.nextendo.client_id").c_str());
-        }
-        if (field_row(tr("online.nextendo.client_id"), nullptr, "##nx_client", "online.nextendo.client_id", client_id,
-                      sizeof client_id))
-            nx::nextendo::set_client_id_override(client_id);
-    }
-    if (!rustendo) return;
+    const bool busy = nx::rustendo::sign_in_busy();
+    if (button_row(account, desc.c_str(), tr(busy ? "online.rustendo.signing_in" : "online.rustendo.sign_in"), !busy))
+        nx::rustendo::sign_in_start();
     if (on_off_row(tr("online.rustendo.custom"), tr("online.rustendo.custom.desc"), &custom))
         save_game_ini("online.rustendo.custom", custom ? "1" : "0");
     if (!custom) return;
@@ -3978,13 +3954,14 @@ void online_server_rows(bool rustendo) {
 void page_online() {
     heading(tr("tab.online"), nullptr);
     std::string mode = g_game_ini.get("online.mode", "rustendo");
-    if (mode != "local" && mode != "nextendo" && mode != "rustendo") mode = "rustendo";
-    // Nextendo is unavailable for now: offered only to a player who has it chosen, so they can see it and leave.
-    Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
-    if (mode == "nextendo") modes.insert(modes.begin() + 1, {"nextendo", tr("online.mode.nextendo")});
+    if (mode != "local") mode = "rustendo";  // a former "nextendo" too (rustendo_client.cpp mode())
+    const Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
     choice_row(tr("online.mode"), tr("online.mode.desc"), mode, modes,
                [](const std::string& v) { save_game_ini("online.mode", v); });
-    if (mode != "local") online_server_rows(mode == "rustendo");
+    bool ping = g_game_ini.get("online.show_ping", "0") == "1";
+    if (on_off_row(tr("online.show_ping"), tr("online.show_ping.desc"), &ping))
+        save_game_ini("online.show_ping", ping ? "1" : "0");
+    if (mode != "local") online_server_rows();
     section_line(tr("online.section.local"));
     bool on = g_game_ini.get("online.enabled", "0") == "1";
     if (on_off_row(tr("online.enabled"), tr("online.enabled.desc"), &on)) save_game_ini("online.enabled", on ? "1" : "0");

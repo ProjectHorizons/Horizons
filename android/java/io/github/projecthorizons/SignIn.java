@@ -1,4 +1,5 @@
-// Nextendo's sign-in page inside the app (nextendo.cpp sign_in_start, started by platform_android.cpp open_sign_in).
+// Rustendo's sign-in page inside the app (rustendo_client.cpp sign_in_start, started by platform_android.cpp
+// open_sign_in).
 // In the phone's browser the game goes to the background, where Android may freeze or end it, and the page's last
 // step, the redirect to the game's listener on 127.0.0.1, finds nobody there. Here the app stays in front: the page
 // loads in a WebView, its redirect loads here too (res/xml/network_security_config.xml allows plain HTTP to 127.0.0.1
@@ -118,7 +119,7 @@ public class SignIn extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(16), dp(4), dp(8), dp(4));
         TextView title = new TextView(this);
-        title.setText("Nextendo");
+        title.setText("Rustendo");
         title.setTextColor(Color.WHITE);
         title.setTextSize(18);
         bar.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));

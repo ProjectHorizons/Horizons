@@ -5,13 +5,12 @@
 #include <string>
 
 #include "discord_join.h"
-#include "nextendo.h"
 #include "rustendo.h"
 
 namespace nx {
-static nextendo::Mode g_mode = nextendo::Mode::Rustendo;
+static rustendo::Mode g_mode = rustendo::Mode::Rustendo;
 static bool g_custom = false;
-nextendo::Mode nextendo::mode() { return g_mode; }
+rustendo::Mode rustendo::mode() { return g_mode; }
 bool rustendo::custom() { return g_custom; }
 std::string rustendo::api() { return g_custom ? "http://127.0.0.1:8090/" : "https://rustendo.network"; }
 }  // namespace nx
@@ -52,11 +51,9 @@ static void secret_rejects() {
 }
 
 static void join_network_by_mode() {
-    g_mode = nextendo::Mode::Local;
+    g_mode = rustendo::Mode::Local;
     CHECK(discord::join_network().empty());
-    g_mode = nextendo::Mode::Nextendo;
-    CHECK(discord::join_network() == "nextendo");
-    g_mode = nextendo::Mode::Rustendo, g_custom = false;
+    g_mode = rustendo::Mode::Rustendo, g_custom = false;
     CHECK(discord::join_network() == "rustendo");
     g_custom = true;
     CHECK(discord::join_network() == "rustendo@127.0.0.1:8090");
@@ -88,9 +85,9 @@ static void party_id_not_derived() {
 }
 
 static void party_invite() {
-    const std::string j = discord::party_json(hosting(), "invite", "nextendo");
+    const std::string j = discord::party_json(hosting(), "invite", "rustendo");
     CHECK(j.find("\"privacy\":0") != std::string::npos);
-    CHECK(j.find("\"join\":\"ph1:" + discord::party_id("nextendo", "4BYHL") + ":nextendo:4BYHL\"") != std::string::npos);
+    CHECK(j.find("\"join\":\"ph1:" + discord::party_id("rustendo", "4BYHL") + ":rustendo:4BYHL\"") != std::string::npos);
 }
 
 static void party_not_hosting_empty() {

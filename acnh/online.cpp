@@ -15,9 +15,9 @@
 #include "config.h"
 #include "hle_ldn.h"
 #include "mods.h"
-#include "nextendo.h"
 #include "online_flows.h"
 #include "online_join.h"
+#include "rustendo.h"
 
 namespace nx {
 
@@ -152,7 +152,7 @@ void auto_open(CPU& c, const OnlineHost& h) {
     static std::chrono::steady_clock::time_point since{};
     if (done) return;
     if (!config_get_int("online.auto_open", 0) || join_busy(h, ldn_net_up()) || online_join_pending() ||
-        !online_flows_served() || !nextendo::online_services_active() || !free_on_island(c)) {
+        !online_flows_served() || !rustendo::online_services_active() || !free_on_island(c)) {
         since = {};
         return;
     }

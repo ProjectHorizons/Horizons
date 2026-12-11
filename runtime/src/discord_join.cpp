@@ -6,7 +6,6 @@
 #include <mutex>
 #include <random>
 
-#include "nextendo.h"
 #include "rustendo.h"
 
 namespace nx::discord {
@@ -30,6 +29,7 @@ bool party_ok(std::string_view p) {  // what party_id makes
 }
 
 bool network_ok(std::string_view n) {
+    // "nextendo": an older build's secret, read so that the join is refused as another network's
     if (n == "nextendo" || n == "rustendo") return true;
     if (n.substr(0, 9) != "rustendo@" || n.size() == 9) return false;
     for (char c : n.substr(9))
@@ -42,11 +42,7 @@ bool network_ok(std::string_view n) {
 }  // namespace
 
 std::string join_network() {
-    switch (nextendo::mode()) {
-    case nextendo::Mode::Local: return {};
-    case nextendo::Mode::Nextendo: return "nextendo";
-    case nextendo::Mode::Rustendo: break;
-    }
+    if (rustendo::mode() == rustendo::Mode::Local) return {};
     if (!rustendo::custom()) return "rustendo";
     std::string host = rustendo::api();  // http(s)://host[:port][/...]
     if (size_t scheme = host.find("://"); scheme != std::string::npos) host.erase(0, scheme + 3);

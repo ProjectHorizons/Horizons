@@ -41,7 +41,7 @@ as a party. **Who can join** (Settings > Online, under Discord) decides who gets
 default), friends you invite (Invite only) or your friends (Public). A friend who clicks Join flies to your island
 straight away: from their island once nothing else is going on (outdoors, no menu or talk open), or from the title
 screen with Continue, without loading their own island first. If their game is closed, Discord starts it through the
-launcher. Both of you need the same online service (Nextendo, Rustendo or the same custom Rustendo server) and to be
+launcher. Both of you need the same online service (Rustendo, or the same custom Rustendo server) and to be
 signed in; otherwise the game says why.
 
 **Open my island automatically** (Settings > Online) opens your gate to anyone with the Dodo Code once your island has
