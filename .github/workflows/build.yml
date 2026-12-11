@@ -31,6 +31,7 @@ env:
   SDL3: "3.4.16"          # as tools/setup_acnh.py
   VK_HEADERS: "1.4.357"   # as tools/setup_acnh.py
   DOTNET: "10.0.x"        # the shader tool (tools/build_shader_tool.py: tools/shader_tool, NativeAOT)
+  CCACHE: "4.13.6"        # Windows (the ccache step): the version ccache-action@v1.2 would install
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
 
 jobs:
@@ -96,6 +97,14 @@ jobs:
         with:
           path: private/release/zig-*
           key: zig-${{ runner.os }}-${{ hashFiles('tools/fetch_zig.py') }}
+      # ccache on the PATH, so the action below uses it: its own install unpacks with unzip, which Git for Windows no
+      # longer ships (hendrikmuhs/ccache-action#487)
+      - name: ccache
+        run: |
+          T=$(cygpath -u "$RUNNER_TEMP")
+          curl -fsSL -o "$T/ccache.zip" "https://github.com/ccache/ccache/releases/download/v$CCACHE/ccache-$CCACHE-windows-x86_64.zip"
+          7z x -bso0 -o"$RUNNER_TEMP" "$RUNNER_TEMP/ccache.zip"
+          echo "$RUNNER_TEMP\\ccache-$CCACHE-windows-x86_64" >> "$GITHUB_PATH"
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ github.job }}
