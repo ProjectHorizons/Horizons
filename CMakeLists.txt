@@ -289,6 +289,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(online_join_test tests/online_join_test.cpp runtime/src/online_join.cpp)
     target_include_directories(online_join_test PRIVATE runtime/src)
     add_test(NAME online_join COMMAND online_join_test)
+    add_executable(discord_join_test tests/discord_join_test.cpp runtime/src/discord_join.cpp)
+    target_include_directories(discord_join_test PRIVATE runtime/src)
+    add_test(NAME discord_join COMMAND discord_join_test)
     add_executable(tiling_test tests/tiling_test.cpp runtime/src/nvn/nvn_tiling.cpp)
     target_include_directories(tiling_test PRIVATE runtime/src/nvn)
     add_test(NAME tiling COMMAND tiling_test --selftest)
@@ -915,7 +918,7 @@ target_sources(acnh PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp run
     runtime/src/nextendo_status.cpp runtime/src/rustendo_status.cpp runtime/src/save_unlink.cpp)
 target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
 target_sources(acnh PRIVATE runtime/src/nookkit.cpp runtime/src/byml.cpp runtime/src/online_flows.cpp
-    runtime/src/online_join.cpp)
+    runtime/src/online_join.cpp runtime/src/discord_join.cpp)
 target_include_directories(acnh PRIVATE "${NX_GEN_INC}")  # online_flow.inc
 target_link_libraries(acnh PRIVATE libzstd_static)
 if(WIN32)

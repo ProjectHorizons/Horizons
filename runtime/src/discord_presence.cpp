@@ -11,7 +11,8 @@
 // name; else the save's), hemisphere (north / south), large_image (default kEmblem) and the small images winter,
 // spring, summer, autumn (defaults: those names): Rich Presence art assets of that application, or image URLs.
 // trace = 1 logs the models that set the place to <data root>/discord_trace.txt. The texts are in the settings screen's
-// language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within 20 s.
+// language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within 20 s. join (private, invite or
+// public): who can join the player's island from Discord while its gate is open (discord_join.h).
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -37,6 +38,7 @@
 #include <nx/runtime.h>
 
 #include "config.h"
+#include "discord_join.h"
 #include "hle_ldn.h"
 #include "ui/i18n.h"
 #include "platform.h"
@@ -250,16 +252,18 @@ std::string activity_json(const Settings& s, int64_t start) {
     const std::string named = island.empty() ? std::string(tr("discord.no_island")) : island;
     const std::string visited = ldn_visited_island();
     const char* at = place();
+    const OnlineHost online = online_host();
     const bool title = !at || std::strcmp(at, "discord.title") == 0;
     const bool dream = at && std::strcmp(at, "discord.dream") == 0;
     // details: what the player is doing; state: the room they are in, else the season and the time of day
     // shortcut: the dreamed island's name is not read (no Dream Suite online here), add it once dreams load.
-    std::string details = !visited.empty() ? trf("discord.visiting", visited)
+    std::string details = online.visiting  ? std::string(tr("discord.visiting_online"))
+                          : !visited.empty() ? trf("discord.visiting", visited)
                           : title          ? trf("discord.title", named)
                           : dream          ? std::string(tr("discord.dream"))
                                            : trf("discord.home", named);
     const std::string season = tr((std::string("discord.") + m.season).c_str());
-    const bool room = at && !title && !dream && visited.empty() && std::strcmp(at, "discord.island") != 0;
+    const bool room = at && !title && !dream && visited.empty() && !online.visiting && std::strcmp(at, "discord.island") != 0;
     std::string j = "{\"timestamps\":{\"start\":" + std::to_string(start) + "}";
     j += ",\"details\":\"" + escaped(details) + "\"";
     j += ",\"state\":\"" + escaped(room ? std::string(tr(at)) : season + " · " + tr(m.day)) + "\"";
@@ -268,8 +272,10 @@ std::string activity_json(const Settings& s, int64_t start) {
          escaped(island.empty() ? std::string("Animal Crossing: New Horizons") : trf("discord.island_title", island)) +
          "\"";
     j += ",\"small_image\":\"" + escaped(config_get(std::string("discord.") + m.season, m.season)) +
-         "\",\"small_text\":\"" + escaped(season) + "\"}}";
-    return j;
+         "\",\"small_text\":\"" + escaped(season) + "\"}";
+    // While the gate is open to anyone with the Dodo Code: a party, and the secret Discord gives friends who join
+    j += discord::party_json(online, config_get("discord.join", "private"), discord::join_network());
+    return j + "}";
 }
 
 // The project's emblem, which Discord fetches (tools/make_emblem.py writes it).
