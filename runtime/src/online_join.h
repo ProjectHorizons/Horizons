@@ -12,7 +12,7 @@ struct OnlineHost {
     bool hosting = false;   // the player's gate is open, by Dodo Code
     bool visiting = false;  // the player is on someone else's island
     int gate = 0, members = 0, max = 0;
-    std::string code;  // the Dodo Code while hosting
+    std::string code;  // the Dodo Code while hosting or visiting
 };
 
 // The player is in a session a join must leave alone: hosting or visiting online, or in Local Play (local_play:

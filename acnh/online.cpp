@@ -32,7 +32,8 @@ constexpr uint64_t kNet = 0x527d558;          // NetSingleton*
 constexpr uint64_t kGrowUpHold = 0x59ed670;  // GrowUpHold*: the selector's first check (growup_selector)
 constexpr uint64_t kGateOpen = 0x4ac1240;     // a pointer to the gate's flags: +8 bit 0 set once OpenVillageGate ran
 // The Dodo Code of the session hosted or searched: 'XXXXX' until the gate opens (main+1c4c290), then the server's code
-// (main+1c54ad0). The message tag that shows it reads it here (main+1acc990).
+// (main+1c54ad0); a search copies the code searched in (main+1c4c4e0). The message tag that shows it reads it here
+// (main+1acc990).
 constexpr uint64_t kDodoCode = 0x526d370;     // sead::WBufferedSafeString
 constexpr uint64_t kStageName = 0x54cdaf8;    // sead::SafeString
 constexpr uint64_t kStageHash = 0x54cdaf0;    // u32, of the stage's name
@@ -109,7 +110,7 @@ OnlineHost read_host() {
     // 8, or 12 in a Switch 2 Edition session: where the game keeps that choice is not known, so more than 8 tells it
     h.max = h.members > 8 ? 12 : 8;
     const auto* code = as<sead::WBufferedSafeString>(main_base() + kDodoCode);
-    if (h.hosting && code->string_top)
+    if ((h.hosting || h.visiting) && code->string_top)
         for (int k = 0; k < code->capacity - 1 && code->string_top[k]; k++) h.code += char(code->string_top[k]);
     if (h.code == "XXXXX") h.code.clear();
     return h;

@@ -1,5 +1,6 @@
-// Discord join (runtime/src/discord_join.cpp): the secret carries the online network and the Dodo Code and is read back
-// strictly; a party is published only while the gate is open to anyone with the code and joining is allowed.
+// Discord join (runtime/src/discord_join.cpp): the secret carries the party, the online network and the Dodo Code and is
+// read back strictly; a party is published only while the gate is open to anyone with the code and joining is allowed,
+// and by a player who joined through it while they visit that island.
 #include <cstdio>
 #include <string>
 
@@ -18,6 +19,7 @@ std::string rustendo::api() { return g_custom ? "http://127.0.0.1:8090/" : "http
 using namespace nx;
 
 static int failures = 0;
+#define P "0123456789abcdef"  // a party id, as party_id makes them
 #define CHECK(c) ((c) ? void() : void((std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c), failures++)))
 
 static OnlineHost hosting(const char* code = "4BYHL", int gate = 4) {
@@ -28,20 +30,24 @@ static OnlineHost hosting(const char* code = "4BYHL", int gate = 4) {
 
 static void secret_round_trip() {
     for (const char* network : {"nextendo", "rustendo", "rustendo@127.0.0.1:8090"}) {
-        const auto s = discord::parse_secret(discord::make_secret(network, "4BYHL"));
-        CHECK(s && s->network == network && s->code == "4BYHL");
+        const auto s = discord::parse_secret(discord::make_secret(P, network, "4BYHL"));
+        CHECK(s && s->party == P && s->network == network && s->code == "4BYHL");
     }
 }
 
 static void secret_rejects() {
-    CHECK(!discord::parse_secret("ph2:rustendo:4BYHL"));
-    CHECK(!discord::parse_secret("ph1:rustendo:4byhl"));
-    CHECK(!discord::parse_secret("ph1:rustendo:4BYH"));
-    CHECK(!discord::parse_secret("ph1:rustendo:4BYHLX"));
-    CHECK(!discord::parse_secret("ph1:dodo:4BYHL"));
-    CHECK(!discord::parse_secret("ph1:rustendo@:4BYHL"));
-    CHECK(!discord::parse_secret("ph1:rustendo@a b:4BYHL"));
-    CHECK(!discord::parse_secret("ph1:rustendo@" + std::string(120, 'a') + ":4BYHL"));
+    CHECK(!discord::parse_secret("ph2:" P ":rustendo:4BYHL"));
+    CHECK(!discord::parse_secret("ph1:rustendo:4BYHL"));  // no party
+    CHECK(!discord::parse_secret("ph1:0123456789abcde:rustendo:4BYHL"));
+    CHECK(!discord::parse_secret("ph1:0123456789ABCDEF:rustendo:4BYHL"));
+    CHECK(!discord::parse_secret("ph1:" P ":4BYHL"));
+    CHECK(!discord::parse_secret("ph1:" P ":rustendo:4byhl"));
+    CHECK(!discord::parse_secret("ph1:" P ":rustendo:4BYH"));
+    CHECK(!discord::parse_secret("ph1:" P ":rustendo:4BYHLX"));
+    CHECK(!discord::parse_secret("ph1:" P ":dodo:4BYHL"));
+    CHECK(!discord::parse_secret("ph1:" P ":rustendo@:4BYHL"));
+    CHECK(!discord::parse_secret("ph1:" P ":rustendo@a b:4BYHL"));
+    CHECK(!discord::parse_secret("ph1:" P ":rustendo@" + std::string(110, 'a') + ":4BYHL"));
     CHECK(!discord::parse_secret(""));
 }
 
@@ -65,8 +71,8 @@ static void party_public() {
     const std::string j = discord::party_json(hosting(), "public", "rustendo");
     CHECK(j.find("\"size\":[2,8]") != std::string::npos);
     CHECK(j.find("\"privacy\":1") != std::string::npos);
-    CHECK(j.find("\"join\":\"ph1:rustendo:4BYHL\"") != std::string::npos);
     const std::string id = discord::party_id("rustendo", "4BYHL");
+    CHECK(j.find("\"join\":\"ph1:" + id + ":rustendo:4BYHL\"") != std::string::npos);
     CHECK(id.size() == 16 && id.find("4BYHL") == std::string::npos);
     CHECK(j.find("\"id\":\"" + id + "\"") != std::string::npos);
     CHECK(discord::party_id("rustendo", "4BYHM") != id);
@@ -83,7 +89,7 @@ static void party_id_not_derived() {
 static void party_invite() {
     const std::string j = discord::party_json(hosting(), "invite", "nextendo");
     CHECK(j.find("\"privacy\":0") != std::string::npos);
-    CHECK(j.find("\"join\":\"ph1:nextendo:4BYHL\"") != std::string::npos);
+    CHECK(j.find("\"join\":\"ph1:" + discord::party_id("nextendo", "4BYHL") + ":nextendo:4BYHL\"") != std::string::npos);
 }
 
 static void party_not_hosting_empty() {
@@ -98,9 +104,22 @@ static void party_code_placeholder_empty() {
     CHECK(discord::party_json(hosting(""), "public", "rustendo").empty());
 }
 
+// Who joined through Discord shows the host's party while on that island: Discord puts them on the same card
+static void visitor_party() {
+    OnlineHost h;
+    h.visiting = true, h.members = 3, h.max = 8, h.code = "4BYHL";
+    const discord::Secret joined{P, "rustendo", "4BYHL"};
+    const std::string j = discord::visitor_party_json(h, joined);
+    CHECK(j == ",\"party\":{\"id\":\"" P "\",\"size\":[3,8]}");
+    h.code = "4BYHM";  // another island
+    CHECK(discord::visitor_party_json(h, joined).empty());
+    h.code = "4BYHL", h.visiting = false;
+    CHECK(discord::visitor_party_json(h, joined).empty());
+}
+
 static void json_string_basic() {
-    const char* j = R"({"cmd":"DISPATCH","data":{"secret":"ph1:rustendo:4BYHL"},"evt":"ACTIVITY_JOIN"})";
-    CHECK(discord::json_string(j, "secret") == "ph1:rustendo:4BYHL");
+    const char* j = R"({"cmd":"DISPATCH","data":{"secret":"ph1:)" P R"(:rustendo:4BYHL"},"evt":"ACTIVITY_JOIN"})";
+    CHECK(discord::json_string(j, "secret") == "ph1:" P ":rustendo:4BYHL");
     CHECK(discord::json_string(j, "evt") == "ACTIVITY_JOIN");
     CHECK(!discord::json_string(j, "nonce"));
     CHECK(!discord::json_string(R"({"secret":12})", "secret"));
@@ -114,27 +133,27 @@ static void json_string_escapes() {
 }
 
 static void join_check_ok() {
-    CHECK(discord::check_join("ph1:rustendo:4BYHL", "rustendo", true, false) == discord::JoinCheck::Ok);
+    CHECK(discord::check_join("ph1:" P ":rustendo:4BYHL", "rustendo", true, false) == discord::JoinCheck::Ok);
 }
 
 static void join_check_mismatch() {
-    CHECK(discord::check_join("ph1:rustendo:4BYHL", "nextendo", true, false) == discord::JoinCheck::OtherNetwork);
-    CHECK(discord::check_join("ph1:rustendo@a.example:4BYHL", "rustendo@b.example", true, false) ==
+    CHECK(discord::check_join("ph1:" P ":rustendo:4BYHL", "nextendo", true, false) == discord::JoinCheck::OtherNetwork);
+    CHECK(discord::check_join("ph1:" P ":rustendo@a.example:4BYHL", "rustendo@b.example", true, false) ==
           discord::JoinCheck::OtherNetwork);
-    CHECK(discord::check_join("ph1:rustendo:4BYHL", "", true, false) == discord::JoinCheck::OtherNetwork);
-    CHECK(discord::check_join("ph1:rustendo:4byhl", "rustendo", true, false) == discord::JoinCheck::BadSecret);
+    CHECK(discord::check_join("ph1:" P ":rustendo:4BYHL", "", true, false) == discord::JoinCheck::OtherNetwork);
+    CHECK(discord::check_join("ph1:" P ":rustendo:4byhl", "rustendo", true, false) == discord::JoinCheck::BadSecret);
 }
 
 static void join_check_signed_out() {
-    CHECK(discord::check_join("ph1:rustendo:4BYHL", "rustendo", false, false) == discord::JoinCheck::SignedOut);
+    CHECK(discord::check_join("ph1:" P ":rustendo:4BYHL", "rustendo", false, false) == discord::JoinCheck::SignedOut);
 }
 
 static void join_refused_while_hosting() {
-    CHECK(discord::check_join("ph1:rustendo:4BYHL", "rustendo", true, true) == discord::JoinCheck::Busy);
+    CHECK(discord::check_join("ph1:" P ":rustendo:4BYHL", "rustendo", true, true) == discord::JoinCheck::Busy);
 }
 
 static void join_event_only_dispatch() {
-    CHECK(discord::is_join_event(R"({"cmd":"DISPATCH","data":{"secret":"ph1:rustendo:4BYHL"},"evt":"ACTIVITY_JOIN"})"));
+    CHECK(discord::is_join_event(R"({"cmd":"DISPATCH","data":{"secret":"ph1:)" P R"(:rustendo:4BYHL"},"evt":"ACTIVITY_JOIN"})"));
     CHECK(!discord::is_join_event(R"({"cmd":"SUBSCRIBE","data":{"evt":"ACTIVITY_JOIN"},"evt":null,"nonce":"2"})"));
     CHECK(!discord::is_join_event(R"({"cmd":"DISPATCH","data":{},"evt":"READY"})"));
 }
@@ -157,6 +176,7 @@ int main() {
     party_invite();
     party_not_hosting_empty();
     party_code_placeholder_empty();
+    visitor_party();
     if (!failures) std::printf("discord_join: ok\n");
     return failures != 0;
 }

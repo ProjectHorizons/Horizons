@@ -248,6 +248,10 @@ std::string island_name(const Settings& s) {
     return name;
 }
 
+// The last join Discord gave and the game took on (on_join): its party is shown while on that island. Read and written
+// on Discord's thread only.
+discord::Secret g_joined;
+
 std::string activity_json(const Settings& s, int64_t start) {
     const Moment m = moment(s.south);
     const std::string island = island_name(s);
@@ -277,6 +281,7 @@ std::string activity_json(const Settings& s, int64_t start) {
          "\",\"small_text\":\"" + escaped(season) + "\"}";
     // While the gate is open to anyone with the Dodo Code: a party, and the secret Discord gives friends who join
     j += discord::party_json(online, config_get("discord.join", "private"), discord::join_network());
+    j += discord::visitor_party_json(online, g_joined);  // the host's party, on their island
     return j + "}";
 }
 
@@ -292,7 +297,8 @@ void on_join(const std::string& event) {
     switch (discord::check_join(secret, discord::join_network(), nextendo::signed_in(), join_busy(h, ldn_net_up()))) {
     case discord::JoinCheck::Ok:
         log("discord: joining a friend's island");
-        online_post_join(discord::parse_secret(secret)->code);
+        g_joined = *discord::parse_secret(secret);
+        online_post_join(g_joined.code);
         return;
     case discord::JoinCheck::BadSecret: log("discord: a join with a secret not ours"); return;
     case discord::JoinCheck::OtherNetwork:

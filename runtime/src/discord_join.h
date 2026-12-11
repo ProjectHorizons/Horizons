@@ -1,5 +1,6 @@
 // Joining a friend's island from Discord: the join secret a host's activity carries and its party. The secret is
-// "ph1:<network>:<Dodo Code>", so a joiner on another online service is told instead of searching in vain.
+// "ph1:<party id>:<network>:<Dodo Code>": a joiner on another online service is told instead of searching in vain, and
+// one who joined shows the host's party while on the island.
 #pragma once
 
 #include <optional>
@@ -16,9 +17,9 @@ constexpr const char* kClientId = "1578181248260505620";  // the Project Horizon
 // play, where there is none
 std::string join_network();
 
-std::string make_secret(const std::string& network, const std::string& code);
+std::string make_secret(const std::string& party, const std::string& network, const std::string& code);
 struct Secret {
-    std::string network, code;
+    std::string party, network, code;
 };
 std::optional<Secret> parse_secret(std::string_view s);  // what make_secret writes, nothing else
 
@@ -27,6 +28,10 @@ std::string party_id(const std::string& network, const std::string& code);  // r
 // The activity's ,"party":{...},"secrets":{...} while the gate is open to anyone with the Dodo Code and `privacy`
 // (discord.join: private, invite or public) lets people join; else ""
 std::string party_json(const OnlineHost& h, const std::string& privacy, const std::string& network);
+
+// The activity's ,"party":{...} of a player who joined through `joined` while they visit that island (by its Dodo
+// Code): Discord shows them on the host's card. Else "".
+std::string visitor_party_json(const OnlineHost& h, const Secret& joined);
 
 // The first "key":"value" of a JSON text, unescaped (\uXXXX in the Basic Multilingual Plane, as UTF-8)
 std::optional<std::string> json_string(std::string_view json, std::string_view key);
