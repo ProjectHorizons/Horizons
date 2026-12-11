@@ -60,7 +60,7 @@ foreach(t projecthorizons_launcher nx_save_storage nx_mod_manager)
 endforeach()
 target_link_libraries(projecthorizons_launcher PRIVATE SDL3::SDL3 Threads::Threads nx_save_storage nx_mod_manager)
 if(WIN32)
-    target_link_libraries(projecthorizons_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt)  # desktop + Nextendo PKCE
+    target_link_libraries(projecthorizons_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt advapi32)  # desktop + Nextendo PKCE
 endif()
 # A release build (.github/workflows/build.yml) names its version: git describe would give the previous tag when the
 # packages are built before the release's tag exists.

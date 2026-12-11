@@ -34,7 +34,7 @@ namespace launcher {
 
 // ---- pages (pages.cpp) ----------------------------------------------------------------------------------------
 
-void pages_init(SDL_Window* window);
+void pages_init(SDL_Window* window, bool discord_join = false);  // discord_join: Play pressed for a Discord join
 // One frame of the current page inside an ImGui frame; false once the launcher should exit (the game started).
 // fonts.icons: Lucide (nullptr: the drawn ones).
 bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts);
