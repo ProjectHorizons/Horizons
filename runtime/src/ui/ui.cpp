@@ -510,7 +510,7 @@ void draw_fps_overlay(float scale) {
 // The round trip to the visited island's host (host_ping.h), as the FPS counter and under it when that is shown too.
 void draw_ping_overlay(float scale, int ms, bool below_fps) {
     char text[32];
-    if (ms >= 0) std::snprintf(text, sizeof text, "%d ms", ms);
+    if (ms >= 0) std::snprintf(text, sizeof text, host_ping_near() ? "~%d ms" : "%d ms", ms);  // ~: a router near it
     else std::snprintf(text, sizeof text, "- ms");  // the host's router does not answer ICMP
     const ImVec2 ts = ImGui::CalcTextSize(text);
     const ImVec2 pad(10.0f * scale, 5.0f * scale);

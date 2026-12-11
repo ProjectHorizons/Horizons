@@ -166,7 +166,7 @@ const Entry kEn[] = {
     {"online.auto_open.desc", "Once your island has loaded, open your gate to anyone with the Dodo Code, as Orville does. Once per start of the game."},
     {"online.enabled", "Local play over the network (ldn_mitm)"},
     {"online.show_ping", "Show ping"},
-    {"online.show_ping.desc", "While you visit an island (online or Local Play), the round trip to its host shows in the corner, like the FPS counter. It is pinged directly: \"- ms\" when its router doesn't answer pings."},
+    {"online.show_ping.desc", "While you visit an island (online or Local Play), the round trip to its host shows in the corner, like the FPS counter. It is pinged directly; \"~\" marks the last router before a host that doesn't answer pings, and \"- ms\" means none does."},
     {"online.enabled.desc", "At the airport, Local Play reaches islands on your network: other computers running this, or a Switch with ldn_mitm. Over the internet, use a virtual LAN (ZeroTier, Tailscale). Applies when you next talk to Orville."},
     {"online.address", "Your address"},
     {"online.address.desc", "This computer's address on your local network. On a virtual LAN, give your friend the address its app shows instead (Tailscale: 100.x.y.z)."},

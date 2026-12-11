@@ -13,6 +13,8 @@ void host_ping_set_online_host(uint32_t ip);  // host byte order; 0: not visitin
 constexpr int kPingNotVisiting = -2, kPingNoAnswer = -1;
 // Milliseconds of the last echo, or one of the two above. Starts the pinging thread on its first call.
 int host_ping_ms();
+// The reading is the last router before the host, which drops pings itself (host_ping.cpp find_last_hop).
+bool host_ping_near();
 
 bool config_show_ping();  // online.show_ping, read live
 
