@@ -41,13 +41,13 @@ import java.util.regex.Pattern;
 import static io.github.projecthorizons.Screen.t;
 
 public class Prepare extends Activity {
-    private static final int PICK_OUT = 1, PICK_DLC = 2, ASK_NOTIFY = 3, PICK_KEYS = 4;
+    private static final int PICK_OUT = 1, PICK_DLC = 2, ASK_NOTIFY = 3, PICK_KEYS = 4, PICK_DLC_FILES = 5;
     private static final long MAX_KEYS = 1L << 20;  // a title.keys is a few KB
     private static final String GAME_NAME = "Project Horizons Game";
     private static final String[] STAGES = {"check", "exefs", "recompile", "shaders", "packs", "compile", "finish"};
 
     private SharedPreferences prefs;
-    private String source, out, dlc = "";  // source: a folder, or game files one a line
+    private String source, out, dlc = "";  // source: a folder, or game files one a line; dlc: one a line
     private boolean inPlace, fps60 = true, again;
     private JSONObject probe;  // the last check of the files (null while it runs)
     private long logNext;
@@ -187,9 +187,15 @@ public class Prepare extends Activity {
         return r.toString();
     }
 
+    private String addons() {
+        StringBuilder r = new StringBuilder();
+        for (String d : dlc.split("\n")) if (!d.isEmpty()) r.append("dlc=").append(d).append('\n');
+        return r.toString();
+    }
+
     private void check() {
         probe = null;
-        final String req = inputs() + (dlc.isEmpty() ? "" : "dlc=" + dlc + "\n");
+        final String req = inputs() + addons();
         new Thread(() -> {
             final JSONObject p = PrepareNative.probe(req);
             runOnUiThread(() -> {
@@ -240,7 +246,7 @@ public class Prepare extends Activity {
                     + t("Dumped from your own Switch with Lockpick_RCM. Both can be picked at once.",
                     "Extraídas do seu próprio Switch com o Lockpick_RCM. As duas podem ser escolhidas juntas."), 14, Screen.TEXT));
             box.addView(Screen.button(this, t("Choose your keys (prod.keys, title.keys)", "Escolher as suas chaves (prod.keys, title.keys)"),
-                    Screen.WHITE, v -> pickKeys()));
+                    Screen.WHITE, v -> pickFiles(PICK_KEYS)));
         }
         if (probe == null) {
             box.addView(Screen.text(this, t("Checking the files (on a phone this can take a minute)...",
@@ -253,7 +259,10 @@ public class Prepare extends Activity {
         if (!again) {
             box.addView(Screen.heading(this, t("Add-on (optional)", "Conteúdo adicional (opcional)")));
             box.addView(Screen.text(this, dlc.isEmpty()
-                    ? files()
+                    ? packages()
+                      ? t("Happy Home Paradise: its NSP or XCI file, picked here or with the game's files.",
+                          "Happy Home Paradise: o arquivo NSP ou XCI dele, escolhido aqui ou junto com os arquivos do jogo.")
+                      : files()
                       ? t("Happy Home Paradise: one in the files picked is found on its own; else the RomFS of the "
                           + "add-on, extracted with your emulator.",
                           "Happy Home Paradise: um nos arquivos escolhidos é encontrado sozinho; senão, o RomFS do "
@@ -263,10 +272,13 @@ public class Prepare extends Activity {
                         "Happy Home Paradise: o RomFS do conteúdo adicional, extraído como o do jogo. Uma pasta aoc "
                         + "ao lado de exefs e romfs é encontrada sozinha.")
                     : dlc, 14, Screen.TEXT));
-            box.addView(Screen.button(this, dlc.isEmpty() ? t("Choose the add-on's folder", "Escolher a pasta do conteúdo adicional")
-                                                          : t("No add-on", "Sem conteúdo adicional"), Screen.WHITE, v -> {
+            box.addView(Screen.button(this, !dlc.isEmpty() ? t("No add-on", "Sem conteúdo adicional")
+                    : packages() ? t("Choose the add-on's files", "Escolher os arquivos do conteúdo adicional")
+                    : t("Choose the add-on's folder", "Escolher a pasta do conteúdo adicional"), Screen.WHITE, v -> {
                 if (dlc.isEmpty()) {
-                    pick(PICK_DLC);
+                    // NSP and XCI games take their add-ons as files too (inputs.cpp: one archive of them all)
+                    if (packages()) pickFiles(PICK_DLC_FILES);
+                    else pick(PICK_DLC);
                 } else {
                     dlc = "";
                     showForm();
@@ -382,11 +394,11 @@ public class Prepare extends Activity {
         }
     }
 
-    private void pickKeys() {
+    private void pickFiles(int request) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
-            startActivityForResult(i, PICK_KEYS);
+            startActivityForResult(i, request);
         } catch (Exception e) {
             box.addView(Screen.text(this, t("This phone has no file picker.", "Este celular não tem seletor de arquivos."), 15, Screen.RED));
         }
@@ -426,12 +438,34 @@ public class Prepare extends Activity {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == PICK_KEYS && result == RESULT_OK && data != null && source != null) {
+        if ((request == PICK_KEYS || request == PICK_DLC_FILES) && result == RESULT_OK && data != null && source != null) {
             final List<android.net.Uri> uris = new ArrayList<>();
             if (data.getClipData() != null)
                 for (int k = 0; k < data.getClipData().getItemCount(); k++) uris.add(data.getClipData().getItemAt(k).getUri());
             else if (data.getData() != null)
                 uris.add(data.getData());
+            if (request == PICK_DLC_FILES) {
+                StringBuilder d = new StringBuilder();
+                String why = "";
+                for (android.net.Uri u : uris) {
+                    String p = Picker.pathOfDocument(u), n = p == null ? "" : p.toLowerCase(Locale.ROOT);
+                    if (p == null) {
+                        why = t("The add-on's files must be on the phone's storage or the memory card.",
+                                "Os arquivos do conteúdo adicional precisam estar no armazenamento do celular ou no "
+                                + "cartão de memória.");
+                    } else if (!n.endsWith(".nsp") && !n.endsWith(".xci")) {
+                        why = new File(p).getName() + t(" is not an NSP or XCI file.", " não é um arquivo NSP ou XCI.");
+                    } else {
+                        if (d.length() > 0) d.append('\n');
+                        d.append(p);
+                    }
+                }
+                if (why.isEmpty()) dlc = d.toString();
+                showForm();
+                if (!why.isEmpty()) box.addView(Screen.text(this, why, 15, Screen.RED), 3);
+                else check();
+                return;
+            }
             new Thread(() -> {  // a provider's copy off the main thread
                 final String why = copyKeys(uris);
                 runOnUiThread(() -> {
@@ -485,7 +519,7 @@ public class Prepare extends Activity {
                 .putBoolean("in_place", inPlace).putBoolean("fps60", fps60).apply();
         StringBuilder r = new StringBuilder();
         r.append(inputs());
-        if (!dlc.isEmpty()) r.append("dlc=").append(dlc).append('\n');
+        r.append(addons());
         r.append("out=").append(inPlace ? "" : out).append('\n');
         r.append("in_place=").append(inPlace ? "1" : "0").append('\n');
         r.append("platforms=android-arm64\n");
