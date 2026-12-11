@@ -27,13 +27,11 @@ std::atomic<uint32_t> g_online_host{0};
 std::atomic<int> g_ms{kPingNotVisiting};
 std::atomic<bool> g_near{false};
 
-// One echo to `ip` (host byte order). `ms`: the round trip, or kPingNoAnswer with `why` (for the log: the platform's
-// status or error number, 0 for a timeout). With `ttl` (0: the system's), a router on the way may answer instead,
-// that the packet's time to live ran out: `hop`.
+// One echo to `ip` (host byte order). `ms`: the round trip, or kPingNoAnswer. With `ttl` (0: the system's), a router
+// on the way may answer instead, that the packet's time to live ran out: `hop`.
 struct Echo {
     int ms = kPingNoAnswer;
     bool hop = false;
-    unsigned why = 0;
 };
 
 #if defined(_WIN32)
@@ -42,22 +40,17 @@ constexpr bool kHopProbes = true;
 Echo icmp_echo(uint32_t ip, int timeout_ms, int ttl = 0) {
     static const HANDLE h = IcmpCreateFile();
     Echo e;
-    if (h == INVALID_HANDLE_VALUE) return e.why = GetLastError(), e;
+    if (h == INVALID_HANDLE_VALUE) return e;
     char data[16] = "ProjectHorizons";
     alignas(ICMP_ECHO_REPLY) char reply[sizeof(ICMP_ECHO_REPLY) + sizeof data + 8];
     IP_OPTION_INFORMATION opt{};
     opt.Ttl = UCHAR(ttl);
     if (!IcmpSendEcho(h, htonl(ip), data, WORD(sizeof data), ttl ? &opt : nullptr, reply, DWORD(sizeof reply),
-                      DWORD(timeout_ms))) {
-        e.why = GetLastError();
-        if (e.why == IP_REQ_TIMED_OUT) e.why = 0;
+                      DWORD(timeout_ms)))
         return e;
-    }
     const auto* r = reinterpret_cast<const ICMP_ECHO_REPLY*>(reply);
     if (r->Status == IP_SUCCESS || r->Status == IP_TTL_EXPIRED_TRANSIT)
         e.ms = int(r->RoundTripTime), e.hop = r->Status == IP_TTL_EXPIRED_TRANSIT;
-    else
-        e.why = r->Status == IP_REQ_TIMED_OUT ? 0 : r->Status;
     return e;
 }
 #else
@@ -69,11 +62,9 @@ constexpr bool kHopProbes = false;
 
 Echo icmp_echo(uint32_t ip, int timeout_ms, int = 0) {
     Echo e;
-    unsigned& why = e.why;
     int& result = e.ms;
     const sock_t s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
     if (s == kBadSock) {
-        why = unsigned(errno);
         static std::once_flag once;
         std::call_once(once, [] { log("ping: no ICMP socket (errno %d): the ping overlay shows no reading", errno); });
         return e;
@@ -90,9 +81,7 @@ Echo icmp_echo(uint32_t ip, int timeout_ms, int = 0) {
     to.sin_addr.s_addr = htonl(ip);
     using clock = std::chrono::steady_clock;
     const auto start = clock::now(), deadline = start + std::chrono::milliseconds(timeout_ms);
-    if (::sendto(s, pkt, sizeof pkt, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) != ssize_t(sizeof pkt)) {
-        why = unsigned(errno);
-    } else {
+    if (::sendto(s, pkt, sizeof pkt, 0, reinterpret_cast<sockaddr*>(&to), sizeof to) == ssize_t(sizeof pkt)) {
         for (auto now = start; now < deadline && result == kPingNoAnswer; now = clock::now()) {
             pollfd p{s, POLLIN, 0};
             const int wait = int(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count()) + 1;
@@ -111,20 +100,6 @@ Echo icmp_echo(uint32_t ip, int timeout_ms, int = 0) {
     return e;
 }
 #endif
-
-// Each change between answers and no answer, with the host's network (its address without the last part: the log
-// is shared in reports, and the network says whether it is the host's router, a LAN or a relay).
-void log_outcome(uint32_t ip, int ms, unsigned why) {
-    static uint32_t last_ip = 0;
-    static int last = 0;  // 1 answers, -1 no answer
-    const int now = ms >= 0 ? 1 : -1;
-    if (ip == last_ip && now == last) return;
-    last_ip = ip, last = now;
-    const unsigned a = ip >> 24, b = ip >> 16 & 0xFF, c = ip >> 8 & 0xFF;
-    if (ms >= 0) log("ping: the host on %u.%u.%u.x answers: %d ms", a, b, c, ms);
-    else if (why) log("ping: no answer from the host on %u.%u.%u.x (error %u)", a, b, c, why);
-    else log("ping: no answer from the host on %u.%u.%u.x within 1 s: it or its router drops pings", a, b, c);
-}
 
 // For a host that drops pings (Windows Firewall does by default, as do many home routers): the farthest router on the
 // way to it that answers when an echo's time to live runs out there, as traceroute finds it. Its round trip is the
@@ -157,18 +132,11 @@ void ping_thread() {
         if (ip) {
             // The host itself first, and again every 10 s while a router stands in: it may start answering.
             Echo e;
-            if (!hop_ttl || tick % 10 == 0) e = icmp_echo(ip, 1000), log_outcome(ip, e.ms, e.why);
+            if (!hop_ttl || tick % 10 == 0) e = icmp_echo(ip, 1000);
             if (e.ms >= 0 && !e.hop) {
                 ms = e.ms, hop_ttl = 0;
             } else if (kHopProbes) {
-                if (!hop_ttl && !searched) {
-                    hop_ttl = find_last_hop(ip), searched = true;
-                    const unsigned a = ip >> 24, b = ip >> 16 & 0xFF, c = ip >> 8 & 0xFF;
-                    if (hop_ttl)
-                        log("ping: the host drops pings: showing the last router before %u.%u.%u.x (%d hops)", a, b, c,
-                            hop_ttl);
-                    else log("ping: no router on the way to %u.%u.%u.x answers either", a, b, c);
-                }
+                if (!hop_ttl && !searched) hop_ttl = find_last_hop(ip), searched = true;
                 if (hop_ttl) {
                     const Echo h = icmp_echo(ip, 1000, hop_ttl);
                     ms = h.ms, via_router = true;
