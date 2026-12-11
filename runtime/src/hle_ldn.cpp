@@ -476,6 +476,11 @@ std::string ldn_visited_island() {
     return g_state == StationConnected ? ldn_island_name(g_info) : std::string();
 }
 
+uint32_t ldn_visited_host_ip() {
+    std::lock_guard lk(g_lock);
+    return g_state == StationConnected ? g_info.ldn.nodes[0].ipv4_address : 0;
+}
+
 bool ldn_enabled() { return g_session; }
 
 bool ldn_net_up() { return g_own_ip != 0; }

@@ -3958,6 +3958,9 @@ void page_online() {
     const Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
     choice_row(tr("online.mode"), tr("online.mode.desc"), mode, modes,
                [](const std::string& v) { save_game_ini("online.mode", v); });
+    bool ping = g_game_ini.get("online.show_ping", "0") == "1";
+    if (on_off_row(tr("online.show_ping"), tr("online.show_ping.desc"), &ping))
+        save_game_ini("online.show_ping", ping ? "1" : "0");
     if (mode != "local") online_server_rows();
     section_line(tr("online.section.local"));
     bool on = g_game_ini.get("online.enabled", "0") == "1";

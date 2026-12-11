@@ -38,7 +38,9 @@
 
 #include "config.h"
 #include "hle_hostnet.h"
+#include "host_ping.h"
 #include "ldn_net.h"
+#include "nex_watch.h"
 #include "rustendo.h"
 #include "online_diag.h"
 #include "platform.h"
@@ -162,6 +164,7 @@ struct Conn {
     bool game_api = false;        // the game itself named its API server (not a name found from the address)
     int trace = 0;                // its entry in g_conn_trace, 0 before the first handshake call
     std::vector<uint8_t> peeked;  // plaintext Peek took off the TLS layer, handed out first by Read
+    NexWatch nex{host_ping_set_online_host};  // the island host this player joins, for the ping overlay
     const char* alpn_list[2] = {"http/1.1", nullptr};
 
     Conn() {
@@ -364,6 +367,7 @@ int tls_read(Conn& c, uint8_t* buf, size_t n) {
             trace_end(c, "read error " + tls_error(r));  // here for Peek too
         if (r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) return 0;
         if (r > 0) {
+            c.nex.received(buf, size_t(r));
             int status;
             std::string request;
             {
@@ -442,6 +446,7 @@ void ConnectionDestroy(CPU& c) {
     if (conn) {
         trace_end(*conn, "closed by the game");
         note_unanswered(*conn);
+        conn->nex.closed();
     }
     if (conn && conn->handshaken) mbedtls_ssl_close_notify(&conn->ssl);
     st<uint64_t>(obj, 0);
@@ -587,6 +592,7 @@ void Write(CPU& c) {
         return void(c.x[0] = map_error(r));
     }
     if (r > 0) {
+        k.nex.sent(buf, size_t(r));
         // The word only where it is the kind of request: the game's server, and no request, now or before this one,
         // that was sent while another waited (these bytes could be its body, and its answer taken for this one's).
         std::lock_guard lk(g_conn_trace_mu);

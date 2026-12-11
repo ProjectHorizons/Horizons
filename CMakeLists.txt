@@ -205,6 +205,9 @@ if(NX_TESTS AND NOT ANDROID)
         target_link_libraries(rustendo_test PRIVATE Threads::Threads)
     endif()
     add_test(NAME rustendo COMMAND rustendo_test)
+    add_executable(nex_watch_test tests/nex_watch_test.cpp runtime/src/nex_watch.cpp)
+    target_include_directories(nex_watch_test PRIVATE runtime/src)
+    add_test(NAME nex_watch COMMAND nex_watch_test)
     add_executable(driver_trial_test tests/driver_trial_test.cpp launcher/save_log_stub.cpp)
     target_link_libraries(driver_trial_test PRIVATE nx_save_storage)
     add_test(NAME driver_trial COMMAND driver_trial_test)
@@ -922,7 +925,7 @@ target_sources(acnh PRIVATE runtime/src/hle_olsc.cpp)  # the Island Backup, kept
 
 # Mbed TLS (fetched above): the game's nn::ssl connections.
 target_sources(acnh PRIVATE runtime/src/hle_ssl.cpp runtime/src/hle_npns.cpp runtime/src/rustendo_status.cpp
-    runtime/src/save_unlink.cpp)
+    runtime/src/save_unlink.cpp runtime/src/nex_watch.cpp runtime/src/host_ping.cpp)
 target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
 target_sources(acnh PRIVATE runtime/src/nookkit.cpp runtime/src/byml.cpp runtime/src/online_flows.cpp
     runtime/src/online_join.cpp runtime/src/discord_join.cpp)

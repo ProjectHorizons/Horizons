@@ -1048,6 +1048,7 @@ void page_online() {
         page_nav_item();
 #endif
     });
+    row("online.show_ping", tr("online.show_ping.desc"), [&](float w) { toggle("online.show_ping", false, w); });
     if (rustendo) {
         section("online.section.rustendo");
         if (!nxo::version_ok_for_online()) {
