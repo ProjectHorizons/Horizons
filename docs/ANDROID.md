@@ -7,23 +7,27 @@ on the island the game holds a steady 30 frames a second at 900 rendered rows, u
 
 The app holds **nothing of the game**: it is the runtime and the tools that prepare the game (about 95 MB), the same
 for everyone, and the releases of this repository carry it ready to install. The game itself comes from **your own
-copy**: the ExeFS and RomFS you extract from it with your emulator, from which the phone (or a computer) recompiles
+copy**: the ExeFS and RomFS you extract from it with your emulator, or its NX, NUP, NSP or XCI files, from which the phone (or a computer) recompiles
 the game and prepares a *game folder*: the recompiled code as `game/android-arm64/libacnh_game.so`, the RomFS as
 `romfs.pak`, the shaders as `spirv.pak`. When the app opens it asks for that folder, checks it and starts the game;
-next time it starts right away. That folder (and the `libacnh_game.so` in it) must not be shared. No keys, NSP or
-XCI are ever used.
+next time it starts right away. That folder (and the `libacnh_game.so` in it) must not be shared. NSP and XCI files
+are read with the keys you dumped from your own Switch (Lockpick_RCM's `prod.keys`, and `title.keys` when a file has
+no ticket); nothing is downloaded.
 
 ## On the phone (the release)
 
 1. With your emulator, extract the ExeFS and the RomFS of your own copy of the game, with update 3.0.3 (Ryujinx:
    right-click the game, *Extract Data* > *ExeFS*, then *RomFS*; yuzu or Eden: *Dump RomFS*, and *Dump ExeFS* in the
    debug settings), into one folder as `exefs/` and `romfs/`; the add-on (Happy Home Paradise), extracted the same
-   way, as `aoc/1000/` beside them or picked on the phone.
-2. Copy that folder to the phone (about 11 GB; e.g. to `ACNH` on the memory card).
+   way, as `aoc/1000/` beside them or picked on the phone. Or skip the extraction: your NX or NUP file, or the NSP or
+   XCI files of the game and its update 3.0.3 (and the add-on), are prepared as they are.
+2. Copy that folder (or those files) to the phone (about 11 GB; e.g. to `ACNH` on the memory card).
 3. Install `ProjectHorizons-<version>-android.apk` from the
    [releases](https://github.com/ProjectHorizons/Horizons/releases), open **Project Horizons**, choose *Choose the game folder*
-   and pick that folder (the app asks once for access to all files).
-4. The app sees the extracted files and opens *Prepare the game*: their check (version 3.0.3, the RomFS whole, what
+   and pick that folder, or *Choose game files* and pick the files, several at once (the app asks once for access to
+   all files).
+4. The app opens *Prepare the game*: for NSP and XCI files, *Choose your keys* first (`prod.keys`, and `title.keys`;
+   copied into the app's own folder); then the files' check (version 3.0.3, the RomFS whole, what
    is wrong said there), the game folder it writes (`Project Horizons Game` beside the extracted one, another one
    chosen, or the extracted folder itself, which saves the RomFS's 10 GB copy), the add-on's folder and the native 60 FPS.
    *Start*.
