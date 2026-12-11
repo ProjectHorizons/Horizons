@@ -29,7 +29,8 @@ for m in $MODS; do
   fi
   [ "$(sha "$src")" = "$sum" ] || { echo "$src: not the expected file (SHA-256 $(sha "$src"))"; exit 1; }
   rm -rf "${DEST:?}/mods/$name"
-  unzip -q -o "$src" -d "$DEST/mods"
+  if command -v unzip >/dev/null; then unzip -q -o "$src" -d "$DEST/mods"
+  else 7z x -y -bso0 -o"$DEST/mods" "$src"; fi  # Git for Windows 2.56 no longer ships unzip
   [ -d "$DEST/mods/$name/romfs" ] || { echo "$zip: no $name/romfs inside"; exit 1; }
   VERSION="$VERSION${sum:0:8}"
 done
