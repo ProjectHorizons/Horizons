@@ -44,6 +44,7 @@
 #include "imgui_internal.h"
 
 #include "mod_manager.h"
+#include "save_lock.h"
 #include "save_log.h"
 #include "save_profiles.h"
 #include "save_storage.h"
@@ -4281,8 +4282,18 @@ void pages_init(SDL_Window* window, bool discord_join) {
             if (n == "preparing") prep_start();
         }
     }
-    // A friend's Join on Discord with the game closed (discord_url.h): the game, once started, gets the join from Discord
-    if (discord_join && g_page == Page::Home && !*g_build_problem) play();
+    // A friend's Join on Discord with the game closed (discord_url.h): the game, once started, gets the join from Discord.
+    // A game already running gets it itself: a second would only wait for the first one's saves.
+    if (discord_join && g_page == Page::Home && !*g_build_problem) {
+        nx::SaveLock running;
+        if (running.take(g_build.data, false, 0) == nx::SaveLock::Result::Busy) {
+            nx::log("discord: a join with a game already running: left to it");
+            g_exit = true;
+        } else {
+            running.release();
+            play();
+        }
+    }
 }
 
 void pages_drop(const std::string& path, float x, float y) {
