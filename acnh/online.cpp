@@ -1,14 +1,19 @@
 // Online play from outside the game (Discord): the player's session read each frame for runtime/src/online_join.h, and
 // our flows (acnh/eventflow/PH_Online.evfl) started from code, as the game starts its own system flows.
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <string>
+#include <utility>
 
 #include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
+#include "config.h"
 #include "mods.h"
+#include "nextendo.h"
 #include "online_join.h"
 
 namespace nx {
@@ -26,6 +31,13 @@ constexpr uint64_t kGateOpen = 0x4ac1240;     // a pointer to the gate's flags: 
 // (main+1c54ad0). The message tag that shows it reads it here (main+1acc990).
 constexpr uint64_t kDodoCode = 0x526d370;     // sead::WBufferedSafeString
 constexpr uint64_t kStageName = 0x54cdaf8;    // sead::SafeString
+constexpr uint64_t kStageHash = 0x54cdaf0;    // u32, of the stage's name
+constexpr uint64_t kControlLocks = 0x4ca4ab8;  // game::PlayerControlLockMgr*
+constexpr uint64_t kIsPlayerLocked = 0x9738a0;  // bool isPlayerLocked(u8* player, 0)
+// The GrowUp selector, bool(this): starts System_GrowUp/<InGame, AfterNet, NewGame, Continue or Title>
+constexpr uint64_t kGrowUpSelector = 0x61b680;
+constexpr uint64_t kGrowUpMode = 0x4bd0220;  // +4: 2 New Game, 3 Continue, as the title chose
+constexpr uint32_t kAfterNetStages[] = {0x55b5d9de, 0xd0e53f94};  // the stage hashes the selector takes AfterNet for
 
 uint64_t g_main;
 
@@ -99,7 +111,59 @@ OnlineHost read_host() {
     return h;
 }
 
-void frame(CPU&) {
+std::u16string wide(const std::string& code) { return std::u16string(code.begin(), code.end()); }
+
+// Whether the player is on their island with nothing going on, as the game's own menus wait for: no player is held
+// by a talk, an event or a menu (modkit's acnh/screen.luau asks the same before it opens one)
+bool free_on_island(CPU& c) {
+    if (stage_name() != "MainField" || !global<void>(kControlLocks)) return false;
+    for (uint8_t player = 0; player < 8; player++)
+        if (guest_call(c, kIsPlayerLocked, {uint64_t(&player), 0}) & 1) return false;
+    return true;
+}
+
+void join_from_island(CPU& c, const OnlineHost& h) {
+    if (!online_join_pending()) return;
+    if (h.hosting || h.visiting) {
+        online_take_join();
+        log("online: a join came while %s: left alone", h.hosting ? "the gate is open" : "on another island");
+        return;
+    }
+    static bool told = false;
+    if (!free_on_island(c)) {  // it waits for the player
+        if (!std::exchange(told, true)) log("online: a join waits for the player to be free on their island");
+        return;
+    }
+    told = false;
+    const std::optional<std::string> code = online_take_join();
+    if (code && set_search_text(wide(*code))) launch_system_flow(c, "PH_Online/JoinFromIsland");
+}
+
+// Once per boot, 2 s after the player's own island is up: a gate the player closes later stays closed
+void auto_open(CPU& c, const OnlineHost& h) {
+    static bool done = false;
+    static std::chrono::steady_clock::time_point since{};
+    if (done) return;
+    if (!config_get_int("online.auto_open", 0) || h.hosting || h.visiting || online_join_pending() ||
+        !nextendo::online_services_active() || !free_on_island(c)) {
+        since = {};
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (since == std::chrono::steady_clock::time_point{}) since = now;
+    if (now - since < std::chrono::seconds(2)) return;
+    done = true;
+    launch_system_flow(c, "PH_Online/OpenGate");
+}
+
+// NX_ONLINE_JOIN=<Dodo Code>[@<seconds>]: a join as Discord would post it, at boot or that long after, for trying the
+// join paths without Discord
+std::string g_test_join;
+std::chrono::steady_clock::time_point g_test_join_at;
+
+void frame(CPU& c) {
+    if (!g_test_join.empty() && std::chrono::steady_clock::now() >= g_test_join_at)
+        online_post_join(std::exchange(g_test_join, {}));
     static OnlineHost last;
     const OnlineHost h = read_host();
     if (h.hosting != last.hosting || h.visiting != last.visiting || h.members != last.members || h.code != last.code)
@@ -107,6 +171,27 @@ void frame(CPU&) {
             h.gate, h.members, h.max, h.code.c_str());
     last = h;
     online_publish_host(h);
+    join_from_island(c, h);
+    auto_open(c, h);
+}
+
+// Continue on the title with a join waiting: our JoinFromTitle in place of System_GrowUp/Continue, so the player's own
+// island never loads first. The other entries the selector picks are left to it, in its order.
+void growup_selector(CPU& c, uint64_t address, Fn original, int) {
+    const auto* locks = global<uint8_t>(kControlLocks);
+    const uint32_t stage = *as<uint32_t>(main_base() + kStageHash);
+    const auto* mode = global<uint32_t>(kGrowUpMode);
+    const bool cont = !(locks && (locks[0x780] & 1)) && stage != kAfterNetStages[0] && stage != kAfterNetStages[1] &&
+                      mode && mode[1] == 3;
+    if (cont && online_join_pending()) {
+        const std::optional<std::string> code = online_take_join();
+        if (code && set_search_text(wide(*code))) {
+            launch_system_flow(c, "PH_Online/JoinFromTitle");
+            c.x[0] = 0;
+            return;
+        }
+    }
+    call_past_detour(c, address, original);
 }
 
 }  // namespace
@@ -114,6 +199,15 @@ void frame(CPU&) {
 void online_install(uint64_t main) {  // game.cpp, on 3.0.3
     g_main = main;
     add_frame_callback(frame);
+    if (!set_detour(main + kGrowUpSelector, growup_selector, 0))
+        log("online: the GrowUp selector can't be hooked: a join from Discord waits for the island");
+    if (const char* test = std::getenv("NX_ONLINE_JOIN"); test && *test) {
+        const std::string spec = test;
+        const size_t at = spec.find('@');
+        g_test_join = spec.substr(0, at);
+        g_test_join_at = std::chrono::steady_clock::now() +
+                         std::chrono::seconds(at == std::string::npos ? 0 : std::atoi(spec.c_str() + at + 1));
+    }
 }
 
 }  // namespace nx

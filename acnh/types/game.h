@@ -231,7 +231,7 @@ static_assert(offsetof(PlayReportMgr, wait_from) == 0x18);
 static_assert(offsetof(PlayReportMgr, flags) == 0xb0);
 
 // What ActorMgr's spawn (main+6402e0: manager, params, 0, 1) takes to start a system flow, the launcher actor; it
-// copies them. Filled as the game's own flow launches fill them.
+// copies them. Filled as the GrowUp selector (main+61b680) fills them for System_GrowUp/<entry>.
 struct SystemFlowLauncherParams {
     uint8_t _unk_0[4];
     uint32_t profile;  // 0x37, the system flow launcher
