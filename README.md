@@ -64,7 +64,7 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
 
 **Online services on Rustendo:**
 
-| | Rustendo |
+| Service| Rustendo |
 | --- | :---: |
 | Account sign-in | ✅ |
 | Dodo & Friend visits | ✅ |
