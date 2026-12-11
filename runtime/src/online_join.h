@@ -15,6 +15,10 @@ struct OnlineHost {
     std::string code;  // the Dodo Code while hosting
 };
 
+// The player is in a session a join must leave alone: hosting or visiting online, or in Local Play (local_play:
+// hle_ldn.h's ldn_net_up(), which a game thread or Discord's may ask)
+inline bool join_busy(const OnlineHost& h, bool local_play) { return h.hosting || h.visiting || local_play; }
+
 void online_publish_host(const OnlineHost& h);  // game thread, each frame
 OnlineHost online_host();                       // any thread
 

@@ -43,7 +43,19 @@ static void host_round_trip() {
     CHECK(back.hosting && back.gate == 2 && back.members == 3 && back.max == 8 && back.code == "4BYHL");
 }
 
+// A join is not made while the player is in a session: online, or Local Play in either role
+static void busy_in_any_session() {
+    nx::OnlineHost h;
+    CHECK(!nx::join_busy(h, false));
+    CHECK(nx::join_busy(h, true));
+    h.visiting = true;
+    CHECK(nx::join_busy(h, false));
+    h = {}, h.hosting = true;
+    CHECK(nx::join_busy(h, false));
+}
+
 int main() {
+    busy_in_any_session();
     pending_join_expires();
     join_replaced();
     take_clears();

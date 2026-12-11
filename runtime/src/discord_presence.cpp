@@ -289,7 +289,7 @@ constexpr const char* kEmblem =
 void on_join(const std::string& event) {
     const std::string secret = discord::json_string(event, "secret").value_or("");
     const OnlineHost h = online_host();
-    switch (discord::check_join(secret, discord::join_network(), nextendo::signed_in(), h.hosting || h.visiting)) {
+    switch (discord::check_join(secret, discord::join_network(), nextendo::signed_in(), join_busy(h, ldn_net_up()))) {
     case discord::JoinCheck::Ok:
         log("discord: joining a friend's island");
         online_post_join(discord::parse_secret(secret)->code);
@@ -304,7 +304,7 @@ void on_join(const std::string& event) {
         ui::ui_notice(tr("discord.join.signed_out"), 6);
         return;
     case discord::JoinCheck::Busy:
-        log("discord: a join while the gate is open or on another island");
+        log("discord: a join while the gate is open, on another island or in Local Play");
         ui::ui_notice(tr("discord.join.busy"), 6);
         return;
     }

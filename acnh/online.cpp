@@ -1,6 +1,7 @@
 // Online play from outside the game (Discord): the player's session read each frame for runtime/src/online_join.h, and
 // our flows (acnh/eventflow/PH_Online.evfl) started from code, as the game starts its own system flows.
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
@@ -12,8 +13,10 @@
 
 #include "acnh_types.h"
 #include "config.h"
+#include "hle_ldn.h"
 #include "mods.h"
 #include "nextendo.h"
+#include "online_flows.h"
 #include "online_join.h"
 
 namespace nx {
@@ -26,6 +29,7 @@ constexpr uint32_t kFlowLauncher = 0x37;     // the system flow launcher's actor
 constexpr uint64_t kFixedSafeString128 = 0x47fc708;  // sead::FixedSafeString<128>'s vtable
 constexpr uint64_t kKeyboardMgr = 0x5639190;  // SoftwareKeyboardMgr*
 constexpr uint64_t kNet = 0x527d558;          // NetSingleton*
+constexpr uint64_t kGrowUpHold = 0x59ed670;  // GrowUpHold*: the selector's first check (growup_selector)
 constexpr uint64_t kGateOpen = 0x4ac1240;     // a pointer to the gate's flags: +8 bit 0 set once OpenVillageGate ran
 // The Dodo Code of the session hosted or searched: 'XXXXX' until the gate opens (main+1c4c290), then the server's code
 // (main+1c54ad0). The message tag that shows it reads it here (main+1acc990).
@@ -123,10 +127,12 @@ bool free_on_island(CPU& c) {
 }
 
 void join_from_island(CPU& c, const OnlineHost& h) {
-    if (!online_join_pending()) return;
-    if (h.hosting || h.visiting) {
+    if (!online_join_pending() || !online_flows_served()) return;  // not served: PH_Online would not be there
+    if (join_busy(h, ldn_net_up())) {
         online_take_join();
-        log("online: a join came while %s: left alone", h.hosting ? "the gate is open" : "on another island");
+        log("online: a join came while %s: left alone", h.hosting    ? "the gate is open"
+                                                        : h.visiting ? "on another island"
+                                                                     : "in Local Play");
         return;
     }
     static bool told = false;
@@ -144,8 +150,8 @@ void auto_open(CPU& c, const OnlineHost& h) {
     static bool done = false;
     static std::chrono::steady_clock::time_point since{};
     if (done) return;
-    if (!config_get_int("online.auto_open", 0) || h.hosting || h.visiting || online_join_pending() ||
-        !nextendo::online_services_active() || !free_on_island(c)) {
+    if (!config_get_int("online.auto_open", 0) || join_busy(h, ldn_net_up()) || online_join_pending() ||
+        !online_flows_served() || !nextendo::online_services_active() || !free_on_island(c)) {
         since = {};
         return;
     }
@@ -175,9 +181,21 @@ void frame(CPU& c) {
     auto_open(c, h);
 }
 
+// The selector (main+61b680) first launches nothing when the name at +0x338 (through [main+59ed668]'s vtable +0x18)
+// hashes to 0x758f7eaf and byte +0x782 of the object at +0x330 is set. Only the byte is read here: while it is set
+// the selector is left to itself, and a join waits for the island.
+struct GrowUpHold {
+    uint8_t unknown[0x330];
+    const uint8_t* state;
+};
+static_assert(offsetof(GrowUpHold, state) == 0x330);
+
 // Continue on the title with a join waiting: our JoinFromTitle in place of System_GrowUp/Continue, so the player's own
 // island never loads first. The other entries the selector picks are left to it, in its order.
 void growup_selector(CPU& c, uint64_t address, Fn original, int) {
+    const auto* hold = global<GrowUpHold>(kGrowUpHold);
+    if ((hold && hold->state && hold->state[0x782]) || !online_flows_served())
+        return call_past_detour(c, address, original);
     const auto* locks = global<uint8_t>(kControlLocks);
     const uint32_t stage = *as<uint32_t>(main_base() + kStageHash);
     const auto* mode = global<uint32_t>(kGrowUpMode);
