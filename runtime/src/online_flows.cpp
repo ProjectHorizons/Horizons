@@ -22,35 +22,43 @@ constexpr const char* kInfo = "EventFlow/Info/EventFlowInfoProduct.byml";
 std::atomic<bool> g_served{false};
 
 byml::Node subfiles(const std::vector<std::string>& names) {
-    std::vector<byml::Node> list;
-    for (const std::string& name : names) list.push_back(byml::Node::string(name));
-    byml::Node entry = byml::Node::hash();
-    entry.put("subfile", byml::Node::array(std::move(list)));
+    byml::Node list, entry;
+    list.kind = byml::Node::Array;
+    for (const std::string& name : names) {
+        byml::Node& n = list.arr.emplace_back();
+        n.kind = byml::Node::String, n.str = name;
+    }
+    entry.kind = byml::Node::Dict;
+    entry.dict["subfile"] = std::move(list);
     return entry;
+}
+
+const byml::Node* find(const byml::Node* n, const char* key) {
+    if (!n || n->kind != byml::Node::Dict) return nullptr;
+    const auto it = n->dict.find(key);
+    return it != n->dict.end() ? &it->second : nullptr;
 }
 
 }  // namespace
 
 std::string add_online_flow_info(std::string_view info_table) {
     byml::Node root;
-    if (!byml::parse(info_table, root) || root.type != byml::Node::Hash || root.get("PH_Online")) return {};
-    const byml::Node* growup = root.get("System_GrowUp");
-    const byml::Node* cont = growup ? growup->get("Continue") : nullptr;
-    const byml::Node* list = cont ? cont->get("subfile") : nullptr;
-    if (!list || list->type != byml::Node::Array) return {};
+    if (!byml::parse(info_table, root) || root.kind != byml::Node::Dict || root.dict.count("PH_Online")) return {};
+    const byml::Node* list = find(find(find(&root, "System_GrowUp"), "Continue"), "subfile");
+    if (!list || list->kind != byml::Node::Array) return {};
 
     std::vector<std::string> title{"System_GrowUp"};
-    for (const byml::Node& item : list->items)
-        if (item.type == byml::Node::String) title.push_back(item.text);
+    for (const byml::Node& item : list->arr)
+        if (item.kind == byml::Node::String) title.push_back(item.str);
     if (std::find(title.begin(), title.end(), "System_ServerRegistration") == title.end())
         title.push_back("System_ServerRegistration");
 
-    byml::Node flow = byml::Node::hash();
-    flow.put("JoinFromIsland", subfiles({"System_ServerRegistration"}));
-    flow.put("JoinFromTitle", subfiles(title));
-    flow.put("OpenGate", subfiles({"System_ServerRegistration"}));
-    root.put("PH_Online", std::move(flow));
-    return byml::write(root, uint16_t(uint8_t(info_table[2]) | uint8_t(info_table[3]) << 8));
+    byml::Node& flow = root.dict["PH_Online"];
+    flow.kind = byml::Node::Dict;
+    flow.dict["JoinFromIsland"] = subfiles({"System_ServerRegistration"});
+    flow.dict["JoinFromTitle"] = subfiles(title);
+    flow.dict["OpenGate"] = subfiles({"System_ServerRegistration"});
+    return byml::write(root, false, uint16_t(uint8_t(info_table[2]) | uint8_t(info_table[3]) << 8));
 }
 
 void install_online_flows(std::map<std::string, int64_t>& growth) {

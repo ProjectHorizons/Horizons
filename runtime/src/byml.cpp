@@ -1,6 +1,4 @@
-// BYML (byml.h). The layout written is the one the game's files have, so that the game's
-// EventFlow/Info/EventFlowInfoProduct.byml reads and writes back to the same bytes (tests/byml_dump_test.cpp): a 16-byte
-// header, the key table, the string table, then each container followed by its containers, depth first.
+// BYML (byml.h): the writer from nookkit-formats/src/byml/document.rs, and a reader for the game's tables.
 #include "byml.h"
 
 #include <algorithm>
@@ -10,57 +8,112 @@
 
 namespace nx::byml {
 
-Node Node::string(std::string s) {
-    Node n;
-    n.type = String;
-    n.text = std::move(s);
-    return n;
-}
-
-Node Node::array(std::vector<Node> items) {
-    Node n;
-    n.type = Array;
-    n.items = std::move(items);
-    return n;
-}
-
-Node Node::hash() {
-    Node n;
-    n.type = Hash;
-    return n;
-}
-
-Node Node::boolean(bool b) {
-    Node n;
-    n.type = Bool;
-    n.raw = b;
-    return n;
-}
-
-Node Node::integer(int32_t v) {
-    Node n;
-    n.type = Int;
-    n.raw = uint32_t(v);
-    return n;
-}
-
-const Node* Node::get(std::string_view key) const {
-    auto it = std::lower_bound(entries.begin(), entries.end(), key,
-                               [](const auto& e, std::string_view k) { return std::string_view(e.first) < k; });
-    return it != entries.end() && it->first == key ? &it->second : nullptr;
-}
-
-Node* Node::get(std::string_view key) { return const_cast<Node*>(std::as_const(*this).get(key)); }
-
-Node& Node::put(std::string key, Node value) {
-    auto it = std::lower_bound(entries.begin(), entries.end(), key,
-                               [](const auto& e, const std::string& k) { return e.first < k; });
-    if (it != entries.end() && it->first == key) it->second = std::move(value);
-    else it = entries.insert(it, {std::move(key), std::move(value)});
-    return it->second;
-}
-
 namespace {
+
+uint8_t byml_type(const Node& n) {
+    switch (n.kind) {
+        case Node::String: return 0xA0;
+        case Node::Array: return 0xC0;
+        case Node::Dict: return 0xC1;
+        case Node::Bool: return 0xD0;
+        case Node::Int: return 0xD1;
+        case Node::Float: return 0xD2;
+        case Node::Int64: return 0xD4;
+        case Node::Null: return 0xFF;
+    }
+    return 0xFF;
+}
+
+struct Writer {
+    std::string out;
+    bool be = false;
+    std::vector<std::string> keys, strings;
+
+    void put(uint64_t v, int n) {
+        for (int k = 0; k < n; k++) out += char(v >> (8 * (be ? n - 1 - k : k)));
+    }
+    void fill32(size_t at, uint32_t v) {
+        for (int k = 0; k < 4; k++) out[at + size_t(k)] = char(v >> (8 * (be ? 3 - k : k)));
+    }
+    void align4() {
+        while (out.size() % 4) out += '\0';
+    }
+    static uint32_t index(const std::vector<std::string>& t, const std::string& s) {
+        return uint32_t(std::lower_bound(t.begin(), t.end(), s) - t.begin());
+    }
+    uint32_t table(const std::vector<std::string>& t) {
+        if (t.empty()) return 0;
+        uint32_t start = uint32_t(out.size());
+        put(0xC2, 1), put(t.size(), 3);
+        size_t at = 4 + (t.size() + 1) * 4;
+        for (auto& s : t) put(at, 4), at += s.size() + 1;
+        put(at, 4);
+        for (auto& s : t) out += s, out += '\0';
+        align4();
+        return start;
+    }
+    bool value(const Node& n, uint32_t& v, int depth = 0) {
+        if (depth > 256 || out.size() > 0xFFFFFFF0) return false;
+        switch (n.kind) {
+            case Node::String: v = index(strings, n.str); return true;
+            case Node::Bool: v = n.num != 0; return true;
+            case Node::Int: v = uint32_t(int32_t(n.num)); return true;
+            case Node::Float: std::memcpy(&v, &n.f, 4); return true;
+            case Node::Null: v = 0; return true;
+            case Node::Int64: v = uint32_t(out.size()), put(uint64_t(n.num), 8); return true;
+            case Node::Array: {
+                if (n.arr.size() > 0xFFFFFF) return false;
+                v = uint32_t(out.size());
+                put(0xC0, 1), put(n.arr.size(), 3);
+                for (auto& item : n.arr) put(byml_type(item), 1);
+                align4();
+                size_t slots = out.size();
+                out.resize(out.size() + n.arr.size() * 4);
+                for (size_t k = 0; k < n.arr.size(); k++) {
+                    uint32_t item;
+                    if (!value(n.arr[k], item, depth + 1)) return false;
+                    fill32(slots + k * 4, item);
+                }
+                return true;
+            }
+            case Node::Dict: {
+                if (n.dict.size() > 0xFFFFFF) return false;
+                v = uint32_t(out.size());
+                put(0xC1, 1), put(n.dict.size(), 3);
+                std::vector<size_t> slots;
+                for (auto& [key, item] : n.dict) {
+                    put(index(keys, key), 3), put(byml_type(item), 1);
+                    slots.push_back(out.size());
+                    out.resize(out.size() + 4);
+                }
+                size_t k = 0;
+                for (auto& [key, item] : n.dict) {
+                    uint32_t x;
+                    if (!value(item, x, depth + 1)) return false;
+                    fill32(slots[k++], x);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+bool collect_strings(const Node& n, std::set<std::string>& keys, std::set<std::string>& strings, int depth = 0) {
+    if (depth > 256) return false;
+    if (n.kind == Node::String) {
+        if (n.str.find('\0') != std::string::npos) return false;
+        strings.insert(n.str);
+    }
+    for (auto& item : n.arr)
+        if (!collect_strings(item, keys, strings, depth + 1)) return false;
+    for (auto& [key, item] : n.dict) {
+        if (key.find('\0') != std::string::npos) return false;
+        keys.insert(key);
+        if (!collect_strings(item, keys, strings, depth + 1)) return false;
+    }
+    return true;
+}
 
 constexpr int kDeepest = 64;  // containers inside containers; the game's files go a few deep
 
@@ -97,19 +150,17 @@ struct Reader {
     }
 
     bool value(uint8_t type, uint32_t v, Node& out, int depth, size_t at) {
-        out.type = Node::Type(type);
         switch (type) {
-        case Node::String:
+        case 0xa0:
             if (v >= strings.size()) return fail("string index out of the table", at);
-            out.text = strings[v];
+            out.kind = Node::String, out.str = strings[v];
             return true;
-        case Node::Array:
-        case Node::Hash: return node(v, out, depth + 1);
-        case Node::Bool:
-        case Node::Int:
-        case Node::Float:
-        case Node::UInt: out.raw = v; return true;
-        case Node::Null: return true;
+        case 0xc0:
+        case 0xc1: return node(v, out, depth + 1);
+        case 0xd0: out.kind = Node::Bool, out.num = v != 0; return true;
+        case 0xd1: out.kind = Node::Int, out.num = int32_t(v); return true;
+        case 0xd2: out.kind = Node::Float, std::memcpy(&out.f, &v, 4); return true;
+        case 0xff: out.kind = Node::Null; return true;
         default: return fail("a kind of value this does not read", at);
         }
     }
@@ -119,110 +170,50 @@ struct Reader {
         if (!has(at, 4)) return fail("container past the end", at);
         const uint8_t type = uint8_t(d[at]);
         const uint32_t n = u24(at + 1);
-        out.type = Node::Type(type);
-        out.at = at;
-        if (type == Node::Array) {
+        if (type == 0xc0) {
             const size_t values = size_t(at) + 4 + ((size_t(n) + 3) & ~size_t(3));
             if (!has(at + 4, n) || !has(values, size_t(n) * 4)) return fail("array past the end", at);
-            out.items.resize(n);
+            out.kind = Node::Array;
+            out.arr.resize(n);
             for (uint32_t i = 0; i < n; i++)
-                if (!value(uint8_t(d[at + 4 + i]), u32(values + 4 * i), out.items[i], depth, at)) return false;
+                if (!value(uint8_t(d[at + 4 + i]), u32(values + 4 * i), out.arr[i], depth, at)) return false;
             return true;
         }
-        if (type != Node::Hash) return fail("not a container", at);
+        if (type != 0xc1) return fail("not a container", at);
         if (!has(at + 4, size_t(n) * 8)) return fail("hash past the end", at);
-        out.entries.resize(n);
+        out.kind = Node::Dict;
         for (uint32_t i = 0; i < n; i++) {
             const size_t e = size_t(at) + 4 + 8 * size_t(i);
             const uint32_t key = u24(e);
             if (key >= keys.size()) return fail("key index out of the table", e);
-            out.entries[i].first = keys[key];
-            if (!value(uint8_t(d[e + 3]), u32(e + 4), out.entries[i].second, depth, e)) return false;
+            if (!value(uint8_t(d[e + 3]), u32(e + 4), out.dict[keys[key]], depth, e)) return false;
         }
         return true;
     }
 };
 
-struct Writer {
-    std::string out;
-    std::vector<std::string> keys, strings;
-
-    static void collect(const Node& n, std::set<std::string>& keys, std::set<std::string>& strings) {
-        if (n.type == Node::String) strings.insert(n.text);
-        for (const Node& item : n.items) collect(item, keys, strings);
-        for (const auto& [key, value] : n.entries) {
-            keys.insert(key);
-            collect(value, keys, strings);
-        }
-    }
-
-    void put32(size_t at, uint32_t v) { std::memcpy(out.data() + at, &v, 4); }
-    void put24(size_t at, uint32_t v) {
-        out[at] = char(v), out[at + 1] = char(v >> 8), out[at + 2] = char(v >> 16);
-    }
-    static uint32_t index(const std::vector<std::string>& sorted, const std::string& s) {
-        return uint32_t(std::lower_bound(sorted.begin(), sorted.end(), s) - sorted.begin());
-    }
-
-    uint32_t table(const std::vector<std::string>& items) {
-        if (items.empty()) return 0;
-        const size_t at = out.size(), head = 4 + 4 * (items.size() + 1);
-        out.resize(at + head);
-        out[at] = char(0xc2);
-        put24(at + 1, uint32_t(items.size()));
-        for (size_t i = 0; i < items.size(); i++) {
-            put32(at + 4 + 4 * i, uint32_t(out.size() - at));
-            out += items[i];
-            out += '\0';
-        }
-        put32(at + 4 + 4 * items.size(), uint32_t(out.size() - at));
-        out.resize((out.size() + 3) & ~size_t(3));
-        return uint32_t(at);
-    }
-
-    static bool is_container(const Node& n) { return n.type == Node::Array || n.type == Node::Hash; }
-
-    // A container, then the containers it holds (each with its own), in the order they were read: depth first
-    uint32_t container(const Node& n) {
-        const size_t at = out.size();
-        std::vector<std::pair<const Node*, size_t>> held;  // a container held, and where its offset goes
-        auto put = [&](const Node& item, size_t value) {
-            if (is_container(item)) held.emplace_back(&item, value);
-            else put32(value, item.type == Node::String ? index(strings, item.text) : item.raw);
-        };
-        if (n.type == Node::Hash) {
-            out.resize(at + 4 + 8 * n.entries.size());
-            out[at] = char(Node::Hash);
-            put24(at + 1, uint32_t(n.entries.size()));
-            for (size_t i = 0; i < n.entries.size(); i++) {
-                const size_t e = at + 4 + 8 * i;
-                const auto& [key, item] = n.entries[i];
-                put24(e, index(keys, key));
-                out[e + 3] = char(item.type);
-                put(item, e + 4);
-            }
-        } else {
-            const size_t count = n.items.size(), values = at + 4 + ((count + 3) & ~size_t(3));
-            out.resize(values + 4 * count);
-            out[at] = char(Node::Array);
-            put24(at + 1, uint32_t(count));
-            for (size_t i = 0; i < count; i++) {
-                out[at + 4 + i] = char(n.items[i].type);
-                put(n.items[i], values + 4 * i);
-            }
-        }
-        std::stable_sort(held.begin(), held.end(), [](const auto& a, const auto& b) {
-            return (a.first->at ? a.first->at : UINT32_MAX) < (b.first->at ? b.first->at : UINT32_MAX);
-        });
-        for (const auto& [item, value] : held) {
-            const uint32_t where = container(*item);
-            put32(value, where);
-        }
-        return uint32_t(at);
-    }
-};
-
 }  // namespace
+
+std::string write(const Node& root, bool big_endian, uint16_t version) {
+    if (root.kind != Node::Array && root.kind != Node::Dict && root.kind != Node::Null) return {};
+    std::set<std::string> keys, strings;
+    if (!collect_strings(root, keys, strings)) return {};
+    Writer w;
+    w.be = big_endian;
+    w.keys.assign(keys.begin(), keys.end());
+    w.strings.assign(strings.begin(), strings.end());
+    w.out = big_endian ? "BY" : "YB";
+    w.put(version, 2);
+    w.out.resize(16);
+    w.fill32(4, w.table(w.keys));
+    w.fill32(8, w.table(w.strings));
+    if (root.kind != Node::Null) {
+        uint32_t at;
+        if (!w.value(root, at)) return {};
+        w.fill32(12, at);
+    }
+    return w.out;
+}
 
 bool parse(std::string_view file, Node& root, std::string* why) {
     Reader r{file};
@@ -232,21 +223,6 @@ bool parse(std::string_view file, Node& root, std::string* why) {
     else ok = r.table(r.u32(4), r.keys) && r.table(r.u32(8), r.strings) && r.node(r.u32(12), root = Node{}, 0);
     if (why) *why = ok ? std::string() : r.why;
     return ok;
-}
-
-std::string write(const Node& root, uint16_t version) {
-    if (root.type != Node::Hash && root.type != Node::Array) return {};
-    Writer w;
-    std::set<std::string> keys, strings;
-    Writer::collect(root, keys, strings);
-    w.keys.assign(keys.begin(), keys.end());
-    w.strings.assign(strings.begin(), strings.end());
-    w.out.assign(16, '\0');
-    w.out[0] = 'Y', w.out[1] = 'B', w.out[2] = char(version), w.out[3] = char(version >> 8);
-    w.put32(4, w.table(w.keys));
-    w.put32(8, w.table(w.strings));
-    w.put32(12, w.container(root));
-    return w.out;
 }
 
 }  // namespace nx::byml

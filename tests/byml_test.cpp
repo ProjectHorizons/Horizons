@@ -26,64 +26,64 @@ static std::vector<std::string> table(const std::string& d, uint32_t at) {
     return out;
 }
 
+static Node text(const char* s) {
+    Node n;
+    n.kind = Node::String, n.str = s;
+    return n;
+}
+
 static Node sample() {
-    Node list = Node::array({Node::string("System_GrowUp"), Node::string("System_DateTimeNg")});
-    Node entry = Node::hash();
-    entry.put("subfile", list);
-    Node flow = Node::hash();
-    flow.put("Continue", entry);
-    flow.put("Empty", Node::array({}));
-    Node root = Node::hash();
-    root.put("System_GrowUp", flow);
-    root.put("Count", Node::integer(-7));
-    root.put("On", Node::boolean(true));
+    Node root, flow, entry, list, empty, count, on;
+    list.kind = Node::Array, list.arr = {text("System_GrowUp"), text("System_DateTimeNg")};
+    entry.kind = Node::Dict, entry.dict["subfile"] = list;
+    empty.kind = Node::Array;
+    flow.kind = Node::Dict, flow.dict["Continue"] = entry, flow.dict["Empty"] = empty;
+    count.kind = Node::Int, count.num = -7;
+    on.kind = Node::Bool, on.num = 1;
+    root.kind = Node::Dict, root.dict["System_GrowUp"] = flow, root.dict["Count"] = count, root.dict["On"] = on;
     return root;
 }
 
 static void round_trip_small() {
-    const Node root = sample();
-    const std::string file = nx::byml::write(root, 3);
+    const std::string file = nx::byml::write(sample(), false, 3);
     Node back;
     std::string why;
     CHECK(nx::byml::parse(file, back, &why));
     CHECK(why.empty());
-    CHECK(back == root);
-    const Node* list = back.get("System_GrowUp")->get("Continue")->get("subfile");
-    CHECK(list && list->items.size() == 2 && list->items[1].text == "System_DateTimeNg");
-    CHECK(back.get("Count")->type == Node::Int && int32_t(back.get("Count")->raw) == -7);
+    CHECK(nx::byml::write(back, false, 3) == file);
+    const Node& list = back.dict["System_GrowUp"].dict["Continue"].dict["subfile"];
+    CHECK(list.kind == Node::Array && list.arr.size() == 2 && list.arr[1].str == "System_DateTimeNg");
+    CHECK(back.dict["Count"].kind == Node::Int && back.dict["Count"].num == -7);
+    CHECK(back.dict["On"].kind == Node::Bool && back.dict["On"].num == 1);
 }
 
 static void keys_sorted() {
-    Node root = Node::hash();
-    root.put("b", Node::string("same"));
-    root.put("a", Node::array({Node::string("same"), Node::string("Z")}));
-    const std::string file = nx::byml::write(root, 3);
+    Node root, list;
+    list.kind = Node::Array, list.arr = {text("same"), text("Z")};
+    root.kind = Node::Dict, root.dict["b"] = text("same"), root.dict["a"] = list;
+    const std::string file = nx::byml::write(root, false, 3);
     CHECK(file.substr(0, 2) == "YB");
     CHECK(table(file, u32(file, 4)) == (std::vector<std::string>{"a", "b"}));
     CHECK(table(file, u32(file, 8)) == (std::vector<std::string>{"Z", "same"}));
 }
 
-// The game's files are not laid out in key order (EventFlowInfoProduct.byml's root): what is read is written back where
-// it was. Here b's array comes before a's.
-static void keeps_layout_order() {
+// A kind the writer can't give back (an unsigned value, 0xd3) is refused, not read as another
+static void rejects_unsigned() {
     const unsigned char bytes[] = {
-        'Y', 'B', 3, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x24, 0, 0, 0,                    // header: keys, no strings, root
-        0xc2, 2, 0, 0, 16, 0, 0, 0, 18, 0, 0, 0, 20, 0, 0, 0, 'a', 0, 'b', 0,          // keys
-        0xc1, 2, 0, 0, 0, 0, 0, 0xc0, 0x3c, 0, 0, 0, 1, 0, 0, 0xc0, 0x38, 0, 0, 0,  // root: a -> 0x3c, b -> 0x38
-        0xc0, 0, 0, 0, 0xc0, 0, 0, 0};                                                 // b's array, a's array
-    const std::string file(reinterpret_cast<const char*>(bytes), sizeof bytes);
-    Node root;
-    CHECK(nx::byml::parse(file, root));
-    CHECK(root.get("a") && root.get("b") && !root.get("x"));
-    CHECK(nx::byml::write(root, 3) == file);
-    root.put("c", Node::array({}));  // a new value goes after the ones read
-    const std::string grown = nx::byml::write(root, 3);
+        'Y', 'B', 3, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x20, 0, 0, 0,  // header: keys, no strings, root
+        0xc2, 1, 0, 0, 12, 0, 0, 0, 14, 0, 0, 0, 'a', 0, 0, 0,      // keys
+        0xc1, 1, 0, 0, 0, 0, 0, 0xd3, 5, 0, 0, 0};                  // root: a -> 5u
+    std::string file(reinterpret_cast<const char*>(bytes), sizeof bytes);
     Node back;
-    CHECK(nx::byml::parse(grown, back) && back == root);
+    std::string why;
+    CHECK(!nx::byml::parse(file, back, &why));
+    CHECK(!why.empty());
+    file[0x27] = char(0xd1);  // the same as a signed value reads
+    CHECK(nx::byml::parse(file, back, &why) && back.dict["a"].kind == Node::Int && back.dict["a"].num == 5);
 }
 
 static void rejects_bad_magic() {
-    std::string file = nx::byml::write(sample(), 3);
+    std::string file = nx::byml::write(sample(), false, 3);
     file[0] = 'X';
     Node back;
     std::string why;
@@ -95,7 +95,7 @@ static void rejects_bad_magic() {
 int main() {
     round_trip_small();
     keys_sorted();
-    keeps_layout_order();
+    rejects_unsigned();
     rejects_bad_magic();
     if (!failures) std::printf("byml: ok\n");
     return failures != 0;
