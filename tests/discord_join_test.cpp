@@ -72,6 +72,14 @@ static void party_public() {
     CHECK(discord::party_id("rustendo", "4BYHM") != id);
 }
 
+// Anyone who sees the presence sees the party id: a hash of the code could be reversed (36^5 codes)
+static void party_id_not_derived() {
+    const std::string a = discord::party_id("rustendo", "AAAAA");
+    CHECK(discord::party_id("rustendo", "AAAAA") == a);
+    discord::party_id("rustendo", "BBBBB");
+    CHECK(discord::party_id("rustendo", "AAAAA") != a);
+}
+
 static void party_invite() {
     const std::string j = discord::party_json(hosting(), "invite", "nextendo");
     CHECK(j.find("\"privacy\":0") != std::string::npos);
@@ -132,6 +140,7 @@ static void join_event_only_dispatch() {
 }
 
 int main() {
+    party_id_not_derived();
     join_event_only_dispatch();
     json_string_basic();
     json_string_escapes();

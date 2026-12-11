@@ -22,7 +22,7 @@ struct Secret {
 };
 std::optional<Secret> parse_secret(std::string_view s);  // what make_secret writes, nothing else
 
-std::string party_id(const std::string& network, const std::string& code);  // a hash: the code itself stays out of it
+std::string party_id(const std::string& network, const std::string& code);  // random, the same while the code is
 
 // The activity's ,"party":{...},"secrets":{...} while the gate is open to anyone with the Dodo Code and `privacy`
 // (discord.join: private, invite or public) lets people join; else ""

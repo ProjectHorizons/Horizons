@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
+#include <random>
 
 #include "nextendo.h"
 #include "rustendo.h"
@@ -55,12 +57,19 @@ std::optional<Secret> parse_secret(std::string_view s) {
     return out;
 }
 
+// Random, kept while the code stays the same: anyone who sees the presence sees the id, and a hash of a Dodo Code
+// (36^5 of them) could be reversed
 std::string party_id(const std::string& network, const std::string& code) {
-    uint64_t hash = 0xcbf29ce484222325;
-    for (char c : network + ":" + code) hash = (hash ^ uint8_t(c)) * 0x100000001b3;
-    char hex[17];
-    std::snprintf(hex, sizeof hex, "%016llx", (unsigned long long)hash);
-    return hex;
+    static std::mutex lock;
+    static std::string key, id;
+    std::lock_guard lk(lock);
+    if (key != network + ":" + code || id.empty()) {
+        std::random_device rd;
+        char hex[17];
+        std::snprintf(hex, sizeof hex, "%08x%08x", unsigned(rd()), unsigned(rd()));
+        key = network + ":" + code, id = hex;
+    }
+    return id;
 }
 
 std::string party_json(const OnlineHost& h, const std::string& privacy, const std::string& network) {
