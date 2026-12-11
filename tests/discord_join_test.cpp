@@ -71,6 +71,7 @@ static void party_public() {
     const std::string j = discord::party_json(hosting(), "public", "rustendo");
     CHECK(j.find("\"size\":[2,8]") != std::string::npos);
     CHECK(j.find("\"privacy\":1") != std::string::npos);
+    CHECK(j.find("\"supported_platforms\":[\"desktop\"]") != std::string::npos);  // where Discord shows Join
     const std::string id = discord::party_id("rustendo", "4BYHL");
     CHECK(j.find("\"join\":\"ph1:" + id + ":rustendo:4BYHL\"") != std::string::npos);
     CHECK(id.size() == 16 && id.find("4BYHL") == std::string::npos);

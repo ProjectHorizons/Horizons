@@ -83,6 +83,9 @@ std::string party_id(const std::string& network, const std::string& code) {
     return id;
 }
 
+// privacy 1 is stored by Discord as the JOIN, PARTY_PRIVACY_FRIENDS and PARTY_PRIVACY_VOICE_CHANNEL flags (194, read
+// back from SET_ACTIVITY's reply), 0 as JOIN alone. supported_platforms: where Discord shows the join buttons (Social
+// SDK, SetSupportedPlatforms); only the desktop game can join.
 std::string party_json(const OnlineHost& h, const std::string& privacy, const std::string& network) {
     if ((privacy != "invite" && privacy != "public") || !h.hosting || h.gate != 4 || !code_ok(h.code) ||
         !network_ok(network))
@@ -91,7 +94,7 @@ std::string party_json(const OnlineHost& h, const std::string& privacy, const st
     if (secret.size() > kMost) return {};
     return ",\"party\":{\"id\":\"" + party + "\",\"size\":[" + std::to_string(h.members) + "," +
            std::to_string(h.max) + "],\"privacy\":" + (privacy == "public" ? "1" : "0") + "},\"secrets\":{\"join\":\"" +
-           secret + "\"}";
+           secret + "\"},\"supported_platforms\":[\"desktop\"]";
 }
 
 std::string visitor_party_json(const OnlineHost& h, const Secret& joined) {
