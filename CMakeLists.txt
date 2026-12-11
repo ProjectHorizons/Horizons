@@ -267,6 +267,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(shortcut_test tests/shortcut_test.cpp)
     target_include_directories(shortcut_test PRIVATE launcher runtime/src)
     add_test(NAME shortcut COMMAND shortcut_test)
+    add_executable(discord_url_test tests/discord_url_test.cpp)
+    target_include_directories(discord_url_test PRIVATE launcher)
+    add_test(NAME discord_url COMMAND discord_url_test)
     # Needs the game's RomFS: run by hand, nookkit_test <data root>/extract/romfs.
     add_executable(nookkit_test tests/nookkit_test.cpp runtime/src/nookkit.cpp runtime/src/online_flows.cpp
         runtime/src/byml.cpp)

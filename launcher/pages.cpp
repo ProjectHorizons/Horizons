@@ -4222,7 +4222,7 @@ void popups() {
 
 // ---- entry points ---------------------------------------------------------------------------------------------
 
-void pages_init(SDL_Window* window) {
+void pages_init(SDL_Window* window, bool discord_join) {
     g_window = window;
     Ini& s = settings();
     g_install = s.get("launcher.install", default_install_dir());
@@ -4280,6 +4280,8 @@ void pages_init(SDL_Window* window) {
             if (n == "preparing") prep_start();
         }
     }
+    // A friend's Join on Discord with the game closed (discord_url.h): the game, once started, gets the join from Discord
+    if (discord_join && g_page == Page::Home && !*g_build_problem) play();
 }
 
 void pages_drop(const std::string& path, float x, float y) {
