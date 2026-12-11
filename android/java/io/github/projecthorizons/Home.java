@@ -67,7 +67,7 @@ public class Home extends Activity {
     private LinearLayout box;
     private TextView message;
     private String waitingForAccess;  // a folder picked before the all-files permission was given
-    private String waitingFiles;      // game files picked before it (Prepare's "source": one path a line)
+    private Intent waitingFiles;      // game files picked before it: resolved to paths once it is given
     private boolean busy;
 
     // The app started again in a new process (the chosen folder is saved: it opens straight into it). Android keeps a
@@ -132,9 +132,9 @@ public class Home extends Activity {
             check(f, false);
         }
         if (waitingFiles != null && Environment.isExternalStorageManager()) {
-            String f = waitingFiles;
+            Intent f = waitingFiles;
             waitingFiles = null;
-            openPrepare(f, null);
+            useFiles(f);
         }
     }
 
@@ -304,6 +304,13 @@ public class Home extends Activity {
         return n.endsWith(".nx") || n.endsWith(".nup") || n.endsWith(".nsp") || n.endsWith(".xci");
     }
 
+    private void useFiles(Intent data) {
+        String files = filesPicked(data);
+        if (files.isEmpty()) return;
+        if (files.startsWith("!")) say(files.substring(1), true);
+        else openPrepare(files, null);
+    }
+
     // The files picked, one path a line, or why not (an error starting with "!").
     private String filesPicked(Intent data) {
         List<Uri> uris = new ArrayList<>();
@@ -313,12 +320,14 @@ public class Home extends Activity {
             uris.add(data.getData());
         StringBuilder out = new StringBuilder();
         for (Uri u : uris) {
-            String p = Picker.pathOfDocument(u);
+            String p = Picker.pathOfDocument(this, u);
             if (p == null)
-                return "!" + t("The game files must be on the phone's storage or the memory card (pick them from there, "
-                                + "not from an app or a cloud).",
-                        "Os arquivos do jogo precisam estar no armazenamento do celular ou no cartão de memória (escolha-os "
-                                + "de lá, não de um app ou de uma nuvem).");
+                return "!" + t("The app can't find where this file is. In the file picker, open the menu and choose "
+                                + "the phone's storage or the memory card, then go to the file from there (not from "
+                                + "Recent, an app or a cloud).",
+                        "O app não consegue achar onde este arquivo está. No seletor de arquivos, abra o menu e escolha o "
+                                + "armazenamento do celular ou o cartão de memória, e vá até o arquivo a partir dali (não "
+                                + "de Recentes, de um app ou de uma nuvem).");
             if (!gameFile(p))
                 return "!" + new File(p).getName() + t(" is not an NX, NUP, NSP or XCI file. An extracted ExeFS and RomFS "
                                 + "are chosen with \"Choose the game folder\".",
@@ -346,21 +355,16 @@ public class Home extends Activity {
         super.onActivityResult(request, result, data);
         if (request == PICK_FILES && result == RESULT_OK && data != null) {
             if (message == null) show(null);
-            String files = filesPicked(data);
-            if (files.isEmpty()) return;
-            if (files.startsWith("!")) {
-                say(files.substring(1), true);
-                return;
-            }
-            if (!canRead(files.split("\n")[0])) {
-                waitingFiles = files;
+            // Asked before the paths are looked for: MediaStore lists Downloads' NSP and XCI files only with it.
+            if (!Environment.isExternalStorageManager()) {
+                waitingFiles = data;
                 say(t("Allow access to all files for Project Horizons, then come back.",
                         "Permita o acesso a todos os arquivos para o Project Horizons e volte."), false);
                 startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:" + getPackageName())));
                 return;
             }
-            openPrepare(files, null);
+            useFiles(data);
             return;
         }
         if (request != PICK || result != RESULT_OK || data == null || data.getData() == null) return;

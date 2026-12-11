@@ -9,6 +9,8 @@
 package io.github.projecthorizons;
 
 import android.app.Activity;
+import android.content.ContentUris;
+import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.provider.OpenableColumns;
@@ -18,6 +20,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.widget.Toast;
 
 import java.io.File;
@@ -289,15 +292,8 @@ public class Picker extends Activity {
     }
     private static String baseName(String path) { return path.substring(path.lastIndexOf('/') + 1); }
     private String displayName(Uri uri, String unknown) {
-        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) {
-                String n = c.getString(0);
-                return n.substring(n.lastIndexOf('/') + 1);
-            }
-        } catch (Exception e) {
-            // the name stays unknown (a driver: treated as a .zip)
-        }
-        return unknown;
+        String n = nameOf(this, uri);
+        return n != null ? n : unknown;  // unknown: a driver is then treated as a .zip
     }
     private static void copy(InputStream in, File to, long max) throws Exception {
         byte[] buf = new byte[1 << 16];
@@ -314,9 +310,11 @@ public class Picker extends Activity {
     // As Home.pathOf: "primary:Games/ACNH" is the phone's storage, "7EFF-EC74:ACNH" a memory card.
     static String pathOf(Uri tree) { return volumePath(DocumentsContract.getTreeDocumentId(tree)); }
 
-    // A file from the system picker (ACTION_OPEN_DOCUMENT) as a path: the storage's own provider, or Downloads' "raw:"
-    // ids; null from any other (an app's, a cloud's), whose files have no path.
-    static String pathOfDocument(Uri doc) {
+    // A file from the system picker (ACTION_OPEN_DOCUMENT) as a path: the storage's own provider, or Downloads' (also
+    // what Recent shows of it); null from any other (an app's, a cloud's), whose files have no path. Downloads' ids are
+    // "raw:<path>", "msf:<MediaStore id>" (Android 10 on) or a download's number: those two are looked up (MediaStore
+    // lists other apps' NSP and XCI files only with the all-files permission), else the file of that name in Download/.
+    static String pathOfDocument(Context c, Uri doc) {
         String id;
         try {
             id = DocumentsContract.getDocumentId(doc);
@@ -324,7 +322,42 @@ public class Picker extends Activity {
             return null;
         }
         if (id.startsWith("raw:")) return id.substring("raw:".length());
-        return "com.android.externalstorage.documents".equals(doc.getAuthority()) ? volumePath(id) : null;
+        if ("com.android.externalstorage.documents".equals(doc.getAuthority())) return volumePath(id);
+        if (!"com.android.providers.downloads.documents".equals(doc.getAuthority())) return null;
+        String p = null;
+        try {
+            p = id.startsWith("msf:")
+                    ? dataOf(c, ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"),
+                                                           Long.parseLong(id.substring("msf:".length()))))
+                    : dataOf(c, ContentUris.withAppendedId(Uri.parse("content://downloads/public_downloads"),
+                                                           Long.parseLong(id)));
+        } catch (Exception e) {
+            // not a number, or the provider refuses the column: by name below
+        }
+        if (p != null && new File(p).isFile()) return p;
+        String name = nameOf(c, doc);
+        if (name == null) return null;
+        File f = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name);
+        return f.isFile() ? f.getPath() : null;
+    }
+
+    @SuppressWarnings("deprecation")  // DATA: the only way to a path, readable with the all-files permission
+    private static String dataOf(Context c, Uri uri) {
+        try (Cursor k = c.getContentResolver().query(uri, new String[] {MediaStore.MediaColumns.DATA}, null, null, null)) {
+            return k != null && k.moveToFirst() ? k.getString(0) : null;
+        }
+    }
+
+    private static String nameOf(Context c, Uri uri) {
+        try (Cursor k = c.getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (k != null && k.moveToFirst() && k.getString(0) != null) {
+                String n = k.getString(0);
+                return n.substring(n.lastIndexOf('/') + 1);
+            }
+        } catch (Exception e) {
+            // no name
+        }
+        return null;
     }
 
     private static String volumePath(String id) {

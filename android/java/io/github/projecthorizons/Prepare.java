@@ -448,11 +448,12 @@ public class Prepare extends Activity {
                 StringBuilder d = new StringBuilder();
                 String why = "";
                 for (android.net.Uri u : uris) {
-                    String p = Picker.pathOfDocument(u), n = p == null ? "" : p.toLowerCase(Locale.ROOT);
+                    String p = Picker.pathOfDocument(this, u), n = p == null ? "" : p.toLowerCase(Locale.ROOT);
                     if (p == null) {
-                        why = t("The add-on's files must be on the phone's storage or the memory card.",
-                                "Os arquivos do conteúdo adicional precisam estar no armazenamento do celular ou no "
-                                + "cartão de memória.");
+                        why = t("The app can't find where this file is: go to it from the phone's storage or the "
+                                + "memory card in the file picker's menu.",
+                                "O app não consegue achar onde este arquivo está: vá até ele a partir do armazenamento do "
+                                + "celular ou do cartão de memória, no menu do seletor de arquivos.");
                     } else if (!n.endsWith(".nsp") && !n.endsWith(".xci")) {
                         why = new File(p).getName() + t(" is not an NSP or XCI file.", " não é um arquivo NSP ou XCI.");
                     } else {
