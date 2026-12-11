@@ -40,7 +40,9 @@
 #include "config.h"
 #include "discord_join.h"
 #include "hle_ldn.h"
+#include "nextendo.h"
 #include "ui/i18n.h"
+#include "ui/ui.h"
 #include "platform.h"
 
 namespace nx {
@@ -282,6 +284,32 @@ std::string activity_json(const Settings& s, int64_t start) {
 constexpr const char* kEmblem =
     "https://raw.githubusercontent.com/ProjectHorizons/Horizons/main/assets/projecthorizons.png";
 
+// A friend's Join on Discord (ACTIVITY_JOIN): the Dodo Code goes to the game (acnh/online.cpp), which flies when the
+// player is free; a join that can't be made here says why
+void on_join(const std::string& event) {
+    const std::string secret = discord::json_string(event, "secret").value_or("");
+    const OnlineHost h = online_host();
+    switch (discord::check_join(secret, discord::join_network(), nextendo::signed_in(), h.hosting || h.visiting)) {
+    case discord::JoinCheck::Ok:
+        log("discord: joining a friend's island");
+        online_post_join(discord::parse_secret(secret)->code);
+        return;
+    case discord::JoinCheck::BadSecret: log("discord: a join with a secret not ours"); return;
+    case discord::JoinCheck::OtherNetwork:
+        log("discord: a join through another online service");
+        ui::ui_notice(tr("discord.join.other_network"), 6);
+        return;
+    case discord::JoinCheck::SignedOut:
+        log("discord: a join while signed out");
+        ui::ui_notice(tr("discord.join.signed_out"), 6);
+        return;
+    case discord::JoinCheck::Busy:
+        log("discord: a join while the gate is open or on another island");
+        ui::ui_notice(tr("discord.join.busy"), 6);
+        return;
+    }
+}
+
 void presence_thread(Settings s) {
     const int64_t start = std::chrono::duration_cast<std::chrono::seconds>(
                               std::chrono::system_clock::now().time_since_epoch()).count();
@@ -301,6 +329,9 @@ void presence_thread(Settings s) {
         if (h != kNone && send_frame(h, 0, "{\"v\":1,\"client_id\":\"" + escaped(s.client_id) + "\"}") &&
             read_frame(h, reply)) {
             if (!told) log("discord: rich presence on"), told = true;
+            // A friend's Join comes as this event; Ask to Join and invites are not asked for (discord.join)
+            send_frame(h, 1, "{\"cmd\":\"SUBSCRIBE\",\"evt\":\"ACTIVITY_JOIN\",\"nonce\":\"" + std::to_string(++nonce) +
+                                 "\"}");
             std::string sent;
             for (;;) {  // the activity again whenever it changes; Discord's replies read as they come
                 if (!enabled()) break;
@@ -314,6 +345,7 @@ void presence_thread(Settings s) {
                 long avail = ipc_available(h);
                 if (avail < 0) break;
                 if (avail > 0 && !read_frame(h, reply)) break;
+                if (avail > 0 && discord::is_join_event(reply)) on_join(reply);
                 if (avail > 0 && reply.find("\"evt\":\"ERROR\"") != std::string::npos)
                     log("discord: %s", reply.substr(0, 300).c_str());
                 if (!avail) std::this_thread::sleep_for(std::chrono::seconds(2));

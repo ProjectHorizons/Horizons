@@ -90,7 +90,55 @@ static void party_code_placeholder_empty() {
     CHECK(discord::party_json(hosting(""), "public", "rustendo").empty());
 }
 
+static void json_string_basic() {
+    const char* j = R"({"cmd":"DISPATCH","data":{"secret":"ph1:rustendo:4BYHL"},"evt":"ACTIVITY_JOIN"})";
+    CHECK(discord::json_string(j, "secret") == "ph1:rustendo:4BYHL");
+    CHECK(discord::json_string(j, "evt") == "ACTIVITY_JOIN");
+    CHECK(!discord::json_string(j, "nonce"));
+    CHECK(!discord::json_string(R"({"secret":12})", "secret"));
+    CHECK(!discord::json_string(R"({"secret":"open)", "secret"));
+}
+
+static void json_string_escapes() {
+    CHECK(discord::json_string(R"({"k" : "a\"b\\c\u0041"})", "k") == "a\"b\\cA");
+    CHECK(!discord::json_string(R"({"k":"\uZZZZ"})", "k"));
+    CHECK(!discord::json_string(R"({"k":"\u00"})", "k"));
+}
+
+static void join_check_ok() {
+    CHECK(discord::check_join("ph1:rustendo:4BYHL", "rustendo", true, false) == discord::JoinCheck::Ok);
+}
+
+static void join_check_mismatch() {
+    CHECK(discord::check_join("ph1:rustendo:4BYHL", "nextendo", true, false) == discord::JoinCheck::OtherNetwork);
+    CHECK(discord::check_join("ph1:rustendo@a.example:4BYHL", "rustendo@b.example", true, false) ==
+          discord::JoinCheck::OtherNetwork);
+    CHECK(discord::check_join("ph1:rustendo:4BYHL", "", true, false) == discord::JoinCheck::OtherNetwork);
+    CHECK(discord::check_join("ph1:rustendo:4byhl", "rustendo", true, false) == discord::JoinCheck::BadSecret);
+}
+
+static void join_check_signed_out() {
+    CHECK(discord::check_join("ph1:rustendo:4BYHL", "rustendo", false, false) == discord::JoinCheck::SignedOut);
+}
+
+static void join_refused_while_hosting() {
+    CHECK(discord::check_join("ph1:rustendo:4BYHL", "rustendo", true, true) == discord::JoinCheck::Busy);
+}
+
+static void join_event_only_dispatch() {
+    CHECK(discord::is_join_event(R"({"cmd":"DISPATCH","data":{"secret":"ph1:rustendo:4BYHL"},"evt":"ACTIVITY_JOIN"})"));
+    CHECK(!discord::is_join_event(R"({"cmd":"SUBSCRIBE","data":{"evt":"ACTIVITY_JOIN"},"evt":null,"nonce":"2"})"));
+    CHECK(!discord::is_join_event(R"({"cmd":"DISPATCH","data":{},"evt":"READY"})"));
+}
+
 int main() {
+    join_event_only_dispatch();
+    json_string_basic();
+    json_string_escapes();
+    join_check_ok();
+    join_check_mismatch();
+    join_check_signed_out();
+    join_refused_while_hosting();
     secret_round_trip();
     secret_rejects();
     join_network_by_mode();

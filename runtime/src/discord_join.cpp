@@ -74,4 +74,64 @@ std::string party_json(const OnlineHost& h, const std::string& privacy, const st
            secret + "\"}";
 }
 
+// shortcut: a key is found by its quoted name followed by ':', also inside another string's text; Discord's events put
+// no such text before the key read, change to a parser if one does
+std::optional<std::string> json_string(std::string_view json, std::string_view key) {
+    const std::string quoted = "\"" + std::string(key) + "\"";
+    for (size_t at = json.find(quoted); at != std::string_view::npos; at = json.find(quoted, at + 1)) {
+        size_t k = at + quoted.size();
+        while (k < json.size() && (json[k] == ' ' || json[k] == '\t' || json[k] == '\n' || json[k] == '\r')) k++;
+        if (k >= json.size() || json[k] != ':') continue;
+        for (k++; k < json.size() && (json[k] == ' ' || json[k] == '\t' || json[k] == '\n' || json[k] == '\r');) k++;
+        if (k >= json.size() || json[k] != '"') return std::nullopt;
+        std::string out;
+        for (k++; k < json.size(); k++) {
+            char c = json[k];
+            if (c == '"') return out;
+            if (c != '\\') {
+                out += c;
+                continue;
+            }
+            if (++k >= json.size()) break;
+            switch (json[k]) {
+            case 'n': out += '\n'; break;
+            case 't': out += '\t'; break;
+            case 'r': out += '\r'; break;
+            case 'b': out += '\b'; break;
+            case 'f': out += '\f'; break;
+            case 'u': {
+                uint32_t u = 0;
+                for (int d = 0; d < 4; d++) {
+                    const char h = ++k < json.size() ? json[k] : 0;
+                    const int v = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10
+                                  : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+                    if (v < 0) return std::nullopt;
+                    u = u << 4 | uint32_t(v);
+                }
+                if (u < 0x80) out += char(u);
+                else if (u < 0x800) out += char(0xc0 | u >> 6), out += char(0x80 | (u & 0x3f));
+                else out += char(0xe0 | u >> 12), out += char(0x80 | (u >> 6 & 0x3f)), out += char(0x80 | (u & 0x3f));
+                break;
+            }
+            default: out += json[k];  // \" \\ \/
+            }
+        }
+        return std::nullopt;  // not closed
+    }
+    return std::nullopt;
+}
+
+bool is_join_event(std::string_view frame) {
+    return json_string(frame, "cmd") == "DISPATCH" && json_string(frame, "evt") == "ACTIVITY_JOIN";
+}
+
+JoinCheck check_join(std::string_view secret, const std::string& network, bool signed_in, bool hosting_or_visiting) {
+    const std::optional<Secret> s = parse_secret(secret);
+    if (!s) return JoinCheck::BadSecret;
+    if (s->network != network) return JoinCheck::OtherNetwork;
+    if (!signed_in) return JoinCheck::SignedOut;
+    if (hosting_or_visiting) return JoinCheck::Busy;
+    return JoinCheck::Ok;
+}
+
 }  // namespace nx::discord
