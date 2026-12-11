@@ -11,13 +11,22 @@
 # Build with EventFlowToCode (eventflow-csharp), outside the project's build:
 #   dotnet EventFlowToCode.CLI.dll compile PH_Online.evfl --functions functions.csv -o PH_Online.bfevfl
 
+# Orville's checks before a trip (SNPC_dod_AirPort::Root, SNPC_dod_01_Airport_NormalSeq): travel unlocked, on the
+# player's own island, not dreaming, the day's GrowUp done (5 AM), no Party Play; after the login, a profile the server
+# refused (SNPC_dod_21_Airport_InetVisitor, SNPC_dod_20_Airport_InetHost)
 flow JoinFromIsland():
+    if (not System.EventFlags['cPlayer:OdekakeTutorial']) or (EventFlowSystemActor.NetIsDreaming()) or (not EventFlowSystemActor.IsMyVillage()) or (EventFlowSystemActor.EnvHourOverGrowUp()) or (EventFlowSystemActor.IsSharePlay(0)):
+        EventFlowSystemActor.OpenMessageWindow('Dialog/DIALOG_Msg:10702', true)
+        EventFlowSystemActor.ExitFlowchart()
     EventFlowSystemActor.CheckFreeCommunication(true)
     if not EventFlowSystemActor.IsApprovedFreeCommunication():
         EventFlowSystemActor.ExitFlowchart()
     run FirstInternet()
     run System_ServerRegistration::UserRegist(WithLogin=true, Terminate=true, WithSave=true)
-    run Join(Home=false)
+    if (System.EventFlags['cPlayer:UploadPlayerProfileIllegal']) and (not System.EventFlags['cPlayer:ImprovePlayerProfile']):
+        run Fail(Message='Dialog/DIALOG_Msg:10702', Home=false)
+    else:
+        run Join(Home=false)
 
 flow JoinFromTitle():
     run System_GrowUp::DateCheck()
@@ -31,23 +40,35 @@ flow JoinFromTitle():
     run System_GrowUp::NSOProcess()
     run System_GrowUp::NSOOptimizeEnd()
     run System_GrowUp::Save()
-    EventFlowSystemActor.CheckFreeCommunication(true)
-    if not EventFlowSystemActor.IsApprovedFreeCommunication():
+    if (not System.EventFlags['cPlayer:OdekakeTutorial']) or (EventFlowSystemActor.NetIsDreaming()) or (not EventFlowSystemActor.IsMyVillage()) or (EventFlowSystemActor.EnvHourOverGrowUp()) or (EventFlowSystemActor.IsSharePlay(0)):
+        EventFlowSystemActor.OpenMessageWindow('Dialog/DIALOG_Msg:10702', true)
         run GoHome()
     else:
-        run FirstInternet()
-        run System_ServerRegistration::UserRegist(WithLogin=true, Terminate=false, WithSave=true)
-        if EventFlowSystemActor.CheckErrorType(2):
+        EventFlowSystemActor.CheckFreeCommunication(true)
+        if not EventFlowSystemActor.IsApprovedFreeCommunication():
             run GoHome()
         else:
-            run Join(Home=true)
+            run FirstInternet()
+            run System_ServerRegistration::UserRegist(WithLogin=true, Terminate=false, WithSave=true)
+            if EventFlowSystemActor.CheckErrorType(2):
+                run GoHome()
+            elif (System.EventFlags['cPlayer:UploadPlayerProfileIllegal']) and (not System.EventFlags['cPlayer:ImprovePlayerProfile']):
+                run Fail(Message='Dialog/DIALOG_Msg:10702', Home=true)
+            else:
+                run Join(Home=true)
 
+# Started by the game itself (online.auto_open): a check that fails ends it without a word
 flow OpenGate():
+    if (not System.EventFlags['cPlayer:OdekakeTutorial']) or (EventFlowSystemActor.NetIsDreaming()) or (not EventFlowSystemActor.IsMyVillage()) or (EventFlowSystemActor.EnvHourOverGrowUp()) or (EventFlowSystemActor.IsSharePlay(0)):
+        EventFlowSystemActor.ExitFlowchart()
     EventFlowSystemActor.CheckFreeCommunication(true)
     if not EventFlowSystemActor.IsApprovedFreeCommunication():
         EventFlowSystemActor.ExitFlowchart()
     run FirstInternet()
     run System_ServerRegistration::UserRegist(WithLogin=true, Terminate=true, WithSave=true)
+    if (System.EventFlags['cPlayer:UploadPlayerProfileIllegal']) and (not System.EventFlags['cPlayer:ImprovePlayerProfile']):
+        EventFlowSystemActor.NetEndSessionVillage('cEndVillageSession', false)
+        EventFlowSystemActor.ExitFlowchart()
     EventFlowSystemActor.NetCreateSessionVillage('cPassword', false)
     if System.EventFlags['cPlayer:EquipLicenseHelmet']:
         System.EventFlags['cPlayer:EquipLicenseHelmet'] = false
