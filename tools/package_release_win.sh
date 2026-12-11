@@ -12,7 +12,7 @@
 #   <SDL3 VC prefix>: SDL's SDL3-devel-<x.y.z>-VC.zip, extracted (https://github.com/libsdl-org/SDL/releases)
 #   <movie libraries prefix>: vcpkg's installed/x64-windows-static-md-release (libvpx, libvorbis)
 #                                                    -> private/release/ProjectHorizons-<version>-windows-x64.zip
-# needs: clang-cl, cmake, ninja, zip (or 7z), and the environment of vcvars64.bat; Python 3 and the .NET 10 SDK (the
+# needs: clang-cl, cmake, ninja, zip and unzip (or 7z), and the environment of vcvars64.bat; Python 3 and the .NET 10 SDK (the
 #        shader tool, NativeAOT, links with the Visual Studio C++ tools), and the network (zig from ziglang.org)
 cd "$(dirname "$0")/.." || exit 1
 set -e
