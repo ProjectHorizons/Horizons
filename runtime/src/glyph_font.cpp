@@ -243,11 +243,10 @@ uint32_t checksum(const std::string& d) {
     return sum;
 }
 
-// A glyph that replaces one of ParkExt's: its outline (encoded), left side bearing and, when it is wider than the one
-// it replaces, its advance (-1: the old one).
+// A glyph that replaces one of ParkExt's: its outline (encoded) and left side bearing. It keeps the old one's advance.
 struct NewGlyph {
     std::string data;
-    int lsb = 0, advance = -1;
+    int lsb = 0;
 };
 using Replaced = std::map<uint16_t, NewGlyph>;
 
@@ -274,10 +273,7 @@ std::string rebuild(Ttf f, const Replaced& replaced, const Shared& shared, bool 
     for (uint32_t gid = 0; gid < f.glyphs; gid++) {
         auto it = replaced.find(uint16_t(gid));
         std::string g = it != replaced.end() ? it->second.data : f.glyph(gid);
-        if (it != replaced.end()) {
-            put16(hmtx, f.lsb_at(gid), uint16_t(it->second.lsb));
-            if (it->second.advance >= 0 && gid < f.hmetrics) put16(hmtx, 4 * gid, uint16_t(it->second.advance));
-        }
+        if (it != replaced.end()) put16(hmtx, f.lsb_at(gid), uint16_t(it->second.lsb));
         auto slot = shared.slots.find(uint16_t(gid));
         size_t size = slot != shared.slots.end() ? slot->second : pad4(g.size());
         if (g.size() > size) return {};
@@ -895,19 +891,18 @@ const StickSpec kSticks[] = {
 Replaced draw_style(const Ttf& ext, const Labels& labels, const std::string& style, const std::string& layout,
                     const KeyNames* keys) {
     Replaced replaced;
-    // The glyph of cp becomes `o`, drawn `width` wide in a box `box_w` wide (a wider one widens the advance).
-    auto put = [&](uint32_t cp, const Outline& o, double width, double box_w) {
+    // The glyph of cp becomes `o`.
+    auto put = [&](uint32_t cp, const Outline& o) {
         uint16_t gid = ext.gid_of(cp);
         if (!gid) return;  // not in this font version: nothing to replace
         std::array<int, 4> bounds;
-        NewGlyph g{encode(o, &bounds), bounds[0]};
-        if (width > box_w) g.advance = ext.advance(gid) + int(std::lround(width - box_w));
-        replaced[gid] = std::move(g);
+        std::string data = encode(o, &bounds);
+        replaced[gid] = {std::move(data), bounds[0]};
     };
     auto draw = [&](uint32_t cp, uint32_t box_cp, auto&& paint) {
         Box b;
         if (!ext.gid_of(cp) || !box_of(ext, box_cp, b)) return;
-        put(cp, paint(b), 0, 0);
+        put(cp, paint(b));
     };
 
     if (style == "switch") {
@@ -935,7 +930,7 @@ Replaced draw_style(const Ttf& ext, const Labels& labels, const std::string& sty
             if (!ext.gid_of(cp) || !box_of(ext, box_cp, b) || (label.empty() && !mark)) return;
             Pen pen;
             keycap(pen, labels, b.x0, b.y0, b.x1, b.y1, label, mark, solid, true);
-            put(cp, pen.out, 0, 0);
+            put(cp, pen.out);
         };
         // Four keys in the box of the glyph cp replaces; nothing when one of them is not bound.
         auto keys4 = [&](uint32_t cp, const Cluster& which, const std::string& lit, bool solid_all) {
@@ -950,7 +945,7 @@ Replaced draw_style(const Ttf& ext, const Labels& labels, const std::string& sty
             }
             Pen pen;
             cluster(pen, labels, b, names, marks, lit, solid_all);
-            put(cp, pen.out, 0, 0);
+            put(cp, pen.out);
         };
         const std::map<std::string, int> button = {{"A", kKeyA},   {"B", kKeyB},   {"X", kKeyX},   {"Y", kKeyY},
                                                    {"L", kKeyL},   {"R", kKeyR},   {"ZL", kKeyZL}, {"ZR", kKeyZR},
