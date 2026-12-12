@@ -674,11 +674,13 @@ const DpadSpec kDpad[] = {
 
 // ---- keyboard ------------------------------------------------------------------------------------------------------
 // A key is a keycap with its name: solid with the name cut out, or outlined with a thicker bottom edge and the name
-// inked. A long name widens the cap; the sticks and the d-pad are four small caps in an inverted T.
+// inked. Every key keeps the width of the glyph it replaces: the game lays many icons out in text panes of a fixed
+// size (LKeyGuideParts: the icon in T_Icon_00, its label at a fixed x), so a wider one would run into its label. The
+// arrow keys and the keys with long names show a symbol instead; the sticks and the d-pad are four small caps in an
+// inverted T.
 
-constexpr size_t kMaxLabel = 5;         // characters on a key; longer names are shortened, then cut
-constexpr size_t kMaxClusterLabel = 3;  // on the small keys of a stick or the d-pad
-constexpr double kMaxCapWidth = 3.0;    // the widest key, in icon heights
+constexpr size_t kMaxLabel = 4;         // characters on a key; longer names are shortened, then cut
+constexpr size_t kMaxClusterLabel = 1;  // on the small keys of a stick or the d-pad
 // Key names are drawn in Latin, Greek and Cyrillic only (what keyboard layouts name their letters with); the label
 // font also has CJK, whose most complex characters would make every key's room in the font ten times larger.
 constexpr char32_t kLabelEnd = 0x530;
@@ -710,25 +712,27 @@ std::string utf8_of(char32_t c) {
     return s;
 }
 
-// The arrow keys show a direction instead of their name.
-char arrow_of(const KeyName& k) {
-    for (const std::string* n : {&k.shown, &k.us}) {
-        if (*n == "Up") return 'u';
-        if (*n == "Down") return 'd';
-        if (*n == "Left") return 'l';
-        if (*n == "Right") return 'r';
-    }
+// The keys that show a symbol instead of their name: the arrows (u d l r: a direction), Space (s), Shift (S), Enter
+// (e), Backspace (b), Tab (t) and Caps Lock (c); 0 for the others.
+char mark_of(const KeyName& k) {
+    static const std::map<std::string, char> kMarks = {
+        {"Up", 'u'},          {"Down", 'd'},         {"Left", 'l'},   {"Right", 'r'},          {"Space", 's'},
+        {"Left Shift", 'S'},  {"Right Shift", 'S'},  {"Return", 'e'}, {"Keypad Enter", 'e'},   {"Backspace", 'b'},
+        {"Tab", 't'},         {"CapsLock", 'c'}};
+    if (k.shown.empty()) return 0;
+    for (const std::string* n : {&k.us, &k.shown})
+        if (auto it = kMarks.find(*n); it != kMarks.end()) return it->second;
     return 0;
 }
+bool is_arrow(char mark) { return mark == 'u' || mark == 'd' || mark == 'l' || mark == 'r'; }
 
 // The name on a key: shortened, cut to `max` characters, the US name when the label font cannot draw the shown one;
 // "" when the key is not bound.
 std::string key_label(const KeyName& k, const Labels& labels, size_t max) {
     static const std::map<std::string, std::string> kShort = {
-        {"Left Shift", "Shift"}, {"Right Shift", "Shift"}, {"Return", "Enter"}, {"Escape", "Esc"},
-        {"Left Ctrl", "Ctrl"},   {"Right Ctrl", "Ctrl"},   {"Left Alt", "Alt"},  {"Right Alt", "Alt"},
-        {"Backspace", "Bksp"},   {"CapsLock", "Caps"},     {"Delete", "Del"},    {"Insert", "Ins"},
-        {"PageUp", "PgUp"},      {"PageDown", "PgDn"}};
+        {"Escape", "Esc"},   {"Left Ctrl", "Ctrl"}, {"Right Ctrl", "Ctrl"}, {"Left Alt", "Alt"},
+        {"Right Alt", "Alt"}, {"Delete", "Del"},     {"Insert", "Ins"},     {"PageUp", "PgUp"},
+        {"PageDown", "PgDn"}, {"Left GUI", "Win"},   {"Right GUI", "Win"}};
     if (k.shown.empty()) return {};
     for (const std::string* n : {&k.shown, &k.us}) {
         std::string s = *n;
@@ -744,22 +748,102 @@ std::string key_label(const KeyName& k, const Labels& labels, size_t max) {
     return "?";
 }
 
-// A key's width for its label: a letter or an arrow is square, a longer name widens it (up to kMaxCapWidth).
-double keycap_width(const Labels& labels, const std::string& label, char arrow, double h) {
-    if (arrow || utf8(label).size() <= 1) return h;
-    return std::min(kMaxCapWidth * h, std::max(h, labels.width(label, 0.34 * h) + 0.44 * h));
+// pts as a filled shape, or cut out (hole), whichever way they were listed.
+void shape(Pen& pen, std::vector<P> pts, bool hole) {
+    double area = 0;
+    for (size_t i = 0; i < pts.size(); i++) {
+        const P &a = pts[i], &b = pts[(i + 1) % pts.size()];
+        area += a.x * b.y - b.x * a.y;
+    }
+    if (area > 0) std::reverse(pts.begin(), pts.end());  // Pen::poly fills clockwise ones (y up)
+    pen.poly(pts, hole);
+}
+
+// pts moved d inward along every edge (a ring's inner side): each corner where its two edges, moved, meet.
+std::vector<P> inset(const std::vector<P>& pts, double d) {
+    double area = 0;
+    for (size_t i = 0; i < pts.size(); i++) area += pts[i].x * pts[(i + 1) % pts.size()].y - pts[(i + 1) % pts.size()].x * pts[i].y;
+    const double side = area > 0 ? 1 : -1;  // the inward normal of a counter-clockwise edge is on its left
+    const size_t n = pts.size();
+    std::vector<P> out(n);
+    for (size_t i = 0; i < n; i++) {
+        const P &a = pts[(i + n - 1) % n], &b = pts[i], &c = pts[(i + 1) % n];
+        auto moved = [&](const P& p, const P& q) {
+            double dx = q.x - p.x, dy = q.y - p.y, l = std::hypot(dx, dy);
+            P nrm{-dy / l * side * d, dx / l * side * d};
+            return std::array<P, 2>{P{p.x + nrm.x, p.y + nrm.y}, P{q.x + nrm.x, q.y + nrm.y}};
+        };
+        auto [p1, p2] = moved(a, b);
+        auto [q1, q2] = moved(b, c);
+        double d1x = p2.x - p1.x, d1y = p2.y - p1.y, d2x = q2.x - q1.x, d2y = q2.y - q1.y;
+        double den = d1x * d2y - d1y * d2x;
+        double t = std::abs(den) < 1e-9 ? 1 : ((q1.x - p1.x) * d2y - (q1.y - p1.y) * d2x) / den;
+        out[i] = {p1.x + t * d1x, p1.y + t * d1y};
+    }
+    return out;
+}
+
+// A key's symbol centred on (cx, cy), about s tall: inked, or cut out of a solid key (cut).
+void symbol(Pen& pen, char mark, double cx, double cy, double s, bool cut) {
+    auto at = [&](std::vector<P> pts) {
+        for (P& p : pts) p = {cx + p.x * s, cy + p.y * s};
+        return pts;
+    };
+    const double th = 0.15;  // stroke, in s
+    // An arrow pointing left: its tip at x0, the head reaching hx, the stem to x1, around y.
+    auto left_arrow = [&](double x0, double hx, double x1, double y, double half) {
+        return at({{x0, y}, {hx, y + half}, {hx, y + th / 2}, {x1, y + th / 2}, {x1, y - th / 2}, {hx, y - th / 2},
+                   {hx, y - half}});
+    };
+    // An outlined arrow pointing up (Shift, Caps Lock), its tip at top, its stem down to bottom.
+    auto hollow_up = [&](double top, double bottom) {
+        double base = top - 0.45;
+        std::vector<P> o = at({{0, top}, {0.45, base}, {0.2, base}, {0.2, bottom}, {-0.2, bottom}, {-0.2, base},
+                               {-0.45, base}});
+        shape(pen, o, cut);
+        shape(pen, inset(o, th * s * 0.8), !cut);
+    };
+    switch (mark) {
+        case 's':  // a bracket open at the top
+            shape(pen, at({{-0.55, 0.15}, {-0.55, -0.2}, {0.55, -0.2}, {0.55, 0.15}, {0.55 - th, 0.15},
+                           {0.55 - th, -0.2 + th}, {-0.55 + th, -0.2 + th}, {-0.55 + th, 0.15}}),
+                  cut);
+            break;
+        case 'S': hollow_up(0.5, -0.45); break;
+        case 'c':
+            hollow_up(0.55, -0.15);
+            shape(pen, at({{-0.2, -0.3}, {0.2, -0.3}, {0.2, -0.3 - th}, {-0.2, -0.3 - th}}), cut);
+            break;
+        case 'e':  // down from the top right, then left to an arrowhead
+            shape(pen, at({{0.45, 0.45}, {0.45, -0.1 - th / 2}, {-0.2, -0.1 - th / 2}, {-0.2, -0.38}, {-0.5, -0.1},
+                           {-0.2, 0.18}, {-0.2, -0.1 + th / 2}, {0.45 - th, -0.1 + th / 2}, {0.45 - th, 0.45}}),
+                  cut);
+            break;
+        case 'b': shape(pen, left_arrow(-0.55, -0.2, 0.55, 0, 0.3), cut); break;
+        case 't': {  // an arrow pointing right, against a bar
+            std::vector<P> a = left_arrow(-0.35, -0.05, 0.6, 0, 0.3);
+            for (P& p : a) p.x = 2 * cx - p.x + 0.05 * s;
+            shape(pen, a, cut);
+            shape(pen, at({{0.45, 0.32}, {0.45 + th, 0.32}, {0.45 + th, -0.32}, {0.45, -0.32}}), cut);
+            break;
+        }
+    }
 }
 
 // A keycap over [x0, x1] x [y0, y1]. lip: the thicker bottom edge (the small keys of a cluster have none).
 void keycap(Pen& pen, const Labels& labels, double x0, double y0, double x1, double y1, const std::string& label,
-            char arrow, bool solid, bool lip) {
+            char mark, bool solid, bool lip) {
     double h = y1 - y0, r = 0.2 * h, t = 0.08 * h, b = lip ? 0.17 * h : t;
     pen.rrect(x0, y0, x1, y1, r);
     if (!solid) pen.rrect(x0 + t, y0 + b, x1 - t, y1 - t, std::max(0.0, r - t), true);
     double fx0 = x0 + t, fy0 = y0 + b, fx1 = x1 - t, fy1 = y1 - t, cx = (fx0 + fx1) / 2, cy = (fy0 + fy1) / 2;
-    if (arrow) {
+    if (is_arrow(mark)) {
         double a = 0.22 * h;
-        pen.poly(rot({{0.55 * a, 0}, {-0.45 * a, -0.6 * a}, {-0.45 * a, 0.6 * a}}, dir_angle(arrow), cx, cy), solid);
+        pen.poly(rot({{0.55 * a, 0}, {-0.45 * a, -0.6 * a}, {-0.45 * a, 0.6 * a}}, dir_angle(mark), cx, cy), solid);
+        return;
+    }
+    if (mark) {
+        symbol(pen, mark, cx, cy, std::min(0.5 * h, 0.75 * (fx1 - fx0)), solid);
         return;
     }
     double cap = utf8(label).size() == 1 ? 0.5 * h : 0.34 * h;
@@ -767,17 +851,18 @@ void keycap(Pen& pen, const Labels& labels, double x0, double y0, double x1, dou
     labels.draw(pen, label, cx, cy, cap, solid);
 }
 
-// Four small keys in an inverted T from (x0, y0), height h: up on top, left, down and right below. lit: the
-// directions ("udlr") drawn solid; solid_all: every key. Returns its width.
-double cluster(Pen& pen, const Labels& labels, double x0, double y0, double h, const std::array<std::string, 4>& names,
-               const std::array<char, 4>& arrows, const std::string& lit, bool solid_all) {
-    double k = 0.5 * h, g = 0.04 * h;
+// Four small keys in an inverted T, as large as fits in b and centred in it: up on top, left, down and right below.
+// lit: the directions ("udlr") drawn solid; solid_all: every key.
+void cluster(Pen& pen, const Labels& labels, const Box& b, const std::array<std::string, 4>& names,
+             const std::array<char, 4>& marks, const std::string& lit, bool solid_all) {
+    double w = b.x1 - b.x0, h = b.y1 - b.y0, g = 0.04 * h;
+    double k = std::min((w - 2 * g) / 3, (h - g) / 2);
+    double x0 = b.x0 + (w - 3 * k - 2 * g) / 2, y0 = b.y0 + (h - 2 * k - g) / 2;
     const P at[4] = {{x0 + k + g, y0 + k + g}, {x0, y0}, {x0 + k + g, y0}, {x0 + 2 * (k + g), y0}};
     const char dirs[4] = {'u', 'l', 'd', 'r'};
     for (int i = 0; i < 4; i++)
-        keycap(pen, labels, at[i].x, at[i].y, at[i].x + k, at[i].y + k, names[i], arrows[i],
+        keycap(pen, labels, at[i].x, at[i].y, at[i].x + k, at[i].y + k, names[i], marks[i],
                solid_all || lit.find(dirs[i]) != std::string::npos, false);
-    return 3 * k + 2 * g;
 }
 
 // ---- styles (make_button_glyphs.py: LAYOUTS ... DPAD, plan) ---------------------------------------------------------
@@ -842,36 +927,30 @@ Replaced draw_style(const Ttf& ext, const Labels& labels, const std::string& sty
             copy(cps.second, kFace.at(src).second);
         }
     } else if (style == "keyboard") {
-        // A key in the box of the glyph it replaces, widened to its name (not past the advance it can have).
+        // A key in the box of the glyph it replaces.
         auto key = [&](uint32_t cp, uint32_t box_cp, int k, bool solid) {
             Box b;
-            uint16_t gid = ext.gid_of(cp);
-            char arrow = arrow_of((*keys)[k]);
-            std::string label = key_label((*keys)[k], labels, kMaxLabel);
-            if (!gid || !box_of(ext, box_cp, b) || (label.empty() && !arrow)) return;
-            double h = b.y1 - b.y0, box_w = b.x1 - b.x0;
-            double w = gid < ext.hmetrics ? std::max(box_w, keycap_width(labels, label, arrow, h)) : box_w;
+            char mark = mark_of((*keys)[k]);
+            std::string label = mark ? std::string() : key_label((*keys)[k], labels, kMaxLabel);
+            if (!ext.gid_of(cp) || !box_of(ext, box_cp, b) || (label.empty() && !mark)) return;
             Pen pen;
-            keycap(pen, labels, b.x0, b.y0, b.x0 + w, b.y1, label, arrow, solid, true);
-            put(cp, pen.out, w, box_w);
+            keycap(pen, labels, b.x0, b.y0, b.x1, b.y1, label, mark, solid, true);
+            put(cp, pen.out, 0, 0);
         };
         // Four keys in the box of the glyph cp replaces; nothing when one of them is not bound.
         auto keys4 = [&](uint32_t cp, const Cluster& which, const std::string& lit, bool solid_all) {
             Box b;
-            uint16_t gid = ext.gid_of(cp);
-            if (!gid || !box_of(ext, cp, b)) return;
+            if (!ext.gid_of(cp) || !box_of(ext, cp, b)) return;
             std::array<std::string, 4> names;
-            std::array<char, 4> arrows;
+            std::array<char, 4> marks;
             for (int i = 0; i < 4; i++) {
-                arrows[i] = arrow_of((*keys)[which[i]]);
-                names[i] = key_label((*keys)[which[i]], labels, kMaxClusterLabel);
-                if (names[i].empty() && !arrows[i]) return;
+                marks[i] = mark_of((*keys)[which[i]]);
+                names[i] = marks[i] ? std::string() : key_label((*keys)[which[i]], labels, kMaxClusterLabel);
+                if (names[i].empty() && !marks[i]) return;
             }
-            double box_w = b.x1 - b.x0;
             Pen pen;
-            double w = cluster(pen, labels, b.x0, b.y0, b.y1 - b.y0, names, arrows, lit, solid_all);
-            if (w > box_w && gid >= ext.hmetrics) return;  // no room for it
-            put(cp, pen.out, w, box_w);
+            cluster(pen, labels, b, names, marks, lit, solid_all);
+            put(cp, pen.out, 0, 0);
         };
         const std::map<std::string, int> button = {{"A", kKeyA},   {"B", kKeyB},   {"X", kKeyX},   {"Y", kKeyY},
                                                    {"L", kKeyL},   {"R", kKeyR},   {"ZL", kKeyZL}, {"ZR", kKeyZR},
@@ -994,10 +1073,10 @@ std::shared_ptr<const IconLayout> icon_layout(const std::string& sarc_zs, std::s
         for (const char* layout : {"console", "xbox"}) add(draw_style(ext, labels, style, layout, nullptr));
 
     // The keyboard's worst case: every key named with kMaxLabel of the label font's character with the most points,
-    // then of the one with the most contours. A key's shape does not depend on its name (its corners are drawn the
-    // same at any width), so any name has at most the first's points and the second's contours; its glyph is then at
-    // most 12 + 2 contours + 5 points bytes (header, end points, no instructions, a flag and two 2-byte coordinates a
-    // point). The widest key reaches kMaxCapWidth icon heights.
+    // then of the one with the most contours, then each key with a symbol. A key's shape does not depend on its name,
+    // and each key of a cluster is drawn on its own, so any names give at most the most points and the most contours
+    // of those runs; a glyph is then at most 12 + 2 contours + 5 points bytes (header, end points, no instructions, a
+    // flag and two 2-byte coordinates a point).
     char32_t most_points = 'W', most_contours = 'W';
     uint32_t best_p = 0, best_c = 0;
     for (char32_t c = 0x20; c < kLabelEnd; c++) {
@@ -1009,33 +1088,33 @@ std::shared_ptr<const IconLayout> icon_layout(const std::string& sarc_zs, std::s
         if (p > best_p) best_p = p, most_points = c;
         if (o.size() > best_c) best_c = uint32_t(o.size()), most_contours = c;
     }
-    auto run = [&](char32_t c) {
-        std::string name;
-        for (size_t k = 0; k < kMaxLabel; k++) name += utf8_of(c);
+    auto run = [&](const std::string& name) {
         KeyNames keys;
         keys.fill(KeyName{name, name});
         return draw_style(ext, labels, "keyboard", "console", &keys);
     };
-    const Replaced by_points = run(most_points), by_contours = run(most_contours);
-    for (auto& [gid, g] : by_points) {
-        auto it = by_contours.find(gid);
-        uint32_t p = counts(g.data).second, c = it != by_contours.end() ? counts(it->second.data).first : 0;
-        c = std::max(c, counts(g.data).first);
+    std::vector<std::string> names;
+    for (char32_t c : {most_points, most_contours}) {
+        std::string name;
+        for (size_t k = 0; k < kMaxLabel; k++) name += utf8_of(c);
+        names.push_back(name);
+    }
+    for (const char* n : {"Space", "Left Shift", "Return", "Backspace", "Tab", "CapsLock"}) names.push_back(n);
+    std::map<uint16_t, std::pair<uint32_t, uint32_t>> most;  // gid -> contours, points
+    for (const std::string& name : names)
+        for (auto& [gid, g] : run(name)) {
+            auto [c, p] = counts(g.data);
+            most[gid].first = std::max(most[gid].first, c);
+            most[gid].second = std::max(most[gid].second, p);
+            add_box(g.data);
+        }
+    for (auto& [gid, cp] : most) {
+        auto [c, p] = cp;
         size_t& slot = s.slots[gid];
         slot = std::max({slot, pad4(12 + 2 * size_t(c) + 5 * size_t(p)), pad4(ext.glyph(gid).size())});
         s.points = uint16_t(std::max<uint32_t>(s.points, p));
         s.contours = uint16_t(std::max<uint32_t>(s.contours, c));
-        add_box(g.data);
     }
-    for (auto* set : {&kFace, &kShoulder})
-        for (auto& [_, cps] : *set)
-            for (uint32_t cp : {cps.first, cps.second})
-                if (Box b; box_of(ext, cp, b))
-                    s.box[2] = int16_t(std::max<double>(s.box[2], b.x0 + kMaxCapWidth * (b.y1 - b.y0)));
-    for (auto& [_, cps] : kSystem)
-        for (auto& [cp, frame] : cps)
-            if (Box b; box_of(ext, std::string(frame) == "bare" ? 0xE0F1 : cp, b))
-                s.box[2] = int16_t(std::max<double>(s.box[2], b.x0 + kMaxCapWidth * (b.y1 - b.y0)));
     if (s.slots.empty()) return fail("ParkExt has none of the button glyphs");
     return l;
 }
