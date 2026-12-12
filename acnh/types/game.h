@@ -297,4 +297,15 @@ struct NetSingleton {
 static_assert(offsetof(NetSingleton, manager) == 0x10);
 static_assert(offsetof(NetSingleton, online) == 0x80);
 
+// How far the world bends away from the camera: main+1564334 bends each point before it projects it.
+struct WorldCurve {
+    uint8_t _unk_0[0x38];
+    float offset;  // added to z
+    float blend;   // 0 flat, 1 fully bent
+    float angle;   // degrees the world turns over 160 units of z
+};
+static_assert(offsetof(WorldCurve, offset) == 0x38);
+static_assert(offsetof(WorldCurve, blend) == 0x3c);
+static_assert(offsetof(WorldCurve, angle) == 0x40);
+
 }  // namespace acnh

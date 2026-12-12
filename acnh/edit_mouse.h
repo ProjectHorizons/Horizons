@@ -1,0 +1,80 @@
+// Decorating mode's mouse: the point of the floor or ceiling under the pointer, as the Switch 2 Edition finds it
+// (its cursor move, 0x71015de620 in its main). Only maths: acnh/edit_mouse.cpp reads the game and calls these.
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+
+#include "types/game.h"
+#include "types/sead.h"
+
+namespace nx::edit_mouse {
+
+struct Ray {
+    float origin[3];
+    float dir[3];
+};
+
+// From a point of the picture, -1..1 across each axis with y up, into the world. The point on the near plane is
+// PerspectiveProjection's vtable slot 13 (main+37e5a34); the camera's inverse is the Switch 2's 0x7103abf914.
+inline Ray screen_ray(const sead::PerspectiveProjection& p, const sead::LookAtCamera& c, float nx, float ny) {
+    const float h = 2 * p.near_z * p.tan_half_fovy;
+    const float v[3] = {h * p.aspect * 0.5f * (nx + 2 * p.offset[0]), h * 0.5f * (ny + 2 * p.offset[1]), -p.near_z};
+    const auto& m = c.matrix;
+    Ray r;
+    float len = 0;
+    for (int i = 0; i < 3; i++) {
+        r.origin[i] = -(m[0][3] * m[0][i] + m[1][3] * m[1][i] + m[2][3] * m[2][i]);
+        r.dir[i] = m[0][i] * v[0] + m[1][i] * v[1] + m[2][i] * v[2];
+        len += r.dir[i] * r.dir[i];
+    }
+    len = std::sqrt(len);
+    for (float& d : r.dir) d /= len;
+    return r;
+}
+
+// Where the ray meets the plane at height y; false when it runs along it or away from it (the Switch 2's checks)
+inline bool hit_plane_y(const Ray& r, float y, float& x, float& z) {
+    if (std::fabs(r.dir[1]) < 1.1920929e-07f) return false;
+
+    const float t = (y - r.origin[1]) / r.dir[1];
+    if (t < 0) return false;
+
+    x = r.origin[0] + t * r.dir[0];
+    z = r.origin[2] + t * r.dir[2];
+    return true;
+}
+
+// The point of the flat world a point of the bent one came from: the Switch 2's inverse of main+1564334's bend.
+// With a full bend it undoes it exactly; a partial one is the game's own approximation, kept as it is.
+inline void uncurve(const acnh::WorldCurve* c, float& y, float& z) {
+    if (!c || c->blend == 0 || c->angle == 0) return;
+
+    const float b = c->blend, r0 = 57600.0f / (c->angle * 6.2831855f), r = r0 + y;
+    const float a = 1.5707964f - std::atan2(r, z);
+    float cs = std::cos(a);
+    if (cs == 0) cs = 0.001f;
+    const float y2 = y * (1 - b) + b * (r / cs - r0);
+    z = b * ((a / (c->angle * 0.017453292f)) * 160 - c->offset) + (1 - b) * z;
+    y = y2;
+}
+
+// Floor (3) and ceiling (5) items follow the pointer; the wall (4) and the states that move on the grid one step
+// at a time (editor+3c0: 0x10, 0x11, 0x13-0x15, main+13ce120) keep the stick's movement.
+inline bool mouse_drives(int32_t mode, int32_t state) {
+    if (mode != 3 && mode != 5) return false;
+
+    return state != 0x10 && state != 0x11 && (state < 0x13 || state > 0x15);
+}
+
+// Our input policy, not the game's: how far the stick goes before it takes the cursor back from the mouse
+constexpr float kStickTakeover = 0.2f;
+
+// Whether the mouse drives the cursor this frame: from its first move until the stick is pushed
+inline bool mouse_mode_next(bool on, bool moved, float stick_len) {
+    if (moved) return true;
+
+    return on && stick_len <= kStickTakeover;
+}
+
+}  // namespace nx::edit_mouse
