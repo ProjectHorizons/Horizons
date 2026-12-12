@@ -122,6 +122,8 @@ void poll_live(std::vector<Scripted>& script) {
 
 // hid_hold_buttons: buttons the game side holds down for a while (a click on a list item ends with an A press).
 std::atomic<uint64_t> g_held_buttons{0}, g_held_from{0}, g_held_until{0};
+// hid_hold_until: buttons held through a frame, renewed each frame by a press that lasts (decorating mode's click).
+std::atomic<uint64_t> g_until_buttons{0}, g_until_frame{0};
 
 // Stick directions as buttons, like the hid sysmodule reports them.
 void stick_buttons(PadState& p) {
@@ -151,6 +153,7 @@ PadState read() {
             (unsigned long long)g_frame.load(), (unsigned long long)g_sampling + 1);
     last = p.buttons;
     if (g_frame >= g_held_from && g_frame < g_held_until) p.buttons |= g_held_buttons;
+    if (g_frame <= g_until_frame) p.buttons |= g_until_buttons;
     read_pad(p);
     bool stick = false;  // after the pad: the script's stick wins while it holds it; LUp with LLeft is a diagonal
     for (const auto& s : script)
@@ -598,6 +601,26 @@ bool touch_held(int32_t& x, int32_t& y) {
 
     x = s.x, y = s.y;
     return true;
+}
+
+// The mouse's last point on the 1280x720 screen: where its left button is down, else where it last hovered; `moves`
+// counts its hovering moves (as mouse_take_hover does, without taking them). False before either happened.
+bool mouse_point(int32_t& x, int32_t& y, uint64_t& moves) {
+    std::lock_guard lk(g_touch_lock);
+    moves = g_hover.moves;
+    if (g_mouse.down) {
+        x = g_mouse.x, y = g_mouse.y;
+        return true;
+    }
+    if (!g_hover.moves) return false;
+
+    x = g_hover.x, y = g_hover.y;
+    return true;
+}
+
+void hid_hold_until(uint64_t buttons, uint64_t last_frame) {
+    g_until_buttons = buttons;
+    g_until_frame = last_frame;
 }
 
 void hid_hold_buttons(uint64_t buttons, uint32_t frames) {
