@@ -27,7 +27,7 @@ using KeyNames = std::array<KeyName, 22>;
 struct IconLayout;
 // Read once from the game's Font/ScalableFont.sarc.zs; null, with *error set, when its fonts cannot be read.
 std::shared_ptr<const IconLayout> icon_layout(const std::string& sarc_zs, std::string* error);
-// One variant of ParkExt (TrueType) in that layout. style: switch, xbox, playstation or keyboard; layout (input.layout):
+// One variant of ParkExt (TrueType) in that layout. style: switch, xbox, playstation, playstation5 or keyboard; layout (input.layout):
 // console or xbox, ignored for the keyboard; keys: the keyboard's. Empty, with *error set, on a bad argument.
 std::string icon_font(const IconLayout& layout, const std::string& style, const std::string& face_layout,
                       const KeyNames* keys, std::string* error);

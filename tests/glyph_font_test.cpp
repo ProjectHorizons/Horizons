@@ -95,7 +95,7 @@ static void check_layout(const std::string& archive, const char* out) {
     const size_t dir = first.size() >= 12 ? 12 + 16 * (size_t(uint8_t(first[4])) << 8 | uint8_t(first[5])) : 0;
     CHECK(want.count("glyf") && want.count("hmtx") && want.count("loca"));
     std::vector<std::pair<std::string, std::string>> fonts;
-    for (const char* style : {"switch", "xbox", "playstation"})
+    for (const char* style : {"switch", "xbox", "playstation", "playstation5"})
         for (const char* l : {"console", "xbox"})
             fonts.push_back({std::string(style) + "/" + l, icon_font(*layout, style, l, nullptr, &error)});
     fonts.push_back({"keyboard/default", icon_font(*layout, "keyboard", "console", &kDefaultKeys, &error)});

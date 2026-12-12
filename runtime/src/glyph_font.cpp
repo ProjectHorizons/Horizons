@@ -550,34 +550,32 @@ Outline shoulder(const Box& b, const std::string& label, bool trigger, bool soli
     return pen.out;
 }
 
-// Menu/View (Xbox), Options/Create (PlayStation): in a disc ("disc"), a ring ("ring") or alone ("bare").
+// Menu/View (Xbox): in a disc ("disc"), a ring ("ring") or alone ("bare", "bare ring"). Options/Share/Create
+// (PlayStation) are the pad's upright pill, which is their own frame: solid with the symbol cut out, or outlined in the ring set
+// ("ring", "bare ring").
 Outline system_button(const Box& b, const std::string& kind, const std::string& frame) {
     double cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2, r = std::min(b.x1 - b.x0, b.y1 - b.y0) / 2;
     Pen pen;
-    if (frame == "disc") {
+    const bool pill = kind == "options" || kind == "share" || kind == "create";
+    if (!pill && frame == "disc") {
         pen.circle(cx, cy, r);
-    } else if (frame == "ring") {
+    } else if (!pill && frame == "ring") {
         pen.circle(cx, cy, r);
         pen.circle(cx, cy, 0.83 * r, true);
     } else {
-        r *= 1.25;  // alone, the symbol takes the whole box
+        r *= pill ? 1.6 : 1.25;  // alone, the symbol takes the whole box; the pill as tall as the disc it replaces
     }
-    bool cut = frame == "disc";
+    bool cut = !pill && frame == "disc";
     double s = 0.5 * r;  // the symbol's half size
-    // the upright pill of Options and Create: ink alone, else cut from the disc or drawn in the ring
-    auto pill = [&] {
-        if (frame == "bare") {
-            pen.rrect(cx - 0.82 * s, cy - 1.25 * s, cx + 0.82 * s, cy + 1.25 * s, 0.82 * s);
-            cut = true;
-        } else {
-            pen.rrect(cx - 0.82 * s, cy - 1.25 * s, cx + 0.82 * s, cy + 1.25 * s, 0.82 * s, cut);
-            cut = !cut;
-        }
-    };
+    if (pill) {
+        const double hw = 0.82 * s, hh = 1.25 * s, w = 0.18 * s;
+        pen.rrect(cx - hw, cy - hh, cx + hw, cy + hh, hw);
+        if (frame == "ring" || frame == "bare ring") pen.rrect(cx - hw + w, cy - hh + w, cx + hw - w, cy + hh - w, hw - w, true);
+        else cut = true;
+    }
     if (kind == "menu" || kind == "options") {
-        // three bars; Options' are shorter and sit in a narrow upright pill, as on the pad
-        double half = kind == "menu" ? s : 0.62 * s, th = 0.13 * r;
-        if (kind == "options") pill();
+        // three bars; Options' are shorter and sit in the pill, as on the pad
+        double half = kind == "menu" ? s : 0.45 * s, th = 0.13 * r;
         for (double dy : {-0.62 * s, 0.0, 0.62 * s})
             pen.rrect(cx - half, cy + dy - th / 2, cx + half, cy + dy + th / 2, th / 2, cut);
     } else if (kind == "view") {
@@ -591,15 +589,27 @@ Outline system_button(const Box& b, const std::string& kind, const std::string& 
                              Box{bx0 + t, by0, fx0 - g, by0 + t},                              // bottom, up to the front
                              Box{bx0 + side - t, fy0 + side + g, bx0 + side, by0 + side - t}})  // right edge, above it
             if (e.x1 > e.x0 && e.y1 > e.y0) pen.rrect(e.x0, e.y0, e.x1, e.y1, 0, cut);
-    } else if (kind == "create") {
-        // an upright pill with an arrow pointing up out of a tray (share)
-        pill();
+    } else if (kind == "share") {
+        // an arrow pointing up out of a tray (DualShock 4)
         double t = 0.12 * r;
         pen.poly({{cx, cy + 0.85 * s}, {cx + 0.5 * s, cy + 0.3 * s}, {cx + t / 2, cy + 0.3 * s},
                   {cx + t / 2, cy - 0.45 * s}, {cx - t / 2, cy - 0.45 * s}, {cx - t / 2, cy + 0.3 * s},
                   {cx - 0.5 * s, cy + 0.3 * s}},
                  cut);
         pen.rrect(cx - 0.5 * s, cy - 0.85 * s, cx + 0.5 * s, cy - 0.85 * s + t, t / 2, cut);
+    } else if (kind == "create") {
+        // three strokes fanning up from one point below the pill's middle (DualSense)
+        double t = 0.045 * r, oy = cy - 0.65 * s;
+        // a stroke with round ends from d0 to d1 straight up from (0, 0), clockwise; one contour, so cut-outs never
+        // overlap
+        auto stroke = [&](double d0, double d1) {
+            std::vector<P> pts;
+            for (int k = 0; k <= 8; k++) pts.push_back({-t * std::cos(k * kPi / 8), d1 + t * std::sin(k * kPi / 8)});
+            for (int k = 0; k <= 8; k++) pts.push_back({t * std::cos(k * kPi / 8), d0 - t * std::sin(k * kPi / 8)});
+            return pts;
+        };
+        pen.poly(rot(stroke(0.35 * s, 1.0 * s), 0, cx, oy), cut);
+        for (double a : {36.0, -36.0}) pen.poly(rot(stroke(0.4 * s, 0.78 * s), a, cx, oy), cut);
     }
     return pen.out;
 }
@@ -639,10 +649,12 @@ std::string position(const std::string& layout, const std::string& game) {
 const std::map<std::string, std::map<std::string, std::string>> kFaceLabels = {
     {"switch", {{"east", "A"}, {"south", "B"}, {"north", "X"}, {"west", "Y"}}},
     {"xbox", {{"south", "A"}, {"east", "B"}, {"west", "X"}, {"north", "Y"}}},
-    {"playstation", {{"south", "cross"}, {"east", "circle"}, {"west", "square"}, {"north", "triangle"}}}};
+    {"playstation", {{"south", "cross"}, {"east", "circle"}, {"west", "square"}, {"north", "triangle"}}},
+    {"playstation5", {{"south", "cross"}, {"east", "circle"}, {"west", "square"}, {"north", "triangle"}}}};
 const std::map<std::string, std::map<std::string, std::string>> kOtherLabels = {
     {"xbox", {{"L", "LB"}, {"R", "RB"}, {"ZL", "LT"}, {"ZR", "RT"}, {"plus", "menu"}, {"minus", "view"}}},
-    {"playstation", {{"L", "L1"}, {"R", "R1"}, {"ZL", "L2"}, {"ZR", "R2"}, {"plus", "options"}, {"minus", "create"}}}};
+    {"playstation", {{"L", "L1"}, {"R", "R1"}, {"ZL", "L2"}, {"ZR", "R2"}, {"plus", "options"}, {"minus", "share"}}},
+    {"playstation5", {{"L", "L1"}, {"R", "R1"}, {"ZL", "L2"}, {"ZR", "R2"}, {"plus", "options"}, {"minus", "create"}}}};
 
 // ParkExt code points by the game button they show: the solid set (E0Ex) and the outlined one (E0Ax).
 const std::map<std::string, std::pair<uint32_t, uint32_t>> kFace = {
@@ -651,8 +663,8 @@ const std::map<std::string, std::pair<uint32_t, uint32_t>> kShoulder = {
     {"L", {0xE0E4, 0xE0A4}}, {"R", {0xE0E5, 0xE0A5}}, {"ZL", {0xE0E6, 0xE0A6}}, {"ZR", {0xE0E7, 0xE0A7}}};
 // + and -: in a disc (filled, outlined) and bare (filled, outlined).
 const std::map<std::string, std::vector<std::pair<uint32_t, const char*>>> kSystem = {
-    {"plus", {{0xE0EF, "disc"}, {0xE0B3, "ring"}, {0xE0F1, "bare"}, {0xE0B5, "bare"}}},
-    {"minus", {{0xE0F0, "disc"}, {0xE0B4, "ring"}, {0xE0F2, "bare"}, {0xE0B6, "bare"}}}};
+    {"plus", {{0xE0EF, "disc"}, {0xE0B3, "ring"}, {0xE0F1, "bare"}, {0xE0B5, "bare ring"}}},
+    {"minus", {{0xE0F0, "disc"}, {0xE0B4, "ring"}, {0xE0F2, "bare"}, {0xE0B6, "bare ring"}}}};
 struct DpadSpec {
     uint32_t cp;
     bool fill;
@@ -957,8 +969,8 @@ Replaced draw_style(const Ttf& ext, const Labels& labels, const std::string& sty
             }
         for (auto& [game, cps] : kSystem)
             for (auto& [cp, frame] : cps) {
-                bool solid = std::string(frame) == "disc" || cp == 0xE0F1 || cp == 0xE0F2;
-                key(cp, std::string(frame) == "bare" ? 0xE0F1 : cp, button.at(game), solid);
+                const std::string f = frame;
+                key(cp, f.rfind("bare", 0) == 0 ? 0xE0F1 : cp, button.at(game), f == "disc" || f == "bare");
             }
         for (const DpadSpec& d : kDpad) {
             std::string lit = d.lit;
@@ -989,7 +1001,7 @@ Replaced draw_style(const Ttf& ext, const Labels& labels, const std::string& sty
             for (auto& entry : cps) {
                 const std::string frame = entry.second;
                 // a bare minus is a flat bar: its replacement gets the bare plus's square box instead
-                draw(entry.first, frame == "bare" ? 0xE0F1 : entry.first,
+                draw(entry.first, frame.rfind("bare", 0) == 0 ? 0xE0F1 : entry.first,
                      [&](const Box& b) { return system_button(b, kind, frame); });
             }
         }
@@ -1064,7 +1076,7 @@ std::shared_ptr<const IconLayout> icon_layout(const std::string& sarc_zs, std::s
             add_box(g.data);
         }
     };
-    for (const char* style : {"switch", "xbox", "playstation"})
+    for (const char* style : {"switch", "xbox", "playstation", "playstation5"})
         for (const char* layout : {"console", "xbox"}) add(draw_style(ext, labels, style, layout, nullptr));
 
     // The keyboard's worst case: every key named with kMaxLabel of the label font's character with the most points,

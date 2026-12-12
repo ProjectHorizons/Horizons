@@ -621,8 +621,8 @@ std::string controller_kind() {
         case SDL_GAMEPAD_TYPE_XBOX360:
         case SDL_GAMEPAD_TYPE_XBOXONE: return "xbox";
         case SDL_GAMEPAD_TYPE_PS3:
-        case SDL_GAMEPAD_TYPE_PS4:
-        case SDL_GAMEPAD_TYPE_PS5: return "playstation";
+        case SDL_GAMEPAD_TYPE_PS4: return "playstation";
+        case SDL_GAMEPAD_TYPE_PS5: return "playstation5";
         default: {
             // The console's own pads, by SDL's name for their type ("switchpro", "joyconleft", ...).
             const char* t = SDL_GetGamepadStringForType(SDL_GetGamepadType(pad));

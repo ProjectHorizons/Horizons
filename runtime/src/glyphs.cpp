@@ -1,5 +1,5 @@
-// Button icons for the player's controller or keyboard (settings: controls.glyphs = auto, switch, xbox, playstation or
-// keyboard; auto follows the last device pressed).
+// Button icons for the player's controller or keyboard (settings: controls.glyphs = auto, switch, xbox, playstation,
+// playstation5 or keyboard; auto follows the last device pressed).
 //
 // ACNH draws every button prompt (dialogs, menus, the key guide) as private-use characters of ParkExt.bfttf, its
 // own extension font in Font/ScalableFont.sarc.zs, which every combined font in Font/Fcpx.sarc.zs lists first; the
@@ -71,7 +71,8 @@ Want wanted() {
 #if defined(__ANDROID__)
     if (w.style == "keyboard") w.style = "switch";  // no keyboard bindings here
 #endif
-    if (w.style != "xbox" && w.style != "playstation" && w.style != "keyboard") w.style = "switch";
+    if (w.style != "xbox" && w.style != "playstation" && w.style != "playstation5" && w.style != "keyboard")
+        w.style = "switch";
     w.layout = config_get("input.layout", "console") == "xbox" ? "xbox" : "console";
 #if !defined(__ANDROID__)
     if (w.style == "keyboard")
