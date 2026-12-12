@@ -604,8 +604,47 @@ NX_HOOK(0x10d09e0, landing_hop);
 //   which the actor raises for one update: on the last update alone the door played 1 to 2 times in 5 at 120;
 // - main+371d590 (vtable main+4a5c150) plays the requests queued since its last update, from a ring of 9 that drops
 //   what does not fit (sead::RingBuffer at +0x1b0): four updates' requests filled it on the title and loading screens.
+// Two others keep a one-update restart pulse that their actor clears right after the sound update, and stay on the
+// last update (the editor cursor's counts a start delay per call): the pulse of a skipped update is kept for it.
+// - FtrObject (main+36b04c0): a furniture piece played again (TriggerRestart pieces, each note of an instrument);
+// - the furniture editor cursor (main+36a87f0): its focus sounds played again as the editor changes state.
 constexpr uint64_t kVoiceVtable = 0x4a49df8;
 constexpr uint64_t kEveryUpdate[] = {0x369c50c, 0x371d590};
+constexpr uint64_t kFtrUpdate = 0x36b04c0, kEditCursorUpdate = 0x36a87f0;
+std::mutex g_restart_lock;
+std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> g_restarts;  // sound object: its 1/30 s, pulses (bits)
+std::atomic<size_t> g_restarts_kept{0};  // g_restarts.size(): the furniture's runs look nothing up while it is 0
+
+void keep_restarts(CPU& c, uint64_t update, bool runs) {
+    auto* ftr = update == kFtrUpdate ? reinterpret_cast<acnh::FtrSoundInput*>(as<acnh::SoundObjectArgs>(c.x[1])->input)
+                                     : nullptr;
+    auto* cursor = update == kEditCursorUpdate ? as<acnh::FtrEditCursorSound>(c.x[0]) : nullptr;
+    if ((!ftr && !cursor) || (cursor && !cursor->focus) || (runs && !g_restarts_kept.load(std::memory_order_acquire)))
+        return;
+    const uint32_t n = cursor ? std::min<uint32_t>(cursor->focus_count, 64) : 1;
+    const uint64_t period = fps::tick() / uint64_t(fps::k());
+    std::lock_guard l(g_restart_lock);
+    if (!runs) {
+        uint64_t bits = 0;
+        for (uint32_t i = 0; i < n; i++)
+            if (ftr ? ftr->restart : cursor->focus[i].restart) bits |= 1ull << i;
+        if (!bits) return;
+        if (g_restarts.size() >= 64)  // objects gone before their last update
+            std::erase_if(g_restarts, [&](const auto& e) { return e.second.first != period; });
+        auto& [at, kept] = g_restarts[c.x[0]];
+        if (at != period) at = period, kept = 0;
+        kept |= bits;
+        g_restarts_kept.store(g_restarts.size(), std::memory_order_release);
+        return;
+    }
+    auto it = g_restarts.find(c.x[0]);
+    if (it == g_restarts.end()) return;
+    if (it->second.first == period)
+        for (uint32_t i = 0; i < n; i++)
+            if (it->second.second >> i & 1) (ftr ? ftr->restart : cursor->focus[i].restart) = 1;
+    g_restarts.erase(it);
+    g_restarts_kept.store(g_restarts.size(), std::memory_order_release);
+}
 std::mutex g_voice_lock;
 std::unordered_map<const acnh::VoiceInput*, std::pair<uint64_t, int32_t>> g_voice_letters;  // its 1/30 s, letters
 
@@ -627,8 +666,10 @@ void sound_object_update(CPU& c) {  // blr x8: the sound object's vt+0x1a0, its 
     if (*as<uint64_t>(c.x[0]) == kModuleBase + kVoiceVtable && fps::k() > 1)
         if (acnh::VoiceInput* in = as<acnh::SoundObjectArgs>(c.x[1])->input) voice_letters(*in);
     const uint64_t update = c.x[8] - kModuleBase;
-    if (!fps::last_tick() && std::find(std::begin(kEveryUpdate), std::end(kEveryUpdate), update) == std::end(kEveryUpdate))
-        c.x[8] = skip;
+    const bool every = std::find(std::begin(kEveryUpdate), std::end(kEveryUpdate), update) != std::end(kEveryUpdate);
+    const bool runs = fps::last_tick() || every;
+    if (fps::k() > 1) keep_restarts(c, update, runs);
+    if (!runs) c.x[8] = skip;
 }
 NX_GATE(0x292c0b0, on_last_tick);
 NX_GATE(0x28cadfc, on_last_tick);

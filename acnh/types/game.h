@@ -461,4 +461,31 @@ struct SoundObjectArgs {
 static_assert(offsetof(VoiceInput, letters) == 0x1c);
 static_assert(offsetof(SoundObjectArgs, input) == 0x10);
 
+// A furniture piece's sound input (filled by main+68ced0 from the actor at +0x988): restart is bit 0x20 of the
+// furniture action's +0x2c0 (main+1333014), which TriggerRestart (main+1366798) and the musical instruments
+// (main+1356778) set and the filler clears after the sound update (main+68d620). FtrObject's update (main+36b04c0)
+// plays the piece's state again when it is set (main+36b1470).
+struct FtrSoundInput {
+    uint8_t _unk_0[0x19];
+    uint8_t restart;
+};
+static_assert(offsetof(FtrSoundInput, restart) == 0x19);
+
+// The furniture editor cursor's sound object (vtable main+4a4b790): its focus sounds, each written every update from
+// a request (main+36a7828); restart comes from the editor's +0xeb0, which its state changes set and it clears after
+// the sound update (main+13c88ac). The update (main+36a87f0) stops and plays a focus sound again when it is set.
+struct CursorFocusSound {
+    uint8_t _unk_0[0x5e];
+    uint8_t restart;
+    uint8_t _unk_5f[0x9];
+};
+struct FtrEditCursorSound {
+    uint8_t _unk_0[0x3a8];
+    uint32_t focus_count;
+    uint8_t _unk_3ac[0x4];
+    CursorFocusSound* focus;
+};
+static_assert(sizeof(CursorFocusSound) == 0x68 && offsetof(CursorFocusSound, restart) == 0x5e);
+static_assert(offsetof(FtrEditCursorSound, focus_count) == 0x3a8 && offsetof(FtrEditCursorSound, focus) == 0x3b0);
+
 }  // namespace acnh
