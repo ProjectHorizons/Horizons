@@ -120,14 +120,16 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
     sets while a press that began on the canvas lasts, from its second frame on. The tool decides
     whether its pen moves (its vtable slot 12).
   - Decorating the house (`acnh/edit_mouse.cpp`), as the Switch 2 Edition does it with a Joy-Con 2 as a mouse: the
-    floor and ceiling cursor goes where the pointer is, and the left button is held as A (pick up, drag, put down).
-    The Switch 2's cursor move casts a ray from the pointer through the main 3D layer's camera to the floor (y 0)
-    or the ceiling (y 40), undoes the world's bend and moves the cursor there through the game's own clamp; a hook
-    on 3.0.3's call to that clamp (main+13ce4b8) does the same. The mouse takes over when it moves and the stick
-    when it is pushed. A move of 10 units or more in a frame counts as the stick pushed (action 4, as the Switch 2's
-    input fill sets it; hook after 3.0.3's fill, main+13c4970), so pressing and moving grabs an item at once instead
-    of after the hold time. NX_TRACE_EDIT=1 logs the editor's mode and state changes. Not covered: the wall (the Switch 2 moves its cursor there by the mouse's motion), the
-    grid-step states, and the right button.
+    floor, wall and ceiling cursor goes where the pointer is, and the left button is held as A (pick up, drag, put
+    down). The Switch 2's cursor move casts a ray from the pointer through the main 3D layer's camera to the floor (y 0)
+    or the ceiling (y 40), undoes the world's bend and moves the cursor there through the game's own clamp; a hook on
+    3.0.3's call to that clamp (main+13ce4b8) does the same. The mouse takes over when it moves and the stick when it is
+    pushed. A move of 10 units or more in a frame counts as the stick pushed (action 4, as the Switch 2's input fill
+    sets it; hook after 3.0.3's fill, main+13c4970), so pressing and moving grabs an item at once instead of after the
+    hold time. NX_TRACE_EDIT=1 logs the editor's mode and state changes. On a wall the ray meets the plane of the wall
+    the camera faces (through main+143ecc4's origin) and main+143e900 gives the hit in the wall's terms; pushing the
+    mouse on past a wall's end for 10 frames sets the stick's turn actions (0x10/0x11), as the Switch 2's edge push
+    does. Not covered: the grid-step states, the right button, and the Switch 2 keeping the pointer inside the wall.
   The controller's own touch pointer (its input record +0x24/+0x28) is never read, and the layout framework's
   pointer handler exists but nothing registers one. NX_TRACE_TOUCH=1 logs
   touches, the items clicked or hovered and the ones a click missed; NX_INPUT `<frame>:M<x>x<y>` moves the mouse.

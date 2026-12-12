@@ -1,7 +1,8 @@
-// Decorating mode with the mouse, as the Switch 2 Edition has it with a Joy-Con 2 on its side: floor and ceiling
-// items follow the pointer, and the left button is A (pick up, put down, and drag while it is held). The Switch 2
-// sends its mouse's button as an npad button and its cursor move puts the cursor under the pointer before the move's
-// clamp; here the clamp's call (main+13ce4b8) gets the same target. The maths is edit_mouse.h's.
+// Decorating mode with the mouse, as the Switch 2 Edition has it with a Joy-Con 2 on its side: floor, wall and
+// ceiling items follow the pointer, and the left button is A (pick up, put down, and drag while it is held). The
+// Switch 2's cursor move puts the cursor under the pointer before the move's clamp, and its input fill reads the
+// mouse's buttons and motion as A and the stick; here the clamp's call (main+13ce4b8) gets the same target and the
+// fill's result (main+13c4970) the same actions. The maths is edit_mouse.h's.
 #include <cmath>
 #include <cstdlib>
 
@@ -25,6 +26,37 @@ constexpr uint64_t kProjectionVtable = 0x4a65608;  // sead::PerspectiveProjectio
 constexpr uint64_t kWorldCurveOwner = 0x5131900;   // main+1564334 reads the bend from [[main+5131900]+0x78]
 
 MouseMode g_mode;
+EdgePush g_edge;
+
+// Calls guest code at main+offset (or an address) with these arguments on a copy of the context, as pointer.cpp's
+// guest() does, and keeps v0..v2 too (a Vec3 comes back in s0..s2). The copy's stack starts 0x200 below the caller's;
+// the 0x100 bytes above it (scratch()) are free for an argument in memory.
+uint64_t guest(CPU& c, uint64_t target, uint64_t a0, uint64_t a1 = 0, uint64_t a2 = 0, float* v = nullptr) {
+    CPU saved = c;
+    c.x[0] = a0, c.x[1] = a1, c.x[2] = a2;
+    c.x[31] = (saved.x[31] - 0x200) & ~0xfull;
+    call(c, target < kModuleBase ? kModuleBase + target : target);
+    const uint64_t r = c.x[0];
+    if (v)
+        for (int i = 0; i < 3; i++) v[i] = c.v[i].f32[0];
+    c = saved;
+    return r;
+}
+float* scratch(const CPU& c) { return as<float>((c.x[31] - 0x100) & ~0xfull); }
+
+// The house room the walls belong to, as main+13c7f10 finds it
+uint32_t house_room(CPU& c) {
+    uint64_t info = kModuleBase + 0x54c04a0;
+    const auto* owner = *as<acnh::LayoutOwner*>(*as<uint64_t>(kModuleBase + 0x4ab2720));
+    if (owner && owner->layout) {
+        const uint64_t names = *as<uint64_t>(*as<uint64_t>(kModuleBase + 0x4ab2640));
+        const uint64_t lookup = *as<uint64_t>(*as<uint64_t>(names) + 0x18);
+        const uint64_t name = guest(c, lookup, names, owner->layout_key);
+        if (name && uint32_t(guest(c, 0x5bd550, *as<uint64_t>(name), 0)) == 0x758f7eaf)
+            info = *as<uint64_t>(kModuleBase + 0x4ac3a80);
+    }
+    return as<acnh::RoomInfo>(info)->room;
+}
 
 // Each frame of the interior editor (its state machine's update, main+13c3520; x0 the editor)
 void edit_frame(CPU& c) {
@@ -52,14 +84,19 @@ void edit_frame(CPU& c) {
 // After the editor's input fill (main+13c4970, the call to main+13f6c90 done; x25 the editor), before its states
 // run: a move of the mouse is the stick pushed, as in the Switch 2's fill, so a held item is grabbed as soon as the
 // mouse moves instead of after the hold time (main+13d1c14 grabs on action 4 or the hold).
+// On a wall, pushing the mouse on past its end turns to the next wall, as the stick does: main+13d1c14 turns on
+// action 0x10 (right) or 0x11 (left) while the clamp holds the cursor and the stick rests.
 void edit_input(CPU& c) {
     auto* e = as<InteriorEdit>(c.x[25]);
     if (!e || e->mode < 3 || e->mode > 5 || !g_mode.on) return;
-    if (!stick_from_mouse(float(g_mode.dx), float(g_mode.dy))) return;
 
-    constexpr uint32_t kStickAction = 1u << 4;
-    e->action_bits[0] |= kStickAction;
-    e->action_bits2[0] |= kStickAction;
+    uint32_t actions = stick_from_mouse(float(g_mode.dx), float(g_mode.dy)) ? 1u << 4 : 0;
+    if (e->mode == 4) {
+        const int turn = g_edge.update(e->clamp_correction[0], float(g_mode.dx), float(g_mode.dy));
+        if (turn) actions |= turn > 0 ? 1u << 0x10 : 1u << 0x11;
+    }
+    e->action_bits[0] |= actions;
+    e->action_bits2[0] |= actions;
 }
 
 // The cursor move's call to its clamp (main+13ce4b8, from main+13ce120; x19 the editor): the point under the
@@ -78,16 +115,41 @@ void edit_cursor(CPU& c) {
     if ((l.flags & 0x21) && (l.flags & 2) && l.view) cam = &l.view->camera, proj = l.view->projection;
     if (!cam || !proj || uint64_t(proj->base.vtable) != kModuleBase + kProjectionVtable) return;
 
-    float nx, ny, hx, hz;
+    float nx, ny;
     pointer_ndc(g_mode.x, g_mode.y, proj->aspect, nx, ny);
     const Ray r = screen_ray(*proj, *cam, nx, ny);
-    if (!hit_plane_y(r, e->mode == 5 ? 40.0f : 0.0f, hx, hz)) return;
+    const auto* bend_owner = *as<acnh::WorldCurveOwner*>(kModuleBase + kWorldCurveOwner);
+    const acnh::WorldCurve* bend = bend_owner ? bend_owner->curve : nullptr;
+    if (e->mode != 4) {
+        float hx, hz, hy = e->mode == 5 ? 40.0f : 0.0f;
+        if (!hit_plane_y(r, hy, hx, hz)) return;
 
-    float hy = e->mode == 5 ? 40.0f : 0.0f;
-    const auto* owner = *as<acnh::WorldCurveOwner*>(kModuleBase + kWorldCurveOwner);
-    uncurve(owner ? owner->curve : nullptr, hy, hz);
-    e->cursor[0] = hx;
-    e->cursor[2] = hz;
+        uncurve(bend, hy, hz);
+        e->cursor[0] = hx;
+        e->cursor[2] = hz;
+        return;
+    }
+
+    // The wall, as the Switch 2 does it: the plane of the wall the camera faces, through the wall's origin
+    // (main+143ecc4), and the hit in the wall's own terms (main+143e900: along it, 0, down from the ceiling). While
+    // the camera turns to the next wall (main+13cc2ec false) the game keeps the cursor.
+    if (e->surface < 2 || e->surface > 5 || !(guest(c, 0x13cc2ec, 0) & 1)) return;
+
+    const uint32_t room = house_room(c);
+    float* mem = scratch(c);
+    guest(c, 0x143ecc4, uint64_t(mem), uint32_t(e->surface), room);
+    const float origin[3] = {mem[0], mem[1], mem[2]};
+    float n[3], hit[3], local[3];
+    wall_normal(e->surface, n);
+    if (!hit_plane(r, n, origin, hit)) return;
+
+    uncurve(bend, hit[1], hit[2]);
+    mem[0] = hit[0], mem[1] = hit[1], mem[2] = hit[2];
+    guest(c, 0x143e900, uint64_t(mem), uint32_t(e->surface), room, local);
+    if (!std::isfinite(local[0]) || !std::isfinite(local[2])) return;
+
+    e->cursor[0] = local[0];
+    e->cursor[2] = local[2];
 }
 
 }  // namespace

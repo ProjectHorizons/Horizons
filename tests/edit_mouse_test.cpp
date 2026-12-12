@@ -105,8 +105,8 @@ static void uncurve_identity_without_curve() {
 
 static void mouse_drives_modes_and_states() {
     const char* t = "mouse_drives_modes_and_states";
-    check(mouse_drives(3, 0) && mouse_drives(5, 0), t, "floor and ceiling");
-    check(!mouse_drives(4, 0), t, "not the wall");
+    check(mouse_drives(3, 0) && mouse_drives(4, 0) && mouse_drives(5, 0), t, "floor, wall and ceiling");
+    check(!mouse_drives(2, 0) && !mouse_drives(6, 0), t, "not other modes");
     check(!mouse_drives(3, 0x10) && !mouse_drives(3, 0x13) && !mouse_drives(5, 0x15), t, "not the grid states");
 }
 
@@ -184,7 +184,49 @@ static void stick_from_motion() {
     check(!stick_from_mouse(9, 0) && !stick_from_mouse(6, 6) && !stick_from_mouse(0, 0), t, "under 10");
 }
 
+static void wall_normals() {
+    const char* t = "wall_normals";
+    const float want[4][3] = {{0, 0, 1}, {1, 0, 0}, {0, 0, -1}, {-1, 0, 0}};
+    for (int w = 2; w <= 5; w++) {
+        float n[3];
+        wall_normal(w, n);
+        check(n[0] == want[w - 2][0] && n[1] == 0 && n[2] == want[w - 2][2], t, "a quarter turn per wall");
+    }
+}
+
+static void ray_hits_wall_plane() {
+    const char* t = "ray_hits_wall_plane";
+    const float n[3] = {0, 0, 1}, p[3] = {3, 40, -5};
+    float hit[3];
+    const Ray r{{1, 10, 10}, {0, 0.6f, -0.8f}};
+    check(hit_plane(r, n, p, hit) && near(hit[0], 1, 1e-4f) && near(hit[1], 21.25f, 1e-4f) && near(hit[2], -5, 1e-4f),
+          t, "hits the plane");
+    const Ray along{{1, 10, 10}, {1, 0, 0}};
+    check(!hit_plane(along, n, p, hit), t, "a ray along it misses");
+    const Ray away{{1, 10, 10}, {0, 0, 1}};
+    check(!hit_plane(away, n, p, hit), t, "a ray away from it misses");
+}
+
+static void edge_push_fires_after_ten_frames() {
+    const char* t = "edge_push_fires_after_ten_frames";
+    EdgePush e;
+    int fired = 0, at = 0;
+    for (int f = 1; f <= 12 && !fired; f++) fired = e.update(-2.5f, 4, 1), at = f;
+    check(fired == 1 && at == 11, t, "pushing past the right end turns right on the 11th frame");
+    for (int f = 1; f <= 12 && !(fired = e.update(2.5f, -4, 0)); f++) {}
+    check(fired == -1, t, "and past the left end, left");
+    EdgePush quiet;
+    bool any = false;
+    for (int f = 0; f < 30; f++) any |= quiet.update(-2.5f, 0, 0) != 0;  // clamped but the mouse rests
+    for (int f = 0; f < 30; f++) any |= quiet.update(2.5f, 4, 0) != 0;   // moving right at the left end
+    for (int f = 0; f < 30; f++) any |= quiet.update(-2.5f, 4, 20) != 0;  // mostly moving down
+    check(!any, t, "no turn without pushing outward");
+}
+
 int main() {
+    wall_normals();
+    ray_hits_wall_plane();
+    edge_push_fires_after_ten_frames();
     mouse_mode_tracks_frame_motion();
     stick_from_motion();
     nan_ray_misses();

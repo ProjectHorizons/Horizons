@@ -45,6 +45,27 @@ inline bool hit_plane_y(const Ray& r, float y, float& x, float& z) {
     return std::isfinite(x) && std::isfinite(z);
 }
 
+// The wall the editor is on (editor+b28: 2..5, a quarter turn of the camera each, main+13ce120 sets it from the
+// camera's yaw) faces this way: the Switch 2's plane normal, the camera's quadrant times 90 degrees turning (0, 0, 1)
+inline void wall_normal(int32_t wall, float n[3]) {
+    constexpr float normals[4][3] = {{0, 0, 1}, {1, 0, 0}, {0, 0, -1}, {-1, 0, 0}};
+    for (int i = 0; i < 3; i++) n[i] = normals[(wall - 2) & 3][i];
+}
+
+// Where the ray meets the plane through p facing n; false when it runs along it or away from it
+inline bool hit_plane(const Ray& r, const float n[3], const float p[3], float hit[3]) {
+    const float denom = n[0] * r.dir[0] + n[1] * r.dir[1] + n[2] * r.dir[2];
+    if (std::fabs(denom) <= 1.1920929e-07f) return false;
+
+    float d = 0;
+    for (int i = 0; i < 3; i++) d += n[i] * (p[i] - r.origin[i]);
+    const float t = d / denom;
+    if (!(t >= 0)) return false;
+
+    for (int i = 0; i < 3; i++) hit[i] = r.origin[i] + t * r.dir[i];
+    return std::isfinite(hit[0]) && std::isfinite(hit[1]) && std::isfinite(hit[2]);
+}
+
 // The point of the flat world a point of the bent one came from: the Switch 2's inverse of main+1564334's bend.
 // With a full bend it undoes it exactly; a partial one is the game's own approximation, kept as it is.
 inline void uncurve(const acnh::WorldCurve* c, float& y, float& z) {
@@ -59,10 +80,10 @@ inline void uncurve(const acnh::WorldCurve* c, float& y, float& z) {
     y = y2;
 }
 
-// Floor (3) and ceiling (5) items follow the pointer; the wall (4) and the states that move on the grid one step
-// at a time (editor+3c0: 0x10, 0x11, 0x13-0x15, main+13ce120) keep the stick's movement.
+// Floor (3), wall (4) and ceiling (5) items follow the pointer; the states that move on the grid one step at a time
+// (editor+3c0: 0x10, 0x11, 0x13-0x15, main+13ce120) keep the stick's movement.
 inline bool mouse_drives(int32_t mode, int32_t state) {
-    if (mode != 3 && mode != 5) return false;
+    if (mode < 3 || mode > 5) return false;
 
     return state != 0x10 && state != 0x11 && (state < 0x13 || state > 0x15);
 }
@@ -92,6 +113,32 @@ inline void pointer_ndc(int32_t px, int32_t py, float aspect, float& nx, float& 
 inline bool stick_from_mouse(float dx, float dy) {
     return std::sqrt(dx * dx + dy * dy) >= 10.0f;
 }
+
+// Turning to the next wall by pushing the mouse past the wall's end, as the Switch 2 counts it (its edit state
+// machine, editor+f30/f34): a frame pushing outward adds 1 up to 20, another takes 0.01 off, and past 10 it turns.
+// The Switch 2 keeps its pointer inside the wall on screen and counts pushes at that edge; here the pointer is free,
+// so the push is the clamp's correction (editor+ae8, clamped minus asked: below 0 past the right end, main+13cedd8)
+// with the mouse moving that way, mostly sideways.
+struct EdgePush {
+    float right = 0, left = 0;
+
+    // Returns 1 to turn right (the editor's action 0x10), -1 left (0x11), 0 to stay.
+    int update(float correction, float dx, float dy) {
+        const bool sideways = std::fabs(dy) < 8 || std::fabs(dy) < std::fabs(dx);
+        const bool push_right = correction < 0 && dx > 1 && sideways;
+        const bool push_left = correction > 0 && dx < -1 && sideways;
+        auto count = [](float& n, bool push) {
+            if (push && n < 20) n += 1;
+            else if (!push && n > 0.01f) n -= 0.01f;
+            if (n <= 10) return false;
+
+            n = 0;
+            return true;
+        };
+        const bool r = count(right, push_right), l = count(left, push_left);
+        return r ? 1 : l ? -1 : 0;
+    }
+};
 
 // The mouse in decorating mode, updated each frame of the editor. It takes the cursor where it moves or presses
 // and keeps that point: a move the runtime follows without counting (the settings screen has the mouse) leaves it.
