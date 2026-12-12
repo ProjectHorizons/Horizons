@@ -18,3 +18,5 @@
 3c4b20c  # button handler input entry (pointer.cpp)
 33f5208  # amiibo camp gate entry, x0 = host (runtime/src/acnh_amiibo_hook.cpp)
 33f5340  # amiibo camp gate epilogue, w0 = the result (runtime/src/acnh_amiibo_hook.cpp)
+13c3520  # interior editor update entry, x0 the editor (edit_mouse.cpp)
+13ce4b8  # interior cursor move (main+13ce120): the call to its clamp main+13ce4e0, x19 the editor (edit_mouse.cpp)

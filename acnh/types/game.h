@@ -308,4 +308,27 @@ static_assert(offsetof(WorldCurve, offset) == 0x38);
 static_assert(offsetof(WorldCurve, blend) == 0x3c);
 static_assert(offsetof(WorldCurve, angle) == 0x40);
 
+// [main+5131900]
+struct WorldCurveOwner {
+    uint8_t _unk_0[0x78];
+    WorldCurve* curve;
+};
+static_assert(offsetof(WorldCurveOwner, curve) == 0x78);
+
+// The house's decorating mode, as its cursor move (main+13ce120) reads it; the Switch 2 Edition's is laid out alike.
+struct InteriorEdit {
+    uint8_t _unk_0[0x378];
+    int32_t mode;  // 3 floor, 4 wall, 5 ceiling
+    uint8_t _unk_37c[0x44];
+    int32_t state;
+    uint8_t _unk_3c4[0x314];
+    float stick[2];  // the stick that moves the cursor
+    uint8_t _unk_6e0[0x35c];
+    float cursor[3];  // where the cursor is in the room
+};
+static_assert(offsetof(InteriorEdit, mode) == 0x378);
+static_assert(offsetof(InteriorEdit, state) == 0x3c0);
+static_assert(offsetof(InteriorEdit, stick) == 0x6d8);
+static_assert(offsetof(InteriorEdit, cursor) == 0xa3c);
+
 }  // namespace acnh
