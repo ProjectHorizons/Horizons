@@ -4356,8 +4356,8 @@ void pages_init(SDL_Window* window, bool discord_join) {
             play();
         }
     } else if (settings().get("launcher.quick_play", "0") == "1" && !std::getenv("NX_LAUNCHER_PAGE") &&
-               g_page == Page::Home && !*g_build_problem && !g_build_stale) {
-        g_quick_play = true;  // a folder to prepare again (g_build_stale) stays on the launcher
+               g_page == Page::Home && !*g_build_problem && !g_build_stale && !g_rebuild_notice) {
+        g_quick_play = true;  // a folder to prepare or rebuild again stays on the launcher
     }
 }
 
