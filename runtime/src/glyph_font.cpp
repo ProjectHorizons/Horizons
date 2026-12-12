@@ -263,9 +263,13 @@ size_t pad4(size_t n) { return (n + 3) / 4 * 4; }
 
 // The font with some glyphs replaced, in the shared layout: glyf and loca (long) rebuilt with every slotted glyph
 // padded to its slot, head's box and maxp's counts the shared ones, DSIG (a signature over the old tables) dropped,
-// checksums made again. Empty when a glyph does not fit its slot.
-std::string rebuild(Ttf f, const Replaced& replaced, const Shared& shared) {
+// post cut to its header (format 3: no glyph names), checksums made again. glyf's data comes last. Empty when a glyph
+// does not fit its slot.
+// base: the glyphs keep their own size instead, while the directory still gives glyf its length in the shared
+// layout; the font then ends where its glyphs do. The game loads it into a heap sized for its own font (see icon_base).
+std::string rebuild(Ttf f, const Replaced& replaced, const Shared& shared, bool base = false) {
     std::string glyf, loca;
+    size_t glyf_length = 0;  // in the shared layout
     std::string& hmtx = f.tables["hmtx"];
     for (uint32_t gid = 0; gid < f.glyphs; gid++) {
         auto it = replaced.find(uint16_t(gid));
@@ -277,7 +281,8 @@ std::string rebuild(Ttf f, const Replaced& replaced, const Shared& shared) {
         auto slot = shared.slots.find(uint16_t(gid));
         size_t size = slot != shared.slots.end() ? slot->second : pad4(g.size());
         if (g.size() > size) return {};
-        g.resize(size, '\0');  // zeros after a glyph's points are never read (loca gives where the next one starts)
+        glyf_length += size;
+        g.resize(base ? pad4(g.size()) : size, '\0');  // zeros after a glyph's points are never read (loca gives where the next one starts)
         loca.append(4, '\0');
         put32(loca, loca.size() - 4, uint32_t(glyf.size()));
         glyf += g;
@@ -287,9 +292,13 @@ std::string rebuild(Ttf f, const Replaced& replaced, const Shared& shared) {
     f.tables["glyf"] = glyf;
     f.tables["loca"] = loca;
     f.tables.erase("DSIG");
+    if (std::string& post = f.tables["post"]; post.size() > 32) {
+        post.resize(32);
+        put32(post, 0, 0x00030000);
+    }
 
-    // head's checkSumAdjustment and the directory's checksums of glyf and hmtx stay 0: a checksum over the glyphs would
-    // differ between variants, which must share every byte the font engine copies when it loads the font.
+    // head's checkSumAdjustment and the directory's checksums of glyf, hmtx and loca stay 0: a checksum over the glyphs
+    // would differ between variants, which must share every byte the font engine copies when it loads the font.
     std::string& head = f.tables["head"];
     put32(head, 8, 0);
     for (int k = 0; k < 4; k++) put16(head, 36 + 2 * k, uint16_t(shared.box[k]));
@@ -308,17 +317,23 @@ std::string rebuild(Ttf f, const Replaced& replaced, const Shared& shared) {
     put16(out, 6, uint32_t(16 * pow2));
     put16(out, 8, uint32_t(log2));
     put16(out, 10, uint32_t(16 * n - 16 * pow2));
-    size_t k = 0;
+    // The directory in tag order, the data with glyf last: only its length differs between the base and the variants.
+    size_t k = 0, at = out.size();
     for (auto& [tag, data] : f.tables) {
         size_t r = 12 + 16 * k++;
         out.replace(r, 4, tag);
-        put32(out, r + 4, tag == "glyf" || tag == "hmtx" ? 0 : checksum(data));
-        put32(out, r + 8, uint32_t(out.size()));
-        put32(out, r + 12, uint32_t(data.size()));
-        out += data;
-        out.resize((out.size() + 3) / 4 * 4, '\0');
+        put32(out, r + 4, tag == "glyf" || tag == "hmtx" || tag == "loca" ? 0 : checksum(data));
+        put32(out, r + 12, uint32_t(tag == "glyf" ? glyf_length : data.size()));
+        if (tag != "glyf") put32(out, r + 8, uint32_t(at)), at += pad4(data.size());
     }
-    return out;
+    k = 0;
+    for (auto& [tag, data] : f.tables) {
+        if (tag == "glyf") put32(out, 12 + 16 * k + 8, uint32_t(at));
+        k++;
+    }
+    for (auto& [tag, data] : f.tables)
+        if (tag != "glyf") out += data, out.resize(pad4(out.size()), '\0');
+    return out + glyf;
 }
 
 // ---- drawing -------------------------------------------------------------------------------------------------------
@@ -923,6 +938,7 @@ struct IconLayout {
     std::string sarc_zs;
     uint32_t key = 0;
     Ttf ext, label;
+    size_t game_size = 0;            // the game's own ParkExt (TrueType bytes)
     std::unique_ptr<Labels> labels;  // over `label`: the layout does not move once made
     Shared shared;
 };
@@ -946,6 +962,7 @@ std::shared_ptr<const IconLayout> icon_layout(const std::string& sarc_zs, std::s
         !l->ext.parse(ext_ttf) || !l->label.parse(label_ttf))
         return fail("its fonts are not TrueType fonts with glyf outlines");
     l->sarc_zs = sarc_zs;
+    l->game_size = ext_ttf.size();
     l->labels = std::make_unique<Labels>(l->label);
     const Ttf& ext = l->ext;
     const Labels& labels = *l->labels;
@@ -1037,17 +1054,21 @@ std::string icon_font(const IconLayout& l, const std::string& style, const std::
     return ttf;
 }
 
-std::string icon_archive(const IconLayout& l, const std::string& ttf) {
-    return ttf.empty() ? std::string() : nookkit::replace_in_archive(l.sarc_zs, kExtFont, bfttf_encode(ttf, l.key));
+// The game loads its fonts into a heap with little room to spare: a ParkExt of the shared layout's size (every icon
+// slot at its worst case) leaves the archive unloaded (2026-12: the game's own archive with ParkExt padded to that size
+// fails the same way), one of the game's own size loads.
+std::string icon_base(const IconLayout& l, std::string* error) {
+    std::string ttf = rebuild(l.ext, {}, l.shared, true);
+    if (ttf.size() > l.game_size) {
+        if (error) *error = "the base font is larger than the game's (" + std::to_string(ttf.size()) + " bytes, not " +
+                            std::to_string(l.game_size) + ")";
+        return {};
+    }
+    return ttf;
 }
 
-std::string button_glyph_archive(const std::string& sarc_zs, const std::string& style, const std::string& layout,
-                                 std::string* error) {
-    auto l = icon_layout(sarc_zs, error);
-    if (!l) return {};
-    std::string out = icon_archive(*l, icon_font(*l, style, layout, nullptr, error));
-    if (out.empty() && error && error->empty()) *error = "the archive cannot be written";
-    return out;
+std::string icon_archive(const IconLayout& l, const std::string& ttf) {
+    return ttf.empty() ? std::string() : nookkit::replace_in_archive(l.sarc_zs, kExtFont, bfttf_encode(ttf, l.key));
 }
 
 }  // namespace nx

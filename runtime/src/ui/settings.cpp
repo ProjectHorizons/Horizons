@@ -49,6 +49,7 @@
 #include "ui/amiibo_importer.h"
 #include "ui/i18n.h"
 #include "ui/theme.h"
+#include "ui/ui.h"
 #include "ui/ui_internal.h"
 
 namespace nx {
@@ -1462,7 +1463,11 @@ void page_controls() {
     row("controls.glyphs", nullptr, [&](float w) {
         combo("controls.glyphs", "auto",
               {{"auto", tr("controls.glyphs.auto")}, {"switch", tr("controls.glyphs.switch")},
-               {"xbox", tr("controls.glyphs.xbox")}, {"playstation", tr("controls.glyphs.playstation")}},
+               {"xbox", tr("controls.glyphs.xbox")}, {"playstation", tr("controls.glyphs.playstation")},
+#if !defined(__ANDROID__)
+               {"keyboard", tr("controls.glyphs.keyboard")},
+#endif
+              },
               w);
     });
     row("controls.rumble", nullptr, [&](float w) { toggle("input.rumble", true, w); });

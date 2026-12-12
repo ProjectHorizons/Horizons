@@ -79,7 +79,9 @@ static const KeyNames kLongKeys = keys_of({"Up", "Down", "Left", "Right", "Keypa
                                            "Right Alt", "PageUp", "PageDown", "CapsLock", "Delete", "W", "S", "A",
                                            "D"});
 
-// Every icon font shares the layout: same size, every table but glyf and hmtx byte for byte, glyf at the same place.
+// Every icon font shares the layout: same size, every table but glyf and hmtx byte for byte, glyf last. The base font
+// shares the directory, glyf's declared length included, and only differs in glyf, hmtx and loca, its glyphs at their own
+// size: it is no bigger than the game's own ParkExt.
 static void check_layout(const std::string& archive, const char* out) {
     std::string error;
     CHECK(!icon_layout("not an archive", &error) && !error.empty());
@@ -87,9 +89,10 @@ static void check_layout(const std::string& archive, const char* out) {
     auto layout = icon_layout(archive, &error);
     CHECK(layout && error.empty());
     if (!layout) return;
-    std::string base = icon_font(*layout, "switch", "console", nullptr, &error);
-    CHECK(!base.empty() && error.empty());
-    const auto want = tables(base);
+    const std::string first = icon_font(*layout, "switch", "console", nullptr, &error);
+    CHECK(!first.empty() && error.empty());
+    const auto want = tables(first);
+    const size_t dir = first.size() >= 12 ? 12 + 16 * (size_t(uint8_t(first[4])) << 8 | uint8_t(first[5])) : 0;
     CHECK(want.count("glyf") && want.count("hmtx") && want.count("loca"));
     std::vector<std::pair<std::string, std::string>> fonts;
     for (const char* style : {"switch", "xbox", "playstation"})
@@ -102,10 +105,10 @@ static void check_layout(const std::string& archive, const char* out) {
     CHECK(icon_font(*layout, "keyboard", "console", nullptr, &error).empty());  // keyboard needs its keys
     for (auto& [name, ttf] : fonts) {
         std::printf("%s: %zu bytes\n", name.c_str(), ttf.size());
-        CHECK(ttf.size() == base.size());
-        size_t dir = 12 + 16 * (size_t(uint8_t(base[4])) << 8 | uint8_t(base[5]));
-        CHECK(ttf.compare(0, dir, base, 0, dir) == 0);  // the table directory, checksums included
+        CHECK(ttf.size() == first.size());
+        CHECK(ttf.compare(0, dir, first, 0, dir) == 0);  // the table directory, checksums included
         const auto got = tables(ttf);
+        CHECK(got.count("glyf") && got.at("glyf").first + got.at("glyf").second.size() == ttf.size());  // glyf last
         CHECK(got.size() == want.size());
         for (auto& [tag, t] : want) {
             auto it = got.find(tag);
@@ -115,9 +118,28 @@ static void check_layout(const std::string& archive, const char* out) {
         }
     }
     CHECK(fonts[6].second != fonts[7].second);  // the keys show
-    CHECK(fonts[1].second != base);             // the layout moves A and B
-    const std::string served = icon_archive(*layout, fonts[6].second);
-    CHECK(nookkit::archive_files(served) == nookkit::archive_files(archive));
+    CHECK(fonts[1].second != first);            // the layout moves A and B
+
+    error.clear();
+    const std::string base = icon_base(*layout, &error);
+    std::printf("base: %zu bytes\n", base.size());
+    CHECK(!base.empty() && error.empty());
+    if (!error.empty()) std::printf("icon_base: %s\n", error.c_str());
+    CHECK(base.size() >= dir && base.compare(0, dir, first, 0, dir) == 0);
+    const auto got = tables(base);  // glyf is left out: its declared length goes past the base's end
+    CHECK(!got.count("glyf") && got.size() + 1 == want.size());
+    for (auto& [tag, t] : got) {
+        CHECK(want.count(tag) && want.at(tag).first == t.first && want.at(tag).second.size() == t.second.size());
+        if (want.count(tag) && tag != "hmtx" && tag != "loca" && want.at(tag).second != t.second)
+            std::printf("FAIL base: table %s differs\n", tag.c_str()), failures++;
+    }
+    const std::string served = icon_archive(*layout, base);
+    const auto names = nookkit::archive_files(archive);
+    CHECK(nookkit::archive_files(served) == names);
+    for (const std::string& n : names) {
+        const std::string a = nookkit::archive_file(archive, n), b = nookkit::archive_file(served, n);
+        CHECK(n == "ParkExt.bfttf" ? b.size() <= a.size() && b != a : b == a);
+    }
     if (out) {
         namespace fs = std::filesystem;
         fs::path dir = fs::path(out) / "icon_fonts";
@@ -142,27 +164,6 @@ int main(int argc, char** argv) {
     const std::string archive = read_file(fs::path(argv[1]) / "Font" / "ScalableFont.sarc.zs");
     CHECK(!archive.empty());
     check_layout(archive, argc > 2 ? argv[2] : nullptr);
-    const auto names = nookkit::archive_files(archive);
-    std::string error;
-    CHECK(button_glyph_archive("not an archive", "xbox", "console", &error).empty() && !error.empty());
-    for (const char* style : {"xbox", "playstation", "switch"})
-        for (const char* layout : {"console", "xbox"}) {
-            if (std::string(style) == "switch" && std::string(layout) == "console") continue;  // the RomFS's own
-            error.clear();
-            const std::string out = button_glyph_archive(archive, style, layout, &error);
-            std::printf("%s/%s: %zu bytes%s%s\n", style, layout, out.size(), error.empty() ? "" : ", ", error.c_str());
-            CHECK(!out.empty());
-            CHECK(nookkit::archive_files(out) == names);
-            for (const std::string& n : names)
-                CHECK((nookkit::archive_file(out, n) == nookkit::archive_file(archive, n)) == (n != "ParkExt.bfttf"));
-            if (argc > 2 && !out.empty()) {
-                fs::path dir = fs::path(argv[2]) / (std::string("glyphs_") + style) / layout / "romfs" / "Font";
-                fs::create_directories(dir);
-                FILE* f = std::fopen((dir / "ScalableFont.sarc.zs").string().c_str(), "wb");
-                CHECK(f && std::fwrite(out.data(), 1, out.size(), f) == out.size());
-                if (f) std::fclose(f);
-            }
-        }
     std::printf(failures ? "%d failures\n" : "ok\n", failures);
     return failures ? 1 : 0;
 }
