@@ -502,6 +502,25 @@ void slider(const std::string& key, int lo, int hi, int fallback, const char* fm
     if (ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive())) save_settings();  // a drag, a step
 }
 
+// A volume with a speaker before it: a click on the speaker, or A on the slider, mutes it (mute_key) and keeps the
+// slider's value. The speaker is not a stop of the page's navigation: left / right stay the slider's.
+void volume_slider(const std::string& mute_key, const std::string& key, float width) {
+    const float h = ImGui::GetFrameHeight(), gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    const bool muted = config_get_bool(mute_key, false);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool clicked = ImGui::InvisibleButton("##mute", ImVec2(h, h));
+    const float hover = theme_hover();
+    theme_icon(ImGui::GetWindowDrawList(), muted ? kIconSpeakerOff : kIconSpeaker, ImVec2(p.x + h * 0.5f, p.y + h * 0.5f),
+               h * 0.32f, theme_mix(muted ? kThemeBell : kHzText, kHzTabSel, hover));
+    ImGui::SameLine(0, gap);
+    if (muted) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+    slider(key, 0, 100, 100, "%d%%", width - h - gap);
+    if (muted) ImGui::PopStyleVar();
+    if (clicked || (ImGui::IsItemFocused() && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
+                                               ImGui::IsKeyPressed(ImGuiKey_Enter, false))))
+        store(mute_key, muted ? "0" : "1");
+}
+
 bool button(const char* text, float width = 0) {
     bool res = theme_button(text, ImVec2(width, 0));
     page_nav_item();
@@ -1406,9 +1425,10 @@ void page_audio() {
     row("audio.surround", "audio.surround.desc", [&](float w) { toggle("audio.surround", false, w); });
 #endif
     row("audio.background", nullptr, [&](float w) { toggle("audio.mute_background", false, w); });
-    row("audio.mute_music", nullptr, [&](float w) { toggle("audio.mute_music", false, w); });
-    row("audio.mute_effects", nullptr, [&](float w) { toggle("audio.mute_effects", false, w); });
-    row("audio.mute_dialog", "audio.mute_dialog.desc", [&](float w) { toggle("audio.mute_dialog", false, w); });
+    row("audio.music", nullptr, [&](float w) { volume_slider("audio.mute_music", "audio.music_volume", w); });
+    row("audio.effects", nullptr, [&](float w) { volume_slider("audio.mute_effects", "audio.effects_volume", w); });
+    row("audio.dialog", "audio.dialog.desc",
+        [&](float w) { volume_slider("audio.mute_dialog", "audio.dialog_volume", w); });
 }
 
 // Keyboard bindings: the action, its config key and its default key (SDL scancode name).
