@@ -88,7 +88,8 @@ The first start copies the bundled pt-BR fan translation and the SpeedFix's para
 
 The desktop packages also work with [RecompLauncher](https://recomplauncher.com) (`recomplauncher.json`). It prepares
 a game folder of its own, so export your island from the old one first. Its Play opens this launcher on that folder,
-for rebuilds and mods.
+for rebuilds and mods. With the launcher's **Quick play** setting on (off by default, any launcher), Play starts the
+game at once, unless the game needs preparing again or a new launcher version is out.
 
 ### From the repository
 

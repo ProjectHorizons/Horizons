@@ -200,6 +200,8 @@ ImFont* g_body = nullptr;
 nx::ui::ThemeFonts g_fonts;  // pages_draw's
 bool g_portrait = false;
 bool g_exit = false;
+// Quick play (launcher.quick_play): the game started at once, once the update check has answered (pages_draw).
+bool g_quick_play = false;
 
 struct Item {
     std::string path;
@@ -3913,6 +3915,11 @@ void page_settings() {
                 if (check) update_check_start();
             }
         }
+        bool quick = li.get("launcher.quick_play", "0") == "1";
+        if (on_off_row(tr("launcher.quick_play"), tr("launcher.quick_play.desc"), &quick)) {
+            li.set("launcher.quick_play", quick ? "1" : "0");
+            if (!li.save()) toast(tr("launcher.settings.save_failed"));
+        }
         bool fullscreen = li.get("launcher.fullscreen", "0") == "1";
         bool fullscreen_changed = on_off_row(tr("launcher.fullscreen"), nullptr, &fullscreen);
         if (fullscreen_changed) {
@@ -4348,6 +4355,9 @@ void pages_init(SDL_Window* window, bool discord_join) {
             running.release();
             play();
         }
+    } else if (settings().get("launcher.quick_play", "0") == "1" && !std::getenv("NX_LAUNCHER_PAGE") &&
+               g_page == Page::Home && !*g_build_problem && !g_build_stale) {
+        g_quick_play = true;  // a folder to prepare again (g_build_stale) stays on the launcher
     }
 }
 
@@ -4506,6 +4516,14 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     if (first) {
         first = false;
         update_check_start();
+    }
+    // Quick play waits for the update check (when update_check_start runs one); a new release stays on the launcher.
+    if (g_quick_play) {
+        const UpdateInfo u = update_info();
+        if (u.done || updated_elsewhere() || settings().get("launcher.update_check", "1") == "0") {
+            g_quick_play = false;
+            if (!u.available) play();
+        }
     }
     apply_picks();
     if (prepare_running()) prepare_state();  // follows the job (its end) whatever the page
