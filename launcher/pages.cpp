@@ -291,6 +291,8 @@ bool g_rebuild = false;  // started from home: no files page to go back to
 void start_setup(bool rebuild);
 bool prereqs_block();
 void play();
+// An update being installed, or installed and the launcher about to restart into it: no Play till then.
+bool update_pending() { return update_busy() || update_progress().stage == UpdateStage::Done; }
 bool g_confirm_stop = false, g_confirm_quit = false;
 bool g_quit_after_stop = false;
 
@@ -361,6 +363,18 @@ void refresh_save_profiles();
 
 // The game folder's library was built for another Project Horizons (the player would refuse it): prepared again first.
 bool g_build_stale = false;
+
+// A launcher of another version than the one that ran last (an update): its game fixes reach the game only once the
+// game folder is rebuilt. Asked once in a popup, then a notice on Home until a rebuild or preparation succeeds
+// (launcher.rebuild_notice, pages_init).
+bool g_rebuild_popup = false, g_rebuild_notice = false;
+
+void rebuild_notice_done() {
+    if (!g_rebuild_notice) return;
+    g_rebuild_popup = g_rebuild_notice = false;
+    settings().set("launcher.rebuild_notice", "0");
+    settings().save();
+}
 
 void set_build(const std::string& folder, bool remember) {
     g_build = Build();
@@ -1884,6 +1898,7 @@ void page_build() {
     if (s.finished && s.exit_code == 0 && !s.cancelled) {
         set_build(g_rebuild ? g_build.data : g_install, true);
         load_game_ini();
+        rebuild_notice_done();
         g_page = Page::Home;
         toast(tr("launcher.done.title"));
         return;
@@ -2515,6 +2530,7 @@ void prep_done(const PrepareState& s) {
         if (*g_build_problem == 0) {
             load_game_ini();
             contents(true);
+            rebuild_notice_done();
             g_prep_flow = false;
             g_page = Page::Home;  // Play is there, with the rest a prepared game offers
             toast(tr("launcher.done.title"));
@@ -2588,7 +2604,7 @@ bool g_shader_open = false;    // the shader cache builder runs (shader_popup)
 bool g_shaders_ready = false;  // it has finished: the next play() starts the game
 
 void play() {
-    if (g_opening_since >= 0) return;  // already starting
+    if (g_opening_since >= 0 || update_pending()) return;  // already starting, or the launcher about to restart
     if (const char* missing = cpu_missing_feature()) {  // the game would stop at once
         g_banner = trf("launcher.cpu_unsupported", missing);
         return;
@@ -2684,20 +2700,24 @@ void opening_overlay() {
 // The Importer's big button: sun yellow on a deeper lip, bark ink in the title font; hovered it lifts off the lip,
 // pressed it sinks onto it. During the countdown (`sub`, its second line) it stays lifted; after the countdown was
 // cancelled it stays calm until the pointer leaves. `color` is unused: Play is the one action that matters.
-bool big_button(const char* label, int icon, ImU32 color, float w, float h, const char* sub = nullptr) {
+bool big_button(const char* label, int icon, ImU32 color, float w, float h, const char* sub = nullptr,
+                bool enabled = true) {
     (void)color;
     const float lip = S(5);
     ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::BeginDisabled(!enabled);
     bool clicked = nav_card("##play", ImVec2(w, h + lip), true);
+    ImGui::EndDisabled();
     const bool live = !sub;
-    float t = hover_anim();
+    float t = enabled ? hover_anim() : 0;
     if (sub) t = 1;
     else if (!live) t = 0;
-    const bool selected = t > 0.5f || nav_focused() || (live && ImGui::IsItemActive());
+    const bool selected = enabled && (t > 0.5f || nav_focused() || (live && ImGui::IsItemActive()));
     if (selected) g_animating = true;  // the stripes move
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 ink = nx::ui::hz_button_face(dl, p, ImVec2(p.x + w, p.y + h + lip),
-                                             selected ? nx::ui::kHzButtonSelected : nx::ui::kHzButtonNormal, g_scale);
+                                             !enabled   ? nx::ui::kHzButtonDisabled
+                                             : selected ? nx::ui::kHzButtonSelected : nx::ui::kHzButtonNormal, g_scale);
     p.y += lip * 0.5f;
     float ir = h * 0.2f, pad = S(12), avail = w - ir * 2 - pad - S(24);
     if (ir > S(16)) ir = S(16);
@@ -2721,7 +2741,7 @@ bool big_button(const char* label, int icon, ImU32 color, float w, float h, cons
     dl->AddText(g_title, fs, ImVec2(tx + (std::max(ts.x, ss.x) - ts.x) * 0.5f, ty), ink, label);
     if (sub && *sub)
         dl->AddText(g_body, sub_fs, ImVec2(tx + (std::max(ts.x, ss.x) - ss.x) * 0.5f, ty + ts.y + gap), ink, sub);
-    return clicked;
+    return clicked && enabled;
 }
 
 void centered(const char* text, ImFont* font, float size_mul, ImU32 color) {
@@ -2781,7 +2801,7 @@ void select_save_profile(const std::string& id, bool start_empty) {
 
 void play_button(float w, float h = 0) {
     if (h <= 0) h = S(80);
-    if (big_button(tr("launcher.play"), nx::ui::kIconPlay, kOk, w, h)) play();
+    if (big_button(tr("launcher.play"), nx::ui::kIconPlay, kOk, w, h, nullptr, !update_pending())) play();
 }
 
 // A row of the home page's list, as the settings screen's (setting_line): a tinted badge with its icon, the name, what
@@ -3606,8 +3626,51 @@ void mods_popup() {
     ImGui::PopStyleVar();
 }
 
-// A newer release on GitHub (desktop.cpp): a centred paper pill, warning mark, "New update detected" and a
-// button to its page.
+// A centred paper pill above the page: warning mark, msg and a button; true when it is pressed.
+bool notice_pill(const std::string& msg, const char* label, bool enabled = true) {
+    const float r = S(11), pad = S(12), vpad = S(6), gap = ImGui::GetStyle().ItemSpacing.x;
+    const float h = ImGui::GetFrameHeight() + 2 * vpad;
+    const float w = pad + 2 * r + gap + ImGui::CalcTextSize(msg.c_str()).x + gap + button_width(label) + pad;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImVec2 p(at.x + std::max(0.0f, (ImGui::GetContentRegionAvail().x - w) * 0.5f), at.y);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), kSand, h * 0.5f);
+    dl->AddRect(p, ImVec2(p.x + w, p.y + h), kSandDeep, h * 0.5f, 0, S(1.5f));
+    status_mark(dl, ImVec2(p.x + pad + r, p.y + h * 0.5f), r, Status::Warning);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + pad + 2 * r + gap, p.y + vpad));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(msg.c_str());
+    ImGui::SameLine();
+    const bool pressed = button(label, kOk, enabled);
+    ImGui::SetCursorScreenPos(ImVec2(at.x, p.y + h));
+    ImGui::Dummy(ImVec2(0, S(6)));
+    return pressed;
+}
+
+// What page_home's Rebuild row does, for the rebuild notice: in a release the game folder prepared again with this
+// launcher's version, in a checkout the setup run again. `start` false: only whether it can.
+bool rebuild_from_home(bool start) {
+    const std::string folder = settings().get("launcher.build");
+    if (!player_beside().empty()) {
+        if (!prepare_built() || !is_prepared_folder(folder)) return false;
+        if (start) g_prep_back = Page::Home, prep_open({folder}, folder, false), prep_start();
+        return true;
+    }
+    if (*g_build_problem != 0 || !setup_supported() || g_build.exe.rfind(g_build.data, 0) != 0 ||
+        g_build.exe.find("build") == std::string::npos)
+        return false;
+    if (start) start_setup(true);
+    return true;
+}
+
+// The launcher was updated and the game folder not rebuilt since (g_rebuild_notice), once its popup is answered.
+void rebuild_notice() {
+    if (!g_rebuild_notice || g_rebuild_popup || !rebuild_from_home(false)) return;
+    if (notice_pill(tr("launcher.rebuild.notice"), tr("launcher.home.rebuild"), !update_pending()))
+        rebuild_from_home(true);
+}
+
+// A newer release on GitHub (desktop.cpp): "New update detected" and a button that installs it, or opens its page.
 void update_notice() {
     const UpdateInfo u = update_info();
     if (!u.available) return;
@@ -3626,30 +3689,11 @@ void update_notice() {
         case UpdateStage::Failed: msg = trf("launcher.update.failed", pr.error), get = tr("launcher.update.get"); break;
         default: break;
     }
-    const float r = S(11), pad = S(12), vpad = S(6), gap = ImGui::GetStyle().ItemSpacing.x;
-    const float h = ImGui::GetFrameHeight() + 2 * vpad;
-    const float w = pad + 2 * r + gap + ImGui::CalcTextSize(msg.c_str()).x + gap + button_width(get) + pad;
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    const ImVec2 p(at.x + std::max(0.0f, (ImGui::GetContentRegionAvail().x - w) * 0.5f), at.y);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), kSand, h * 0.5f);
-    dl->AddRect(p, ImVec2(p.x + w, p.y + h), kSandDeep, h * 0.5f, 0, S(1.5f));
-    status_mark(dl, ImVec2(p.x + pad + r, p.y + h * 0.5f), r, Status::Warning);
-    ImGui::SetCursorScreenPos(ImVec2(p.x + pad + 2 * r + gap, p.y + vpad));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(msg.c_str());
-    ImGui::SameLine();
-    if (busy) {
-        ImGui::BeginDisabled();
-        button(get, kOk);
-        ImGui::EndDisabled();
-    } else if (button(get, kOk)) {
+    if (notice_pill(msg, get, !busy)) {
         if (pr.stage == UpdateStage::Done) update_restart();
         else if (pr.stage != UpdateStage::Failed && in_place) update_install_start();
         else SDL_OpenURL(u.url.c_str());
     }
-    ImGui::SetCursorScreenPos(ImVec2(at.x, p.y + h));
-    ImGui::Dummy(ImVec2(0, S(6)));
 }
 
 // The main menu. In landscape: the island panel at the left (the emblem, the welcome, what the build holds and Play) and
@@ -3674,7 +3718,8 @@ void page_home() {
     const bool player = !player_beside().empty();  // a release: the folder is played as it is, nothing to rebuild
     if (setup_supported() && !player)
         acts.push_back({"##rebuild", nx::ui::kIconHammer, kYellow, tr("launcher.home.rebuild"),
-                        tr(can_rebuild ? "launcher.home.rebuild.desc" : "launcher.home.rebuild.unavailable"), can_rebuild, 1});
+                        tr(can_rebuild ? "launcher.home.rebuild.desc" : "launcher.home.rebuild.unavailable"),
+                        can_rebuild && !update_pending(), 1});
     // The game folder's code built for another Project Horizons, or not for this computer: prepared again here, keeping the
     // rest (prepare/README.md: run again on the same folder).
     const std::string folder = settings().get("launcher.build");
@@ -3698,7 +3743,7 @@ void page_home() {
         for (const nx::mod_manager::ModInfo& mod : g_mods) mods_on += mod.enabled;
         const size_t addons = contents().addons.size();
         acts.push_back({"##saves", nx::ui::kIconHouse, kOk, tr("launcher.home.saves"), tr("launcher.home.saves.desc"),
-                        true, 6, island});
+                        !update_pending(), 6, island});
         acts.push_back({"##mods", nx::ui::kIconPuzzle, kOk, tr("launcher.mods.title"), tr("launcher.home.mods.desc"), true, 7,
                         g_mods.empty() ? tr("launcher.mods.none")
                                        : std::to_string(mods_on) + " / " + std::to_string(g_mods.size())});
@@ -3716,12 +3761,13 @@ void page_home() {
                     nullptr, true, 2});
     if (again)
         acts.push_back({"##again", nx::ui::kIconRefresh, kOk, tr("launcher.home.prepare_again"),
-                        tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"), true, 5});
+                        tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"),
+                        !update_pending(), 5});
     // The folder prepared again by this launcher's version, without the preparation's pages: what it brings (new game
     // code, shader lists) is made, the rest kept. The stale folder's own row above says the same.
     if (player && !again && prepare_built() && is_prepared_folder(folder))
         acts.push_back({"##rebuild", nx::ui::kIconRefresh, kBlue, tr("launcher.home.rebuild"),
-                        tr("launcher.home.rebuild.desc"), true, 9});
+                        tr("launcher.home.rebuild.desc"), !update_pending(), 9});
     if (!player)  // a release has no setup to start over
         acts.push_back({"##again_setup", nx::ui::kIconLeaf, kBlue, tr("launcher.home.start_over"),
                         nullptr, true, 4});
@@ -4190,6 +4236,22 @@ void popups() {
         ImGui::EndPopup();
     }
     if (g_quit_after_stop && !setup_state().running && !prepare_running()) g_exit = true;
+    if (g_rebuild_popup && g_page == Page::Home && !g_confirm_quit && !g_shader_open && !g_addons_open &&
+        !g_saves_open && !g_mods_open && rebuild_from_home(false))
+        ImGui::OpenPopup("rebuild");
+    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(560)), 0));
+    if (ImGui::BeginPopupModal("rebuild", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
+        ImGui::TextWrapped("%s", tr("launcher.rebuild.popup"));
+        ImGui::Dummy(ImVec2(0, S(6)));
+        if (button(tr("launcher.home.rebuild"), kOk, !update_pending())) {
+            g_rebuild_popup = false, ImGui::CloseCurrentPopup();
+            rebuild_from_home(true);
+        }
+        ImGui::SameLine();
+        if (button(tr("launcher.rebuild.later"), kWhite) || cancel_key())
+            g_rebuild_popup = false, ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     shader_popup();
     addons_popup();
     saves_popup();
@@ -4213,6 +4275,15 @@ void pages_init(SDL_Window* window, bool discord_join) {
         load_game_ini();
         g_page = Page::Home;
     }
+    // A version other than the last one that ran: updated, here or by hand. Without one stored, a launcher from before
+    // this check ran if a game folder is set.
+    if (const std::string last = s.get("launcher.last_version"); last != current_version()) {
+        if (!last.empty() || !build.empty()) s.set("launcher.rebuild_notice", "1");
+        s.set("launcher.last_version", current_version());
+        s.save();
+        g_rebuild_popup = s.get("launcher.rebuild_notice") == "1";
+    }
+    g_rebuild_notice = s.get("launcher.rebuild_notice") == "1";
     // Tests: a card's search shown, a page directly (main.cpp).
     if (const char* q = std::getenv("NX_LAUNCHER_SEARCH"); q && std::strcmp(q, "game") == 0) search(kSlotGame);
     if (const char* p = std::getenv("NX_LAUNCHER_PAGE")) {
@@ -4420,7 +4491,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     const int dy = int(direction(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown)) -
                    int(direction(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp));
     const bool popup_requested =
-        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open;
+        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open ||
+        g_rebuild_popup;
     const bool move = controller_navigation && (!popup_before || popup_requested) && ctx.ActiveId == 0 && (dx || dy);
     if (move) ImGui::NavMoveRequestCancel();
     static bool first = true;
@@ -4495,7 +4567,14 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     // NX_LAUNCHER_UPDATE_AUTO=1 (tests, with NX_LAUNCHER_VERSION): the update installed at once, on any page
     static const bool auto_install = std::getenv("NX_LAUNCHER_UPDATE_AUTO") != nullptr;
     if (auto_install && update_progress().stage == UpdateStage::Idle && update_can_install()) update_install_start();
-    if (g_page == Page::Home) update_notice();  // above the page, which starts at the top
+    // The update in place: the new launcher started at once, unless Play has started (the launcher quits then) or a
+    // preparation or build would be stopped, or the save files are open (then once they close); the notice's Restart if
+    // starting it fails.
+    static bool restarted = false;
+    if (!restarted && update_progress().stage == UpdateStage::Done && g_opening_since < 0 && !prepare_running() &&
+        !setup_state().running && !g_saves_open)
+        restarted = true, update_restart();
+    if (g_page == Page::Home) update_notice(), rebuild_notice();  // above the page, which starts at the top
     switch (g_page) {
         case Page::Welcome: page_welcome(); break;
         case Page::Files: page_files(); break;
@@ -4531,7 +4610,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     g_nav_section = -1;
     popups();
     const bool popup_active =
-        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open;
+        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open ||
+        g_rebuild_popup;
     if (controller_navigation && popup_active && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
         drawn_page == g_page && !g_nav_items.empty()) {
         auto first_popup_item = std::find_if(g_nav_items.begin(), g_nav_items.end(), [](const NavItem& item) {
