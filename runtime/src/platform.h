@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,6 +34,22 @@ struct SDL_Window;
 namespace nx::plat {
 
 void set_window_icon(SDL_Window* window);  // app_icon.cpp (computers)
+
+// A plain exclusive lock for locks taken thousands of times a frame. On Windows std::mutex goes through msvcp140's
+// _Mtx_lock, a call into the DLL with two GetCurrentThreadId and owner bookkeeping around the SRW lock it holds: ~2%
+// of the game thread in the recording calls and of the replay thread in its upload allocations. This is the SRW lock.
+#if defined(_WIN32)
+class FastMutex {
+public:
+    void lock();
+    void unlock();
+
+private:
+    void* srw_ = nullptr;  // an SRWLOCK, SRWLOCK_INIT (platform_win.cpp)
+};
+#else
+using FastMutex = std::mutex;
+#endif
 
 #ifdef NX_GAME_DYNAMIC
 // ---- the game's code from the game folder (game_folder.cpp on desktop, platform_android.cpp on Android) ----

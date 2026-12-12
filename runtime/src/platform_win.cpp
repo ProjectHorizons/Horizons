@@ -51,6 +51,10 @@ bool commit(uint64_t addr, uint64_t size) {
 
 void decommit(uint64_t addr, uint64_t size) { VirtualFree(reinterpret_cast<void*>(addr), size, MEM_DECOMMIT); }
 
+static_assert(sizeof(SRWLOCK) == sizeof(void*), "FastMutex keeps an SRWLOCK as one pointer");
+void FastMutex::lock() { AcquireSRWLockExclusive(reinterpret_cast<PSRWLOCK>(&srw_)); }
+void FastMutex::unlock() { ReleaseSRWLockExclusive(reinterpret_cast<PSRWLOCK>(&srw_)); }
+
 // ---- threads and time -----------------------------------------------------------------------------------------
 
 struct ThreadStart {
