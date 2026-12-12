@@ -1406,6 +1406,9 @@ void page_audio() {
     row("audio.surround", "audio.surround.desc", [&](float w) { toggle("audio.surround", false, w); });
 #endif
     row("audio.background", nullptr, [&](float w) { toggle("audio.mute_background", false, w); });
+    row("audio.mute_music", nullptr, [&](float w) { toggle("audio.mute_music", false, w); });
+    row("audio.mute_effects", nullptr, [&](float w) { toggle("audio.mute_effects", false, w); });
+    row("audio.mute_dialog", "audio.mute_dialog.desc", [&](float w) { toggle("audio.mute_dialog", false, w); });
 }
 
 // Keyboard bindings: the action, its config key and its default key (SDL scancode name).
