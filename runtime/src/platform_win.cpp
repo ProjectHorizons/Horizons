@@ -38,8 +38,10 @@ namespace nx::plat {
 
 // ---- memory ---------------------------------------------------------------------------------------------------
 
+// MEM_WRITE_WATCH: write_watch.cpp asks the kernel which pages of a texture the CPU wrote instead of hashing it (the
+// 8 MB glyph cache, every 4th frame: ~3% of the replay thread).
 bool reserve(uint64_t addr, uint64_t size) {
-    return VirtualAlloc(reinterpret_cast<void*>(addr), size, MEM_RESERVE, PAGE_NOACCESS) != nullptr;
+    return VirtualAlloc(reinterpret_cast<void*>(addr), size, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_NOACCESS) != nullptr;
 }
 
 bool commit(uint64_t addr, uint64_t size) {

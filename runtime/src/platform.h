@@ -229,8 +229,9 @@ void frame_presented();  // after each present to the display
 uint64_t game_frames();  // the game's frames presented so far (not the repeats or generated ones): the FPS counter
 // Linux: asks power-profiles-daemon for its performance profile for as long as this process lives (frame_stats.cpp).
 void request_performance_profile();
-// Write watches (write_watch.cpp; page protection, POSIX): add fails when unsupported or full; take re-arms and
-// says whether the range was written since the last take; the crash handler calls fault first (true: handled).
+// Write watches (write_watch.cpp; page protection on POSIX, GetWriteWatch on Windows): add fails when unsupported or
+// full; take re-arms and says whether the range was written since the last take; the POSIX crash handlers call fault
+// first (true: handled).
 bool write_watch_add(uint64_t addr, uint64_t size);
 void write_watch_remove(uint64_t addr);
 // lo/hi (optional): the written bytes as [lo, hi) from addr, page-rounded; [0, UINT64_MAX) when unknown, empty when none.
