@@ -87,7 +87,8 @@ The first start copies the bundled pt-BR fan translation and the SpeedFix's para
 (off in its settings). To update, replace the package folder; the game folder, saves and settings are elsewhere.
 
 The desktop packages also work with [RecompLauncher](https://recomplauncher.com) (`recomplauncher.json`). It prepares
-a game folder of its own, so export your island from the old one first.
+a game folder of its own, so export your island from the old one first. Its Play opens this launcher on that folder,
+for rebuilds and mods.
 
 ### From the repository
 

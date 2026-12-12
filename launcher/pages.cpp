@@ -4284,6 +4284,13 @@ void pages_init(SDL_Window* window, bool discord_join) {
         g_rebuild_popup = s.get("launcher.rebuild_notice") == "1";
     }
     g_rebuild_notice = s.get("launcher.rebuild_notice") == "1";
+    // Started by RecompLauncher (recomplauncher.json): its game folder, not remembered over the player's own.
+    // SDL_getenv: UTF-8 on Windows too.
+    if (const char* root = SDL_getenv("NX_DATA_ROOT"); updated_elsewhere() && root && is_dir(root)) {
+        set_build(root, false);
+        load_game_ini();
+        g_page = Page::Home;
+    }
     // Tests: a card's search shown, a page directly (main.cpp).
     if (const char* q = std::getenv("NX_LAUNCHER_SEARCH"); q && std::strcmp(q, "game") == 0) search(kSlotGame);
     if (const char* p = std::getenv("NX_LAUNCHER_PAGE")) {
