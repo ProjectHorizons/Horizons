@@ -188,6 +188,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(memory_test tests/memory_test.cpp runtime/src/memory.cpp)
     target_include_directories(memory_test PRIVATE runtime/src runtime/include)
     add_test(NAME memory COMMAND memory_test)
+    add_executable(fps_test tests/fps_test.cpp)
+    target_include_directories(fps_test PRIVATE runtime/include)
+    add_test(NAME fps COMMAND fps_test)
     add_executable(pad_keys_test tests/pad_keys_test.cpp)
     target_include_directories(pad_keys_test PRIVATE runtime/src runtime/include)
     add_test(NAME pad_keys COMMAND pad_keys_test)
@@ -366,6 +369,10 @@ if(NX_TESTS AND NOT ANDROID)
         add_executable(memguard_test tests/memguard_test.cpp)
         target_link_libraries(memguard_test PRIVATE psapi)
         add_test(NAME memguard COMMAND memguard_test)
+        add_executable(write_watch_test tests/write_watch_test.cpp runtime/src/write_watch.cpp)
+        target_include_directories(write_watch_test PRIVATE runtime/src)
+        target_compile_definitions(write_watch_test PRIVATE _CRT_SECURE_NO_WARNINGS)  # as the game: getenv
+        add_test(NAME write_watch COMMAND write_watch_test)
     endif()
 endif()
 
@@ -451,10 +458,19 @@ endfunction()
 # before the game's targets and the preparation (prepare/prepare.cmake), which compiles the game folder's libraries
 # with it.
 set(NX_ABI_TEXT "")
-foreach(h cpu.h module.h runtime.h)
+foreach(h cpu.h module.h runtime.h fps.h)
     file(READ "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}" t)
     string(APPEND NX_ABI_TEXT "${t}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}")
+endforeach()
+# The hooks and frame-rate rules compiled into the game's code: a library built from another list would hook or scale
+# what this player does not expect (a value moved between a rule and a hook gets scaled twice or not at all)
+file(GLOB _hook_lists "${NX_GAME_DIR}/hooks*.txt")
+list(SORT _hook_lists)
+foreach(h ${_hook_lists})
+    file(READ "${h}" t)
+    string(APPEND NX_ABI_TEXT "${t}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${h}")
 endforeach()
 string(SHA1 NX_GAME_ABI "${NX_ABI_TEXT}")
 string(SUBSTRING "${NX_GAME_ABI}" 0 12 NX_GAME_ABI)
@@ -595,6 +611,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/hle_friends.cpp
     runtime/src/hle_ngc.cpp
     runtime/src/config.cpp
+    runtime/src/fps.cpp
     runtime/src/game_clock.cpp
     runtime/src/mod_fetch.cpp
     runtime/src/discord_presence.cpp

@@ -2,7 +2,6 @@
 //   funcs.h           NXB (the module's load address) and nx/cpu.h; each function declares the ones it calls
 //   table.cpp         nx::ModuleInfo: guest offset -> function, relocations, symbols, init arrays, segments
 //   code_NNN.cpp      the functions, a translation unit per FILE_SIZE bytes of the module's code
-//   code_variant.cpp  with a variant patch: the functions only the patched code has
 //   report.txt        coverage: unhandled instructions, unresolved indirect branches, jump tables not fully known
 // Files whose text is unchanged are left alone (and keep their time stamps), so a rebuild compiles only what changed.
 #pragma once
@@ -24,8 +23,8 @@ struct RecompOptions {
     unsigned jobs = 0;      // 0: the cores
     std::string hooks;      // file of instruction addresses that call nx_hook first ("" none)
     std::string hooks_text; // or the same list as text
-    std::string variant;    // a .pchtxt patch: a second body per changed function ("" none)
     std::vector<uint64_t> only;  // debug: only these functions
+    bool probe_fstores = false;  // debug: each 32-bit float store calls nx_probe_fstore first (acnh/fps_probe.cpp)
     std::atomic<bool>* cancel = nullptr;
     std::function<void(const std::string&)> log;                  // its progress lines
     std::function<void(uint64_t done, uint64_t total)> progress;  // functions emitted
@@ -36,7 +35,7 @@ struct RecompResult {
     uint64_t handled = 0, unhandled = 0;
 };
 
-// Throws std::runtime_error on a bad module or patch.
+// Throws std::runtime_error on a bad module.
 RecompResult recompile(const RecompOptions& opt);
 
 }  // namespace rc

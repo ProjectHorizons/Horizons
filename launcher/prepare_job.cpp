@@ -229,7 +229,6 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     o.probe.prod_keys = a.prod_keys, o.probe.title_keys = a.title_keys;
     o.out = a.out;
     o.platforms = a.platforms;
-    o.variant_60fps = a.variant_60fps;
     o.in_place = a.in_place;
     o.zig = t.zig;
     o.shader_tool = t.shader_tool;
@@ -250,8 +249,7 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     for (const std::string& d : a.dlc) what += " --dlc \"" + d + "\"";
     if (!a.prod_keys.empty()) what += " --prod-keys \"" + a.prod_keys + "\" --title-keys \"" + a.title_keys + "\"";
     add_line("Project Horizons " NX_VERSION_STRING ": preparing" + what +
-             (a.in_place ? std::string(" --in-place") : " --out \"" + a.out + "\"") +
-             (a.variant_60fps ? "" : " --no-60fps"));
+             (a.in_place ? std::string(" --in-place") : " --out \"" + a.out + "\""));
     return true;
 #else
     (void)a;

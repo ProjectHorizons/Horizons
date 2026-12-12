@@ -89,12 +89,6 @@ std::string describe(uint64_t addr);  // "sdk+0x1234 (symbol+0x10)"
 // ---- HLE ------------------------------------------------------------------------------------------------------
 
 using HleFn = void (*)(CPU&);
-// A module recompiled with --variant (prepare/recomp/recomp.cpp): the words its patch changes, (offset, word) pairs. When
-// nx_variant_on (NX_SPEEDFIX) the loader writes them into the module's image and the changed functions run their
-// patched bodies.
-struct VariantRegistrar {
-    VariantRegistrar(const char* module, const uint32_t* words, size_t count);
-};
 
 struct HleRegistrar {
     HleRegistrar(const char* name, HleFn fn);
@@ -105,11 +99,22 @@ struct HleRegistrar {
 
 // Instruction hooks: the recompiler (--hooks <file>) makes the instruction at main+offset call nx_hook first, with
 // the guest registers in the context; the function registered for that offset may read and change them. Offsets
-// are from the first module's base (main).
+// are from the first module's base (main). A name instead ("%NpcActor.13") is one the hooks file gives the
+// instruction (prepare/recomp/states.h), found when main is loaded: a name main's hooks file lacks is fatal.
 struct HookRegistrar {
     HookRegistrar(uint64_t offset, HleFn fn);
+    HookRegistrar(const char* name, HleFn fn);
 };
 #define NX_HOOK(offset, fn) static ::nx::HookRegistrar NX_HLE_CAT(hook_reg_, __LINE__)(offset, fn)
+// A hook on a function's first instruction that may also leave the function there, as its ret would: false returns
+// at once (with x0 as the gate leaves it), true runs the function.
+using GateFn = bool (*)(CPU&);
+struct GateRegistrar {
+    GateRegistrar(uint64_t offset, GateFn fn);
+    GateRegistrar(const char* name, GateFn fn);
+};
+uint64_t hook_offset();  // in a hook or gate: the offset in main of the instruction it is on
+#define NX_GATE(offset, fn) static ::nx::GateRegistrar NX_HLE_CAT(gate_reg_, __LINE__)(offset, fn)
 
 // An engine's clear-on-bind, marked by a hook on the instruction that calls the clear (nvn_cmd.cpp): the next
 // nvnCommandBufferClearColor of this thread is dropped, the next ClearDepthStencil kept only the first time its target

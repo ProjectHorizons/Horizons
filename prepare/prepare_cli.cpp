@@ -75,7 +75,6 @@ const char* kUsage =
     "                      does not say); repeatable (also as --dlc=DIR)\n"
     "  --out DIR           the game folder (an empty folder, or one prepared before)\n"
     "  --platforms LIST    this (default), all, or a list of linux-x64, windows-x64, macos-arm64, android-arm64\n"
-    "  --no-60fps          main without the native 60 FPS variant (tmouh's SpeedFix)\n"
     "  --in-place          the RomFS stays loose where it is, as the game folder's romfs/ (no romfs.pak, no copy):\n"
     "                      --out is then the folder holding it (the default)\n"
     "  --zig PATH          the zig executable (default: tools/zig/zig beside acnh_prepare)\n"
@@ -252,8 +251,6 @@ int main(int argc_, char** argv_) {
             o.out = value();
         } else if (a == "--platforms") {
             platforms = value();
-        } else if (a == "--no-60fps") {
-            o.variant_60fps = false;
         } else if (a == "--in-place") {
             o.in_place = true;
         } else if (a == "--progress") {

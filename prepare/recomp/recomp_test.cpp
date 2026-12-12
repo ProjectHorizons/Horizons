@@ -1,13 +1,17 @@
 // Host test of the recompiler's analysis (recomp/analysis.cpp) on tiny hand-made modules (no game code): a function
 // whose FDE covers a jump table, with a second entry in its middle, before the table's br; the jump tables of
 // tests/jump_tables.txt (jumptables.cpp); and which functions change
-// callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp).
-//   recomp_test <jump_tables.txt>
+// callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp); the frame-rate rules of the
+// hooks files (emit_fps.cpp) on tests/fps_rules.txt.
+//   recomp_test <jump_tables.txt> <fps_rules.txt>
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <stdexcept>
+#include <tuple>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -16,6 +20,7 @@
 #include "clobbers.h"
 #include "emitter.h"
 #include "regcache.h"
+#include "states.h"
 
 namespace {
 
@@ -277,14 +282,141 @@ void jump_tables(const char* path) {
     }
 }
 
+// Each function of the module, emitted with these hooks-file lines
+std::map<uint64_t, std::string> emit_all(const rc::Analysis& an, const std::string& rules) {
+    rc::Emitter e(an, "fps");
+    std::istringstream in(rules);
+    std::tie(e.hooks, e.rules) = rc::parse_hooks(in);
+    for (const rc::Function& f : an.functions) e.index[f.start] = e.index.size();
+    std::map<uint64_t, std::string> out;
+    for (const rc::Function& f : an.functions) out[f.start] = e.function(f);
+    return out;
+}
+
+// tests/fps_rules.txt
+void fps_rules(const char* path) {
+    rc::Module m;
+    m.name = "fps";
+    m.image.assign(0x4000, 0);
+    m.text[0] = 0x1000, m.ro[0] = 0x2000, m.ro[1] = 0x2000;
+    m.symbols.resize(1);
+    std::string rules;
+    std::vector<std::pair<uint64_t, std::string>> emits;
+    std::vector<std::string> rejects;
+    std::ifstream in(path);
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream ls(line);
+        std::vector<std::string> w;
+        for (std::string s; ls >> s;) w.push_back(s);
+        if (w.empty() || w[0] == "#") continue;
+        auto hex = [&](size_t k) { return std::stoull(w.at(k), nullptr, 16); };
+        auto after = [&](size_t words) {  // the line after its first words
+            size_t at = 0;
+            for (size_t k = 0; k < words; k++) at = line.find_first_not_of(" \t", line.find(w[k], at) + w[k].size());
+            return std::string(rc::strip(line.substr(at)));
+        };
+        if (w[0] == "symbol") {
+            rc::Symbol s;
+            s.name = w.at(1), s.value = hex(2), s.shndx = 1;
+            m.symbols.push_back(s);
+        } else if (w[0] == "end") {
+            m.text[1] = hex(1) - 0x1000;
+        } else if (w[0] == "word") {
+            for (size_t k = 2; k < w.size(); k++) put32(m.image, hex(1) + 4 * (k - 2), uint32_t(hex(k)));
+        } else if (w[0] == "rule") {
+            rules += after(1) + "\n";
+        } else if (w[0] == "emits") {
+            emits.push_back({hex(1), after(2)});
+        } else if (w[0] == "rejects") {
+            rejects.push_back(after(1));
+        } else {
+            put32(m.image, hex(0), uint32_t(hex(1)));
+        }
+    }
+    rc::Analysis an;
+    rc::analyze(m, an, [](const std::string&) {});
+    const std::map<uint64_t, std::string> code = emit_all(an, rules);
+    for (auto& [a, want] : emits) {
+        bool ok = false;
+        std::istringstream text(code.at(an.function_at(a)->start));
+        for (std::string ln; std::getline(text, ln);) ok |= rc::starts_with(rc::strip(ln), want);
+        check(ok, "frame-rate rule at " + list({a}) + ": " + want);
+    }
+    for (const std::string& line : rejects) {
+        const size_t sep = line.find(" : ");
+        const std::string rule = rc::replace_all(line.substr(0, sep), ";", "\n"), want = line.substr(sep + 3);
+        std::string got = "no error";
+        try {
+            emit_all(an, rule);
+        } catch (const std::runtime_error& e) {
+            got = e.what();
+        }
+        check(got.find(want) != std::string::npos, "frame-rate rule " + rule + ": " + got);
+    }
+}
+
+// Hooks-file addresses named after a state or a vtable (states.h), on made-up machines and vtables
+void state_anchors() {
+    rc::StateMachine fish, bird, other;
+    fish.states[0] = {"State::cWait", 0, {{0x100, 0}, {0x110, 0}, {0, 0}}};
+    fish.states[1] = {"State::cEscape", 0, {{0, 0}, {0x120, 0}, {0, 0}}};
+    bird.states[0] = {"State::cWait", 0, {{0x200, 0}, {0x210, 0}, {0, 0}}};
+    bird.states[1] = {"State::cFly", 0, {{0, 0}, {0x40, 1}, {0, 0}}};  // a virtual update: no function to name
+    other = fish;  // another machine of the same class: the same functions
+    const std::vector<rc::Vtable> vtables = {{0x5000, {0x300, 0x310, 0x320}, {"InsectFly"}},
+                                            {0x5100, {0x300, 0x410, 0x420}, {"InsectBee", "InsectBase"}},
+                                            {0x5200, {0x300, 0x510}, {"InsectBase"}}};
+    int asked = 0, vasked = 0;
+    const auto resolve = [&](const std::string& text) {
+        try {
+            return rc::resolve_names(
+                text, nullptr,
+                [&](uint64_t init, uint64_t name) {
+                    asked++;
+                    check(init == 0x10 && name == 0x20, "the states line says where initialize and setName are");
+                    return std::vector<rc::StateMachine>{fish, bird, other};
+                },
+                [&] { return vasked++, vtables; });
+        } catch (const std::runtime_error& e) {
+            return std::string("error: ") + e.what();
+        }
+    };
+    const std::string plain = "1000 frames 30\n";
+    check(resolve(plain) == plain && asked == 0, "a list naming no state is left as it is");
+    check(resolve("states 10 20\n" + plain) == "# states 10 20\n" + plain && asked == 0, "no state named: none asked for");
+    std::string got = resolve("states 10 20\n@State::cEscape.update+1c frames 30  # c\n@State::cFly/State::cWait.enter step\n");
+    check(got == "# states 10 20\n13c frames 30  # c\n200 step\n" && asked == 1, "anchors resolved: " + got);
+    got = resolve("states 10 20\n@State::cWait.update frames\n");
+    check(rc::contains(got, "2 functions (110, 210): name another state of its machine"), "an ambiguous state: " + got);
+    got = resolve("states 10 20\n@State::cFly.update frames\n");
+    check(rc::contains(got, "no machine has a state State::cFly with a direct update"), "a virtual function: " + got);
+    got = resolve("@State::cWait.update frames\n");
+    check(rc::contains(got, "no `states <initialize> <setName>` line"), "no states line: " + got);
+    got = resolve("states 10 20\n@State::cWait.run frames\n");
+    check(rc::contains(got, "not `@[other/]state.enter|update|exit[+offset]`"), "a role that is none: " + got);
+    got = resolve("%InsectBee.2+8 frames\n%InsectBase.0 step\n");
+    check(got == "428 frames\n300 step\n" && vasked == 1 && asked == 4, "vtable slots resolved, no states asked: " + got);
+    std::vector<std::pair<std::string, uint64_t>> named;
+    rc::resolve_names("%InsectBee.2+8\n1000\n", nullptr, nullptr, [&] { return vtables; }, &named);
+    check(named == std::vector<std::pair<std::string, uint64_t>>{{"%InsectBee.2+8", 0x428}}, "each name and its offset for the runtime");
+    got = resolve("%InsectBase.1 frames\n");
+    check(rc::contains(got, "2 functions (410, 510) in slot 1 of the vtables named InsectBase"), "an ambiguous slot: " + got);
+    got = resolve("%InsectFly.3 frames\n");
+    check(rc::contains(got, "no vtable named InsectFly has a slot 3"), "a slot past the end: " + got);
+    got = resolve("%InsectFly frames\n");
+    check(rc::contains(got, "not `%class.slot[+offset]`"), "no slot: " + got);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::fprintf(stderr, "usage: recomp_test <jump_tables.txt>\n");
+    if (argc != 3) {
+        std::fprintf(stderr, "usage: recomp_test <jump_tables.txt> <fps_rules.txt>\n");
         return 2;
     }
     jump_tables(argv[1]);
+    fps_rules(argv[2]);
+    state_anchors();
     clobbers();
     mod_hooks();
     rc::Module m = overlapping_jump_table();

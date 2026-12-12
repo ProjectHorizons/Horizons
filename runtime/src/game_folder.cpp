@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <nx/fps.h>
 #include <nx/game.h>
 #include <nx/runtime.h>
 
@@ -21,6 +22,7 @@
 // loader.cpp
 void nx_hook(nx::CPU& c, uint64_t pc);
 bool nx_detour(nx::CPU& c, uint64_t pc);
+void nx_hook_entry(nx::CPU& c, uint64_t pc, bool& run);
 #endif
 
 #ifdef _WIN32
@@ -101,28 +103,16 @@ std::string load_game(const std::string& folder) {
         void (*hook)(nx::CPU&, uint64_t);
         void (*trace_sp)(nx::CPU&, uint64_t);
         bool (*detour)(nx::CPU&, uint64_t);
-    } api = {&nx::call, &nx::svc, &nx::mrs, &nx::msr, &nx::unimpl, &nx_hook, &nx::trace_sp, &nx_detour};
+        void (*hook_entry)(nx::CPU&, uint64_t, bool&);
+        nx::fps::State* fps;
+    } api = {&nx::call, &nx::svc, &nx::mrs, &nx::msr, &nx::unimpl,
+             &nx_hook, &nx::trace_sp, &nx_detour, &nx_hook_entry, nx::fps::g_state};
     auto bind = reinterpret_cast<void (*)(const void*, size_t)>(sym("nx_game_bind"));
     if (!bind) return "not a game library (no nx_game_bind): " + lib;
     bind(&api, sizeof api);
-    // The 60 FPS variant's words (game_abi.cpp keeps them: the DLL cannot register them in the player itself)
-    if (auto variant = reinterpret_cast<size_t (*)(const char**, const uint32_t**)>(sym("nx_game_variant"))) {
-        const char* module = nullptr;
-        const uint32_t* words = nullptr;
-        if (size_t n = variant(&module, &words); n && module && words) nx::VariantRegistrar(module, words, n);
-    }
 #endif
     g_game_longjmp = jmp;
     return "";
-}
-
-void game_set_variant(bool on, uint64_t lo, uint64_t hi) {
-#ifdef _WIN32
-    if (auto set = reinterpret_cast<void (*)(bool, uint64_t, uint64_t)>(g_game_lib ? sym("nx_game_set_variant") : nullptr))
-        set(on, lo, hi);
-#else
-    (void)on, (void)lo, (void)hi;  // the library uses the player's own nx_variant_on
-#endif
 }
 
 const nx::ModuleInfo* game_module(const char* name) {

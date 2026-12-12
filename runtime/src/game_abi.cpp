@@ -3,6 +3,7 @@
 // loads this library from the game folder and finds the modules' tables (nx_module_<name>) and these functions in it.
 #include <nx/cpu.h>
 #ifdef _WIN32
+#include <nx/fps.h>
 #include <nx/runtime.h>
 #endif
 
@@ -14,8 +15,8 @@
 #define NX_GAME_EXPORT __attribute__((visibility("default")))
 #endif
 
-// The headers this library was built from (CMakeLists.txt: a hash of nx/cpu.h, module.h, runtime.h): the player
-// refuses a library built from other ones.
+// The headers this library was built from (CMakeLists.txt: a hash of nx/cpu.h, module.h, runtime.h, fps.h): the
+// player refuses a library built from other ones.
 extern "C" NX_GAME_EXPORT const char* nx_game_abi() { return NX_GAME_ABI; }
 
 // A guest longjmp: thrown here so that the exception's type is this library's, the one its setjmp frames catch.
@@ -37,11 +38,17 @@ struct Api {
     void (*hook)(nx::CPU&, uint64_t);
     void (*trace_sp)(nx::CPU&, uint64_t);
     bool (*detour)(nx::CPU&, uint64_t);
+    void (*hook_entry)(nx::CPU&, uint64_t, bool&);
+    nx::fps::State* fps;
 } g_api;
+nx::fps::State g_fps_unbound;  // k = 1 until the player hands over its own
 }  // namespace
+
+nx::fps::State* nx::fps::g_state = &g_fps_unbound;
 
 extern "C" NX_GAME_EXPORT void nx_game_bind(const void* api, size_t size) {
     std::memcpy(&g_api, api, size < sizeof g_api ? size : sizeof g_api);
+    if (g_api.fps) nx::fps::g_state = g_api.fps;
 }
 
 namespace nx {
@@ -57,24 +64,6 @@ void trace_sp(CPU& c, uint64_t pc) { g_api.trace_sp(c, pc); }
 }  // namespace nx
 void nx_hook(nx::CPU& c, uint64_t pc) { g_api.hook(c, pc); }
 bool nx_detour(nx::CPU& c, uint64_t pc) { return g_api.detour(c, pc); }
+void nx_hook_entry(nx::CPU& c, uint64_t pc, bool& run) { g_api.hook_entry(c, pc, run); }
 
-// The native 60 FPS variant (recomp --variant): its words and switch live here, the DLL's own; the player reads the
-// words (nx_game_variant) before it maps the modules and sets the switch after it decides (nx_game_set_variant).
-namespace {
-const char* g_variant_module = nullptr;
-const uint32_t* g_variant_words = nullptr;
-size_t g_variant_count = 0;
-}  // namespace
-extern "C" NX_GAME_EXPORT bool nx_variant_on = false;
-extern "C" NX_GAME_EXPORT uint64_t nx_variant_lo = 0, nx_variant_hi = ~0ull;
-nx::VariantRegistrar::VariantRegistrar(const char* module, const uint32_t* words, size_t count) {
-    g_variant_module = module, g_variant_words = words, g_variant_count = count;
-}
-extern "C" NX_GAME_EXPORT size_t nx_game_variant(const char** module, const uint32_t** words) {
-    *module = g_variant_module, *words = g_variant_words;
-    return g_variant_module ? g_variant_count : 0;
-}
-extern "C" NX_GAME_EXPORT void nx_game_set_variant(bool on, uint64_t lo, uint64_t hi) {
-    nx_variant_on = on, nx_variant_lo = lo, nx_variant_hi = hi;
-}
 #endif

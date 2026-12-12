@@ -50,3 +50,25 @@ static_assert(offsetof(Renderer, layer_capacity) == 0x20);
 static_assert(offsetof(Renderer, layers) == 0x28);
 
 }  // namespace agl::lyr
+
+namespace agl::utl {
+
+// A value of a parameter set (IParameterObj's list): its name and, for a float, the value its getter
+// (vtable+0xf0) hands out, read live each time
+struct Param {
+    uint8_t _unk_0[0x8];
+    const char* name;
+    Param* next;
+    uint8_t _unk_18[0xc];
+    float value;
+};
+static_assert(offsetof(Param, next) == 0x10);
+static_assert(offsetof(Param, value) == 0x24);
+
+struct ParamSet {
+    uint8_t _unk_0[0x28];
+    Param* first;
+};
+static_assert(offsetof(ParamSet, first) == 0x28);
+
+}  // namespace agl::utl

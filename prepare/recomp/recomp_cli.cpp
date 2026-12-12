@@ -1,5 +1,5 @@
 // acnh_recomp: the recompiler from the command line, with the arguments of ACNHRecomp's python -m recomp.
-//   acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks <file>] [--variant <file.pchtxt>]
+//   acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks <file>]
 //               [--only 0xADDR ...]
 #include <cstdio>
 #include <cstdlib>
@@ -26,7 +26,7 @@ int main(int argc_, char** argv_) {
         else if (a == "--base") o.base = std::strtoull(val().c_str(), nullptr, 0);
         else if (a == "--jobs") o.jobs = unsigned(std::atoi(val().c_str()));
         else if (a == "--hooks") o.hooks = val();
-        else if (a == "--variant") o.variant = val();
+        else if (a == "--probe-fstores") o.probe_fstores = true;
         else if (a == "--only") {
             while (i + 1 < argc && argv[i + 1][0] != '-') o.only.push_back(std::strtoull(argv[++i].c_str(), nullptr, 16));
         } else if (pos == 0) o.nso = a, pos++;
@@ -37,7 +37,7 @@ int main(int argc_, char** argv_) {
         }
     }
     if (pos != 2) {
-        std::fprintf(stderr, "usage: acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f] [--variant f.pchtxt]\n");
+        std::fprintf(stderr, "usage: acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f] [--probe-fstores]\n");
         return 2;
     }
     o.log = [](const std::string& s) { std::printf("%s\n", s.c_str()), std::fflush(stdout); };

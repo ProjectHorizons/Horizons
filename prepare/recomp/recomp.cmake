@@ -17,11 +17,9 @@ else()
     target_compile_options(nx_capstone PRIVATE -O2 -w)
 endif()
 
-# acnh/versions.txt and hooks*.txt (which hooks the recompiled main gets per build) and tmouh's SpeedFix for main
-# (acnh/speedfix-*.pchtxt, see acnh/SPEEDFIX.md), embedded (acnh_data.cpp) in pieces of 8000 characters: MSVC takes no
-# single string literal over 16380 bytes (adjacent ones are joined).
-file(GLOB NX_ACNH_DATA "${NX_RECOMP_ROOT}/acnh/versions.txt" "${NX_RECOMP_ROOT}/acnh/hooks*.txt"
-     "${NX_RECOMP_DIR}/acnh/*.pchtxt")
+# acnh/versions.txt and hooks*.txt (which hooks the recompiled main gets per build), embedded (acnh_data.cpp) in
+# pieces of 8000 characters: MSVC takes no single string literal over 16380 bytes (adjacent ones are joined).
+file(GLOB NX_ACNH_DATA "${NX_RECOMP_ROOT}/acnh/versions.txt" "${NX_RECOMP_ROOT}/acnh/hooks*.txt")
 set(NX_ACNH_INC "${CMAKE_CURRENT_BINARY_DIR}/prepare/acnh_data.inc")
 set(NX_ACNH_TEXT "")
 foreach(f ${NX_ACNH_DATA})
@@ -72,9 +70,10 @@ foreach(t nx_capstone nx_recomp acnh_recomp)
     endif()
 endforeach()
 
-# recomp_test: the analysis on tiny hand-made modules (no game code).
+# recomp_test: the analysis and the frame-rate rules on tiny hand-made modules (no game code).
 if(NX_TESTS)
     add_executable(recomp_test "${NX_RECOMP_DIR}/recomp_test.cpp")
     target_link_libraries(recomp_test PRIVATE nx_recomp)
-    add_test(NAME recomp_test COMMAND recomp_test "${NX_RECOMP_ROOT}/tests/jump_tables.txt")
+    add_test(NAME recomp_test COMMAND recomp_test "${NX_RECOMP_ROOT}/tests/jump_tables.txt"
+             "${NX_RECOMP_ROOT}/tests/fps_rules.txt")
 endif()

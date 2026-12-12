@@ -7,6 +7,7 @@
 #pragma once
 
 #include <functional>
+#include <iosfwd>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -41,7 +42,20 @@ struct Reg {
     bool zr() const { return kind.rfind("zr", 0) == 0; }
     std::string r() const;                      // read as unsigned of its width
     std::string w(const std::string& expr) const;  // the statement writing expr
+    // A frame-rate rule's source register (emit_fps.cpp's ReadReg): reads are wrap with "{}" the plain read, each
+    // noted in *uses.
+    std::string wrap;
+    std::vector<std::string>* uses = nullptr;
 };
+
+// A frame-rate rule of a hooks file (emit_fps.cpp): `offset rule [register | value]`
+struct Rule {
+    std::string kind, reg, want;  // "" for no register / no value
+};
+
+// A hooks file: the instruction offsets that call nx_hook first, and the frame-rate rules: one for the value an
+// instruction writes, or one per register it reads (throws on a bad line)
+std::pair<std::set<uint64_t>, std::map<uint64_t, std::vector<Rule>>> parse_hooks(std::istream& in);
 
 extern const char* const B;  // "NXB"
 const std::map<int, std::string>& CC();
@@ -57,7 +71,14 @@ public:
     std::string prefix;
     std::set<uint64_t> trace_sp;  // NX_TRACE_SP (debug)
     std::set<uint64_t> hooks;
+    bool probe_fstores = false;  // each 32-bit float store calls nx_probe_fstore first (debug)
     std::map<uint64_t, size_t> index;  // function start -> its place in table.cpp's funcs (and in the hooked flags)
+    // Frame-rate rules (emit_fps.cpp); while one instruction is emitted, the immediate operand / the source register
+    // it rewrites
+    std::map<uint64_t, std::vector<Rule>> rules;
+    std::string rule_imm;
+    std::map<std::string, std::string> rule_reads;  // source register -> its wrap
+    mutable std::vector<std::string> rule_uses;
     const Clobbers* clobbers = nullptr;  // analyze_clobbers(): what direct calls may change (null: not analyzed, anything)
     std::map<std::string, uint64_t> unhandled;
     uint64_t handled = 0;
@@ -66,11 +87,21 @@ public:
     // per function
     std::set<uint64_t> labels, called;
     std::vector<uint64_t> setjmp_sites;
+    struct RuleSpan {
+        uint64_t start, end;
+        std::string where;
+    };
+    std::vector<RuleSpan> rule_spans;
+    std::set<uint64_t> rule_skip;
 
     std::string function(const Function& f);
 
     // ---- emit.py helpers ----
-    Reg regop(const Insn& i, const Op& o) const { return Reg(i.reg_name(o.reg)); }
+    Reg regop(const Insn& i, const Op& o) const {
+        Reg r(i.reg_name(o.reg));
+        if (auto k = rule_reads.find(r.name); k != rule_reads.end()) r.wrap = k->second, r.uses = &rule_uses;
+        return r;
+    }
     std::string fn(uint64_t addr) const { return prefix + "_" + hx8(addr); }
     std::string call_fn(uint64_t t) {  // a direct call: its function is declared in the function being emitted
         called.insert(t);
@@ -96,6 +127,30 @@ public:
     std::string ldst(const Insn& i, const Ops& ops, int size = 0, bool signed_ = false, bool store = false,
                      bool pair = false);
     std::string acq(const Insn& i, const Ops& ops, int size);
+    // ---- emit_fps.py: frame-rate rules ----
+    void expand_function_rules(const Function& f);  // the function-level and range lines: their rules
+    struct Counter {
+        uint64_t first, end, field;
+        std::string kind;  // counter, repeat_pair, anim_length, tick, tick_last
+    };
+    std::vector<Counter> counters;
+    bool counters_taken = false;
+    std::vector<std::pair<uint64_t, std::string>> auto_rules;  // the rules the kinds above made (auto_rules.txt)
+    bool decode(const Function& f, uint64_t a, Insn& out);  // the instruction at a in f (insns.get(a))
+    std::set<int> gp_mentioned(const Insn& i) const;
+    uint64_t def_before(const Function& f, uint64_t a, const Reg& r);
+    bool chain_goes_on(const Function& f, uint64_t a, const Reg& r);
+    bool reg_const(const Function& f, uint64_t a, const Reg& r, uint64_t& value, uint64_t& start);
+    struct RuleConst {
+        std::string form;
+        uint64_t value = 0;
+        double fvalue = 0;
+        uint64_t start = 0;
+        std::string dividend;  // the division's dividend register
+    };
+    RuleConst rule_const(const Function& f, const Insn& i);
+    std::string rule_stmt(const Function& f, const Insn& i);
+    void rule_check_spans();
     std::string rel(const Insn& i, const Ops& ops, int size);
     std::string ldx(const Insn& i, const Ops& ops, int size);
     std::string stx(const Insn& i, const Ops& ops, int size);

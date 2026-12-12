@@ -1031,7 +1031,7 @@ void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_
     size_t split_after = gpu_profile_on() || zero_draws_on() ? SIZE_MAX : frame_plan_split(lists);
     if (parallel_plan_on()) parallel_plan_frame(lists);  // docs/PARALLEL_REPLAY.md, P0: logged only
     uint64_t t0 = plat::monotonic_ns();
-    const uint64_t cpu0 = thread_cpu_ns();
+    const uint64_t cpu0 = plat::thread_cpu_ns();
     const FrameTimes f0 = frame_times();
     Targets st;
     if (parallel_replay_on()) {  // docs/PARALLEL_REPLAY.md
@@ -1049,7 +1049,7 @@ void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_
     g_timing.submits++;
     g_timing.replay_ns += plat::monotonic_ns() - t0 - (f1.encode_ns - f0.encode_ns) - (f1.fence_ns - f0.fence_ns);
     // the replay thread's own CPU time over the same span: the rest of the replay time it was off the CPU
-    g_timing.replay_cpu_ns += thread_cpu_ns() - cpu0;
+    g_timing.replay_cpu_ns += plat::thread_cpu_ns() - cpu0;
     g_timing.upload_bytes += async ? frame_upload_used() : g_upload_used;
     gpu_profile_mark(g_cb, "end");
     if (async)  // the profile, zero-draw queries and snapshots read this submit's results right below: waited for
@@ -1561,6 +1561,11 @@ bool present_vsync_paced() {
     return !off && g_fifo.load() && !framegen_wanted() && !plat::headless() && refresh_is_multiple_of_60();
 }
 
+int vsync_display_hz() {
+    if (!g_fifo.load() || plat::headless() || framegen_wanted() || ffx_fg_on()) return 0;
+    return plat::display_refresh_hz();
+}
+
 // Not before the first picture: the window may still be hidden, and a hidden one's black frames may go by faster.
 uint64_t vsync_frame_cap(uint64_t now, uint64_t asked) {
     if (!g_picture) return now;
@@ -1580,21 +1585,21 @@ uint64_t vsync_frame_cap(uint64_t now, uint64_t asked) {
 }
 
 // The log only (nvn_slow_presents.h). `start`: before the frame's repeats, `shortest` UINT64_MAX: none were presented.
-void slow_presents_check(uint64_t start, int interval, uint64_t shortest, int repeats) {
+void slow_presents_check(uint64_t start, double interval, uint64_t shortest, int repeats) {
     static SlowPresents slow;
     static uint64_t last = 0;
     const uint64_t took = start - last;
     last = start;
     if (repeats < 1 || shortest == UINT64_MAX) return slow.reset();
     const int hz = plat::display_refresh_hz();
-    if (slow.frame(took, uint64_t(interval) * tick_period_ns(), shortest, hz, repeats))
-        log("nvn/vk: slow presents: the game at %.0f%% of its speed (interval %d), the display reported at %d Hz, each "
+    if (slow.frame(took, uint64_t(interval * double(tick_period_ns())), shortest, hz, repeats))
+        log("nvn/vk: slow presents: the game at %.0f%% of its speed (interval %g), the display reported at %d Hz, each "
             "frame presented once and %d times more, the shortest of those %.2f ms on average (a refresh: %.2f ms; "
             "VSync, %zu images). To compare: video.vsync_pacing = 0 in config.ini", 100 * slow.speed(), interval, hz,
             repeats, slow.present_ms(), 1000.0 / hz, g_sc_images.size());
 }
 
-void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
+void gpu_present(uint64_t texture, const int32_t* crop, double interval) {
     plat::perf_hint_thread();  // the thread that presents takes part in the frame (perf_hint.cpp)
     std::unique_lock lk(g_gpu);
     framegen_update();  // the settings screen's choice, the same for all of this frame's presents (nvn_framegen.cpp)
@@ -1679,7 +1684,7 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     // A display faster than the game: the frame again each refresh between two. Not with AMD frame generation, whose
     // own frame fills that refresh: a repeat would be a game frame to it, each waiting out its pacing.
     if (present_vsync_paced() && interval > 0 && !ffx_fg_on()) {
-        const int repeats = std::max(1, int(std::lround(double(interval) * plat::display_refresh_hz() / 60.0))) - 1;
+        const int repeats = std::max(1, int(std::lround(interval * plat::display_refresh_hz() / 60.0))) - 1;
         const uint64_t start = plat::monotonic_ns();
         uint64_t shortest = UINT64_MAX, t = start;
         for (int k = 0; k < repeats && g_swapchain && !plat::window_minimized(); k++) {

@@ -9,8 +9,7 @@
 - [Nycolazs](https://github.com/Nycolazs): creator of the forked recomp, Project Dodo: recompilation, runtime,
   launcher and releases.
 - [erickgodev](https://github.com/erickgodev): controller navigation, vibration, launcher fullscreen.
-- [vzeol](https://github.com/vzeol): online and local play, Discord Rich Presence, Windows packaging, present pacing,
-  the SpeedFix for 3.0.3.
+- [vzeol](https://github.com/vzeol): online and local play, Discord Rich Presence, Windows packaging, present pacing.
 - [YaBoi69er](https://github.com/YaBoi69er): HDR output and temporal AA / upscaling (DLSS, FSR 3.1–4, frame
   generation).
 - [RonyNjr](https://github.com/RonyNjr): Party Play.
@@ -26,8 +25,8 @@ Projects used or learned from:
   (reimplemented, no code taken).
 - [RenoDX](https://github.com/clshortfuse/renodx) by Carlos Lopez Jr. (MIT): HDR output and tonemapping
   (`tools/shaders/hdr`, compiled with `tools/gen_spirv_inc.py`).
-- [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) by tmouh (CC BY-NC 4.0): the 60 FPS game-speed
-  rescaling; its patch of main 3.0.3 is in `prepare/recomp/acnh/`, unchanged.
+- [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) by tmouh: studied for where the game counts updates;
+  none of it is used.
 - [NookKit](https://github.com/acnhmodding/nookkit) by acnhmodding: the JSON patch mod format.
 - [SDL3](https://github.com/libsdl-org/SDL), [Capstone](https://www.capstone-engine.org/), zstd, libvpx, libvorbis,
   AMD FidelityFX FSR 1.
