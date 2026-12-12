@@ -85,18 +85,32 @@ inline void pointer_ndc(int32_t px, int32_t py, float aspect, float& nx, float& 
     ny = (360 - py) / half_rows;
 }
 
+// Whether the mouse's move this frame counts as the stick pushed (the editor's action 4, which grabs a held item at
+// once instead of after the hold time). The Switch 2's input fill (0x710160acf0 in its main) sets the stick's
+// directions from the move's direction past 0.7 once the move is 10 units or more (1.1, never, below that); any
+// direction is past 0.7 on one axis (1 / sqrt(2) > 0.7), so the length decides.
+inline bool stick_from_mouse(float dx, float dy) {
+    return std::sqrt(dx * dx + dy * dy) >= 10.0f;
+}
+
 // The mouse in decorating mode, updated each frame of the editor. It takes the cursor where it moves or presses
 // and keeps that point: a move the runtime follows without counting (the settings screen has the mouse) leaves it.
 struct MouseMode {
     bool on = false;
     uint64_t moves = 0, frame = 0;
     int32_t x = 0, y = 0;
+    int32_t dx = 0, dy = 0;  // how far the mouse went since the editor's previous frame
+    int32_t last_x = 0, last_y = 0;
 
     // seen: the mouse has a point (x, y); moves: its counted moves so far; down: its button is down over the
     // picture. Returns whether A is held.
     bool update(bool seen, int32_t px, int32_t py, uint64_t now_moves, bool down, float stick_len, uint64_t now) {
-        if (now > frame + 2) on = false, moves = now_moves;  // the editor was closed: what the mouse did meanwhile
+        const bool fresh = now > frame + 2;
+        if (fresh) on = false, moves = now_moves;  // the editor was closed: what the mouse did meanwhile
         frame = now;
+        dx = seen && !fresh ? px - last_x : 0;
+        dy = seen && !fresh ? py - last_y : 0;
+        if (seen) last_x = px, last_y = py;
         const bool moved = seen && now_moves != moves;
         moves = now_moves;
         if (moved || down) x = px, y = py;

@@ -321,13 +321,20 @@ struct InteriorEdit {
     int32_t mode;  // 3 floor, 4 wall, 5 ceiling
     uint8_t _unk_37c[0x44];
     int32_t state;
-    uint8_t _unk_3c4[0x314];
+    uint8_t _unk_3c4[0x218];
+    // Its input's actions (0x37, a bit each) as the input fill (main+13f6c90) sets them: the ones main+13d395c tests,
+    // and a second set the fill writes alongside
+    uint32_t action_bits[2];
+    uint32_t action_bits2[2];
+    uint8_t _unk_5ec[0xec];
     float stick[2];  // the stick that moves the cursor
     uint8_t _unk_6e0[0x35c];
     float cursor[3];  // where the cursor is in the room
 };
 static_assert(offsetof(InteriorEdit, mode) == 0x378);
 static_assert(offsetof(InteriorEdit, state) == 0x3c0);
+static_assert(offsetof(InteriorEdit, action_bits) == 0x5dc);
+static_assert(offsetof(InteriorEdit, action_bits2) == 0x5e4);
 static_assert(offsetof(InteriorEdit, stick) == 0x6d8);
 static_assert(offsetof(InteriorEdit, cursor) == 0xa3c);
 

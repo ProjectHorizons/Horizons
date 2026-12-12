@@ -3,6 +3,7 @@
 // sends its mouse's button as an npad button and its cursor move puts the cursor under the pointer before the move's
 // clamp; here the clamp's call (main+13ce4b8) gets the same target. The maths is edit_mouse.h's.
 #include <cmath>
+#include <cstdlib>
 
 #include <nx/runtime.h>
 
@@ -35,8 +36,30 @@ void edit_frame(CPU& c) {
     bool down = false;
     const bool seen = mouse_point(x, y, moves, down);
     const uint64_t f = g_frame.load();
-    if (g_mode.update(seen, x, y, moves, down, std::hypot(e->stick[0], e->stick[1]), f))
-        hid_hold_until(1 /* A */, f + 1);
+    const bool a = g_mode.update(seen, x, y, moves, down, std::hypot(e->stick[0], e->stick[1]), f);
+    if (a) hid_hold_until(1 /* A */, f + 1);
+
+    // NX_TRACE_EDIT=1: each change of the editor's mode and state, the mouse's button and who drives the cursor
+    static const bool trace = std::getenv("NX_TRACE_EDIT") != nullptr;
+    static int32_t last_mode = -1, last_state = -1;
+    static bool last_a = false, last_on = false;
+    if (trace && (e->mode != last_mode || e->state != last_state || a != last_a || g_mode.on != last_on))
+        log("acnh: edit frame %llu mode %d state %#x A %d mouse %d", (unsigned long long)f, e->mode, e->state, a,
+            g_mode.on);
+    last_mode = e->mode, last_state = e->state, last_a = a, last_on = g_mode.on;
+}
+
+// After the editor's input fill (main+13c4970, the call to main+13f6c90 done; x25 the editor), before its states
+// run: a move of the mouse is the stick pushed, as in the Switch 2's fill, so a held item is grabbed as soon as the
+// mouse moves instead of after the hold time (main+13d1c14 grabs on action 4 or the hold).
+void edit_input(CPU& c) {
+    auto* e = as<InteriorEdit>(c.x[25]);
+    if (!e || e->mode < 3 || e->mode > 5 || !g_mode.on) return;
+    if (!stick_from_mouse(float(g_mode.dx), float(g_mode.dy))) return;
+
+    constexpr uint32_t kStickAction = 1u << 4;
+    e->action_bits[0] |= kStickAction;
+    e->action_bits2[0] |= kStickAction;
 }
 
 // The cursor move's call to its clamp (main+13ce4b8, from main+13ce120; x19 the editor): the point under the
@@ -70,6 +93,7 @@ void edit_cursor(CPU& c) {
 }  // namespace
 
 NX_HOOK(0x13c3520, edit_frame);
+NX_HOOK(0x13c4970, edit_input);
 NX_HOOK(0x13ce4b8, edit_cursor);
 
 }  // namespace nx

@@ -165,7 +165,28 @@ static void mouse_mode_resyncs_after_a_break() {
     check(m.on && m.x == 520, t, "the next move does");
 }
 
+static void mouse_mode_tracks_frame_motion() {
+    const char* t = "mouse_mode_tracks_frame_motion";
+    MouseMode m;
+    m.update(true, 100, 100, 0, false, 0, 9);
+    check(m.dx == 0 && m.dy == 0, t, "the first frame has no motion");
+    m.update(true, 112, 95, 1, false, 0, 10);
+    check(m.dx == 12 && m.dy == -5, t, "a frame's motion");
+    m.update(true, 112, 95, 1, true, 0, 11);
+    check(m.dx == 0 && m.dy == 0, t, "a resting mouse");
+    m.update(true, 400, 400, 2, false, 0, 300);
+    check(m.dx == 0 && m.dy == 0, t, "no motion across a break");
+}
+
+static void stick_from_motion() {
+    const char* t = "stick_from_motion";
+    check(stick_from_mouse(10, 0) && stick_from_mouse(0, -10) && stick_from_mouse(7.1f, 7.1f), t, "10 units");
+    check(!stick_from_mouse(9, 0) && !stick_from_mouse(6, 6) && !stick_from_mouse(0, 0), t, "under 10");
+}
+
 int main() {
+    mouse_mode_tracks_frame_motion();
+    stick_from_motion();
     nan_ray_misses();
     pointer_ndc_any_aspect();
     mouse_mode_keeps_last_counted_point();

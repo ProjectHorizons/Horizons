@@ -20,3 +20,4 @@
 33f5340  # amiibo camp gate epilogue, w0 = the result (runtime/src/acnh_amiibo_hook.cpp)
 13c3520  # interior editor update entry, x0 the editor (edit_mouse.cpp)
 13ce4b8  # interior cursor move (main+13ce120): the call to its clamp main+13ce4e0, x19 the editor (edit_mouse.cpp)
+13c4970  # interior editor update: after its input fill (main+13f6c90), x25 the editor (edit_mouse.cpp)
