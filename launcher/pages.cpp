@@ -200,6 +200,8 @@ ImFont* g_body = nullptr;
 nx::ui::ThemeFonts g_fonts;  // pages_draw's
 bool g_portrait = false;
 bool g_exit = false;
+// Quick play (launcher.quick_play): the game started at once, once the update check has answered (pages_draw).
+bool g_quick_play = false;
 
 struct Item {
     std::string path;
@@ -3913,6 +3915,11 @@ void page_settings() {
                 if (check) update_check_start();
             }
         }
+        bool quick = li.get("launcher.quick_play", "0") == "1";
+        if (on_off_row(tr("launcher.quick_play"), tr("launcher.quick_play.desc"), &quick)) {
+            li.set("launcher.quick_play", quick ? "1" : "0");
+            if (!li.save()) toast(tr("launcher.settings.save_failed"));
+        }
         bool fullscreen = li.get("launcher.fullscreen", "0") == "1";
         bool fullscreen_changed = on_off_row(tr("launcher.fullscreen"), nullptr, &fullscreen);
         if (fullscreen_changed) {
@@ -4284,6 +4291,13 @@ void pages_init(SDL_Window* window, bool discord_join) {
         g_rebuild_popup = s.get("launcher.rebuild_notice") == "1";
     }
     g_rebuild_notice = s.get("launcher.rebuild_notice") == "1";
+    // Started by RecompLauncher (recomplauncher.json): its game folder, not remembered over the player's own.
+    // SDL_getenv: UTF-8 on Windows too.
+    if (const char* root = SDL_getenv("NX_DATA_ROOT"); updated_elsewhere() && root && is_dir(root)) {
+        set_build(root, false);
+        load_game_ini();
+        g_page = Page::Home;
+    }
     // Tests: a card's search shown, a page directly (main.cpp).
     if (const char* q = std::getenv("NX_LAUNCHER_SEARCH"); q && std::strcmp(q, "game") == 0) search(kSlotGame);
     if (const char* p = std::getenv("NX_LAUNCHER_PAGE")) {
@@ -4341,6 +4355,9 @@ void pages_init(SDL_Window* window, bool discord_join) {
             running.release();
             play();
         }
+    } else if (settings().get("launcher.quick_play", "0") == "1" && !std::getenv("NX_LAUNCHER_PAGE") &&
+               g_page == Page::Home && !*g_build_problem && !g_build_stale && !g_rebuild_notice) {
+        g_quick_play = true;  // a folder to prepare or rebuild again stays on the launcher
     }
 }
 
@@ -4499,6 +4516,14 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     if (first) {
         first = false;
         update_check_start();
+    }
+    // Quick play waits for the update check (when update_check_start runs one); a new release stays on the launcher.
+    if (g_quick_play) {
+        const UpdateInfo u = update_info();
+        if (u.done || updated_elsewhere() || settings().get("launcher.update_check", "1") == "0") {
+            g_quick_play = false;
+            if (!u.available) play();
+        }
     }
     apply_picks();
     if (prepare_running()) prepare_state();  // follows the job (its end) whatever the page
