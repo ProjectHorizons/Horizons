@@ -1226,9 +1226,13 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         const Texture* lt = get<Texture>(t.colors[0]);
         if (lt && lt->format == 0x25 && (lt->flags & 8)) uw_ui_vertex_shader(vs);
     }
-    // NX_UW_UI=learn: only the vertex shaders learned above; default: every draw without depth test (screen-space UI).
+    // NX_UW_UI=learn: only the vertex shaders learned above; default: every draw without depth test (screen-space UI)
+    // that writes no depth. A particle drawn over the world writes depth with the test off (the house editor's hand,
+    // Park_Static's VfxGeneralShader v00489 / v00491): it is placed through the widened camera already, and squeezed it
+    // sat k times too near the middle, narrowed.
     static const bool ui_learn = std::getenv("NX_UW_UI") && std::string(std::getenv("NX_UW_UI")) == "learn";
-    const bool ui_pick = !cam_patch || (ui_learn ? uw_is_ui_vertex_shader(vs) : !(*g_state).depth.depth_test);
+    const bool ui_pick = !cam_patch || (ui_learn ? uw_is_ui_vertex_shader(vs)
+                                                 : !(*g_state).depth.depth_test && !(*g_state).depth.depth_write);
     // With the UI's own projections widened (nvn_ultrawide.cpp, the default) its geometry is right already: only its
     // scissor (below) is still taken about the middle.
     static const bool ortho = uw_ortho_on();
