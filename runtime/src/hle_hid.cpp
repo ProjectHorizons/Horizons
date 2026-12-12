@@ -603,11 +603,13 @@ bool touch_held(int32_t& x, int32_t& y) {
     return true;
 }
 
-// The mouse's last point on the 1280x720 screen: where its left button is down, else where it last hovered; `moves`
-// counts its hovering moves (as mouse_take_hover does, without taking them). False before either happened.
-bool mouse_point(int32_t& x, int32_t& y, uint64_t& moves) {
+// The mouse's last point on the 1280x720 screen: where its left button is down (`down`; fingers are not the mouse),
+// else where it last hovered; `moves` counts its hovering moves (as mouse_take_hover does, without taking them).
+// False before either happened.
+bool mouse_point(int32_t& x, int32_t& y, uint64_t& moves, bool& down) {
     std::lock_guard lk(g_touch_lock);
     moves = g_hover.moves;
+    down = g_mouse.down;
     if (g_mouse.down) {
         x = g_mouse.x, y = g_mouse.y;
         return true;

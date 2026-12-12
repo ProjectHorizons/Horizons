@@ -38,11 +38,11 @@ inline bool hit_plane_y(const Ray& r, float y, float& x, float& z) {
     if (std::fabs(r.dir[1]) < 1.1920929e-07f) return false;
 
     const float t = (y - r.origin[1]) / r.dir[1];
-    if (t < 0) return false;
+    if (!(t >= 0)) return false;  // also a NaN from a degenerate camera, which must not reach the game's cursor
 
     x = r.origin[0] + t * r.dir[0];
     z = r.origin[2] + t * r.dir[2];
-    return true;
+    return std::isfinite(x) && std::isfinite(z);
 }
 
 // The point of the flat world a point of the bent one came from: the Switch 2's inverse of main+1564334's bend.
@@ -76,5 +76,33 @@ inline bool mouse_mode_next(bool on, bool moved, float stick_len) {
 
     return on && stick_len <= kStickTakeover;
 }
+
+// A point of the touch screen (hle_hid.cpp's touch_point) as screen_ray's -1..1. Its 1280x720 are the 16:9 middle
+// of the picture: a wider one runs past 1280 across, a narrower one past 720 down (720 / k rows, aspect k * 16/9).
+inline void pointer_ndc(int32_t px, int32_t py, float aspect, float& nx, float& ny) {
+    const float half_rows = std::fmax(360.0f, 640.0f / aspect);
+    nx = (px - 640) / (half_rows * aspect);
+    ny = (360 - py) / half_rows;
+}
+
+// The mouse in decorating mode, updated each frame of the editor. It takes the cursor where it moves or presses
+// and keeps that point: a move the runtime follows without counting (the settings screen has the mouse) leaves it.
+struct MouseMode {
+    bool on = false;
+    uint64_t moves = 0, frame = 0;
+    int32_t x = 0, y = 0;
+
+    // seen: the mouse has a point (x, y); moves: its counted moves so far; down: its button is down over the
+    // picture. Returns whether A is held.
+    bool update(bool seen, int32_t px, int32_t py, uint64_t now_moves, bool down, float stick_len, uint64_t now) {
+        if (now > frame + 2) on = false, moves = now_moves;  // the editor was closed: what the mouse did meanwhile
+        frame = now;
+        const bool moved = seen && now_moves != moves;
+        moves = now_moves;
+        if (moved || down) x = px, y = py;
+        on = mouse_mode_next(on, moved || down, stick_len);
+        return on && down;
+    }
+};
 
 }  // namespace nx::edit_mouse

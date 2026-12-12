@@ -118,7 +118,59 @@ static void mouse_mode_handoff() {
     check(!mouse_mode_next(false, false, 0), t, "stays off without a move");
 }
 
+static void nan_ray_misses() {
+    float x = 0, z = 0;
+    const Ray bad{{0, 50, 0}, {NAN, NAN, NAN}};
+    check(!hit_plane_y(bad, 0, x, z), "nan_ray_misses", "a NaN ray hits nothing");
+}
+
+static void pointer_ndc_any_aspect() {
+    const char* t = "pointer_ndc_any_aspect";
+    float nx, ny;
+    pointer_ndc(1280, 0, 16.0f / 9, nx, ny);
+    check(near(nx, 1, 1e-5f) && near(ny, 1, 1e-5f), t, "16:9 corner");
+    pointer_ndc(1280, 360, 2 * 16.0f / 9, nx, ny);  // twice as wide: touch x runs -640..1920
+    check(near(nx, 0.5f, 1e-5f) && near(ny, 0, 1e-5f), t, "ultrawide");
+    pointer_ndc(640, 360 - 450, 0.8f * 16 / 9, nx, ny);  // narrower: 720 / 0.8 = 900 rows
+    check(near(nx, 0, 1e-5f) && near(ny, 1, 1e-5f), t, "narrow top");
+    pointer_ndc(1280, 360, 0.8f * 16 / 9, nx, ny);
+    check(near(nx, 1, 1e-5f), t, "narrow right");
+}
+
+// seen, x, y, moves, down, stick, frame
+static void mouse_mode_keeps_last_counted_point() {
+    const char* t = "mouse_mode_keeps_last_counted_point";
+    MouseMode m;
+    m.update(true, 0, 0, 0, false, 0, 9);  // the editor's first frame
+    m.update(true, 100, 200, 1, false, 0, 10);
+    check(m.on && m.x == 100 && m.y == 200, t, "a move takes over at its point");
+    m.update(true, 900, 50, 1, false, 0, 11);  // followed but not counted (the settings screen has the mouse)
+    check(m.on && m.x == 100 && m.y == 200, t, "an uncounted move leaves the cursor");
+    check(m.update(true, 300, 300, 1, true, 0, 12) && m.x == 300, t, "a press takes its point and holds A");
+}
+
+static void mouse_mode_a_only_from_the_mouse() {
+    MouseMode m;
+    check(!m.update(false, 0, 0, 0, false, 0, 10) && !m.on, "mouse_mode_a_only_from_the_mouse", "no mouse, no A");
+}
+
+static void mouse_mode_resyncs_after_a_break() {
+    const char* t = "mouse_mode_resyncs_after_a_break";
+    MouseMode m;
+    m.update(true, 0, 0, 0, false, 0, 9);
+    m.update(true, 100, 200, 1, false, 0, 10);
+    m.update(true, 500, 500, 7, false, 0, 500);  // moves made while the editor was closed
+    check(!m.on && m.x == 100, t, "moves from outside the editor do not take over");
+    m.update(true, 520, 500, 8, false, 0, 501);
+    check(m.on && m.x == 520, t, "the next move does");
+}
+
 int main() {
+    nan_ray_misses();
+    pointer_ndc_any_aspect();
+    mouse_mode_keeps_last_counted_point();
+    mouse_mode_a_only_from_the_mouse();
+    mouse_mode_resyncs_after_a_break();
     centre_ray_is_view_axis();
     ray_hits_floor_at_target();
     parallel_and_backwards_miss();
