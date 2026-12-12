@@ -261,7 +261,9 @@ void apply_live(const std::string& key, const std::string& value) {
 #if !defined(__ANDROID__)  // SDL reads the hint again
     else if (key == "input.background") SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, value == "1" ? "1" : "0");
 #endif
-    else if (key == "audio.volume") plat::set_master_volume(std::clamp(std::atoi(value.c_str()), 0, 100) / 100.0f);
+    else if (key == "audio.volume" || key == "audio.mute")
+        plat::set_master_volume(config_get_bool("audio.mute", false)
+                                    ? 0 : std::clamp(config_get_int("audio.volume", 100), 0, 100) / 100.0f);
     else if (key == "ui.language") ui_set_language(value);
     else if (key == "game.time_travel_enabled" || key == "game.clock_speed") game_clock_apply_config();
     if (needs_restart(key) && changed_since_start(key)) g_restart_note = true;
@@ -1419,16 +1421,16 @@ void page_video() {
 }
 
 void page_audio() {
-    row("audio.volume", nullptr, [&](float w) { slider("audio.volume", 0, 100, 100, "%d%%", w); });
+    row("audio.volume", nullptr, [&](float w) { volume_slider("audio.mute", "audio.volume", w); });
+    row("audio.music", nullptr, [&](float w) { volume_slider("audio.mute_music", "audio.music_volume", w); });
+    row("audio.effects", nullptr, [&](float w) { volume_slider("audio.mute_effects", "audio.effects_volume", w); });
+    row("audio.dialog", "audio.dialog.desc",
+        [&](float w) { volume_slider("audio.mute_dialog", "audio.dialog_volume", w); });
     row("audio.reverb", "audio.reverb.desc", [&](float w) { toggle("audio.reverb", true, w); });
 #if !defined(__ANDROID__)
     row("audio.surround", "audio.surround.desc", [&](float w) { toggle("audio.surround", false, w); });
 #endif
     row("audio.background", nullptr, [&](float w) { toggle("audio.mute_background", false, w); });
-    row("audio.music", nullptr, [&](float w) { volume_slider("audio.mute_music", "audio.music_volume", w); });
-    row("audio.effects", nullptr, [&](float w) { volume_slider("audio.mute_effects", "audio.effects_volume", w); });
-    row("audio.dialog", "audio.dialog.desc",
-        [&](float w) { volume_slider("audio.mute_dialog", "audio.dialog_volume", w); });
 }
 
 // Keyboard bindings: the action, its config key and its default key (SDL scancode name).
