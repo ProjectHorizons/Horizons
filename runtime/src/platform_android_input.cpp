@@ -434,6 +434,8 @@ std::string controller_name() {
     return g_pad_name;
 }
 
+InputDevice last_input_device() { return InputDevice::None; }  // no keyboard bindings here: the controller's icons
+
 std::string controller_kind() {
     std::lock_guard lk(g_in);
     return g_pad_kind;

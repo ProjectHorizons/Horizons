@@ -458,11 +458,17 @@ static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPla
 PadKeys g_keys;
 static_assert(PadKeys::kKeys == SDL_SCANCODE_COUNT);
 
+static nx::LastDevice g_last;                    // sample_input's thread only
+static std::atomic<nx::InputDevice> g_last_device{nx::InputDevice::None};
+
 static void sample_input() {
     const InputOptions& opt = input_options();
     PadState players[kMaxPlayers];
     sample_gamepads(opt, players);
     PadState& p = players[0];  // player 1: its controller, the keyboard and the settings screen
+    const uint64_t pad_buttons = p.buttons;  // the controller's alone, for the last device
+    const bool pad_stick = p.lx || p.ly || p.rx || p.ry;
+    bool bound_key = false;
     // Keyboard: the bindings from config.ini (defaults laid out for ACNH: WASD left stick, IJKL camera, arrows
     // D-pad, Space A, Shift B, X X, F Y, Q/E L/R, Z/C ZL/ZR, Enter +, Esc -).
     // The keys also go to the game as a USB keyboard (hle_hid.cpp). While its text entry takes them, they type and
@@ -495,6 +501,7 @@ static void sample_input() {
             if (g_keys.button(key)) press(key, bits);
     } else if (focused && !nx::ui::ui_text_field()) {
         auto stick = [&](int i) { return g_keys.held(opt.keys[i]) || g_keys.held(opt.keys2[i]); };
+        for (int i = 0; i < 22; i++) bound_key = bound_key || stick(i);
         if (stick(2)) p.lx = -kStickMax;
         if (stick(3)) p.lx = kStickMax;
         if (stick(0)) p.ly = kStickMax;
@@ -510,6 +517,8 @@ static void sample_input() {
         if (g_keys.button(SDL_SCANCODE_BACKSPACE) && opt.keys[17] == SDL_SCANCODE_ESCAPE)
             press(SDL_SCANCODE_BACKSPACE, kMinus);
     }
+    const bool click = focused && SDL_GetMouseState(nullptr, nullptr) != 0;
+    g_last_device.store(g_last.update(pad_buttons, pad_stick, bound_key || click));
     if (focused) {
         for (int u = 4; u < 232; u++) {
             if (!g_keys.held(u)) continue;
@@ -596,6 +605,8 @@ std::string controller_name() {
     const char* n = pad ? SDL_GetGamepadName(pad) : nullptr;
     return n ? n : "";
 }
+
+InputDevice last_input_device() { return g_last_device.load(); }
 
 std::string controller_kind() {
     SDL_Gamepad* pad = g_gamepad;
