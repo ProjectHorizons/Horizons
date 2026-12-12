@@ -61,7 +61,7 @@ std::vector<Cmd> take_cmds() {
 }
 
 struct CommandBuffer : Object {
-    std::mutex lock;
+    plat::FastMutex lock;
     std::shared_ptr<CmdList> recording = std::make_shared<CmdList>();
     // The memory the game hands over (AddCommandMemory / AddControlMemory) and what recording "uses" of it. Engines
     // look at the used amounts right after EndRecording (a list that used nothing is dropped, never submitted) and
@@ -125,7 +125,7 @@ uint64_t command_memory_address(uint64_t pool, uint64_t offset) {
     return pool + offset;
 }
 std::map<uint64_t, std::pair<uint64_t, uint64_t>> g_regions;  // start -> (end, handle)
-std::mutex g_handles_lock;
+plat::FastMutex g_handles_lock;
 // Hashed (only found, inserted and erased by handle): a tree of tens of thousands of live lists cost each submit's
 // lookups a walk of cache misses.
 std::unordered_map<uint64_t, HandleEntry> g_handles = [] {
