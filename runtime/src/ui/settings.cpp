@@ -49,6 +49,7 @@
 #include "ui/amiibo_importer.h"
 #include "ui/i18n.h"
 #include "ui/theme.h"
+#include "ui/ui.h"
 #include "ui/ui_internal.h"
 
 namespace nx {
@@ -1462,7 +1463,12 @@ void page_controls() {
     row("controls.glyphs", nullptr, [&](float w) {
         combo("controls.glyphs", "auto",
               {{"auto", tr("controls.glyphs.auto")}, {"switch", tr("controls.glyphs.switch")},
-               {"xbox", tr("controls.glyphs.xbox")}, {"playstation", tr("controls.glyphs.playstation")}},
+               {"xbox", tr("controls.glyphs.xbox")}, {"playstation", tr("controls.glyphs.playstation")},
+               {"playstation5", tr("controls.glyphs.playstation5")},
+#if !defined(__ANDROID__)
+               {"keyboard", tr("controls.glyphs.keyboard")},
+#endif
+              },
               w);
     });
     row("controls.rumble", nullptr, [&](float w) { toggle("input.rumble", true, w); });
@@ -1983,6 +1989,7 @@ NavNames nav_names() {
     if (kind.empty()) return {"PgUp / PgDn", tr("nav.arrows"), "Enter", "Esc", ""};
     std::string k = style == "auto" ? kind : style;
     if (k == "playstation") return {"L1 / R1", "D-Pad", "X", "O", "Share"};
+    if (k == "playstation5") return {"L1 / R1", "D-Pad", "X", "O", "Create"};
     if (k == "xbox") return {"LB / RB", "D-Pad", "A", "B", "View"};
     return {"L / R", "D-Pad", "A", "B", "−"};
 }
@@ -2109,7 +2116,7 @@ bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
         const std::string style = config_get("controls.glyphs", "auto"), kind = plat::controller_kind();
         const std::string k = style == "auto" ? kind : style;
         if (kind.empty()) l = "PgUp", r = "PgDn";  // no controller: the keys that change the tab
-        else if (k == "playstation") l = "L1", r = "R1";
+        else if (k == "playstation" || k == "playstation5") l = "L1", r = "R1";
         else if (k == "xbox") l = "LB", r = "RB";
         std::vector<int> icons;
         int at = 0;
