@@ -90,11 +90,8 @@ void recorder() {
         plat::frame_helper_tick();
         uint64_t head = g_head.load(std::memory_order_acquire);
         if (head == tail) {
-            // A short spin (the next call is usually a few hundred ns away), then sleep until notified.
-            for (int k = 0; k < 2000 && head == tail; k++) {
-                if (k > 200) std::this_thread::yield();
-                head = g_head.load(std::memory_order_acquire);
-            }
+            // A short spin, then sleep until a quarter of the ring is waiting (publish) or the replay drains.
+            for (int k = 0; k < 200 && head == tail; k++) head = g_head.load(std::memory_order_acquire);
             if (head == tail) {
                 std::unique_lock lk(g_lock);
                 g_sleeping.store(true, std::memory_order_seq_cst);
@@ -147,9 +144,15 @@ uint8_t* reserve(Exec exec, size_t bytes) {
 }
 
 void publish() {
-    g_head.store(g_head.load(std::memory_order_relaxed) + g_reserved_size, std::memory_order_seq_cst);
+    const uint64_t head = g_head.load(std::memory_order_relaxed) + g_reserved_size;
+    g_head.store(head, std::memory_order_seq_cst);
     g_deferred_calls++;
-    wake();
+    // The replay makes a call about every microsecond (~5300 a frame on the island) and the recorder runs them much
+    // faster, so it is always caught up: woken for each call, both sides paid a syscall per call; kept awake by
+    // spinning between calls, it took ~65% of a core. Woken a quarter of a ring at a time (or by a drain), it sleeps
+    // in between (~15% of a core). Island at 120, 16 processes of background load: 108-110 -> 114-117 fps, process CPU 3.6 -> 3.0
+    // cores; without the load the same 120 fps and replay time.
+    if (head - g_tail.load(std::memory_order_relaxed) >= kRingBytes / 4) wake();
 }
 
 // A bump allocator over a reserved payload: the call's arguments, then copies of what they point to.
