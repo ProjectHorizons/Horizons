@@ -1,8 +1,9 @@
 // Decorating mode with the mouse, as the Switch 2 Edition has it with a Joy-Con 2 on its side: floor, wall and
 // ceiling items follow the pointer, and the left button is A (pick up, put down, and drag while it is held). The
 // Switch 2's cursor move puts the cursor under the pointer before the move's clamp, and its input fill reads the
-// mouse's buttons and motion as A and the stick; here the clamp's call (main+13ce4b8) gets the same target and the
-// fill's result (main+13c4970) the same actions. The maths is edit_mouse.h's.
+// mouse's buttons and motion as A and the stick; here detours on the clamp (main+13ce4e0) and the fill (main+13f6c90)
+// give the same target and the same actions. Detours, not instruction hooks: main needs no recompiling. The maths is
+// edit_mouse.h's.
 #include <cmath>
 #include <cstdlib>
 
@@ -10,6 +11,7 @@
 
 #include "acnh_types.h"
 #include "edit_mouse.h"
+#include "mods.h"
 
 namespace nx {
 
@@ -58,7 +60,7 @@ uint32_t house_room(CPU& c) {
     return as<acnh::RoomInfo>(info)->room;
 }
 
-// Each frame of the interior editor (its state machine's update, main+13c3520; x0 the editor)
+// Each frame of the interior editor (its state machine's update, main+13c3520; x0 the editor), before it runs
 void edit_frame(CPU& c) {
     const auto* e = as<InteriorEdit>(c.x[0]);
     if (!e || e->mode < 3 || e->mode > 5) return;
@@ -81,7 +83,7 @@ void edit_frame(CPU& c) {
     last_mode = e->mode, last_state = e->state, last_a = a, last_on = g_mode.on;
 }
 
-// After the editor's input fill (main+13c4970, the call to main+13f6c90 done; x25 the editor), before its states
+// After the editor's input fill (main+13f6c90, called only from main+13c496c; x25 the editor), before its states
 // run: a move of the mouse is the stick pushed, as in the Switch 2's fill, so a held item is grabbed as soon as the
 // mouse moves instead of after the hold time (main+13d1c14 grabs on action 4 or the hold).
 // On a wall, pushing the mouse on past its end turns to the next wall, as the stick does: main+13d1c14 turns on
@@ -99,10 +101,10 @@ void edit_input(CPU& c) {
     e->action_bits2[0] |= actions;
 }
 
-// The cursor move's call to its clamp (main+13ce4b8, from main+13ce120; x19 the editor): the point under the
-// pointer, on the floor (y 0) or the ceiling (y 40, the Switch 2's), replaces the stick's move.
+// The cursor move's clamp (main+13ce4e0 called from main+13ce4b8 in main+13ce120; x0 the editor): the point under
+// the pointer, on the floor (y 0) or the ceiling (y 40, the Switch 2's), replaces the stick's move.
 void edit_cursor(CPU& c) {
-    auto* e = as<InteriorEdit>(c.x[19]);
+    auto* e = as<InteriorEdit>(c.x[0]);
     if (!g_mode.on || !e || !mouse_drives(e->mode, e->state)) return;
 
     const auto* renderer = *as<agl::lyr::Renderer*>(kModuleBase + kLayerRenderer);
@@ -152,10 +154,32 @@ void edit_cursor(CPU& c) {
     e->cursor[2] = local[2];
 }
 
+constexpr uint64_t kEditorUpdate = 0x13c3520, kInputFill = 0x13f6c90, kCursorClamp = 0x13ce4e0;
+constexpr uint64_t kCursorMoveClampReturn = 0x13ce4bc;  // the clamp's other caller, main+13db2a0, is left alone
+
+void editor_update(CPU& c, uint64_t address, Fn original, int) {
+    edit_frame(c);
+    call_past_detour(c, address, original);
+}
+
+void input_fill(CPU& c, uint64_t address, Fn original, int) {
+    call_past_detour(c, address, original);
+    edit_input(c);
+}
+
+void cursor_clamp(CPU& c, uint64_t address, Fn original, int) {
+    if (c.x[30] == kModuleBase + kCursorMoveClampReturn) edit_cursor(c);
+    call_past_detour(c, address, original);
+}
+
 }  // namespace
 
-NX_HOOK(0x13c3520, edit_frame);
-NX_HOOK(0x13c4970, edit_input);
-NX_HOOK(0x13ce4b8, edit_cursor);
+void edit_mouse_install(uint64_t main) {  // game.cpp, 3.0.3 only
+    const struct { uint64_t offset; DetourFn fn; } detours[] = {
+        {kEditorUpdate, editor_update}, {kInputFill, input_fill}, {kCursorClamp, cursor_clamp}};
+    for (const auto& d : detours)
+        if (!set_detour(main + d.offset, d.fn, 0))
+            log("edit_mouse: no function at main+%llx", (unsigned long long)d.offset);
+}
 
 }  // namespace nx

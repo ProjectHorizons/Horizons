@@ -18,6 +18,7 @@ namespace nx {
 void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
 void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 void font_swap_install(uint64_t main);         // font_swap.cpp
+void edit_mouse_install(uint64_t main);        // edit_mouse.cpp
 void online_install(uint64_t main);            // online.cpp
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull};
@@ -100,6 +101,8 @@ void game::after_init() {
     else log("acnh: main is not 3.0.3's: the play report wait keeps its half-second sleeps");
     if (b) font_swap_install(main_base());
     else log("acnh: main is not 3.0.3's: the button icons stay the boot ones");
+    if (b) edit_mouse_install(main_base());
+    else log("acnh: main is not 3.0.3's: decorating with the mouse is off");
     resource_sizes_install(*module_at(main_base()));
     if (b) online_install(main_base());
     else log("acnh: main is not 3.0.3's: joining and opening the gate from Discord are off");
