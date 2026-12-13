@@ -297,4 +297,12 @@ struct NetSingleton {
 static_assert(offsetof(NetSingleton, manager) == 0x10);
 static_assert(offsetof(NetSingleton, online) == 0x80);
 
+// [main+4ca7238], the island's weather (modkit's types.Env): there from the first frame, its hemisphere taken from the
+// save as the save loads in Boot, before the title (0 until then)
+struct Env {
+    uint8_t _unk_0[0x65204];
+    uint32_t hemisphere;  // 0 north, 1 south (snow in July, by the SeasonCalendar's Snow_S)
+};
+static_assert(offsetof(Env, hemisphere) == 0x65204);
+
 }  // namespace acnh

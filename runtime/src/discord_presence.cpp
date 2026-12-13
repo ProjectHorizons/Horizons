@@ -8,8 +8,9 @@
 //
 // config.ini, [discord]: enabled (default 1; the settings' Discord page, applied within 2 s), client_id (the
 // Application ID of a Discord application, default ACNHRecomp's: its name is what Discord shows), island (the island's
-// name; else the save's), hemisphere (north / south), large_image (default kLogo) and the small images winter,
-// spring, summer, autumn (defaults: those names): Rich Presence art assets of that application, or image URLs.
+// name; else the save's), large_image (default kLogo) and the small images winter, spring, summer, autumn (defaults:
+// those names): Rich Presence art assets of that application, or image URLs. The season is of the save's hemisphere
+// (acnh/online.cpp).
 // trace = 1 logs the models that set the place to <data root>/discord_trace.txt. The texts are in the settings screen's
 // language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within 20 s. join (private, invite or
 // public): who can join the player's island from Discord while its gate is open (discord_join.h).
@@ -218,9 +219,10 @@ Moment moment(bool south) {
 
 // ---- the presence ----------------------------------------------------------------------------------------------
 
+std::atomic<bool> g_island_south{false};  // the save's hemisphere, read each frame (discord_presence_hemisphere)
+
 struct Settings {
     std::string client_id, island, large_image;
-    bool south = false;
 };
 
 // The island's name: discord.island, else the save's landname.dat (UTF-16, up to 10 characters; there before the first
@@ -253,7 +255,7 @@ std::string island_name(const Settings& s) {
 discord::Secret g_joined;
 
 std::string activity_json(const Settings& s, int64_t start) {
-    const Moment m = moment(s.south);
+    const Moment m = moment(g_island_south);
     const std::string island = island_name(s);
     const std::string named = island.empty() ? std::string(tr("discord.no_island")) : island;
     const std::string visited = ldn_visited_island();
@@ -397,6 +399,8 @@ void discord_presence_file(const std::string& guest_path) {
     }
 }
 
+void discord_presence_hemisphere(bool south) { g_island_south = south; }
+
 void discord_presence_start() {
 #if defined(__ANDROID__)
     return;  // no Discord desktop app to talk to: the thread would retry its pipe forever (the toggle is hidden too)
@@ -406,8 +410,6 @@ void discord_presence_start() {
     if (s.client_id.empty()) return;
     s.island = config_get("discord.island");  // else the save's landname.dat (island_name)
     s.large_image = config_get("discord.large_image", kLogo);
-    std::string hemi = config_get("discord.hemisphere", "north");
-    s.south = hemi == "south" || hemi == "sud";
     g_place_trace = config_get_bool("discord.trace", false);
     g_on = true;
     std::thread(presence_thread, s).detach();
