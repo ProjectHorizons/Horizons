@@ -1708,9 +1708,8 @@ extern "C" void android_main(android_app* app) {
     // The folder picked on the home screen (android/java/.../Home.java writes <files>/data_root.txt) comes first.
     g_native_lib_dir = native_library_dir(app);
     g_cache_dir = app->activity->internalDataPath ? app->activity->internalDataPath : "";
-    // bionic's tmpfile() uses $TMPDIR, else /data/local/tmp, which apps can't write: hle_fs serves virtual files
-    // (the online flows, mods' patches) through it. Ours, made here and set over what the system gave: with the
-    // system's, tmpfile() failed with ENOENT on a phone (1.1.0).
+    // hle_fs serves virtual files (the online flows, mods' patches) through temporary files in $TMPDIR (temp_file):
+    // our own folder, made here so it exists, over what the system set.
     const char* old_tmpdir = getenv("TMPDIR");
     const std::string tmpdir_was = old_tmpdir ? old_tmpdir : "unset";
     const std::string tmpdir = g_cache_dir + "/tmp";
