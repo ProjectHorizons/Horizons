@@ -547,6 +547,7 @@ void OpenFile(CPU& c) {  // (FileHandle* out, path, int mode: 1 read, 2 write, 4
     if (const std::string* v = find_virtual(p)) {  // served from memory, through a temporary file
         FILE* f = std::tmpfile();
         if (!f) {
+            log("fs: OpenFile(%s): no temporary file to serve it from (errno %d)", guest.c_str(), errno);
             c.x[0] = kPathNotFound;
             return;
         }
