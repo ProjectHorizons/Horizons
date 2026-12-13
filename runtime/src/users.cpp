@@ -12,6 +12,7 @@
 
 #include "platform.h"
 #include "save_storage.h"
+#include "save_unlink.h"
 
 namespace nx {
 
@@ -25,8 +26,10 @@ std::vector<UserInfo> g_users;
 bool g_loaded = false;
 UserInfo g_last;
 bool g_have_last = false;
+UserInfo g_representative;  // the user of the island's first resident, when there is one
 
 std::filesystem::path users_path() { return std::filesystem::u8path(plat::data_root()) / "users.txt"; }
+std::filesystem::path next_path() { return std::filesystem::u8path(plat::data_root()) / "user" / "next_user.txt"; }
 
 std::string hex_uid(uint64_t lo, uint64_t hi) {
     char b[40];
@@ -52,6 +55,60 @@ std::string default_user_name() {
     return s;
 }
 
+// Whether a resident of any island (the one in play, or a save profile's) belongs to the user.
+bool owns_a_resident(const UserInfo& u, const std::vector<save_unlink::Resident>& island) {
+    static const std::vector<save_unlink::Resident> others = [] {
+        std::vector<save_unlink::Resident> all;
+        std::error_code ec;
+        for (const auto& p : std::filesystem::directory_iterator(save_storage::user_dir(plat::data_root()) / "profiles", ec))
+            if (p.is_directory(ec))
+                for (auto& r : save_unlink::residents(save_storage::path_utf8(p.path() / "device_save"))) all.push_back(r);
+        return all;
+    }();
+    auto mine = [&](const save_unlink::Resident& r) { return r.lo == u.lo && r.hi == u.hi; };
+    return std::any_of(island.begin(), island.end(), mine) || std::any_of(others.begin(), others.end(), mine);
+}
+
+// A user for each resident of the island in play, with the resident's own account Uid: the game then finds each
+// resident linked already, instead of offering them as residents of users no longer on the system (a save brought over
+// from a console or an emulator). A resident's user takes its name. With 8 users, users that own no resident on any
+// island make room, the last ones first; the new users go in their places in the island's order.
+void adopt_residents_locked(const std::vector<save_unlink::Resident>& island, bool& changed) {
+    std::vector<const save_unlink::Resident*> missing;
+    for (const auto& r : island) {
+        auto u = std::find_if(g_users.begin(), g_users.end(), [&](const UserInfo& x) { return x.lo == r.lo && x.hi == r.hi; });
+        if (u == g_users.end()) {
+            missing.push_back(&r);
+        } else if (!r.name.empty() && u->nickname != r.name) {
+            log("users: %s renamed %s -> %s (its resident)", hex_uid(u->lo, u->hi).c_str(), u->nickname.c_str(),
+                r.name.c_str());
+            u->nickname = r.name;
+            changed = true;
+        }
+    }
+    // The user picked for the next start may be there to start a new resident; on a full island it can't be.
+    std::string next;
+    if (island.size() < kMaxUsers) std::ifstream(next_path()) >> next;
+    std::vector<size_t> freed;
+    for (size_t k = g_users.size(); k-- > 0 && g_users.size() + missing.size() - freed.size() > kMaxUsers;)
+        if (hex_uid(g_users[k].lo, g_users[k].hi) != next && !owns_a_resident(g_users[k], island)) freed.push_back(k);
+    std::sort(freed.begin(), freed.end());
+    size_t m = 0;
+    auto user_of = [](const save_unlink::Resident& r) { return UserInfo{r.lo, r.hi, r.name.empty() ? "Resident" : r.name}; };
+    for (size_t k : freed) {
+        log("users: %s %s replaced by resident %s", hex_uid(g_users[k].lo, g_users[k].hi).c_str(),
+            g_users[k].nickname.c_str(), missing[m]->name.c_str());
+        g_users[k] = user_of(*missing[m++]);
+        changed = true;
+    }
+    for (; m < missing.size() && g_users.size() < kMaxUsers; m++) {
+        g_users.push_back(user_of(*missing[m]));
+        log("users: added resident %s", missing[m]->name.c_str());
+        changed = true;
+    }
+    if (m < missing.size()) log("users: no room for %zu resident(s): every user owns one", missing.size() - m);
+}
+
 void load_locked() {
     if (g_loaded) return;
     g_loaded = true;
@@ -71,11 +128,17 @@ void load_locked() {
         if (u.nickname.size() > 31) u.nickname.resize(31);
         if (u.valid() && g_users.size() < kMaxUsers) g_users.push_back(u);
     }
-    if (g_users.empty()) {
+    f.close();  // Windows won't rename the new users.txt over an open one
+    const auto island = save_unlink::residents(save_storage::path_utf8(save_storage::device_dir(plat::data_root())));
+    bool changed = false;
+    if (g_users.empty() && island.empty()) {
         g_users.push_back({kFirstLo, kFirstHi, default_user_name()});
-        save_locked();
+        changed = true;
         log("users: created %s/users.txt with the first user", plat::data_root().c_str());
     }
+    adopt_residents_locked(island, changed);
+    if (changed) save_locked();
+    if (!island.empty()) g_representative = {island[0].lo, island[0].hi, island[0].name};
     for (auto& u : g_users) log("users: %s %s", hex_uid(u.lo, u.hi).c_str(), u.nickname.c_str());
 }
 
@@ -121,7 +184,6 @@ UserInfo user_create() {
 }
 
 namespace {
-std::filesystem::path next_path() { return std::filesystem::u8path(plat::data_root()) / "user" / "next_user.txt"; }
 }  // namespace
 
 UserInfo user_boot() {
@@ -135,6 +197,12 @@ UserInfo user_boot() {
     if (f >> uid)
         for (auto& u : all)
             if (hex_uid(u.lo, u.hi) == uid) return u;
+    UserInfo rep;
+    {
+        std::lock_guard lk(g_users_mtx);
+        rep = g_representative;
+    }
+    if (rep.valid() && user_find(rep.lo, rep.hi, &rep)) return rep;  // the island's representative
     return all.front();
 }
 

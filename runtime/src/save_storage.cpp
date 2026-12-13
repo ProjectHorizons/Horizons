@@ -303,9 +303,12 @@ std::string island_display_name(const fs::path& device_save) {
     if (!f) return std::string();
     uint8_t b[20];
     f.read(reinterpret_cast<char*>(b), sizeof b);
-    size_t n = size_t(f.gcount()) / 2;
+    return utf8_from_utf16le(b, size_t(f.gcount()) / 2);
+}
+
+std::string utf8_from_utf16le(const uint8_t* b, size_t chars) {
     std::string out;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < chars; i++) {
         uint32_t c = b[2 * i] | uint32_t(b[2 * i + 1]) << 8;
         if (!c) break;
         if (c < 0x80)
