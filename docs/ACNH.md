@@ -128,9 +128,9 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
     input fill sets it; a detour on 3.0.3's fill, main+13f6c90), so pressing and moving grabs an item at once instead of
     after the hold time. Detours, not instruction hooks: main needs no recompiling. NX_TRACE_EDIT=1 logs the editor's
     mode and state changes. On a wall the ray meets the plane of the wall the camera faces (through main+143ecc4's
-    origin) and main+143e900 gives the hit in the wall's terms; pushing the mouse on past a wall's end for 10 frames
-    sets the stick's turn actions (0x10/0x11), as the Switch 2's edge push does. Not covered: the grid-step states, the
-    right button, and the Switch 2 keeping the pointer inside the wall.
+    origin) and main+143e900 gives the hit in the wall's terms; pushing the mouse on past a wall's end for more than 10
+    frames sets the stick's turn actions (0x10/0x11), as the Switch 2's edge push does. Not covered: the grid-step
+    states, the right button, and the Switch 2 keeping the pointer inside the wall.
   The controller's own touch pointer (its input record +0x24/+0x28) is never read, and the layout framework's
   pointer handler exists but nothing registers one. NX_TRACE_TOUCH=1 logs
   touches, the items clicked or hovered and the ones a click missed; NX_INPUT `<frame>:M<x>x<y>` moves the mouse.

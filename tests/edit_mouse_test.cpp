@@ -146,6 +146,7 @@ static void mouse_mode_keeps_last_counted_point() {
     check(m.on && m.x == 100 && m.y == 200, t, "a move takes over at its point");
     m.update(true, 900, 50, 1, false, 0, 11);  // followed but not counted (the settings screen has the mouse)
     check(m.on && m.x == 100 && m.y == 200, t, "an uncounted move leaves the cursor");
+    check(m.dx == 0 && m.dy == 0, t, "an uncounted move is no motion (no grab, no wall turn)");
     check(m.update(true, 300, 300, 1, true, 0, 12) && m.x == 300, t, "a press takes its point and holds A");
 }
 

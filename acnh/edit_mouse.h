@@ -1,4 +1,4 @@
-// Decorating mode's mouse: the point of the floor or ceiling under the pointer, as the Switch 2 Edition finds it
+// Decorating mode's mouse: the point of the floor, wall or ceiling under the pointer, as the Switch 2 Edition finds it
 // (its cursor move, 0x71015de620 in its main). Only maths: acnh/edit_mouse.cpp reads the game and calls these.
 #pragma once
 
@@ -155,11 +155,11 @@ struct MouseMode {
         const bool fresh = now > frame + 2;
         if (fresh) on = false, moves = now_moves;  // the editor was closed: what the mouse did meanwhile
         frame = now;
-        dx = seen && !fresh ? px - last_x : 0;
-        dy = seen && !fresh ? py - last_y : 0;
-        if (seen) last_x = px, last_y = py;
         const bool moved = seen && now_moves != moves;
         moves = now_moves;
+        dx = (moved || down) && !fresh ? px - last_x : 0;  // an uncounted move is no motion: no grab, no wall turn
+        dy = (moved || down) && !fresh ? py - last_y : 0;
+        if (seen) last_x = px, last_y = py;
         if (moved || down) x = px, y = py;
         on = mouse_mode_next(on, moved || down, stick_len);
         return on && down;

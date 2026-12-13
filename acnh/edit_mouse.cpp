@@ -63,7 +63,11 @@ uint32_t house_room(CPU& c) {
 // Each frame of the interior editor (its state machine's update, main+13c3520; x0 the editor), before it runs
 void edit_frame(CPU& c) {
     const auto* e = as<InteriorEdit>(c.x[0]);
-    if (!e || e->mode < 3 || e->mode > 5) return;
+    if (!e || e->mode < 3 || e->mode > 5) {
+        // the fill and the clamp of this update may already be in a mode it enters: not with the last session's state
+        g_mode.on = false, g_edge = {};
+        return;
+    }
 
     int32_t x = 0, y = 0;
     uint64_t moves = 0;
@@ -72,8 +76,10 @@ void edit_frame(CPU& c) {
     const uint64_t f = g_frame.load();
     const bool a = g_mode.update(seen, x, y, moves, down, std::hypot(e->stick[0], e->stick[1]), f);
     if (a) hid_hold_until(1 /* A */, f + 1);
+    if (e->mode != 4 || !g_mode.on) g_edge = {};
 
-    // NX_TRACE_EDIT=1: each change of the editor's mode and state, the mouse's button and who drives the cursor
+    // NX_TRACE_EDIT=1: in floor, wall and ceiling mode, each change of the editor's mode and state, the mouse's
+    // button and who drives the cursor
     static const bool trace = std::getenv("NX_TRACE_EDIT") != nullptr;
     static int32_t last_mode = -1, last_state = -1;
     static bool last_a = false, last_on = false;
