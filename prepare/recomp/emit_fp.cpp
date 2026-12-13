@@ -21,6 +21,10 @@ std::string pow2(int64_t e) { return pyfloat(std::ldexp(1.0, int(e))); }
 
 // Read a scalar FP register as float/double.
 std::string Emitter::fr(const Reg& r) {
+    if (!r.wrap.empty()) {  // a frame-rate rule's source (emit_fps.cpp)
+        r.uses->push_back(r.name);
+        return replace_first(r.wrap, "{}", fr(Reg(r.name.c_str())));
+    }
     if (r.kind == "s") return cat("c.v[", dec(r.n), "].f32[0]");
     if (r.kind == "d") return cat("c.v[", dec(r.n), "].f64[0]");
     if (r.kind == "h") return cat("nx::f16_to_f32(c.v[", dec(r.n), "].u16[0])");

@@ -285,11 +285,11 @@ uint64_t flow(const Analysis& an, const Function& f, const std::vector<uint32_t>
 
 }  // namespace
 
-Clobbers analyze_clobbers(const Analysis& an, const Clobbers& extra) {
+Clobbers analyze_clobbers(const Analysis& an) {
     uint64_t t0 = an.module->text[0];
     std::vector<uint32_t> words(an.module->text[1] / 4);
     std::memcpy(words.data(), an.module->image.data() + t0, words.size() * 4);
-    Clobbers own, clob = extra;
+    Clobbers own, clob;
     std::unordered_map<uint64_t, std::set<uint64_t>> callers;
     std::map<uint64_t, const Function*> by_start;
     for (const Function& f : an.functions)

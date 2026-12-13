@@ -5,7 +5,7 @@
 namespace nx {
 
 // `k` as read under `[section]`. Saving writes input.key.move_up as "key.move_up" under [input]; a key with a dot that
-// starts with a top-level group is already a full key (video.frame_rate = 60 appended at the end of the file, as tools/setup_60fps.sh says).
+// starts with a top-level group is already a full key (video.frame_rate = 30 appended by hand at the end of the file).
 // [key] and [key2] are what an older save made of input.key.* after reading it wrong: *legacy is set, and the caller
 // keeps such a value only for a key nothing else set (the same file's [input] has the newer one).
 inline std::string ini_full_key(const std::string& section, const std::string& k, bool* legacy) {

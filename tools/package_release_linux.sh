@@ -88,7 +88,7 @@ cd "$(dirname "$0")" || exit 1
 exec "./Project Horizons Launcher" "$@"
 EOF
 chmod +x "$R/Start Project Horizons.sh"
-# The pt-BR translation and the SpeedFix files, which the player copies into the game folder (mod_fetch.cpp).
+# The pt-BR translation, which the player copies into the game folder (mod_fetch.cpp).
 tools/bundle_mods.sh "$R"
 cp recomplauncher.json "$R/recomplauncher.json"  # RecompLauncher sets the game up and starts it (README.md)
 tools/release_readme.sh "$R" linux "$VER" "$BUILD"

@@ -48,7 +48,7 @@ public class Prepare extends Activity {
 
     private SharedPreferences prefs;
     private String source, out, dlc = "";  // source: a folder, or game files one a line; dlc: one a line
-    private boolean inPlace, fps60 = true, again;
+    private boolean inPlace, again;
     private JSONObject probe;  // the last check of the files (null while it runs)
     private long logNext;
     private final List<String> log = new ArrayList<>();
@@ -127,7 +127,6 @@ public class Prepare extends Activity {
         again = outAgain != null;
         boolean same = src.equals(prefs.getString("source", null));
         dlc = same ? prefs.getString("dlc", "") : "";
-        fps60 = prefs.getBoolean("fps60", true);
         inPlace = false;
         if (again) {
             out = outAgain;
@@ -305,9 +304,6 @@ public class Prepare extends Activity {
                 box.addView(here);
             }
         }
-        CheckBox fps = checkBox(t("Native 60 FPS (tmouh's SpeedFix)", "60 FPS nativo (SpeedFix do tmouh)"), fps60);
-        fps.setOnCheckedChangeListener((b, on) -> fps60 = on);
-        box.addView(fps);
 
         boolean ok = probe != null && probe.optBoolean("ok");
         if (probe != null) {
@@ -517,14 +513,13 @@ public class Prepare extends Activity {
     private void start() {
         if (PrepareService.active() || probe == null || !probe.optBoolean("ok")) return;
         prefs.edit().putString("source", source).putString("dlc", dlc).putString("out", again ? "" : out)
-                .putBoolean("in_place", inPlace).putBoolean("fps60", fps60).apply();
+                .putBoolean("in_place", inPlace).apply();
         StringBuilder r = new StringBuilder();
         r.append(inputs());
         r.append(addons());
         r.append("out=").append(inPlace ? "" : out).append('\n');
         r.append("in_place=").append(inPlace ? "1" : "0").append('\n');
         r.append("platforms=android-arm64\n");
-        r.append("fps60=").append(fps60 ? "1" : "0").append('\n');
         log.clear();
         logNext = 0;
         cancelAsked = false;

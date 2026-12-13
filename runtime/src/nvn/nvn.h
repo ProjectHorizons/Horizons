@@ -11,6 +11,7 @@
 #include "nvn_per_thread.h"
 #include <type_traits>
 #include <cstdint>
+#include <cstring>
 #include <atomic>
 #include <functional>
 #include <map>
@@ -381,10 +382,32 @@ struct Cmd {
     uint32_t blob = 0;  // index into CmdList::blobs (decoded state, inline data)
 };
 
+// A list's blobs end to end in one buffer, each at a multiple of 16 bytes: a buffer each was an allocation and a free
+// per state object and inline update, a few percent of the game thread recording.
+struct Blobs {
+    struct Blob {
+        const uint8_t* p;
+        size_t n;
+        const uint8_t* data() const { return p; }
+        size_t size() const { return n; }
+    };
+    size_t size() const { return spans.size(); }
+    Blob operator[](size_t k) const { return {bytes.data() + spans[k].first, spans[k].second}; }
+    uint32_t add(const void* p, size_t n) {  // its index
+        const size_t at = (bytes.size() + 15) & ~size_t(15);
+        bytes.resize(at + n);
+        if (n) std::memcpy(bytes.data() + at, p, n);
+        spans.push_back({uint32_t(at), uint32_t(n)});
+        return uint32_t(spans.size() - 1);
+    }
+    std::vector<uint8_t> bytes;  // operator new's alignment (16) at the start
+    std::vector<std::pair<uint32_t, uint32_t>> spans;  // offset, size
+};
+
 struct CmdList {
     ~CmdList();  // gives cmds to the next recording (nvn_cmd.cpp)
     std::vector<Cmd> cmds;
-    std::vector<std::vector<uint8_t>> blobs;
+    Blobs blobs;
     uint64_t handle = 0;     // its NVNcommandHandle
     uint64_t epoch = 0;      // the texture epoch when its recording ended (nvn_incarnation.cpp): what its draws name
     uint32_t skinned = 0;    // NX_TRACE_SKINLISTS: binds of skinned programs (a vertex input at location 6) in it
@@ -457,8 +480,11 @@ void worker_wait(uint64_t serial);
 uint64_t worker_last();
 void worker_finish();
 // guest NVNtexture* of a window texture; crop: the part shown (x, y, w, h; w 0: all), scaled to the window.
-void gpu_present(uint64_t texture, const int32_t* crop = nullptr, int interval = 0);
+void gpu_present(uint64_t texture, const int32_t* crop = nullptr, double interval = 0);
 bool present_vsync_paced();  // nvn_vk.cpp: frames paced by the display's vsync (pace_present then only caps them)
+// nvn_vk.cpp: the display's refresh rate while VSync shows at most one frame per refresh (FIFO, in a window, without
+// frame generation), else 0
+int vsync_display_hz();
 // The time a game frame paced by vsync may go on at: `now`, unless vsync lets frames come too fast (nvn_frame_cap.h).
 uint64_t vsync_frame_cap(uint64_t now, uint64_t asked);
 // With NX_ASYNC_GPU submits run while the game goes on (nvn_frames.cpp): the serial of the last one, and a wait until

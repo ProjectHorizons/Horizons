@@ -1126,7 +1126,7 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     CHECK(gl::library_current(s(outc), target, kId303));
     check_folder(in, outc, false, 0, {});
 
-    std::puts("recompiling synthetic modules fails (no MOD0), tried again without the 60 FPS variant first");
+    std::puts("recompiling synthetic modules fails (no MOD0)");
     // in a folder named with accents: the recompiler opens exefs/main from its UTF-8 path (not "cannot open")
     const fs::path out_recomp = work / kAccents / "out_recomp";
     prep::Options rec = o;
@@ -1135,7 +1135,6 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     r = run_prep(rec);
     CHECK(r.last.rc == 1 && r.last.error.find("recompile: ") != std::string::npos);
     CHECK(r.last.error.find("cannot open") == std::string::npos);
-    CHECK(r.log.find("the 60 FPS variant could not be recompiled") != std::string::npos);
     CHECK(r.stages.count(prep::Stage::Recompile) && !r.stages.count(prep::Stage::Compile));
     CHECK(!fs::exists(out_recomp / ".import" / "complete") && !fs::exists(out_recomp / "game.ini"));
 

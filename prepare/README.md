@@ -7,7 +7,7 @@ for a file with no ticket; `io/package.cpp`); a package lying beside the extract
 
 ```
 acnh_prepare --exefs DIR --romfs DIR [--dlc DIR[:index]]... --out DIR [--platforms this|all|linux-x64,windows-x64,macos-arm64,android-arm64]
-             [--no-60fps] [--in-place] [--zig PATH] [--zig-lib DIR] [--shader-tool PATH] [--cache DIR] [--jobs N]
+             [--in-place] [--zig PATH] [--zig-lib DIR] [--shader-tool PATH] [--cache DIR] [--jobs N]
              [--x86-level v2|v3]
 acnh_prepare GAME --out DIR ...      GAME: one folder holding exefs/ and romfs/ (or an emulator's dump folder)
 acnh_prepare FILE.nup|FILE.nx --out DIR ...   one NX or NUP file (io/archive.h), unpacked into DIR/extract/
@@ -35,10 +35,10 @@ ACNHRecomp-Importer v1.0.7 (`src/nxcore_api.cpp`): its stages after the extracti
 |---|---|
 | Check | `io/` `probe()` of the picks (3.0.3 needed), the game folder (empty or prepared before; never inside the RomFS), the free space, zig against its `sizes.txt`, the shader tool |
 | ExeFS | `exefs/main, sdk, subsdk0, main.npdm` copied; `analysis/<module>.bin`, the flat image ending where the data segment ends (the loader's size rule), and `analysis/main.npdm` |
-| Recompile | `gen/<module>/` (`recomp/`), main with its hooks and the native 60 FPS variant (tmouh's SpeedFix as a second body); if the variant does not recompile, main without it |
+| Recompile | `gen/<module>/` (`recomp/`), main with its hooks and frame-rate rules (`acnh/hooks.txt`) |
 | Shaders | the shader tool: `spirv_harness --prepare <romfs> analysis/main.bin --out .import/shaders_extracted --spirv spirv --jobs N --no-val`; kept only when converted for this main and holding `spirv/programs.tsv` and `compute.tsv` (`.import/shaders.build_id`; a folder from before it: `game.ini`'s build id, when it was complete), else `spirv/` and `spirv.pak` are made again |
 | Packs | `romfs.pak` from the player's RomFS (packages left out; not with `--in-place`; kept when packed for this main, `.import/romfs.pak.build_id`, from a RomFS of the same files), `aoc/<index>/` copies of the add-ons, `spirv.pak` (the packed `.spv` then go; `spirv/summary.txt` and `results.tsv` stay). The folder's own `romfs.pak` as the RomFS is refused when packed for another main (a change of version cut short) |
-| Compile | `game/<platform>/` for each platform chosen (`gamelib/`); if it fails with the variant, main again without it and every platform again, except when the toolchain itself is at fault; a library of a platform not chosen, built from another main, is removed; then `gen/` goes |
+| Compile | `game/<platform>/` for each platform chosen (`gamelib/`); a library of a platform not chosen, built from another main, is removed; then `gen/` goes |
 | Finish | `game.ini` (first line names Project Horizons; `title`, `version`, `build_id`), `.import/index.tsv` (the loose files: the RomFS in place, the add-ons) and `.import/complete` (a stage that replaces what a finished folder holds, an add-on, `romfs.pak`, the shaders, takes it away first) |
 
 `--in-place` (taken on its own when the RomFS already is the game folder's `romfs/`): the RomFS stays loose where it
@@ -107,13 +107,12 @@ The AArch64 -> C++ recompiler: ACNHRecomp-Importer's Python recompiler (`src/rec
 C++, taken from its v1.0.7.
 
 - `nx_recomp`: static library, C++20 with no desktop-only code (it builds for Android too). `rc::recompile()`
-  (`recomp.h`); `rc::acnh_data()` (`acnh_data.h`): `acnh/versions.txt`, `acnh/hooks*.txt` and the
-  SpeedFix, embedded at build time.
+  (`recomp.h`); `rc::acnh_data()` (`acnh_data.h`): `acnh/versions.txt` and `acnh/hooks*.txt`, embedded at
+  build time.
 - `acnh_recomp`: the command line, which `tools/setup_acnh.py` runs:
-  `acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f] [--variant f.pchtxt]`.
+  `acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f]`.
 - Capstone 5.0.7, AArch64 only (`third_party/capstone/`, BSD-3-Clause). The generated code is built from Capstone's
   text, so another Capstone version can change it.
-- `acnh/speedfix-*.pchtxt`: tmouh's SpeedFix for main, CC BY-NC 4.0 (`acnh/SPEEDFIX.md`).
 
 `recomp/recomp.cmake` and `prepare.cmake` build them; the top `CMakeLists.txt` includes them on desktop, except in a
 build of the generated code (`NX_GEN_PROBE`), and always on Android (`libacnh_prepare.so`). `io/`, `gamelib/` and `prepare.cpp` are plain C++20 too.
@@ -129,7 +128,8 @@ reused. Change it whenever a change here changes the generated code.
 
 `-DNX_TESTS=ON`, `ctest -R "prepare|recomp"`, synthetic inputs only (no game data):
 
-- `recomp_test`: the analysis on made-up modules (`tests/jump_tables.txt`).
+- `recomp_test`: the analysis and the frame-rate rules on made-up modules (`tests/jump_tables.txt`,
+  `tests/fps_rules.txt`).
 - `prepare_io_test`: the probe, the NSOs, the packs (byte for byte with `tools/pack_*.py`).
 - `prepare_e2e`: the stages and `acnh_prepare` end to end on a synthetic ExeFS (`io/test_inputs.h`), RomFS, add-on
   and a package beside them, the recompile skipped and `fake_shader_tool` for the shaders; the folder checked as the
@@ -137,8 +137,7 @@ reused. Change it whenever a change here changes the generated code.
 - `prepare_e2e_zig`: the Compile stage with a real zig (`NX_PREPARE_ZIG_DIR`, default `<build>/zig`, fetched by
   `tools/fetch_zig.py` when missing; skipped when it cannot be downloaded) on `tools/make_fake_gen.py`'s stand-in; the
   library loaded and its `nx_game_abi()` compared with the player's; a cancel while compiling (no compiler left
-  running, on Linux) and the same folder then prepared to its end; a recompile of the synthetic modules failing and
-  tried without the variant first.
+  running, on Linux) and the same folder then prepared to its end; a recompile of the synthetic modules failing.
 - `prepare_launcher`: those folders through `launcher/files.cpp` (`check_file`, `build_contents`, and `find_build`
   with the player beside it in the build folder); a folder from another tool refused and told as one
   to prepare; the synthetic extraction checked and found as what to prepare from (`Kind::Extract`).

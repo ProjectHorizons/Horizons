@@ -1,0 +1,337 @@
+# A made-up module (no game code) for the frame-rate rules of the hooks files (prepare/recomp/emit_fps.cpp):
+# prepare/recomp/recomp_test.cpp emits its functions with these rules and must write the lines given here. Assembled by llvm-mc; numbers are hexadecimal.
+#   symbol <name> <address>      a function's symbol (the text starts at 1000)
+#   end <address>                the end of the text
+#   <address>: <word> ..         an instruction
+#   word <address> <word> ..     read-only data
+#   rule <line of a hooks file>  a rule, emitted with the other rule lines
+#   emits <address> <text>       the line of that instruction starts with this text (after the register cache)
+#   rejects <hooks-file lines, split by ;> : <text>   those rules alone stop the recompiler, with this text in its
+#                                message
+symbol f 1000
+symbol g 1068
+symbol h 1078
+symbol t 108c
+symbol u 10f8
+symbol v 11a4
+symbol w 124c
+symbol x 1278
+symbol y 12a4
+symbol z 12cc
+symbol aa 12e8
+end 1314
+1000: 52911128  mov w8, #0x8889
+1004: 91000409  add x9, x0, #1
+1008: 72a7a108  movk w8, #0x3d08, lsl #16
+100c: 1e270100  fmov s0, w8
+1010: 7100113f  cmp w9, #4
+1014: 5280708a  mov w10, #900
+1018: 1e2a1001  fmov s1, #0.25
+101c: 1e269002  fmov s2, #20.0
+1020: 1c007f03  ldr s3, 0x2000
+1024: 529999ab  mov w11, #0xcccd
+1028: 72b9998b  movk w11, #0xcccc, lsl #16
+102c: 9bab7d2c  umull x12, w9, w11
+1030: d363fd8c  lsr x12, x12, #35
+1034: 18007e8d  ldr w13, 0x2004
+1038: 5100092e  sub w14, w9, #2
+103c: 7a451920  ccmp w9, #5, #0, ne
+1040: 1a91d60f  csinc w15, w16, w17, le
+1044: 1e2608a4  fmul s4, s5, s6
+1048: 79404012  ldrh w18, [x0, #0x20]
+104c: 1e3900f3  fcvtzu w19, s7
+1050: 52816bf4  mov w20, #0xb5f
+1054: 72a016d4  movk w20, #0xb6, lsl #16
+1058: 52800035  mov w21, #1
+105c: 110006b6  add w22, w21, #1
+1060: 72a80015  movk w21, #0x4000, lsl #16
+1064: d65f03c0  ret
+1068: 52800037  mov w23, #1
+106c: 72a00057  movk w23, #2, lsl #16
+1070: 34ffffe0  cbz w0, 0x106c
+1074: d65f03c0  ret
+1078: 11000718  add w24, w24, #1
+107c: d2800159  mov x25, #0xa
+1080: f2c00099  movk x25, #0x4, lsl #32
+1084: b21f07fa  mov x26, #0x600000006 (orr x26, xzr, #0x600000006)
+1088: d65f03c0  ret
+108c: 5280b5f4  mov w20, #0x5af
+1090: 72a00b74  movk w20, #0x5b, lsl #16
+1094: 4b000029  sub w9, w1, w0
+1098: 52816bec  mov w12, #0xb5f
+109c: 72a016cc  movk w12, #0xb6, lsl #16
+10a0: 0b14012b  add w11, w9, w20
+10a4: 6b0c017f  cmp w11, w12
+10a8: 54000263  b.lo 0x10f4
+10ac: 1e220120  scvtf s0, w9
+10b0: 1e2a1001  fmov s1, #0.25
+10b4: 529f4a0b  mov w11, #0xfa50
+10b8: 72bff48b  movk w11, #0xffa4, lsl #16
+10bc: 528aac0c  mov w12, #0x5560
+10c0: 72a2aaac  movk w12, #0x1555, lsl #16
+10c4: 5295540a  mov w10, #0xaaa0
+10c8: 72bd554a  movk w10, #0xeaaa, lsl #16
+10cc: 1e210800  fmul s0, s0, s1
+10d0: 1e380009  fcvtzs w9, s0
+10d4: 7100013f  cmp w9, #0
+10d8: 1a8bc18b  csel w11, w12, w11, gt
+10dc: 1a94d54a  csinc w10, w10, w20, le
+10e0: 6b0b013f  cmp w9, w11
+10e4: 1a8bb12b  csel w11, w9, w11, lt
+10e8: 6b09015f  cmp w10, w9
+10ec: 1a8bc149  csel w9, w10, w11, gt
+10f0: 0b090000  add w0, w0, w9
+10f4: d65f03c0  ret
+10f8: 5280b614  mov w20, #0x5b0
+10fc: 72a00b74  movk w20, #0x5b, lsl #16
+1100: 4b000029  sub w9, w1, w0
+1104: 52816bec  mov w12, #0xb5f
+1108: 72a016cc  movk w12, #0xb6, lsl #16
+110c: 0b14012b  add w11, w9, w20
+1110: 5100056b  sub w11, w11, #1
+1114: 6b0c017f  cmp w11, w12
+1118: 540002a3  b.lo #0x116c
+111c: 1e220120  scvtf s0, w9
+1120: 1e2a1001  fmov s1, #0.25000000
+1124: 5280b60a  mov w10, #0x5b0
+1128: 72a00b6a  movk w10, #0x5b, lsl #16
+112c: 5295540b  mov w11, #0xaaa0
+1130: 72bd554b  movk w11, #0xeaaa, lsl #16
+1134: 528aac0c  mov w12, #0x5560
+1138: 72a2aaac  movk w12, #0x1555, lsl #16
+113c: 1e210800  fmul s0, s0, s1
+1140: 1e380009  fcvtzs w9, s0
+1144: 7100013f  cmp w9, #0
+1148: 1a8bc14a  csel w10, w10, w11, gt
+114c: 529f4a0b  mov w11, #0xfa50
+1150: 72bff48b  movk w11, #0xffa4, lsl #16
+1154: 1a8bc18b  csel w11, w12, w11, gt
+1158: 6b0b013f  cmp w9, w11
+115c: 1a8bb12b  csel w11, w9, w11, lt
+1160: 6b09015f  cmp w10, w9
+1164: 1a8bc149  csel w9, w10, w11, gt
+1168: 0b090000  add w0, w0, w9
+116c: 12b0000b  mov w11, #0x7fffffff
+1170: 320107ea  mov w10, #-0x7fffffff
+1174: 1e220042  scvtf s2, w2
+1178: 1e220862  fmul s2, s3, s2
+117c: 1e380049  fcvtzs w9, s2
+1180: 7100013f  cmp w9, #0
+1184: 1a9fc16b  csel w11, w11, wzr, gt
+1188: 1a8ac3ea  csel w10, wzr, w10, gt
+118c: 6b0b013f  cmp w9, w11
+1190: 1a8bb12b  csel w11, w9, w11, lt
+1194: 6b09015f  cmp w10, w9
+1198: 1a8bc149  csel w9, w10, w11, gt
+119c: 0b090021  add w1, w1, w9
+11a0: d65f03c0  ret
+# v: a step chase, the fishing float's fly back (main+1641f9c-1642040)
+11a4: 1e213923  fsub s3, s9, s1
+11a8: 2f00e402  movi d2, #0
+11ac: 528cccc8  mov w8, #0x6666
+11b0: 72a7ecc8  movk w8, #0x3f66, lsl #16
+11b4: 1e203904  fsub s4, s8, s0
+11b8: 1e270105  fmov s5, w8
+11bc: 1f030862  fmadd s2, s3, s3, s2
+11c0: 1f040882  fmadd s2, s4, s4, s2
+11c4: 1e21c042  fsqrt s2, s2
+11c8: 1e252040  fcmp s2, s5
+11cc: 54000085  b.pl 0x11dc
+11d0: 1e204025  fmov s5, s1
+11d4: 1e204006  fmov s6, s0
+11d8: 1400001c  b 0x1248
+11dc: 529ae148  mov w8, #0xd70a
+11e0: 72a7b468  movk w8, #0x3da3, lsl #16
+11e4: 0f056685  movi v5.2s, #0xb4, lsl #24
+11e8: 1e270107  fmov s7, w8
+11ec: 1e204006  fmov s6, s0
+11f0: 1e270842  fmul s2, s2, s7
+11f4: 1e252040  fcmp s2, s5
+11f8: 0f016685  movi v5.2s, #0x34, lsl #24
+11fc: 1e25a442  fccmp s2, s5, #2, ge
+1200: 1e204025  fmov s5, s1
+1204: 54000229  b.ls 0x1248
+1208: 1e270861  fmul s1, s3, s7
+120c: 1e229003  fmov s3, #5.0
+1210: 1e270880  fmul s0, s4, s7
+1214: 1e232040  fcmp s2, s3
+1218: 540000ec  b.gt 0x1234
+121c: 528cccc8  mov w8, #0x6666
+1220: 72a7ecc8  movk w8, #0x3f66, lsl #16
+1224: 1e270103  fmov s3, w8
+1228: 1e232040  fcmp s2, s3
+122c: 540000a5  b.pl 0x1240
+1230: 1e270103  fmov s3, w8
+1234: 1e221862  fdiv s2, s3, s2
+1238: 1e220821  fmul s1, s1, s2
+123c: 1e220800  fmul s0, s0, s2
+1240: 1e213925  fsub s5, s9, s1
+1244: 1e203906  fsub s6, s8, s0
+1248: d65f03c0  ret
+124c: b9404008  ldr w8, [x0, #0x40]   (a counter: field 40)
+1250: 7100151f  cmp w8, #5
+1254: 7a431900  ccmp w8, #3, #0, ne
+1258: 71001d3f  cmp w9, #7
+125c: b9404408  ldr w8, [x0, #0x44]
+1260: 7100191f  cmp w8, #6
+1264: b940400a  ldr w10, [x0, #0x40]
+1268: 14000002  b 0x1270
+126c: d65f03c0  ret
+1270: 7100095f  cmp w10, #2   (reached by the branch only)
+1274: d65f03c0  ret
+1278: b9404008  ldr w8, [x0, #0x40]   (the counter with limits in registers: not ruled)
+127c: 79404009  ldrh w9, [x0, #0x20]
+1280: 6b09011f  cmp w8, w9
+1284: 1100092a  add w10, w9, #2
+1288: 6b0a011f  cmp w8, w10
+128c: d28000e9  mov x9, #7            (a hold-repeat pair)
+1290: f2c00069  movk x9, #3, lsl #32
+1294: f805c029  stur x9, [x1, #0x5c]
+1298: 52800029  mov w9, #1
+129c: 39019029  strb w9, [x1, #0x64]
+12a0: d65f03c0  ret
+12a4: 34000080  cbz w0, 0x12b4        (two paths into one pair's store, each with its counts)
+12a8: d2800149  mov x9, #10
+12ac: f2c00089  movk x9, #4, lsl #32
+12b0: 14000003  b 0x12bc
+12b4: d28000e9  mov x9, #7
+12b8: f2c00049  movk x9, #2, lsl #32
+12bc: f805c029  stur x9, [x1, #0x5c]
+12c0: 52800029  mov w9, #1
+12c4: 39019029  strb w9, [x1, #0x64]
+12c8: d65f03c0  ret
+12cc: b9404808  ldr w8, [x0, #0x48]   (a count of updates in a field)
+12d0: 11000508  add w8, w8, #1
+12d4: b9004808  str w8, [x0, #0x48]
+12d8: 79409809  ldrh w9, [x0, #0x4c]  (another field: not ruled)
+12dc: 51000529  sub w9, w9, #1
+12e0: 79009809  strh w9, [x0, #0x4c]
+12e4: d65f03c0  ret
+12e8: bd401800  ldr s0, [x0, #0x18]   (an animation's length in frames, from its start +0x14)
+12ec: bd401401  ldr s1, [x0, #0x14]
+12f0: 1e213800  fsub s0, s0, s1
+12f4: 1e390008  fcvtzu w8, s0
+12f8: 7100051f  cmp w8, #1
+12fc: 1a9f8508  csinc w8, w8, wzr, hi
+1300: bd401002  ldr s2, [x0, #0x10]   (a difference from another field: not ruled)
+1304: 1e223803  fsub s3, s0, s2
+1308: 1e390069  fcvtzu w9, s3
+130c: 0b090100  add w0, w8, w9
+1310: d65f03c0  ret
+word 2000 3f666666 0000001e
+rule 1008 seconds 0.033333335
+rule 1010 frames 4
+rule 1014 frames
+rule 1018 chase 0.25
+rule 101c divisor 20
+rule 1020 decay
+rule 102c divisor 10
+rule 1034 frames 30
+rule 1038 step
+rule 103c frames
+rule 1040 step w17
+rule 1040 frames w16
+rule 1044 step s6
+rule 1048 frames
+rule 104c frames
+rule 1054 step 0xb60b5f
+rule 1078 tick 1
+rule 1068
+rule 105c tick_last 1
+rule 1080 frames2 0x40000000a
+rule 1084 frames2
+rule 108c angle_chase
+rule 10f8 angle_chase
+rule 11a4 step_chase
+rule 124c counter 40 12a4
+rule 1278 repeat_pair 5c 12cc
+rule 12cc tick_last 48 12e8
+rule 12e8 anim_length 14 12e9
+emits 1008 x8 = uint32_t(std::bit_cast<uint32_t>(nx::fps::step(0.03333333507180214f)));
+emits 1010 nx::subs32(fl_, uint32_t(x9), uint32_t(nx::fps::frames(4u)));
+emits 1014 x10 = uint32_t(nx::fps::frames(900u));
+emits 1018 { float r_ = float(nx::fps::chase(0.25f));
+emits 101c { float r_ = float((20.0f * float(nx::fps::k())));
+emits 1020 { float r_ = float(nx::fps::decay(0.8999999761581421f));
+emits 102c x12 = uint64_t(uint32_t(x9) / nx::fps::frames(10u));
+emits 1030 /* in the division above */
+emits 1034 x13 = uint32_t(nx::fps::frames(30u));
+emits 1038 x14 = uint32_t(uint32_t(uint32_t(x9)) - uint32_t(uint32_t(int32_t(0x2u) / nx::fps::k())));
+emits 103c if (!fl_.zf) nx::subs32(fl_, uint32_t(x9), uint32_t(nx::fps::frames(5u))); else nx::set_nzcv(fl_, 0);
+emits 1040 x15 = uint32_t((fl_.zf || fl_.lt) ? uint32_t(nx::fps::frames(uint32_t(x16))) : uint32_t(uint32_t(int32_t(uint32_t(x17)) / nx::fps::k()) + 1));
+emits 1044 { float r_ = float((vr5.f32[0]) * (nx::fps::step(vr6.f32[0])));
+emits 1048 { uint64_t a = x0 + 0x20ull; x18 = uint32_t(nx::ld<uint16_t>(a)); } x18 = uint32_t(nx::fps::frames(uint32_t(x18)));
+emits 104c x19 = uint32_t(uint32_t(nx::fcvt_sat<uint32_t>(std::trunc(vr7.f32[0])))); x19 = uint32_t(nx::fps::frames(uint32_t(x19)));
+emits 1054 x20 = uint32_t(uint32_t(int32_t(0xb60b5fu) / nx::fps::k()));
+emits 1068 { bool run_ = true; { nx_hook_entry(c, NXB + 0x1068ull, run_); x0 = c.x[0]; x23 = c.x[23]; } if (!run_) { c.x[23] = x23; return; } }
+emits 1078 x24 = uint32_t(uint32_t(uint32_t(x24)) + uint32_t((nx::fps::first_tick() ? 1u : 0u)));
+emits 105c x22 = uint32_t(uint32_t(uint32_t(x21)) + uint32_t((nx::fps::last_tick() ? 1u : 0u)));
+emits 1080 x25 = uint64_t(uint64_t(nx::fps::frames(4u)) << 32 | nx::fps::frames(10u));
+emits 1084 x26 = uint64_t(uint64_t(nx::fps::frames(6u)) << 32 | nx::fps::frames(6u));
+emits 1060 x21 = uint32_t((uint32_t(x21) & 0xffffull) | 0x40000000ull);
+emits 109c x12 = uint32_t(uint32_t(int32_t(0xb60b5fu) / nx::fps::k()));
+emits 10a0 x11 = uint32_t(uint32_t(uint32_t(x9)) + uint32_t(uint32_t(int32_t(uint32_t(x20)) / nx::fps::k())));
+emits 10cc { float r_ = float((vr0.f32[0]) * (nx::fps::chase(vr1.f32[0])));
+emits 10d8 x11 = uint32_t((!fl_.zf && !fl_.lt) ? uint32_t(int32_t(uint32_t(x12)) / nx::fps::k()) : uint32_t(int32_t(uint32_t(x11)) / nx::fps::k()));
+emits 10dc x10 = uint32_t((fl_.zf || fl_.lt) ? uint32_t(uint32_t(int32_t(uint32_t(x10)) / nx::fps::k())) : uint32_t(uint32_t(int32_t(uint32_t(x20)) / nx::fps::k()) + 1));
+emits 110c x11 = uint32_t(uint32_t(uint32_t(x9)) + uint32_t(uint32_t(int32_t(uint32_t(x20)) / nx::fps::k())));
+emits 1154 x11 = uint32_t((!fl_.zf && !fl_.lt) ? uint32_t(int32_t(uint32_t(x12)) / nx::fps::k()) : uint32_t(int32_t(uint32_t(x11)) / nx::fps::k()));
+emits 1178 { float r_ = float((nx::fps::chase(vr3.f32[0])) * (vr2.f32[0]));
+emits 1188 x10 = uint32_t((!fl_.zf && !fl_.lt) ? 0u : uint32_t(int32_t(uint32_t(x10)) / nx::fps::k()));
+emits 11f0 { float r_ = float((vr2.f32[0]) * (nx::fps::chase(vr7.f32[0])));
+emits 11f4 nx::fcmp<float>(fl_, vr2.f32[0], float(vr5.f32[0]));
+emits 1208 { float r_ = float((vr3.f32[0]) * (nx::fps::chase(vr7.f32[0])));
+emits 1210 { float r_ = float((vr4.f32[0]) * (nx::fps::chase(vr7.f32[0])));
+emits 1214 nx::fcmp<float>(fl_, vr2.f32[0], float(nx::fps::step(vr3.f32[0])));
+emits 1228 nx::fcmp<float>(fl_, vr2.f32[0], float(nx::fps::step(vr3.f32[0])));
+emits 1234 { float r_ = float((nx::fps::step(vr3.f32[0])) / (vr2.f32[0]));
+emits 11c8 nx::fcmp<float>(fl_, vr2.f32[0], float(vr5.f32[0]));
+emits 1250 nx::subs32(fl_, uint32_t(x8), uint32_t(nx::fps::frames(5u)));
+emits 1254 if (!fl_.zf) nx::subs32(fl_, uint32_t(x8), uint32_t(nx::fps::frames(3u))); else nx::set_nzcv(fl_, 0);
+emits 1258 nx::subs32(fl_, uint32_t(x9), uint32_t(0x7ull));
+emits 1260 nx::subs32(fl_, uint32_t(x8), uint32_t(0x6ull));
+emits 1270 nx::subs32(fl_, uint32_t(x10), uint32_t(nx::fps::frames(2u)));
+emits 1290 x9 = uint64_t(uint64_t(nx::fps::frames(3u)) << 32 | nx::fps::frames(7u));
+emits 12ac x9 = uint64_t(uint64_t(nx::fps::frames(4u)) << 32 | nx::fps::frames(10u));
+emits 12b8 x9 = uint64_t(uint64_t(nx::fps::frames(2u)) << 32 | nx::fps::frames(7u));
+emits 12d0 x8 = uint32_t(uint32_t(uint32_t(x8)) + uint32_t((nx::fps::last_tick() ? 1u : 0u)));
+emits 12dc x9 = uint32_t(uint32_t(uint32_t(x9)) - uint32_t(0x1ull));
+emits 12f4 x8 = uint32_t(uint32_t(nx::fcvt_sat<uint32_t>(std::trunc(vr0.f32[0])))); x8 = uint32_t(nx::fps::frames(uint32_t(x8)));
+emits 1308 x9 = uint32_t(uint32_t(nx::fcvt_sat<uint32_t>(std::trunc(vr3.f32[0])))); // fcvtzu w9, s3
+rejects 1060 step : what sets the rest of w21 is not right before it
+rejects 106c frames : a branch lands at 106c, inside 1068-106c
+rejects 1010 chase : holds no float
+rejects 1018 frames 0.5 : the constant is 0.25, not 0.5
+rejects 1010 frames 5 : the constant is 0x4, not 5
+rejects 1018 seconds : 0.25 is not 1/30
+rejects 1044 step s7 : does not read s7
+rejects 1040 chase w17 : chase does not apply to w17
+rejects 1030 divisor : holds no value a rule can take
+rejects 102c divisor 9 : the constant is 0xa, not 9
+rejects 102c frames : a division takes the divisor rule
+rejects 1004 speed : not `offset [rule [register | value]]`
+rejects 1048 frames 3 : does not apply to what ldrh
+rejects 1054 step : give the value
+rejects 1010 tick : tick takes the immediate of an add or sub
+rejects 1014 frames2 : frames2 takes a 64-bit constant, two counts
+rejects 1080 frames : 0x40000000a is wider than 32 bits
+rejects 1044 tick s6 : tick does not apply to s6
+rejects 1010 tick_last : tick_last takes the immediate of an add or sub
+rejects 1040 step w17; 1040 step w17 : a second rule for 1040
+rejects 1040 step w17; 1040 step : a second rule for 1040
+rejects 107c frames2 : a movk after it still changes x25: the rule goes on the last one
+rejects 1000 frames : a movk after it still changes w8
+rejects 1010 frames 0o4 : 0o4 is not a decimal or 0x hex integer
+rejects 1018 chase 0x3e800000 : 0x3e800000 is not a decimal number
+rejects 11a4 step_chase; 11e0 chase 0.08 : a rule of its own on what s7 at 11f0 reads
+rejects 11a4 step_chase; 1214 step s3 : a rule of its own in the function rules of 11a4
+rejects 1000 step_chase : no step chase in the function
+rejects 11a4 step_chase; 11a4 step_chase : a second rule for 11a4
+rejects 11a4 step_chase; 11a4 frames : a second rule for 11a4
+rejects 1000 angle_chase : 1000: no angle chase in the function
+rejects 1004 angle_chase : angle_chase: no function starts there
+rejects 108c angle_chase; 10a0 frames w20 : a rule of its own in the function rules of 108c
+rejects 108c angle_chase 2 : an empty range
+rejects 124c counter 40 12a4; 1250 frames : a rule of its own where the counter +40 (124c) puts one
+rejects 124c counter 40 : not `offset [rule [register | value]]`
+rejects 124c counter 40 12a4; 124c counter 44 1278 : a second rule for 124c

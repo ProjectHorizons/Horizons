@@ -154,7 +154,7 @@ VCODE=$(( ${VMAJ:-0} * 10000 + ${VMIN:-0} * 100 + ${VPAT:-0} ))
 echo "APK version $VNAME ($VCODE)"
 "$BT/aapt2" link -o "$OUT/base.apk" --manifest android/AndroidManifest.xml -I "$PLATFORM" "$OUT/res.zip" \
   --version-name "$VNAME" --version-code "$VCODE" --replace-version
-# The pt-BR translation and the SpeedFix files as assets, which the app copies into the game folder (mod_fetch.cpp).
+# The pt-BR translation as assets, which the app copies into the game folder (mod_fetch.cpp).
 rm -rf "${OUT:?}/assets"
 tools/bundle_mods.sh "$OUT/assets"
 # Mbed TLS is linked into the game library (online play): Apache 2.0 asks for its licence text in the package.
@@ -164,11 +164,9 @@ if [ -f "$VPX/lib/libvpx.a" ]; then
   cp "$VPX/LICENSE" "$OUT/assets/licenses/LICENSE-libvpx.txt"
   cp "$VPX/PATENTS" "$OUT/assets/licenses/PATENTS-libvpx.txt"
 fi
-# Capstone (BSD 3-clause, LLVM's licence for its tables) and tmouh's SpeedFix (CC BY-NC 4.0: its attribution) are built
-# into libacnh_prepare.so (the recompiler): their notices
+# Capstone (BSD 3-clause, LLVM's licence for its tables) is built into libacnh_prepare.so (the recompiler): its notices
 cp third_party/capstone/LICENSE.TXT "$OUT/assets/licenses/LICENSE-capstone.txt"
 cp third_party/capstone/LICENSE_LLVM.TXT "$OUT/assets/licenses/LICENSE-capstone-llvm.txt"
-cp prepare/recomp/acnh/SPEEDFIX.md "$OUT/assets/licenses/SPEEDFIX.txt"
 # zig's licence (MIT; LLVM's and the libraries' own are in its lib folder) and that folder, unpacked on the phone
 cp "$TOOLS/zig/LICENSE" "$OUT/assets/licenses/LICENSE-zig.txt"
 cp "$TOOLS/zig-lib.zip" "$OUT/assets/zig-lib.zip"

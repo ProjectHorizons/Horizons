@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "agl.h"
 #include "nn.h"
 #include "sead.h"
 
@@ -229,6 +230,108 @@ struct PlayReportMgr {
 static_assert(offsetof(PlayReportMgr, thread) == 0x8);
 static_assert(offsetof(PlayReportMgr, wait_from) == 0x18);
 static_assert(offsetof(PlayReportMgr, flags) == 0xb0);
+// The game's small counter: main+165184c and main+1651868 return its value one up or one down, within its limits
+// (either order); the caller stores it. Insects, villagers, the player's blends and other actors count frames with it.
+struct Counter {
+    uint8_t _unk_0[0x8];
+    int32_t value;
+    int32_t limit_a, limit_b;
+};
+static_assert(offsetof(Counter, value) == 0x8);
+
+// An actor's body (ActorBody, every actor's +0x68): where it is and which way it faces; its world matrix is made from
+// these each update
+struct ActorBody {
+    uint8_t _unk_0[0x278];
+    float position[3];
+    uint8_t _unk_284[0x30];
+    uint32_t yaw;  // 2^32 a turn
+};
+static_assert(offsetof(ActorBody, position) == 0x278);
+static_assert(offsetof(ActorBody, yaw) == 0x2b4);
+
+// A field insect's action (InsectAction, about 40 kinds), which moves its body
+struct InsectAction {
+    uint8_t _unk_0[0x300];
+    ActorBody* body;
+};
+static_assert(offsetof(InsectAction, body) == 0x300);
+
+// An input context (main+2aeee64 builds it, main+2aeef0c updates it each update): a held direction repeats after
+// repeat_delay updates, then every repeat_interval. The common one lives all session.
+struct InputContext {
+    uint8_t _unk_0[0x18];
+    int32_t repeat_delay;
+    int32_t repeat_interval;
+};
+static_assert(offsetof(InputContext, repeat_delay) == 0x18);
+static_assert(offsetof(InputContext, repeat_interval) == 0x1c);
+
+// A menu page's hold repeat: two counts of 30 Hz frames (the phone home's, main+2e5c8bc, are 6 and 6) and its switch
+struct PageRepeat {
+    uint8_t _unk_0[0x5c];
+    int32_t counts[2];
+    bool on;
+};
+static_assert(offsetof(PageRepeat, counts) == 0x5c && offsetof(PageRepeat, on) == 0x64);
+
+// An item the field throws or drops (tree fruit, rock and balloon drops, a shaken leaf) as FgActorMulti's motion code
+// reads it: its record (this + i * 0x120) from +0x278 on (FgActorMulti calc main+10c9ac0, launch and hop main+10caba0)
+struct FieldItemMotion {
+    uint8_t _unk_0[0xb8];
+    float position[3];
+    float velocity[3];  // per 30 Hz frame
+    uint8_t _unk_d0[0x24];
+    float gravity;  // taken off the vertical velocity each 30 Hz frame (a leaf's flutter offset instead)
+    uint8_t _unk_f8[0x1a];
+    int16_t timer;  // 30 Hz frames left in the hop, rest or flutter
+};
+static_assert(offsetof(FieldItemMotion, position) == 0xb8);
+static_assert(offsetof(FieldItemMotion, gravity) == 0xf4);
+static_assert(offsetof(FieldItemMotion, timer) == 0x112);
+
+// The player actor, as far as the hooks read it: the fishing lure's target, kept in fixed point (x and z in 1/1000,
+// y in 1/4) and drifted with the water by main+23b46a4 while the lure waits for a bite
+#pragma pack(push, 1)
+struct LureTarget {
+    int32_t x;
+    int16_t y;
+    int32_t z;
+};
+#pragma pack(pop)
+struct PlayerActor {
+    uint8_t _unk_0[0x1900];
+    LureTarget lure_target;
+};
+static_assert(offsetof(PlayerActor, lure_target) == 0x1900);
+static_assert(offsetof(PlayerActor, lure_target) + offsetof(LureTarget, z) == 0x1906);
+
+// The UI's singleton (sInstance main+59eaba8, created at main+3a1eba0): the step its layout animations and controls
+// take each update, 1 as created and read live (main+3a1e554)
+struct UiSystem {
+    uint8_t _unk_0[0x408];
+    float step;
+};
+static_assert(offsetof(UiSystem, step) == 0x408);
+
+// The parameter sets by id (main+241e98c(id) looks one up; the pointer to it at main+4ab2f58). Id 1 is the player's
+// tuning (PlayerActor's set, made by main+225e000); until it is there the getter falls back to a default one built
+// in place at main+53f1368.
+struct ParamRegistry {
+    struct Entry {
+        agl::utl::ParamSet* set;
+        uint64_t _unk_8;
+    } entries[0xec];
+};
+static_assert(sizeof(ParamRegistry::Entry) == 0x10);
+
+// The island map's draw list (FieldUnitMapDrawer+0xa68): the field units its draw (main+145d560) adds to the map
+// texture this update, those flagged as changed in it
+struct MapDrawList {
+    uint8_t _unk_0[0x3c];
+    int32_t count;
+};
+static_assert(offsetof(MapDrawList, count) == 0x3c);
 
 // What ActorMgr's spawn (main+6402e0: manager, params, 0, 1) takes to start a system flow, the launcher actor; it
 // copies them. Filled as the GrowUp selector (main+61b680) fills them for System_GrowUp/<entry>.
@@ -296,5 +399,93 @@ struct NetSingleton {
 };
 static_assert(offsetof(NetSingleton, manager) == 0x10);
 static_assert(offsetof(NetSingleton, online) == 0x80);
+
+// The units that draw picks from (its fifth argument +0x3e8, main+145d5c8): a unit flagged 0x80 at +0xa changed in
+// this update, and is added unless its material's flags have 0x2000
+struct MapUnitMaterials {
+    uint8_t _unk_0[0x10];
+    const uint32_t* flags;  // by material
+};
+struct MapUnitResource {
+    uint8_t _unk_0[0x70];
+    MapUnitMaterials* materials;
+};
+struct MapUnitShape {
+    uint8_t _unk_0[0x8];
+    MapUnitResource* resource;
+    uint8_t _unk_10[0x6];
+    uint16_t material;
+};
+struct MapUnit {
+    MapUnitShape* shape;
+    uint8_t _unk_8[0x2];
+    uint8_t flags;
+};
+struct MapUnitList {
+    uint8_t _unk_0[0x28];
+    MapUnit** units;
+    uint8_t _unk_30[0xc];
+    int32_t count;
+};
+struct MapDrawInfo {
+    uint8_t _unk_0[0x3e8];
+    MapUnitList* units;
+};
+static_assert(offsetof(MapUnitMaterials, flags) == 0x10);
+static_assert(offsetof(MapUnitResource, materials) == 0x70);
+static_assert(offsetof(MapUnitShape, resource) == 0x8 && offsetof(MapUnitShape, material) == 0x16);
+static_assert(offsetof(MapUnit, flags) == 0xa);
+static_assert(offsetof(MapUnitList, units) == 0x28 && offsetof(MapUnitList, count) == 0x3c);
+static_assert(offsetof(MapDrawInfo, units) == 0x3e8);
+
+// The scene manager task (made at main+5c8bd0, its calc main+3b3e8b0): 0 while it makes the next scene, 1 and 2 while
+// that scene runs (it ends in 2), 3 as it is destroyed; the scene is made again at the same address
+struct SceneMgr {
+    uint8_t _unk_0[0x690];
+    int32_t state;
+};
+static_assert(offsetof(SceneMgr, state) == 0x690);
+
+// A talking actor's voice: the sound object with vtable main+4a49df8, whose vt+0x278 (main+369d774) hands the letters
+// to the Animalese sequencer (main+28b4be0). Its input holds the letters the message window typed in this update
+// (written every update: 1 or 2 at 30 fps, 0 between letters).
+struct VoiceInput {
+    uint8_t _unk_0[0x1c];
+    int32_t letters;
+};
+// The per-actor sound update's second argument to the sound object's vt+0x1a0 (main+373c148)
+struct SoundObjectArgs {
+    uint8_t _unk_0[0x10];
+    VoiceInput* input;
+};
+static_assert(offsetof(VoiceInput, letters) == 0x1c);
+static_assert(offsetof(SoundObjectArgs, input) == 0x10);
+
+// A furniture piece's sound input (filled by main+68ced0 from the actor at +0x988): restart is bit 0x20 of the
+// furniture action's +0x2c0 (main+1333014), which TriggerRestart (main+1366798) and the musical instruments
+// (main+1356778) set and the filler clears after the sound update (main+68d620). FtrObject's update (main+36b04c0)
+// plays the piece's state again when it is set (main+36b1470).
+struct FtrSoundInput {
+    uint8_t _unk_0[0x19];
+    uint8_t restart;
+};
+static_assert(offsetof(FtrSoundInput, restart) == 0x19);
+
+// The furniture editor cursor's sound object (vtable main+4a4b790): its focus sounds, each written every update from
+// a request (main+36a7828); restart comes from the editor's +0xeb0, which its state changes set and it clears after
+// the sound update (main+13c88ac). The update (main+36a87f0) stops and plays a focus sound again when it is set.
+struct CursorFocusSound {
+    uint8_t _unk_0[0x5e];
+    uint8_t restart;
+    uint8_t _unk_5f[0x9];
+};
+struct FtrEditCursorSound {
+    uint8_t _unk_0[0x3a8];
+    uint32_t focus_count;
+    uint8_t _unk_3ac[0x4];
+    CursorFocusSound* focus;
+};
+static_assert(sizeof(CursorFocusSound) == 0x68 && offsetof(CursorFocusSound, restart) == 0x5e);
+static_assert(offsetof(FtrEditCursorSound, focus_count) == 0x3a8 && offsetof(FtrEditCursorSound, focus) == 0x3b0);
 
 }  // namespace acnh
