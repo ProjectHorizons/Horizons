@@ -10,7 +10,8 @@
 // Application ID of a Discord application, default ACNHRecomp's: its name is what Discord shows), island (the island's
 // name; else the save's), large_image (default kLogo) and the small images winter, spring, summer, autumn (defaults:
 // those names): Rich Presence art assets of that application, or image URLs. The season is of the save's hemisphere
-// (acnh/online.cpp).
+// (acnh/online.cpp), shown once the save is read and has an island (none at the title's first moment, nor on a new
+// game's flight).
 // trace = 1 logs the models that set the place to <data root>/discord_trace.txt. The texts are in the settings screen's
 // language (ui/i18n.cpp, "discord.*"). Discord started after the game is picked up within 20 s. join (private, invite or
 // public): who can join the player's island from Discord while its gate is open (discord_join.h).
@@ -219,16 +220,15 @@ Moment moment(bool south) {
 
 // ---- the presence ----------------------------------------------------------------------------------------------
 
-std::atomic<bool> g_island_south{false};  // the save's hemisphere, read each frame (discord_presence_hemisphere)
+std::atomic<int> g_hemisphere{-1};  // the save's, each frame (discord_presence_hemisphere): -1 not read yet, 1 south
 
 struct Settings {
     std::string client_id, island, large_image;
 };
 
-// The island's name: discord.island, else the save's landname.dat (UTF-16, up to 10 characters; there before the first
-// save is not), read again once a minute.
-std::string island_name(const Settings& s) {
-    if (!s.island.empty()) return s.island;
+// The save's island name, landname.dat (UTF-16, up to 10 characters; there before the first save is not), read again
+// once a minute.
+std::string save_island() {
     static std::string name;
     static auto next = std::chrono::steady_clock::time_point{};
     if (std::chrono::steady_clock::now() < next) return name;
@@ -250,12 +250,16 @@ std::string island_name(const Settings& s) {
     return name;
 }
 
+std::string island_name(const Settings& s) { return s.island.empty() ? save_island() : s.island; }
+
 // The last join Discord gave and the game took on (on_join): its party is shown while on that island. Read and written
 // on Discord's thread only.
 discord::Secret g_joined;
 
 std::string activity_json(const Settings& s, int64_t start) {
-    const Moment m = moment(g_island_south);
+    const int hemisphere = g_hemisphere;
+    const Moment m = moment(hemisphere == 1);
+    const bool seasoned = hemisphere >= 0 && !save_island().empty();
     const std::string island = island_name(s);
     const std::string named = island.empty() ? std::string(tr("discord.no_island")) : island;
     const std::string visited = ldn_visited_island();
@@ -263,7 +267,7 @@ std::string activity_json(const Settings& s, int64_t start) {
     const OnlineHost online = online_host();
     const bool title = !at || std::strcmp(at, "discord.title") == 0;
     const bool dream = at && std::strcmp(at, "discord.dream") == 0;
-    // details: what the player is doing; state: the room they are in, else the season and the time of day
+    // details: what the player is doing; state: the room they are in, else the season (once known) and the time of day
     // shortcut: the dreamed island's name is not read (no Dream Suite online here), add it once dreams load.
     std::string details = online.visiting  ? std::string(tr("discord.visiting_online"))
                           : !visited.empty() ? trf("discord.visiting", visited)
@@ -274,13 +278,15 @@ std::string activity_json(const Settings& s, int64_t start) {
     const bool room = at && !title && !dream && visited.empty() && !online.visiting && std::strcmp(at, "discord.island") != 0;
     std::string j = "{\"timestamps\":{\"start\":" + std::to_string(start) + "}";
     j += ",\"details\":\"" + escaped(details) + "\"";
-    j += ",\"state\":\"" + escaped(room ? std::string(tr(at)) : season + " · " + tr(m.day)) + "\"";
+    j += ",\"state\":\"" + escaped(room ? std::string(tr(at)) : seasoned ? season + " · " + tr(m.day) : tr(m.day)) + "\"";
     j += ",\"assets\":{\"large_image\":\"" + escaped(s.large_image) + "\"";
     j += ",\"large_text\":\"" +
          escaped(island.empty() ? std::string("Animal Crossing: New Horizons") : trf("discord.island_title", island)) +
          "\"";
-    j += ",\"small_image\":\"" + escaped(config_get(std::string("discord.") + m.season, m.season)) +
-         "\",\"small_text\":\"" + escaped(season) + "\"}";
+    if (seasoned)
+        j += ",\"small_image\":\"" + escaped(config_get(std::string("discord.") + m.season, m.season)) +
+             "\",\"small_text\":\"" + escaped(season) + "\"";
+    j += "}";
     // While the gate is open to anyone with the Dodo Code: a party, and the secret Discord gives friends who join
     j += discord::party_json(online, config_get("discord.join", "private"), discord::join_network());
     j += discord::visitor_party_json(online, g_joined);  // the host's party, on their island
@@ -399,7 +405,7 @@ void discord_presence_file(const std::string& guest_path) {
     }
 }
 
-void discord_presence_hemisphere(bool south) { g_island_south = south; }
+void discord_presence_hemisphere(int hemisphere) { g_hemisphere = hemisphere; }
 
 void discord_presence_start() {
 #if defined(__ANDROID__)

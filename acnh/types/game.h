@@ -297,11 +297,12 @@ struct NetSingleton {
 static_assert(offsetof(NetSingleton, manager) == 0x10);
 static_assert(offsetof(NetSingleton, online) == 0x80);
 
-// [main+4ca7238], the island's weather (modkit's types.Env): there from the first frame, its hemisphere taken from the
-// save as the save loads in Boot, before the title (0 until then)
+// [main+4ca7238], the island's weather (modkit's types.Env), in the save as it is in memory (+0x651f0 is its
+// SaveWeather). There from the first frame with the game's defaults: hemisphere 0, and UpdateTime and UniqId filled, so
+// neither tells; the save replaces them in Boot, before the title (as seen in a runtime dump)
 struct Env {
     uint8_t _unk_0[0x65204];
-    uint32_t hemisphere;  // 0 north, 1 south (snow in July, by the SeasonCalendar's Snow_S)
+    uint32_t hemisphere;  // SaveWeather.WeatherArea: 0 north, 1 south (snow in July, by the SeasonCalendar's Snow_S)
 };
 static_assert(offsetof(Env, hemisphere) == 0x65204);
 

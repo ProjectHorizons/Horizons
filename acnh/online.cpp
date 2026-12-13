@@ -21,7 +21,7 @@
 
 namespace nx {
 
-void discord_presence_hemisphere(bool south);  // discord_presence.cpp
+void discord_presence_hemisphere(int hemisphere);  // discord_presence.cpp: -1 not known yet, 0 north, 1 south
 
 namespace {
 
@@ -181,7 +181,10 @@ void frame(CPU& c) {
             h.gate, h.members, h.max, h.code.c_str());
     last = h;
     online_publish_host(h);
-    if (const auto* env = global<acnh::Env>(kEnv)) discord_presence_hemisphere(env->hemisphere == 1);
+    // The save is read in Boot: until then Env holds the game's defaults (north)
+    const std::string stage = stage_name();
+    const auto* env = global<acnh::Env>(kEnv);
+    discord_presence_hemisphere(env && stage != "InvalidStage" && stage != "Boot" ? int(env->hemisphere) : -1);
     join_from_island(c, h);
     auto_open(c, h);
 }
