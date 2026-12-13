@@ -1709,8 +1709,12 @@ extern "C" void android_main(android_app* app) {
     g_native_lib_dir = native_library_dir(app);
     g_cache_dir = app->activity->internalDataPath ? app->activity->internalDataPath : "";
     // bionic's tmpfile() uses $TMPDIR, else /data/local/tmp, which apps can't write: hle_fs serves virtual files
-    // (the online flows, mods' patches) through it
-    if (!g_cache_dir.empty()) setenv("TMPDIR", g_cache_dir.c_str(), 0);
+    // (the online flows, mods' patches) through it. Ours, made here and set over what the system gave: with the
+    // system's, tmpfile() failed with ENOENT on a phone (1.1.0).
+    const char* old_tmpdir = getenv("TMPDIR");
+    const std::string tmpdir_was = old_tmpdir ? old_tmpdir : "unset";
+    const std::string tmpdir = g_cache_dir + "/tmp";
+    if (!g_cache_dir.empty() && (mkdir(tmpdir.c_str(), 0700) == 0 || errno == EEXIST)) setenv("TMPDIR", tmpdir.c_str(), 1);
     std::string chosen;
     if (app->activity->internalDataPath) {
         std::ifstream f(std::string(app->activity->internalDataPath) + "/data_root.txt");
@@ -1799,6 +1803,8 @@ extern "C" void android_main(android_app* app) {
 
     nx::log("%s (Switch recomp) on Android, data at %s (own folder %s: %s)", nx::game::kInfo.title, g_root.c_str(),
             own.c_str(), has_data(own) ? "has the data" : "no analysis/main.bin");
+    nx::log("app: temporary files in %s (TMPDIR was %s)", getenv("TMPDIR") ? getenv("TMPDIR") : "unset",
+            tmpdir_was.c_str());
     if (!passed_over.empty())
         nx::log("app: the folder the home screen loaded, not %s (data_root.txt or its access disagreed)", passed_over.c_str());
     if (std::string why = load_game(g_root, g_cache_dir); !why.empty()) {
