@@ -111,7 +111,39 @@ local types = acnh.define({
             value = "0x1c s32", name = "0x20 char8[20]",
         },
     },
+    -- The name of what the cursor is on, in a balloon, as the pocket menu shows it: a sequence of its page's, made with the
+    -- balloon's control (0x3088890), which shows it over the anchor each frame (0x3012438)
+    NameWindowSeq = {
+        base = "Sequence",
+        functions = {
+            make = "0x2acffa8 NameWindowSeq*(SequenceMgr* manager, SafeString* name, Sequence* parent, NameWindowConfig* config)",
+        },
+        methods = { show = "0x3011440 void(NameWindowShown* shown)" },
+    },
+    -- As the pocket menu's (0x3088890): the control is a NameWindowCtrl, page the page of the sequence it is in
+    NameWindowConfig = {
+        size = 0x28,
+        fields = {
+            vtable = "0x0 ptr", id = "0x8 u32", flagC = "0xc u8", player = "0xe u8", index = "0x10 s32",
+            control = "0x18 Control*", page = "0x20 AmiiboStationBGPage*",
+        },
+    },
+    -- What show takes, as the pocket menu makes it (0x3087b40): anchor, the root pane (PaneAccessor) of what the cursor is
+    -- on; name, the empty one (0x6ef010 of 0x4bb6038); text, an empty WFixedSafeString<16> of its own (at 0x8c)
+    NameWindowShown = {
+        size = 0xb0,
+        fields = {
+            anchor = "0x0 ptr", item = "0x8 SaveItemName", name = "0x10 u16", index14 = "0x14 s32", delegate = "0x40 ptr",
+            index60 = "0x60 s32", textVtable = "0x78 ptr", text = "0x80 ptr", capacity = "0x88 s32",
+        },
+    },
+    ItemNames = { functions = { empty = "0x6ef010 void(ptr name, ptr from)" } },
+    InOutStateMore = { base = "InOutState", virtuals = { vf50 = "0x50 void()" } },
+    SequenceLists = { base = "SequenceMgr", methods = { list = "0x376aa80 void(Sequence* sequence)" } },
+    SequenceChildren = { base = "Sequence", methods = { activate = "0x3769260 void(Sequence* child)" } },
 })
+local NAME_CONFIG, NAME_DELEGATE, NAME_TEXT = 0x49a95f8, 0x49a95b8, 0x48ae4f8 -- vtables, as the pocket menu's
+local NAME_IDS, NO_NAME = 0x59f83f0, 0x4bb6038 -- the config's id is at +0xc of what its +0x418 points to
 
 local run = game.run
 
@@ -208,8 +240,9 @@ function Node.text(node, text, props)
 end
 
 -- A layout of the game's that others have as a part ("LCmnDialogBtn"): node.control is its control, or its pane for a
--- layout with no control (a page's, "PocketMenu"). onFrame(control, node):
--- what the mod changes in its panes (control:find("P_Icon_00")), each frame
+-- layout with no control (a page's, "PocketMenu"), which is then the last part or button. onFrame(control, node):
+-- what the mod changes in its panes (control:find("P_Icon_00")), each frame. onTop: drawn over the rest of its group,
+-- for one that has to come before them (a part with a control, before one without)
 function Node.part(node, layout, props)
     local made = add(node, "part", props)
     made.props.layout = layout
@@ -1240,6 +1273,45 @@ local function apply(node, key, value)
     end
 end
 
+-- Of a part whose layout's control is a NameWindowCtrl ("LPocketBalloon"): the name of item (a SaveItemName) over anchor,
+-- a button, as the pocket menu shows it (0x3087b40); an empty item hides it, as an empty slot does there
+function Node.showName(node, anchor, item)
+    local of = node.owner
+    if not of.isReady or node.isRemoved or not anchor.control then
+        return
+    end
+    if not node.names then
+        -- What the game takes for it, with no check: 0x5f0 (0x2acffa8), then 0x100 in Sequence's (0x3768244)
+        if of.heap:getMaxAllocatableSize(8) < 0x5f0 or of.heap:getFreeSize() < 0x5f0 + 0x100 then
+            return
+        end
+        local config = types.NameWindowConfig.new()
+        config.vtable = game.base + NAME_CONFIG
+        config.id = mem.read("u32", mem.read("u64", mem.read("u64", game.base + NAME_IDS) + 0x418) + 0xc)
+        config.flagC, config.player, config.index = 1, 0xff, -1
+        config.control, config.page = node.control._address, of.sequence.page._address
+        node.names = types.NameWindowSeq.make(of.manager, "NameWindowCtrlSeq", of.sequence, config)
+        -- Active as the pocket menu's is, as it appears (0x308a850): then the page updates and draws it. What the manager
+        -- updates and draws is listed as it is activated, for what it or its children want (0x376aa80): the pocket menu's
+        -- is made before, ours after
+        types.SequenceChildren(of.sequence._address):activate(node.names)
+        types.SequenceLists(of.sequences._address):list(of.sequence)
+        local state = node.control.inOutState
+        if state then
+            local more = types.InOutStateMore(state._address)
+            more:vf50()
+            more:setIn(false)
+        end
+    end
+    local shown = types.NameWindowShown.temp()
+    shown.anchor, shown.item = anchor.control.rootPane._address, item
+    types.ItemNames.empty(shown._address + 0x10, game.base + NO_NAME)
+    shown.index14, shown.index60 = -1, -1
+    shown.delegate, shown.textVtable = game.base + NAME_DELEGATE, game.base + NAME_TEXT
+    shown.text, shown.capacity = shown._address + 0x8c, 0x10
+    node.names:show(shown)
+end
+
 -- Changes it: node:set({ x = 10, color = { 255, 0, 0 } })
 function Node.set(node, props)
     for key, value in props do
@@ -1341,6 +1413,20 @@ end
 
 local DEFAULT_COLOR = { text = INK, image = WHITE, rect = WHITE, panel = WHITE, button = COLOR }
 
+-- Last of its parent's children, which are drawn in their order: a child's node is at 0x8 (previous, next), the list's at
+-- 0x20, whose previous is the last (0x27e6c0 goes through them)
+local function drawLast(pane)
+    local link, list = pane._address + 0x8, pane.parent._address + 0x20
+    local previous, nextOne = mem.read("u64", link), mem.read("u64", link + 8)
+    mem.write("u64", previous + 8, nextOne)
+    mem.write("u64", nextOne, previous)
+    local last = mem.read("u64", list)
+    mem.write("u64", link, last)
+    mem.write("u64", link + 8, list)
+    mem.write("u64", last + 8, link)
+    mem.write("u64", list, link)
+end
+
 local function start(node)
     local of = node.owner
     node.page = of.page
@@ -1378,6 +1464,9 @@ local function start(node)
     end
     if node.kind ~= "part" then
         resize(node)
+    end
+    if node.props.onTop then
+        drawLast(node.pane)
     end
     node.props.color = node.props.color or (node.kind == "button" and of.options.color) or DEFAULT_COLOR[node.kind]
     for key, value in node.props do
@@ -1794,6 +1883,7 @@ local function makePage(of, build)
         local its = types.SequenceMgr(alloc(of, types.SequenceMgr.size))
         mem.copy(its._address, sequences._address, types.SequenceMgr.size)
         its.heap, its.count = heap, 0
+        of.manager = its -- what makes sequences of its own in its heap: the game's is the page's once it is listed
         its.sequences.next, its.sequences.previous = its.sequences, its.sequences
         its.mutex.locks, its.mutex.owner, its.mutex.state = 0, 0, 0
         local made = makings:with(of, types.ScreenMaker.make, its, "ModScreenSeq", nil)

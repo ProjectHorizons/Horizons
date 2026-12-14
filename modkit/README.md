@@ -340,7 +340,8 @@ mine:open()
 | `list({ count, columns, rowHeight, gap, around, cell, text, value, onPress })` | a scroll of as many as it wants: only those that are seen are there (and `around` lines past them, 2), see below |
 | `column`, `row`, `grid({ columns })`, `space(size)` | where what is in them is: `gap`, `padding`, `align` (`"start"`, `"center"`, `"end"`, across), `grow` in a row |
 | `scroll({ width, height })` | a column that is cut, and moves to what has the cursor and with the right stick |
-| `part(layout, { onFrame })` | a layout of the game's that its others have as a part; its `control` is the game's. `onFrame(control, node)`: what the mod changes in its panes (`control:find("P_Icon_00")`), each frame |
+| `part(layout, { onFrame, onTop })` | a layout of the game's that its others have as a part; its `control` is the game's, or its pane for a layout with no control (a page's, `"PocketMenu"`), which is then the last part or button. `onFrame(control, node)`: what the mod changes in its panes (`control:find("P_Icon_00")`), each frame; `onTop`: drawn over the rest, for one that has to come before them |
+| `showName(button, item)` | of a part whose control is a name balloon (`"LPocketBalloon"`): the name of `item` (a `SaveItemName`) over `button`, as the pockets show it; an empty one hides it |
 | `set(props)`, `tween(props, seconds, ease, done)` | changes it. `ease`: `"linear"`, `"in"`, `"out"`, `"inOut"`, `"back"` |
 | `remove()`, `clear()` | not in the screen any more; nothing in it |
 
