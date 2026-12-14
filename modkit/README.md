@@ -329,14 +329,14 @@ mine:open()
 | A node has | |
 | --- | --- |
 | `group`, `rect`, `panel({ radius })` | nothing, a rectangle and one with round corners |
-| `image({ texture })` | `ui.texture`'s name |
+| `image({ texture })` | `ui.texture`'s name. `uv = { x, y, width, height }`: what of the texture it shows (0 to 1 is all of it), again past its sides, as the game's headers |
 | `text(text, { size, align, wrap, room })` | a text, or a function for it. `room`: how many letters it can have (96 for one that changes) |
 | `button({ text, value, onPress, onFocus, onBlur, enabled })` | with `text` as the game's; without, what is put in it. `up`, `down`, `left`, `right`: the button the D-pad goes to, or false, instead of the nearest. `sideways = false`: the cursor's hand points up at it, as at the game's slots. `hit = { x, y, width, height }`: where the cursor goes on it, from its middle, as a slot's button in its art |
 | | `onLeft`, `onRight`: what the D-pad and the stick do there instead, again while held |
 | `toggle(text, get, set)`, `choice(text, values, get, set, { name })`, `number(text, get, set, { min, max, step, name })` | buttons for a value: as the bank app's, the name at the left and a button at the right, each half the row (or the button `valueWidth` wide) |
 | `slider(text, get, set, { min, max, step, name, icon })` | a number left and right change, as the music player's volume; `icon`: a texture before the name |
 | `input(text, get, set, { letters })` | a text, typed on the game's keyboard, as `toggle`. With `{ max, unit }`, a number typed on its number pad (as the bank app's), up to `max`: `get()` and `set(number)` |
-| `tabs(names, get, set)` | which page shows, that L and R change too: what `set` changes in the screen shows, otherwise it is built again. With `{ name, icon }` (`ui.texture`'s, at most 9), as the DIY app's |
+| `tabs(names, get, set)` | which page shows, that L and R change too: what `set` changes in the screen shows, otherwise it is built again. With `{ name, icon }` (`ui.texture`'s, at most 9), as the DIY app's; `{ ink }`: the color of the shown one's icon and name, not the game's orange |
 | `progress(get, { width, height, color, back, vertical })` | a bar, of 0 to 1; `vertical`: filled from the bottom up |
 | `list({ count, columns, rowHeight, gap, around, cell, text, value, onPress })` | a scroll of as many as it wants: only those that are seen are there (and `around` lines past them, 2), see below. The right stick turns its page, as the storage's; `sideways` and `hit(index)` are its cells' |
 | `column`, `row`, `grid({ columns })`, `space(size)` | where what is in them is: `gap`, `padding`, `align` (`"start"`, `"center"`, `"end"`, across), `grow` in a row |

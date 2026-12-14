@@ -58,7 +58,9 @@ local types = acnh.define({
     XLinkPageContext = { fields = { hold = "0x18 XLinkHold*" }, methods = { prepare = "0x3c72b50 void(SafeString* layout)" } },
     -- Where the controls make their events while the page is built (0x3b68fb0), which the builder then binds (0x3c72e88)
     XLinkHold = { methods = { add = "0x3da4cf4 ptr(SafeString* name)" } },
-    TextureSrt = { size = 0x14, fields = { x = "0x0 f32" } },
+    -- A material's transform of its texture, as 0x3c19c18 reads it: moved, turned, then scaled
+    TextureSrt = { size = 0x14, fields = { x = "0x0 f32", y = "0x4 f32", rotate = "0x8 f32", scaleX = "0xc f32",
+        scaleY = "0x10 f32" } },
     TextBox = { methods = { allocate = "0x28a300 void(ptr device, u16 units, u16 drawn)" } },
     -- What a sequence's pages are in (Sequence.create makes one): heaps for them, each with a manager of the layouts' files
     PageHolder = {
@@ -470,12 +472,24 @@ end
 local TAB_HEADER, TAB_BUTTON, TAB_MOST = "LCatalogCategoryOther", "LRecipeCategory", 9
 local TAB_PITCH, TAB_ROOM, TAB_HEIGHT = 98, 40, 138 -- the base: as wide as its buttons and this (922 for 9, MenuBook's 334 for 3)
 local TAB_EVEN_SHIFT, TEXTURE_MAP = -0.5, 0x10 -- CategoryNum's for an even count (0 for odd); nn::ui2d's TexMap size
+-- A TexMap's wrap across, its bits 0-1, as the layouts' (StorageHeader's is 1): P_Unit_00's, of no wrap and filters
+-- 1, reads 0x90 there, its wraps 0 in bits 0-3
+local WRAP_REPEAT = 1
 local TAB_KEY, TAB_KEY_OUT = 318, 4 -- the L and R in N_L_00..02, which put them that far past the base
 local TAB_SCALE, TAB_ALPHA = { 0.5, 0.75 }, { 160, 255 } -- N_Icon_00's, not shown and shown
 local TAB_INK = { { 65, 50, 35 }, { 229, 80, 0 } } -- P_Icon_00's
 local TAB_NAME_INK, TAB_NAME_FONT, TAB_NAME_UP, TAB_NAME_MARGIN, TAB_NAME_HEIGHT = { 241, 235, 201 }, 0.6, 71, 30, 70
 
 -- As the game's animations do: the values as they are in the material
+-- A material's colors are linear, ours are as in a picture (sRGB)
+local function fill(to, color, shade)
+    for i = 1, 3 do
+        local part = color[i] / 255
+        local linear = if part <= 0.04045 then part / 12.92 else ((part + 0.055) / 1.055) ^ 2.4
+        to[i - 1] = math.floor(linear * shade * 255 + 0.5)
+    end
+end
+
 local function setInk(pane, ink)
     for m = 0, pane:materialCount() - 1 do
         local material = pane:material(m)
@@ -493,6 +507,12 @@ local function iconTabs(node, tabs, names, get, props)
     local made = node:group(with(props, { width = wide, height = (TAB_NAME_UP + TAB_NAME_HEIGHT / 2) * 2 }))
     local function at(i)
         return (i - (#tabs + 1) / 2) * TAB_PITCH
+    end
+    local shownInk = TAB_INK[2] -- the shown one's, as the game's are, raw: linear
+    if props.ink then
+        local linear = {}
+        fill(linear, props.ink, 1)
+        shownInk = { linear[0], linear[1], linear[2] }
     end
     local header = made:part(TAB_HEADER, { width = wide, height = TAB_HEIGHT })
     header.props.onFrame = function(control)
@@ -531,8 +551,14 @@ local function iconTabs(node, tabs, names, get, props)
             if texture then
                 picture:show(texture)
             end
-            setInk(picture, TAB_INK[k])
+            setInk(picture, if k == 2 then shownInk else TAB_INK[k])
             local window = control:find("W_Base_00")
+            for m = 0, window:materialCount() - 1 do -- W_Base_00LT's: the shown icon's orange, 0xe55000
+                local white = window:material(m).white
+                if white[0] == TAB_INK[2][1] and white[1] == TAB_INK[2][2] and white[2] == TAB_INK[2][3] then
+                    white[0], white[1], white[2] = shownInk[1], shownInk[2], shownInk[3]
+                end
+            end
             window.alpha = if k == 2 then 255 else 0
             window.size, window.moved = vector.create(name.width + TAB_NAME_MARGIN * 2, TAB_NAME_HEIGHT), true
             control:find("W_Base_01").visible, control:find("P_Icon_01").visible = false, false
@@ -612,6 +638,20 @@ local function linesOf(made)
     return math.max(math.ceil(made.ring.count / made.ring.columns), 1)
 end
 
+-- How far down a scroll goes: a list only to whole lines, as the game's lists' first line seen is one (0x430, to the
+-- lines past those seen, 0x434), so none is cut at the top when it stops
+local function mostOf(node)
+    local most = math.max(node.content.height - node.height, 0)
+    local list = node.ring
+    return if list then math.ceil(most / list.pitch - 0.001) * list.pitch else most
+end
+
+-- To where a scroll can be, a list's to its nearest line
+local function within(node, above)
+    local list = node.ring
+    return math.clamp(if list then math.round(above / list.pitch) * list.pitch else above, 0, mostOf(node))
+end
+
 -- What the cells of a list are for, with that line the first of theirs
 local function fillList(made, first)
     local list, height = made.ring, made.content.height
@@ -680,7 +720,7 @@ end
 
 -- How far down a scroll or a list is, 0 to 1, as a scroll bar shows it
 function Node.scrolled(node)
-    local most = node.start and math.max(node.content.height - node.height, 0) or 0
+    local most = node.start and mostOf(node) or 0
     return if most > 0 then math.clamp((plain(node.content.props.y, 0) - node.start) / most, 0, 1) else 0
 end
 
@@ -811,7 +851,7 @@ function measure(node, given)
         local above = if node.start then plain(node.content.props.y, 0) - node.start else 0
         measure(node.content, node.width)
         node.start = (node.height - node.content.height) / 2
-        node.content.props.y = node.start + math.clamp(above, 0, math.max(node.content.height - node.height, 0))
+        node.content.props.y = node.start + within(node, above)
         if node.ring then
             fillList(node, math.min(node.ring.first, math.max(linesOf(node) - node.ring.lines, 0)))
         end
@@ -1157,15 +1197,6 @@ local function say(node, text)
     types.TextTarget.set(target, "MenuDevice", `modkit:{node.textAt}`)
 end
 
--- A material's colors are linear, ours are as in a picture (sRGB)
-local function fill(to, color, shade)
-    for i = 1, 3 do
-        local part = color[i] / 255
-        local linear = if part <= 0.04045 then part / 12.92 else ((part + 0.055) / 1.055) ^ 2.4
-        to[i - 1] = math.floor(linear * shade * 255 + 0.5)
-    end
-end
-
 local function paint(pane, color)
     for m = 0, pane:materialCount() - 1 do
         fill(pane:material(m).white, color, 1)
@@ -1261,6 +1292,19 @@ local setters = {
     visible = function(node, value)
         node.pane.visible = value
         node.owner.relinks = true
+    end,
+    -- What of its texture an image shows, the texture 0 to 1: as uv = (where it is, 0 to 1) - 0.5 scaled, then moved,
+    -- the scale and move as P_Header_00's. Past its sides the texture is again, as the game's headers
+    uv = function(node, value)
+        local material = node.visual:material(0)
+        if bit32.extract(material.counts, 2, 2) == 0 then
+            return
+        end
+        local transform = types.TextureSrt(material.block + bit32.band(material.mapRoom, 3) * TEXTURE_MAP)
+        transform.x, transform.y = value.x + value.width / 2 - 0.5, value.y + value.height / 2 - 0.5
+        transform.rotate, transform.scaleX, transform.scaleY = 0, value.width, value.height
+        local map = material.texture._address
+        mem.write("u32", map, bit32.replace(mem.read("u32", map), WRAP_REPEAT, 0, 2))
     end,
     color = function(node, value)
         if node.kind == "button" then
@@ -1455,6 +1499,7 @@ end
 local function start(node)
     local of = node.owner
     node.page = of.page
+    node.names = nil -- its name balloon's sequence was the page's before, gone with it
     local root = of.page:root()
     node.pane = root:find(wrapperName(node))
     node.visual = DEFAULT_COLOR[node.kind] and root:find(paneName(node))
@@ -1932,7 +1977,7 @@ local function firstLine(node)
 end
 
 local function moveContent(node, above)
-    node.content:set({ y = node.start + math.clamp(above, 0, math.max(node.content.height - node.height, 0)) })
+    node.content:set({ y = node.start + within(node, above) })
 end
 
 -- The cell of what is at an index of a list, when the cells are for its line
@@ -2340,14 +2385,20 @@ local function scroll(node, passed)
         return
     end
     local y, half = plain(content.props.y, 0), node.height / 2
-    local top, bottom = offset + focused.height / 2 + MARGIN, offset - focused.height / 2 - MARGIN
+    local margin = if node.ring then 0 else MARGIN -- a list's line is at its edge, as the game's
+    local top, bottom = offset + focused.height / 2 + margin, offset - focused.height / 2 - margin
     local wanted
     if content.height / 2 - bottom <= node.height then
         wanted = node.start -- the first texts with the first buttons
     else
         wanted = math.clamp(y, math.min(-half - bottom, half - top), math.max(-half - bottom, half - top))
     end
-    wanted = math.clamp(wanted, node.start, node.start + math.max(content.height - node.height, 0))
+    if node.ring and wanted ~= y then -- on to the line that has all of it
+        local lines = (wanted - node.start) / node.ring.pitch
+        lines = if wanted > y then math.ceil(lines - 0.001) else math.floor(lines + 0.001)
+        wanted = node.start + lines * node.ring.pitch
+    end
+    wanted = math.clamp(wanted, node.start, node.start + mostOf(node))
     if wanted ~= y then
         y = if math.abs(wanted - y) < 1 then wanted else y + (wanted - y) * SCROLL
         content.props.y = y
@@ -2404,7 +2455,7 @@ local function turnPages(of, sign)
     local index = node.pageIndex or focused.index
     local page = math.max(node.height // list.pitch, 1)
     local from = (node.pageTo or plain(node.content.props.y, 0)) - node.start
-    local to = math.clamp(from + sign * page * list.pitch, 0, math.max(node.content.height - node.height, 0))
+    local to = within(node, from + sign * page * list.pitch)
     local lines = math.round((to - from) / list.pitch)
     if lines ~= 0 then -- the cursor as far as what is seen moves, none at an end
         node.pageTo, node.pageTurned = node.start + to, true
