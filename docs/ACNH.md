@@ -129,8 +129,10 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
     after the hold time. Detours, not instruction hooks: main needs no recompiling. NX_TRACE_EDIT=1 logs the editor's
     mode and state changes. On a wall the ray meets the plane of the wall the camera faces (through main+143ecc4's
     origin) and main+143e900 gives the hit in the wall's terms; pushing the mouse on past a wall's end for more than 10
-    frames sets the stick's turn actions (0x10/0x11), as the Switch 2's edge push does. Not covered: the grid-step
-    states, the right button, and the Switch 2 keeping the pointer inside the wall.
+    frames sets the stick's turn actions (0x10/0x11), as the Switch 2's edge push does. The point under the pointer is
+    kept inside the bounds the cursor clamp allows (main+13ce4e0, which pushes a held item back for a point far past the
+    room), as the Switch 2 keeps its pointer there; the pointer itself stays free. Not covered: the grid-step states and
+    the right button.
   The controller's own touch pointer (its input record +0x24/+0x28) is never read, and the layout framework's
   pointer handler exists but nothing registers one. NX_TRACE_TOUCH=1 logs
   touches, the items clicked or hovered and the ones a click missed; NX_INPUT `<frame>:M<x>x<y>` moves the mouse.

@@ -224,10 +224,53 @@ static void edge_push_fires_after_ten_frames() {
     check(!any, t, "no turn without pushing outward");
 }
 
+// The game's cursor clamp on one axis while an item is held (main+13ce4e0): the room's bounds pulled in by half the
+// extent of the asked point joined with the item's box
+static float game_clamp(float asked, float room_lo, float room_hi, float box_lo, float box_hi) {
+    const float h = union_half(asked, box_lo, box_hi);
+    return std::fmin(std::fmax(asked, room_lo + h), room_hi - h);
+}
+
+static void confine_holds_the_item_at_the_edge() {
+    const char* t = "confine_holds_the_item_at_the_edge";
+    check(game_clamp(230, 0, 200, 190, 200) < 195, t, "unconfined, the item steps back as the pointer goes out");
+    float item = 195;  // a 10 wide item at the room's end (0..200)
+    bool held = true;
+    for (float hit = 200; hit <= 230; hit += 2) {
+        const float c1 = game_clamp(hit, 0, 200, item - 5, item + 5);
+        const float to = confine(hit, c1, union_half(hit, item - 5, item + 5), union_half(item, item - 5, item + 5));
+        item = game_clamp(to, 0, 200, item - 5, item + 5);
+        held = held && item == 195;
+    }
+    check(held, t, "confined, it stays at the end");
+}
+
+static void confine_holds_the_low_end() {
+    const char* t = "confine_holds_the_low_end";
+    const float c1 = game_clamp(-20, 0, 200, 0, 10);
+    check(confine(-20, c1, union_half(-20, 0, 10), union_half(5, 0, 10)) == 5, t, "the low bound is the item's half");
+}
+
+static void confine_leaves_points_inside() {
+    const char* t = "confine_leaves_points_inside";
+    const float c1 = game_clamp(190, 0, 200, 145, 155);  // a jump inside the room: the clamp catches up over frames
+    check(c1 < 190, t, "the clamp holds a long jump back");
+    check(confine(190, c1, union_half(190, 145, 155), union_half(150, 145, 155)) == 190, t, "the hit stays");
+    check(confine(70, 70, 0, 0) == 70, t, "an unclamped hit stays");
+}
+
+static void union_half_without_a_box() {
+    check(union_half(7, 3.4028235e38f, -3.4028235e38f) == 0, "union_half_without_a_box", "a point alone has none");
+}
+
 int main() {
     wall_normals();
     ray_hits_wall_plane();
     edge_push_fires_after_ten_frames();
+    confine_holds_the_item_at_the_edge();
+    confine_holds_the_low_end();
+    confine_leaves_points_inside();
+    union_half_without_a_box();
     mouse_mode_tracks_frame_motion();
     stick_from_motion();
     nan_ray_misses();

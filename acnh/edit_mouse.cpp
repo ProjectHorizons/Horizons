@@ -109,19 +109,19 @@ void edit_input(CPU& c) {
 
 // The cursor move's clamp (main+13ce4e0 called from main+13ce4b8 in main+13ce120; x0 the editor): the point under
 // the pointer, on the floor (y 0) or the ceiling (y 40, the Switch 2's), replaces the stick's move.
-void edit_cursor(CPU& c) {
+bool edit_cursor(CPU& c) {
     auto* e = as<InteriorEdit>(c.x[0]);
-    if (!g_mode.on || !e || !mouse_drives(e->mode, e->state)) return;
+    if (!g_mode.on || !e || !mouse_drives(e->mode, e->state)) return false;
 
     const auto* renderer = *as<agl::lyr::Renderer*>(kModuleBase + kLayerRenderer);
-    if (!renderer || renderer->layer_capacity < 1 || !renderer->layers || !renderer->layers[0]) return;
+    if (!renderer || renderer->layer_capacity < 1 || !renderer->layers || !renderer->layers[0]) return false;
 
     // The layer's camera and projection as main+15644a4 picks them
     const agl::lyr::Layer& l = *renderer->layers[0];
     const sead::LookAtCamera* cam = l.camera;
     const sead::PerspectiveProjection* proj = l.projection;
     if ((l.flags & 0x21) && (l.flags & 2) && l.view) cam = &l.view->camera, proj = l.view->projection;
-    if (!cam || !proj || uint64_t(proj->base.vtable) != kModuleBase + kProjectionVtable) return;
+    if (!cam || !proj || uint64_t(proj->base.vtable) != kModuleBase + kProjectionVtable) return false;
 
     float nx, ny;
     pointer_ndc(g_mode.x, g_mode.y, proj->aspect, nx, ny);
@@ -130,18 +130,18 @@ void edit_cursor(CPU& c) {
     const acnh::WorldCurve* bend = bend_owner ? bend_owner->curve : nullptr;
     if (e->mode != 4) {
         float hx, hz, hy = e->mode == 5 ? 40.0f : 0.0f;
-        if (!hit_plane_y(r, hy, hx, hz)) return;
+        if (!hit_plane_y(r, hy, hx, hz)) return false;
 
         uncurve(bend, hy, hz);
         e->cursor[0] = hx;
         e->cursor[2] = hz;
-        return;
+        return true;
     }
 
     // The wall, as the Switch 2 does it: the plane of the wall the camera faces, through the wall's origin
     // (main+143ecc4), and the hit in the wall's own terms (main+143e900: along it, 0, down from the ceiling). While
     // the camera turns to the next wall (main+13cc2ec false) the game keeps the cursor.
-    if (e->surface < 2 || e->surface > 5 || !(guest(c, 0x13cc2ec, 0) & 1)) return;
+    if (e->surface < 2 || e->surface > 5 || !(guest(c, 0x13cc2ec, 0) & 1)) return false;
 
     const uint32_t room = house_room(c);
     float* mem = scratch(c);
@@ -149,15 +149,16 @@ void edit_cursor(CPU& c) {
     const float origin[3] = {mem[0], mem[1], mem[2]};
     float n[3], hit[3], local[3];
     wall_normal(e->surface, n);
-    if (!hit_plane(r, n, origin, hit)) return;
+    if (!hit_plane(r, n, origin, hit)) return false;
 
     uncurve(bend, hit[1], hit[2]);
     mem[0] = hit[0], mem[1] = hit[1], mem[2] = hit[2];
     guest(c, 0x143e900, uint64_t(mem), uint32_t(e->surface), room, local);
-    if (!std::isfinite(local[0]) || !std::isfinite(local[2])) return;
+    if (!std::isfinite(local[0]) || !std::isfinite(local[2])) return false;
 
     e->cursor[0] = local[0];
     e->cursor[2] = local[2];
+    return true;
 }
 
 constexpr uint64_t kEditorUpdate = 0x13c3520, kInputFill = 0x13f6c90, kCursorClamp = 0x13ce4e0;
@@ -173,9 +174,57 @@ void input_fill(CPU& c, uint64_t address, Fn original, int) {
     edit_input(c);
 }
 
+// The boxes the clamp joins to the cursor's point (main+13ce640..13ce764): the held item's, or each selected one's
+void clamp_boxes(CPU& c, InteriorEdit* e, float lo[3], float hi[3]) {
+    for (int i = 0; i < 3; i++) lo[i] = 3.4028235e38f, hi[i] = -3.4028235e38f;
+    auto add = [&](uint64_t item) {
+        float* box = scratch(c);
+        for (int i = 0; i < 3; i++) box[i] = 3.4028235e38f, box[3 + i] = -3.4028235e38f;
+        guest(c, 0x13eed1c, item, uint64_t(box), uint64_t(&e->surface));
+        for (int i = 0; i < 3; i++) lo[i] = std::fmin(lo[i], box[i]), hi[i] = std::fmax(hi[i], box[3 + i]);
+    };
+    if (e->state == 4) add(uint64_t(e->held_item));
+    if (e->state != 5) return;
+
+    const uint64_t head = uint64_t(&e->selected_prev) - e->selected_node;
+    for (uint64_t item = e->selected_next - e->selected_node; item != head;
+         item = *as<uint64_t>(item + e->selected_node + 8) - e->selected_node)
+        add(item);
+}
+
+// The cursor move's clamp. With the point under the pointer asked, the hit is kept inside the bounds the clamp has
+// for the cursor where it is, as the Switch 2 keeps its pointer (union_half): those come out of the clamp's answer
+// for the hit itself, and only a hit past them is clamped again from that bound. The correction stays what the
+// clamp took off the hit, which main+13d29e8 and main+13cbe28 need to turn to the next wall.
 void cursor_clamp(CPU& c, uint64_t address, Fn original, int) {
-    if (c.x[30] == kModuleBase + kCursorMoveClampReturn) edit_cursor(c);
+    auto* e = as<InteriorEdit>(c.x[0]);
+    const float now[2] = {e->cursor[0], e->cursor[2]};
+    if (c.x[30] != kModuleBase + kCursorMoveClampReturn || !edit_cursor(c)) {
+        call_past_detour(c, address, original);
+        return;
+    }
+
+    const uint64_t editor = c.x[0];
+    const float hit[2] = {e->cursor[0], e->cursor[2]};
+    const int32_t frames = e->clamp_frames;
     call_past_detour(c, address, original);
+    if (e->cursor[0] == hit[0] && e->cursor[2] == hit[1]) return;
+
+    float lo[3], hi[3], to[2];
+    clamp_boxes(c, e, lo, hi);
+    bool again = false;
+    for (int i = 0; i < 2; i++) {
+        const int k = i * 2;
+        to[i] = confine(hit[i], e->cursor[k], union_half(hit[i], lo[k], hi[k]), union_half(now[i], lo[k], hi[k]));
+        again = again || (to[i] != hit[i] && to[i] != e->cursor[k]);
+    }
+    if (!again) return;
+
+    e->cursor[0] = to[0], e->cursor[2] = to[1], e->clamp_frames = frames;
+    c.x[0] = editor;
+    call_past_detour(c, address, original);
+    e->clamp_correction[0] = e->cursor[0] - hit[0];
+    e->clamp_correction[2] = e->cursor[2] - hit[1];
 }
 
 }  // namespace

@@ -80,6 +80,23 @@ inline void uncurve(const acnh::WorldCurve* c, float& y, float& z) {
     y = y2;
 }
 
+// The game's cursor clamp (main+13ce4e0) pulls the room's bounds in by half the extent of the asked point joined with
+// the boxes of the held item (state 4) or the selected ones (state 5), main+13eed1c's. Built for a stick's step, it
+// takes a point far past the room for a wide item: the further out, the further back it puts the cursor. The Switch 2
+// keeps its pointer inside the bounds the clamp has for the cursor where it is (0x71015e55a0 sets the pointer's region
+// each frame, 0x71008a910c clamps to it), so its clamp never sees such a point.
+inline float union_half(float p, float lo, float hi) {
+    return (std::fmax(p, hi) - std::fmin(p, lo)) / 2;
+}
+
+// Those bounds on one axis, from what the clamp made of the hit: its bound moved by the hit's half extent
+// (`half_hit`) back to the one of the cursor where it is (`half_now`). The hit itself when it is inside them.
+inline float confine(float hit, float clamped, float half_hit, float half_now) {
+    if (clamped < hit) return std::fmin(hit, clamped + half_hit - half_now);
+    if (clamped > hit) return std::fmax(hit, clamped - half_hit + half_now);
+    return hit;
+}
+
 // Floor (3), wall (4) and ceiling (5) items follow the pointer; the states that move on the grid one step at a time
 // (editor+3c0: 0x10, 0x11, 0x13-0x15, main+13ce120) keep the stick's movement.
 inline bool mouse_drives(int32_t mode, int32_t state) {
