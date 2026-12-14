@@ -413,6 +413,7 @@ std::mutex g_touch_lock;
 float g_box[4] = {0, 0, 1, 1};
 Touch g_mouse;
 bool g_mouse_tap = false;  // pressed since the last sample: a click shorter than a frame still touches once
+bool g_mouse_right = false;  // the right button down over the picture (set_mouse_right)
 // Where the mouse is over the picture with its button up, and a count of its moves (mouse_take_hover).
 struct Hover {
     int32_t x = 0, y = 0;
@@ -620,6 +621,11 @@ bool mouse_point(int32_t& x, int32_t& y, uint64_t& moves, bool& down) {
     return true;
 }
 
+bool mouse_right_down() {
+    std::lock_guard lk(g_touch_lock);
+    return g_mouse_right;
+}
+
 void hid_hold_until(uint64_t buttons, uint64_t last_frame) {
     g_until_buttons = buttons;
     g_until_frame = last_frame;
@@ -780,6 +786,12 @@ bool touch_point(float u, float v, int32_t& px, int32_t& py) {
     return x >= 0 && x < 1 && y >= 0 && y < 1;
 }
 }  // namespace
+
+void set_mouse_right(bool down, float u, float v) {
+    std::lock_guard lk(g_touch_lock);
+    int32_t px, py;
+    g_mouse_right = touch_point(u, v, px, py) && down;
+}
 
 void set_mouse_touch(bool down, float u, float v, bool hovers) {
     std::lock_guard lk(g_touch_lock);

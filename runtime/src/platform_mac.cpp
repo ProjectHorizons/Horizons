@@ -561,6 +561,8 @@ static void sample_input() {
         bool focus = SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS;
         hide_mouse_for_pad(opt.hide_mouse && focus, pads_held, mx, my, mb);
         nx::plat::set_mouse_touch(!ui && !nx::ui::ui_wants_mouse() && focus && (mb & SDL_BUTTON_LMASK) && ww > 0 && wh > 0, mx / float(ww), my / float(wh), !ui);
+        nx::plat::set_mouse_right(!ui && !nx::ui::ui_wants_mouse() && focus && (mb & SDL_BUTTON_RMASK) && ww > 0 && wh > 0,
+                                  mx / float(ww), my / float(wh));
     }
     std::lock_guard lk(g_pad_lock);
     g_pad = p;

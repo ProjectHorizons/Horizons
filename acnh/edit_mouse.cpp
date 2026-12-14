@@ -17,6 +17,7 @@ namespace nx {
 
 bool mouse_point(int32_t& x, int32_t& y, uint64_t& moves, bool& down);  // hle_hid.cpp
 void hid_hold_until(uint64_t buttons, uint64_t last_frame);             // hle_hid.cpp
+bool mouse_right_down();                                                // hle_hid.cpp
 
 using acnh::InteriorEdit;
 using namespace edit_mouse;
@@ -73,20 +74,25 @@ void edit_frame(CPU& c) {
     uint64_t moves = 0;
     bool down = false;
     const bool seen = mouse_point(x, y, moves, down);
+    const bool right = mouse_right_down();
     const uint64_t f = g_frame.load();
-    const bool a = g_mode.update(seen, x, y, moves, down, std::hypot(e->stick[0], e->stick[1]), f);
-    if (a) hid_hold_until(1 /* A */, f + 1);
+    // The right button is R, as the Switch 2's input fill makes it (0x710160acf0: the game's R, 0x4000): R selects
+    // several items. A press of either takes the cursor; only the left one is A.
+    const bool press = g_mode.update(seen, x, y, moves, down || right, std::hypot(e->stick[0], e->stick[1]), f);
+    const uint64_t held = (press && down ? 1 /* A */ : 0) | (press && right ? 0x80 /* R */ : 0);
+    if (held) hid_hold_until(held, f + 1);
     if (e->mode != 4 || !g_mode.on) g_edge = {};
 
     // NX_TRACE_EDIT=1: in floor, wall and ceiling mode, each change of the editor's mode and state, the mouse's
-    // button and who drives the cursor
+    // buttons and who drives the cursor
     static const bool trace = std::getenv("NX_TRACE_EDIT") != nullptr;
     static int32_t last_mode = -1, last_state = -1;
-    static bool last_a = false, last_on = false;
-    if (trace && (e->mode != last_mode || e->state != last_state || a != last_a || g_mode.on != last_on))
-        log("acnh: edit frame %llu mode %d state %#x A %d mouse %d", (unsigned long long)f, e->mode, e->state, a,
-            g_mode.on);
-    last_mode = e->mode, last_state = e->state, last_a = a, last_on = g_mode.on;
+    static uint64_t last_held = 0;
+    static bool last_on = false;
+    if (trace && (e->mode != last_mode || e->state != last_state || held != last_held || g_mode.on != last_on))
+        log("acnh: edit frame %llu mode %d state %#x buttons %#llx mouse %d", (unsigned long long)f, e->mode, e->state,
+            (unsigned long long)held, g_mode.on);
+    last_mode = e->mode, last_state = e->state, last_held = held, last_on = g_mode.on;
 }
 
 // After the editor's input fill (main+13f6c90, called only from main+13c496c; x25 the editor), before its states
@@ -105,6 +111,15 @@ void edit_input(CPU& c) {
     }
     e->action_bits[0] |= actions;
     e->action_bits2[0] |= actions;
+}
+
+// The cursor at the pointer's point, on one axis only while placing fences or laying ground
+void put_cursor(InteriorEdit* e, float x, float z) {
+    const float now[2] = {e->cursor[0], e->cursor[2]};
+    float to[2] = {x, z};
+    grid_axis(e->state, float(g_mode.dx), float(g_mode.dy), now, to);
+    e->cursor[0] = to[0];
+    e->cursor[2] = to[1];
 }
 
 // The cursor move's clamp (main+13ce4e0 called from main+13ce4b8 in main+13ce120; x0 the editor): the point under
@@ -133,8 +148,7 @@ bool edit_cursor(CPU& c) {
         if (!hit_plane_y(r, hy, hx, hz)) return false;
 
         uncurve(bend, hy, hz);
-        e->cursor[0] = hx;
-        e->cursor[2] = hz;
+        put_cursor(e, hx, hz);
         return true;
     }
 
@@ -156,8 +170,7 @@ bool edit_cursor(CPU& c) {
     guest(c, 0x143e900, uint64_t(mem), uint32_t(e->surface), room, local);
     if (!std::isfinite(local[0]) || !std::isfinite(local[2])) return false;
 
-    e->cursor[0] = local[0];
-    e->cursor[2] = local[2];
+    put_cursor(e, local[0], local[2]);
     return true;
 }
 

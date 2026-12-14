@@ -97,12 +97,20 @@ inline float confine(float hit, float clamped, float half_hit, float half_now) {
     return hit;
 }
 
-// Floor (3), wall (4) and ceiling (5) items follow the pointer; the states that move on the grid one step at a time
-// (editor+3c0: 0x10, 0x11, 0x13-0x15, main+13ce120) keep the stick's movement.
-inline bool mouse_drives(int32_t mode, int32_t state) {
-    if (mode < 3 || mode > 5) return false;
+// Floor (3), wall (4) and ceiling (5) items follow the pointer
+inline bool mouse_drives(int32_t mode, int32_t) {
+    return mode >= 3 && mode <= 5;
+}
 
-    return state != 0x10 && state != 0x11 && (state < 0x13 || state > 0x15);
+// The states that move on the grid one step at a time, placing fences and laying ground (editor+3c0: 0x10
+// cFenceWait, 0x11 cFencePut, 0x13-0x15 cLandMaking Wait, Put, CleanUp) go toward the pointer along one axis only,
+// the one the mouse moved more along (the Switch 2's cursor move, 0x71015df61c): `now` the cursor's x and z, `to`
+// the pointer's, kept on the other axis.
+inline void grid_axis(int32_t state, float dx, float dy, const float now[2], float to[2]) {
+    if (state != 0x10 && state != 0x11 && (state < 0x13 || state > 0x15)) return;
+
+    if (std::fabs(dx) <= std::fabs(dy)) to[0] = now[0];
+    else to[1] = now[1];
 }
 
 // Our input policy, not the game's: how far the stick goes before it takes the cursor back from the mouse

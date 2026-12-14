@@ -107,7 +107,24 @@ static void mouse_drives_modes_and_states() {
     const char* t = "mouse_drives_modes_and_states";
     check(mouse_drives(3, 0) && mouse_drives(4, 0) && mouse_drives(5, 0), t, "floor, wall and ceiling");
     check(!mouse_drives(2, 0) && !mouse_drives(6, 0), t, "not other modes");
-    check(!mouse_drives(3, 0x10) && !mouse_drives(3, 0x13) && !mouse_drives(5, 0x15), t, "not the grid states");
+    check(mouse_drives(3, 0x10) && mouse_drives(3, 0x13) && mouse_drives(5, 0x15), t, "the grid states too");
+}
+
+static void grid_states_move_on_one_axis() {
+    const char* t = "grid_states_move_on_one_axis";
+    const float now[2] = {10, 20};
+    float to[2] = {30, 50};
+    grid_axis(0x10, 8, 3, now, to);
+    check(to[0] == 30 && to[1] == 20, t, "a mostly sideways move moves x only");
+    to[0] = 30, to[1] = 50;
+    grid_axis(0x13, 2, -6, now, to);
+    check(to[0] == 10 && to[1] == 50, t, "a mostly vertical move moves z only");
+    to[0] = 30, to[1] = 50;
+    grid_axis(0x15, 0, 0, now, to);
+    check(to[0] == 10 && to[1] == 50, t, "no move: z, as the Switch 2's test falls");
+    to[0] = 30, to[1] = 50;
+    grid_axis(0x4, 8, 3, now, to);
+    check(to[0] == 30 && to[1] == 50, t, "other states take both");
 }
 
 static void mouse_mode_handoff() {
@@ -284,6 +301,7 @@ int main() {
     uncurve_inverts_curve();
     uncurve_identity_without_curve();
     mouse_drives_modes_and_states();
+    grid_states_move_on_one_axis();
     mouse_mode_handoff();
     if (g_failed) std::printf("%d failed\n", g_failed);
     else std::printf("all passed\n");
