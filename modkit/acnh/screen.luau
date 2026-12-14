@@ -1565,6 +1565,7 @@ end
 -- goes when the page does, and what shares it is cut from it (0x3ba4040). Ours are the latest in the game's group, so a
 -- page's manager finds them first there and shares them, counted (0x3ba21a0). Their textures and shaders are made here,
 -- while no page shares them: else the first page that needs one makes it, and the next ones use that page's
+local plainLayouts = {} -- by name: those with no control (cnt1), as a page's own
 local files = { held = {} } -- and holder, parent: the heap it is in, heap and heapName: its first heap's, in the parent
 local heapScope = types.EuiHeapScope.new()
 
@@ -1597,9 +1598,12 @@ local function holdLayout(archive, name, wanted)
     local file = types.LayoutFile(at)
     local device = types.Graphics.instance().device
     at += file.headerSize
+    plainLayouts[name] = true
     for _ = 1, file.blockCount do
         local block = types.LayoutBlock(at)
-        if block.kind == "txl1" then
+        if block.kind == "cnt1" then
+            plainLayouts[name] = false
+        elseif block.kind == "txl1" then
             local textures = types.LayoutTextures(at)
             local offsets = textures.offsets -- from where they are
             for t = 0, textures.count - 1 do
@@ -1766,6 +1770,15 @@ local function makePage(of, build)
         end
     end
     holdFiles(sequences, layouts)
+    -- The game makes the controls of a page's parts in order until one has none (0x3c677b0): after it no part or
+    -- button would have one
+    local plain
+    for _, node in of.nodes do
+        if plain and (node.kind == "button" or node.kind == "part") then
+            error(`{plain} has no control, so it is the last part: nothing after it can be a part or a button`, 0)
+        end
+        plain = if node.kind == "part" and plainLayouts[node.props.layout] then node.props.layout else plain
+    end
 
     local heap = makeHeap(sequences)
     if not heap then
