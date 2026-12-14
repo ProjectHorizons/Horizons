@@ -20,6 +20,9 @@ local KEYS = { "up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "zl"
 local TAB_EVENTS = { "TabCtrl_SelectPrev", "TabCtrl_SelectNext" }
 local HIT = "LMobileBankBtn" -- a button of the game's, for the cursor: what it looks like can be hidden
 local HIT_HEIGHT, HIT_ENDS, HIT_IDLE = 120, 284, 0.95 -- how high it is, how wide its ends are, its scale without the cursor
+-- Whether the cursor's hand points sideways at it, as its layout has it (SelectCursorSideways), not up as at the game's
+-- slots (LPocketBtn): where its bind (0x2fbfab0) keeps what it read of it (0x30ff554)
+local CURSOR_SIDEWAYS = 0x401
 
 local HEAP, OWN = 8 * 1024 * 1024, 1024 * 1024 -- what of it is for what we write
 local ZEROS = 0x10000 -- as many units at a time
@@ -653,7 +656,13 @@ function Node.list(node, props)
         end
         cell = made.content:button({
             x = padding - own.width / 2 + width / 2 + at % columns * (width + gap), width = width, height = rowHeight, size = own.size,
-            color = own.color, text = of(text), value = of(value), onPress = of(own.onPress), onFocus = of(own.onFocus),
+            color = own.color, text = of(text), value = of(value), onFocus = of(own.onFocus), sideways = own.sideways,
+            hit = of(own.hit),
+            onPress = own.onPress and function()
+                if not made.pageIndex then -- while a page turns its cells are for others
+                    own.onPress(cell.index)
+                end
+            end,
         })
         cell.cell, cell.index, cell.of = cell, 1, made
         for _, child in cell.children do
@@ -667,6 +676,12 @@ function Node.list(node, props)
         end
     end
     return made
+end
+
+-- How far down a scroll or a list is, 0 to 1, as a scroll bar shows it
+function Node.scrolled(node)
+    local most = node.start and math.max(node.content.height - node.height, 0) or 0
+    return if most > 0 then math.clamp((plain(node.content.props.y, 0) - node.start) / most, 0, 1) else 0
 end
 
 -- A space in a container
@@ -1192,13 +1207,15 @@ local function resize(node)
         local scale = node.props.size * FONT
         node.visual:resize(scale)
         widen(node.visual, width / scale, height / scale)
-    elseif node.kind == "button" then
-        local scale = height / HIT_HEIGHT
-        local across = math.min(scale, width / HIT_ENDS)
+    elseif node.kind == "button" then -- as big as it is, or as its hit is, where the cursor goes
+        local hit = node.hit
+        local wide, high = if hit then hit.width else width, if hit then hit.height else height
+        local scale = high / HIT_HEIGHT
+        local across = math.min(scale, wide / HIT_ENDS)
         node.visual.scale = vector.create(across, scale)
-        node.visual.moved = true
+        node.visual:moveTo(if hit then hit.x else 0, if hit then hit.y else 0)
         for _, name in { "W_BaseL_00", "W_BaseLoop_00", "B_Btn_02" } do
-            widen(node.control:find(name), width / across, HIT_HEIGHT)
+            widen(node.control:find(name), wide / across, HIT_HEIGHT)
         end
     elseif node.visual and node.kind ~= "part" then
         widen(node.visual, width, height)
@@ -1220,6 +1237,14 @@ local setters = {
     height = function(node, value)
         node.height = value
         resize(node)
+    end,
+    hit = function(node, value)
+        local was = node.hit
+        if not (was and value and was.x == value.x and was.y == value.y and was.width == value.width
+            and was.height == value.height) then
+            node.hit = value
+            resize(node)
+        end
     end,
     radius = resize,
     size = resize,
@@ -1459,6 +1484,9 @@ local function start(node)
         if not of.options.passive then
             makeFocusable(of.page, node.control)
             node.control:setFocusable(of.player, true)
+        end
+        if node.props.sideways == false then
+            mem.write("bool", node.control._address + CURSOR_SIDEWAYS, false)
         end
         node.isEnabled = true
     end
@@ -1907,14 +1935,19 @@ local function moveContent(node, above)
     node.content:set({ y = node.start + math.clamp(above, 0, math.max(node.content.height - node.height, 0)) })
 end
 
+-- The cell of what is at an index of a list, when the cells are for its line
+local function cellOf(node, index)
+    local list = node.ring
+    return list.cells[(index - 1) // list.columns % list.lines * list.columns + (index - 1) % list.columns + 1]
+end
+
 -- The cell of what is at an index of a list, which shows it
 local function showIndex(node, index)
     local list = node.ring
     index = math.clamp(index, 1, math.max(list.count, 1))
-    local line = (index - 1) // list.columns
-    moveContent(node, line * list.pitch - (node.height - list.rowHeight) / 2)
+    moveContent(node, (index - 1) // list.columns * list.pitch - (node.height - list.rowHeight) / 2)
     fillList(node, firstLine(node))
-    return list.cells[line % list.lines * list.columns + (index - 1) % list.columns + 1]
+    return cellOf(node, index)
 end
 
 local function show(of, build)
@@ -2256,10 +2289,41 @@ local function change(of)
     end
 end
 
+-- How far a list moves to the page turned to in a frame, in lines, of how far it is: as the game's lists turn theirs
+-- with the right stick (0x2fbccec), by what the menus have for it (0x3763480 moves them)
+local function pageStep(far, turned)
+    local menus = types.MenuSequences.instance()
+    local settings = menus and menus._address
+    local kind = if settings then mem.read("u32", settings + 0x410) else nil
+    if kind == 1 then -- a share of it, within a least and a most, and more on the frame it is turned
+        local step = far * mem.read("f32", settings + 0x418)
+        step = if step < mem.read("f32", settings + 0x41c) then mem.read("f32", settings + 0x41c)
+            else math.min(step, mem.read("f32", settings + 0x420))
+        return step + if turned then mem.read("f32", settings + 0x424) else 0
+    elseif kind == 0 then -- in as many frames
+        return far / math.max(mem.read("u32", settings + 0x414), 1)
+    end
+    return far * SCROLL
+end
+
 -- Moves to what has the cursor
 local function scroll(node, passed)
     local of, focused = node.owner, node.owner.focused
     local content, at, offset = node.content, focused, 0
+    if node.pageTo then -- to the page turnPages turned to, with no cursor until it is near
+        local y, pitch = plain(content.props.y, 0), node.ring.pitch
+        local far = math.abs(node.pageTo - y) / pitch
+        local step = math.min(pageStep(far, node.pageTurned), far)
+        node.pageTurned = nil
+        y = if far < 0.0001 then node.pageTo else y + math.sign(node.pageTo - y) * step * pitch
+        content.props.y = y
+        apply(content, "y", y)
+        if node.pageIndex then
+            hideCursor()
+        end
+        node.pageTo = if y == node.pageTo then nil else node.pageTo
+        return
+    end
     local _, up = of:stick("right")
     if not node.ring and top() == of and math.abs(up) > STICK_STILL then
         node.free = focused or true -- until the cursor goes to another
@@ -2320,6 +2384,39 @@ local function pulse(of, name, isHeld)
     local input = of.page.view.inputRoot
     local past = frames - input.repeatDelay
     return frames == 0 or past >= 0 and past % math.max(input.repeatInterval, 1) == 0
+end
+
+-- The right stick turns a list's page, as the game's lists do (ScrollBtnListCtrl, given the right stick's keys, 26
+-- and 27, by the storage's page): by the lines that are seen, as far as there are more, the cursor on what is then
+-- where it was (0x3763480), back once less than a line is left (0x3763e14). shortcut: no sound, where the game's
+-- (AppScrollBtnListCtrl, 0x2fbd640) plays AppScrollBtnList_PageScroll of its own sounds, UI_AppScrollBtnList; add it
+-- when screens load those
+local function turnPages(of, sign)
+    local focused, node = of.focused, nil
+    for _, other in of.nodes do
+        node = if other.ring and other.pageIndex then other else node
+    end
+    node = node or focused and focused.of and focused.of.ring and focused.of
+    if not node or top() ~= of or of.waits then
+        return
+    end
+    local list = node.ring
+    local index = node.pageIndex or focused.index
+    local page = math.max(node.height // list.pitch, 1)
+    local from = (node.pageTo or plain(node.content.props.y, 0)) - node.start
+    local to = math.clamp(from + sign * page * list.pitch, 0, math.max(node.content.height - node.height, 0))
+    local lines = math.round((to - from) / list.pitch)
+    if lines ~= 0 then -- the cursor as far as what is seen moves, none at an end
+        node.pageTo, node.pageTurned = node.start + to, true
+        node.pageIndex = math.clamp(index + lines * list.columns, 1, list.count)
+    end
+end
+
+local function turnPage(of, node)
+    local near = node.pageTo and math.abs(node.pageTo - plain(node.content.props.y, 0)) < node.ring.pitch
+    if node.pageIndex and (near or not node.pageTo) then
+        of.focusWanted, of.relinks, node.pageIndex = cellOf(node, node.pageIndex), true, nil
+    end
 end
 
 local function press(of)
@@ -2417,6 +2514,7 @@ local function update(of, passed)
             scroll(node, passed)
             if node.ring then
                 updateList(node)
+                turnPage(of, node)
             end
         end
     end
@@ -2541,6 +2639,11 @@ ui.pages.AmiiboStationBGPage.onBuilt(function(page)
                 run(what[2])
             end)
         end
+    end
+    for key, sign in { [26] = -1, [27] = 1 } do -- the right stick up and down, again while held, as the game's lists
+        page:repeatKey(key, nil, function()
+            turnPages(of, sign)
+        end)
     end
 end)
 
