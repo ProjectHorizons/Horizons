@@ -61,6 +61,7 @@ enum ThemeIcon {
     kIconWarning, kIconText, kIconUp, kIconDown, kIconTrash, kIconSignal, kIconHammer,
     kIconArrow,  // pointing up: hz_icon's `turns` points it elsewhere
     kIconMonitorDown, kIconRefresh, kIconHeart, kIconPuzzle, kIconDownload,  // the launcher's actions and chips
+    kIconSpeaker, kIconSpeakerOff,  // Audio: a group's volume, muted
 };
 
 // An icon at centre c with radius r: its solid picture (hz_icon) about 1.4 r wide, else Lucide's glyph with the
