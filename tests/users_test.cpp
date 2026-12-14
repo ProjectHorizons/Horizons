@@ -140,6 +140,14 @@ static void keeps_next_user_on_a_partial_island() {
     CHECK(nx::user_boot().lo == 8);
 }
 
+static void keeps_first_user_owning_a_resident() {
+    write_users(1);
+    island("user/device_save", {res(0xa, "Non"), res(1, "Mine")});  // user 1 linked a later resident in game
+    const auto all = nx::users_all();
+    CHECK(all.size() == 2 && all[0].nickname == "Mine");
+    CHECK(nx::user_boot().lo == 1);
+}
+
 static void none_replaceable() {
     write_users(8);
     std::vector<Resident> mine;
@@ -163,6 +171,7 @@ int main(int argc, char** argv) {
                                  {"replaces_unowned_when_full", replaces_unowned_when_full},
                                  {"keeps_owner_elsewhere", keeps_owner_elsewhere},
                                  {"keeps_next_user_on_a_partial_island", keeps_next_user_on_a_partial_island},
+                                 {"keeps_first_user_owning_a_resident", keeps_first_user_owning_a_resident},
                                  {"none_replaceable", none_replaceable}};
     if (argc > 1) {
         for (const Case& c : cases)

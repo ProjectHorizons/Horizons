@@ -27,6 +27,7 @@ bool g_loaded = false;
 UserInfo g_last;
 bool g_have_last = false;
 UserInfo g_representative;  // the user of the island's first resident, when there is one
+std::vector<save_unlink::Resident> g_island;
 
 std::filesystem::path users_path() { return std::filesystem::u8path(plat::data_root()) / "users.txt"; }
 std::filesystem::path next_path() { return std::filesystem::u8path(plat::data_root()) / "user" / "next_user.txt"; }
@@ -139,6 +140,7 @@ void load_locked() {
     adopt_residents_locked(island, changed);
     if (changed) save_locked();
     if (!island.empty()) g_representative = {island[0].lo, island[0].hi, island[0].name};
+    g_island = island;
     for (auto& u : g_users) log("users: %s %s", hex_uid(u.lo, u.hi).c_str(), u.nickname.c_str());
 }
 
@@ -197,12 +199,15 @@ UserInfo user_boot() {
     if (f >> uid)
         for (auto& u : all)
             if (hex_uid(u.lo, u.hi) == uid) return u;
+    // The island's representative, unless the first user plays a resident of its own there already.
     UserInfo rep;
     {
         std::lock_guard lk(g_users_mtx);
         rep = g_representative;
+        for (auto& r : g_island)
+            if (r.lo == all.front().lo && r.hi == all.front().hi) rep = {};
     }
-    if (rep.valid() && user_find(rep.lo, rep.hi, &rep)) return rep;  // the island's representative
+    if (rep.valid() && user_find(rep.lo, rep.hi, &rep)) return rep;
     return all.front();
 }
 
