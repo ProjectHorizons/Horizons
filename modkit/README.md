@@ -18,7 +18,7 @@ the game's own pages and lists, `graphics` the game's graphics settings:
 | `game.hook(address, signature, f)` | `f(original, ...)` instead of a game function, while the mod loads. When it fails the original runs |
 | `game.callback(signature, f)` | An address the game can call (a delegate, a vtable entry), while the mod loads |
 | `game.base`, `game.version` | Where main is, the game's version |
-| `game.api` | The version of what mods can use, this and the game's libraries (1). It goes up when one of them changes in a way a mod could notice |
+| `game.api` | The version of what mods can use, this and the game's libraries (2). It goes up when one of them changes in a way a mod could notice |
 | `mem.read(type, address)`, `mem.write(type, address, value)` | `u8` `s8` `u16` `s16` `u32` `s32` `u64` `s64` `f32` `f64` `bool` |
 | `mem.copy(to, from, size)` | |
 | `mem.string(address, max)`, `mem.utf16(address, units)`, `mem.setutf16(address, units, text)` | Text |

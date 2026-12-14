@@ -207,7 +207,8 @@ function Node.text(node, text, props)
     return made
 end
 
--- A layout of the game's that others have as a part ("LCmnDialogBtn"): node.control is its control. onFrame(control, node):
+-- A layout of the game's that others have as a part ("LCmnDialogBtn"): node.control is its control, or its pane for a
+-- layout with no control (a page's, "PocketMenu"). onFrame(control, node):
 -- what the mod changes in its panes (control:find("P_Icon_00")), each frame
 function Node.part(node, layout, props)
     local made = add(node, "part", props)
@@ -1354,6 +1355,10 @@ local function start(node)
                 node.control = text
             end
         end
+    elseif node.kind == "part" and not root:findByPath("/" .. paneName(node)) then
+        -- of a layout with no control (cnt1), as a page's own: the game makes none, so its pane is what it has
+        node.control = root:find(paneName(node))
+        node.visual = node.control
     elseif node.kind == "button" or node.kind == "part" then
         node.control = of.page:pane("/" .. paneName(node))
         node.visual = node.control.rootPane and node.control.rootPane.pane
