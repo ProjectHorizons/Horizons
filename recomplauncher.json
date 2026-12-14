@@ -413,6 +413,12 @@
           }
         },
         {
+          "label": "SMAA",
+          "set": {
+            "video/antialiasing": "smaa"
+          }
+        },
+        {
           "label": "1.5x supersampling",
           "set": {
             "video/antialiasing": "ssaa15"

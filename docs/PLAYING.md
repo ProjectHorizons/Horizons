@@ -18,7 +18,7 @@ which can be edited by hand; environment variables override it.
 | `video.mode` | `docked` (1080p), `handheld` (720p) | `NX_HANDHELD` |
 | `video.resolution` | `native`, `360` to `2160`, `window` | `NX_RENDER_HEIGHT` |
 | `video.upscaler` | `linear`, `fsr` | `NX_FSR` |
-| `video.antialiasing` | `off`, `fxaa`, `ssaa15`, `ssaa2` | `NX_AA` |
+| `video.antialiasing` | `off`, `fxaa`, `smaa`, `ssaa15`, `ssaa2` | `NX_AA` |
 | `video.shadows` | `on`, `low`, `off` | `NX_SHADOWS` |
 | `video.aspect` | `16:9`, `auto`, `16:10`, `4:3`, `21:9`, `32:9`, any `W:H` | `NX_ULTRAWIDE` |
 | `video.gpu` | `auto`, `discrete`, `integrated` | `NX_GPU` |

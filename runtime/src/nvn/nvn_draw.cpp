@@ -1121,11 +1121,22 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
             if (pass_open_on(tt)) draw_end_rendering(cb, 1);  // the open pass holds the halved image
         }
     }
-    if (tt.depth && (*g_state).depth.depth_write && temporal_on()) temporal_note_depth(image_of(tt.depth));
+    if (tt.depth && temporal_on()) {
+        GpuImage* di = image_of(tt.depth);
+        bool colour = false;
+        for (uint32_t i = 0; i < tt.color_count; i++) colour |= tt.colors[i] && ((*g_state).mask.mask[i] & 0xF);
+        // In order only: a worker's draws are left out (NX_PARALLEL_REPLAY), and the depth stays whole then.
+        if (!*t_parallel_worker && temporal_depth_draw(di, (*g_state).depth.depth_write, colour)) {
+            if (pass_open_on(tt)) draw_end_rendering(cb, 5);
+            temporal_keep_depth(cb, *di);
+        }
+        if ((*g_state).depth.depth_write) temporal_note_depth(di);
+    }
     vertex_read_barrier(cb, vs);
     // Is this draw's target a scaled screen target (viewport, scissor, render scale, UI squeeze; nvn_ultrawide.cpp)
     (*g_uw) = UwTarget{};
     GpuImage* wi = nullptr;
+    bool uw_colour = false;
     for (uint32_t i = 0; i < t.color_count; i++) {
         if (t.colors[i]) {
             if (Texture* tex = get<Texture>(t.colors[i]); tex && tex->base_w && !tex->uw) {
@@ -1134,13 +1145,18 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
                 uw_resize(*tex);
                 if (tex->image) retire_image(std::move(tex->image)), tex->image.reset();
             }
-            if (auto* img = image_of(t.colors[i]); img && img->uw && (img->sx != 1.0f || img->sy != 1.0f)) {
-                wi = img;
-                break;
+            if (auto* img = image_of(t.colors[i]); img && img->uw) {
+                uw_colour = true;
+                if (img->sx != 1.0f || img->sy != 1.0f) {
+                    wi = img;
+                    break;
+                }
             }
         }
     }
-    if (!wi && t.depth) {
+    // A screen target at scale 1 still sets the scale: upscaling at resolution x1 draws the picture (x1) over the
+    // scene's smaller depth, whose scale would put the picture in a corner.
+    if (!wi && !uw_colour && t.depth) {
         if (auto* img = image_of(t.depth); img && img->uw && (img->sx != 1.0f || img->sy != 1.0f)) {
             wi = img;
         }
