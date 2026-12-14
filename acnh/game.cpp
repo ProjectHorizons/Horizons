@@ -18,6 +18,7 @@ namespace nx {
 void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
 void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 void font_swap_install(uint64_t main);         // font_swap.cpp
+void smaa_install(uint64_t main);              // smaa.cpp
 void online_install(uint64_t main);            // online.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
 
@@ -101,6 +102,7 @@ void game::after_init() {
     else log("acnh: main is not 3.0.3's: the play report wait keeps its half-second sleeps");
     if (b) font_swap_install(main_base());
     else log("acnh: main is not 3.0.3's: the button icons stay the boot ones");
+    if (b) smaa_install(main_base());
     resource_sizes_install(*module_at(main_base()));
     if (b) online_install(main_base());
     else log("acnh: main is not 3.0.3's: joining and opening the gate from Discord are off");
