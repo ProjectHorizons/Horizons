@@ -202,14 +202,22 @@ bool needs_restart(const std::string& key) {
         return false;  // LDN reads online.enabled at session start; Rustendo reads mode live
     }
 #if defined(__ANDROID__)
-    for (const char* k : {"video.upscaler", "video.fsr_sharpness_pct", "video.antialiasing", "video.frame_gen"})
+    for (const char* k : {"video.upscaler", "video.fsr_sharpness_pct", "video.frame_gen"})
         if (key == k) return false;
+    constexpr bool fxaa_live = true;  // the present pass is always on
+#else
+    constexpr bool fxaa_live = false;
 #endif
-    // Supersampling (ssaa15 / ssaa2) is the screen scale, taken live (nvn_ultrawide.cpp); FXAA is the present pass's,
-    // chosen at start: only a change to or from it waits.
+    // Supersampling (ssaa15 / ssaa2) is the screen scale, taken live (nvn_ultrawide.cpp); FXAA is the present pass's
+    // and SMAA the game's (acnh/smaa.cpp, lookup textures made at boot), chosen at start: only a change to or from
+    // them waits.
     if (key == "video.antialiasing") {
-        static const bool fxaa_at_start = config_get("video.antialiasing", "off") == "fxaa";
-        return fxaa_at_start != (config_get("video.antialiasing", "off") == "fxaa");
+        auto at_boot = [&] {
+            const std::string v = config_get("video.antialiasing", "off");
+            return (v == "fxaa" && !fxaa_live) || v == "smaa" ? v : std::string();
+        };
+        static const std::string at_start = at_boot();
+        return at_start != at_boot();
     }
     // Only the built-in frame generation is chosen at start (NX_FRAMEGEN); AMD's is read live (config.cpp).
     if (key == "video.frame_gen") {
@@ -1269,10 +1277,10 @@ void page_video() {
     const std::string temporal = config_get("video.temporal", "off"), aa = config_get("video.antialiasing", "off");
 #if defined(_WIN32)
     const bool nvidia = nvn::gpu_is_nvidia();
-    const std::string method = temporal != "off" ? temporal : aa == "fxaa" ? "fxaa" : "off";
+    const std::string method = temporal != "off" ? temporal : aa == "fxaa" || aa == "smaa" ? aa : "off";
 #else
     const bool nvidia = false;
-    const std::string method = aa == "fxaa" ? "fxaa" : "off";
+    const std::string method = aa == "fxaa" || aa == "smaa" ? aa : "off";
 #endif
     row("video.aa", "video.aa.desc", [&](float w) {
         Choices methods;
@@ -1280,14 +1288,15 @@ void page_video() {
         if (nvidia || method == "dlaa") methods.push_back({"dlaa", tr("video.aa.dlss")});
         methods.push_back({"fsr", tr("video.aa.fsr")});
 #endif
+        methods.push_back({"smaa", tr("video.aa.smaa")});
         methods.push_back({"fxaa", tr("video.aa.fxaa")});
         methods.push_back({"off", console("video.aa.off")});
-        // DLSS and FSR are read live; the restart note follows FXAA's video.antialiasing
+        // DLSS and FSR are read live; the restart note follows FXAA's and SMAA's video.antialiasing
         choice("video.antialiasing", method, methods, w, [&](const std::string& m) {
             const bool temporal_m = m == "dlaa" || m == "fsr";
             store("video.temporal", temporal_m ? m : "off");
-            if (m == "fxaa") store("video.antialiasing", "fxaa");
-            else if (aa == "fxaa") store("video.antialiasing", "off");  // supersampling kept otherwise
+            if (m == "fxaa" || m == "smaa") store("video.antialiasing", m);
+            else if (aa == "fxaa" || aa == "smaa") store("video.antialiasing", "off");  // supersampling kept otherwise
             if (!temporal_m && config_get("video.frame_gen", "off") == "fsr") store("video.frame_gen", "off");
         });
     });
@@ -1317,7 +1326,7 @@ void page_video() {
 
     // Upscaling quality, supersampling, HDR, filtering, legacy FSR 1, GPU / shaders — tweak only if needed.
     section("video.section.aa");
-    if (method != "fxaa")
+    if (method != "fxaa" && method != "smaa")
         row("video.supersample", "video.supersample.desc", [&](float w) {
             combo("video.antialiasing", "off",
                   {{"off", tr("video.supersample.native")}, {"ssaa15", tr("video.supersample.15")}, {"ssaa2", tr("video.supersample.2")}}, w);
