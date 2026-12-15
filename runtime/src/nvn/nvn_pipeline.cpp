@@ -1782,7 +1782,7 @@ GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture) {
 VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape& shape, const ViewInfo* view,
                          VkImageLayout* layout) {
     *layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    GpuImage* img = temporal_sample_redirect(ensure_contents(cb, texture));  // upscaling: the tonemap's input
+    GpuImage* img = sampled_depth_redirect(temporal_sample_redirect(ensure_contents(cb, texture)));  // upscaling: the tonemap's input; a draw's own depth: a copy
     static uint64_t no_image = 0, incompatible = 0;
     if (!img) {
         if (++no_image % 100000 == 1) log("nvn/vk: dummy sampled: %llu with no image, %llu with an incompatible view",
