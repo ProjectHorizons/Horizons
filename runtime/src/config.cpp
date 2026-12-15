@@ -149,6 +149,7 @@ const Mapping kMappings[] = {
     {"game.language", "NX_LANGUAGE", game_language, true},
     {"video.fullscreen", "NX_FULLSCREEN", on_off, false},
     {"video.show_fps", "NX_SHOW_FPS", on_off, false},
+    {"debug.metal_check", "NX_METAL_CHECK", on_off, false},  // Apple: the Metal backend's shader check (mtl_check.mm)
     {"video.window", "NX_RESOLUTION", auto_empty, true},
     {"video.mode", "NX_HANDHELD", handheld, true},
     {"video.upscaler", "NX_FSR", fsr, true},
@@ -157,6 +158,7 @@ const Mapping kMappings[] = {
     {"video.temporal", "NX_TEMPORAL", off_empty, false},  // fsr / dlaa (nvn_temporal.cpp): read live
     {"video.anisotropy", "NX_ANISOTROPY", game_empty, true},  // 2 .. 16 (nvn_sampler.cpp)
     {"video.gpu", "NX_GPU", auto_empty, true},
+    {"video.backend", "NX_GPU_BACKEND", auto_empty, true},  // metal: iOS, nxnative's NVN layer (mtl/nxn_bridge.cpp)
     {"video.frame_rate", "NX_PRESENT_INTERVAL", interval, true},
     {"video.frame_rate", "NX_NATIVE60", native60, true},
     {"video.frame_rate", "NX_SPEEDFIX", speedfix, true},

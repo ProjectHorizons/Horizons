@@ -3,13 +3,17 @@
 // and what runs without a hook is applied only when main is 3.0.3's.
 // The game draws through NVN; what we know about it is in docs/ACNH.md.
 #include <atomic>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include <nx/game.h>
 #include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
+#include "config.h"
 #include "modkit_libs.h"
 #include "mods.h"
 
@@ -76,6 +80,31 @@ void widen_sys_budget(const BudgetTable& b) {
         (unsigned long long)(b.values[0] + kSysExtra));
 }
 
+// The game's own resolution table (3.0.3: main+0x4076728): {width, height} floats, 960x540, 1280x720, 1600x900,
+// 1920x1080, 2560x1440, 3840x2160. It renders handheld at entry 1 and docked at entry 3 (main+1527ebc), and its
+// render targets, the frame's crop and the window follow them. With the Metal backend ([video] backend = metal) the
+// Vulkan path's own scaling (nvn_ultrawide.cpp) is not there, so video.resolution's rows ("540") go in these two
+// entries instead: the game draws fewer pixels itself and nxnative scales its picture up to the screen.
+constexpr uint64_t kResolutionTable = 0x4076728;
+
+void metal_render_rows(uint64_t main) {  // 3.0.3 only
+    const char* be = std::getenv("NX_GPU_BACKEND");
+    if (!be || std::strcmp(be, "metal") != 0) return;
+    const int rows = std::atoi(config_get("video.resolution").c_str());
+    if (rows < 360 || rows > 2160) return;  // "native" / "auto": the game's own sizes
+    static const float kTable[12] = {960, 540, 1280, 720, 1600, 900, 1920, 1080, 2560, 1440, 3840, 2160};
+    float* t = as<float>(main + kResolutionTable);
+    if (std::memcmp(t, kTable, sizeof kTable) != 0) {
+        log("acnh: Metal backend: the game's resolution table is not at main+%#llx: video.resolution left out",
+            (unsigned long long)kResolutionTable);
+        return;
+    }
+    const float h = float(rows), w = std::round(h * 16.0f / 9.0f / 2.0f) * 2.0f;
+    if (h < 720) t[2] = w, t[3] = h;   // handheld
+    if (h < 1080) t[6] = w, t[7] = h;  // docked
+    log("acnh: Metal backend: the game renders at %.0fx%.0f (video.resolution)", w, h);
+}
+
 }  // namespace
 
 // The job workers (sead threads made by the factory at main+6c5b20, vtable main+4816770) register with Havok on a
@@ -108,6 +137,7 @@ void game::after_init() {
     if (b) edit_mouse_install(main_base());
     else log("acnh: main is not 3.0.3's: decorating with the mouse is off");
     if (b) smaa_install(main_base());
+    if (b) metal_render_rows(main_base());
     resource_sizes_install(*module_at(main_base()));
     if (b) online_install(main_base());
     else log("acnh: main is not 3.0.3's: joining and opening the gate from Discord are off");

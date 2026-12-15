@@ -35,6 +35,9 @@ bool nx_detour(nx::CPU& c, uint64_t pc);
 #include <dlfcn.h>
 #include <unistd.h>
 #endif
+#if NX_IOS
+#include <mach-o/dyld.h>
+#endif
 
 namespace nx::plat {
 
@@ -53,6 +56,18 @@ std::string library_path(const std::string& folder) {
     std::string id = nx::game::kInfo.id;
 #if defined(_WIN32)
     return folder + "/game/windows-x64/" + id + "_game.dll";
+#elif NX_IOS
+    // iOS runs only code signed into the app, so the library is in the app's Frameworks (put there before the app is
+    // signed: tools/ios/add_game.py), not in the game folder; the folder holds the rest (romfs, spirv, saves). A
+    // framework (<id>_game.framework/<id>_game): a loose dylib there was refused ("code signature invalid", library
+    // validation) after a sideloading tool signed the app; frameworks are what every such tool signs as the app.
+    (void)folder;
+    char exe[4096];
+    uint32_t size = sizeof exe;
+    std::string dir = _NSGetExecutablePath(exe, &size) == 0 ? std::string(exe) : std::string("./x");
+    dir = dir.substr(0, dir.rfind('/')) + "/Frameworks/";
+    const std::string fw = dir + id + "_game.framework/" + id + "_game";
+    return access(fw.c_str(), R_OK) == 0 ? fw : dir + "lib" + id + "_game.dylib";
 #elif defined(__APPLE__)
     return folder + "/game/macos-arm64/lib" + id + "_game.dylib";
 #else
@@ -83,6 +98,10 @@ std::string load_game(const std::string& folder) {
     if (!g_game_lib) return "LoadLibrary failed (" + std::to_string(GetLastError()) + "): " + lib;
 #else
     if (access(lib.c_str(), R_OK) != 0) return "missing " + lib;
+#if NX_IOS
+    // The library's static data holds module addresses (NX_BASE = nx_guest_base): the block must be placed first.
+    if (!nx::guest_reserve()) return "no room for the game's memory on this device (is Increased Memory Limit on?)";
+#endif
     g_game_lib = dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!g_game_lib) return std::string("dlopen: ") + dlerror();
 #endif

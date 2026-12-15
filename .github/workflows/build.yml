@@ -130,6 +130,34 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  # The iPhone/iPad player (tools/ios/README.md): an IPA with no game in it. The Windows package's acnh_prepare makes
+  # the game library for it (--platforms ios-arm64), tools/ios/add_game.py puts it in.
+  ios:
+    name: iOS arm64
+    needs: version
+    runs-on: macos-15-intel  # Apple Silicon runners (macos-15, macos-26) are often out of capacity; the newest Xcode (26: iOS 26 SDK, Metal 4) is picked below
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NX_RELEASE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Xcode
+        run: |
+          x=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [ -n "$x" ] || { echo "no Xcode 26 on this runner"; ls -d /Applications/Xcode*; exit 1; }
+          sudo xcode-select -s "$x"; xcodebuild -version
+      - name: Tools
+        run: brew install ninja
+      - name: Package
+        run: tools/ios/package_ipa.sh "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: private/release/ProjectHorizons-${{ env.VERSION }}-iOS.ipa
+          archive: false
+          if-no-files-found: error
+
   macos:
     name: macOS arm64
     needs: version
