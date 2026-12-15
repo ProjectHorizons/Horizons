@@ -1168,6 +1168,10 @@ bool uw_vs_scaled(const ShaderInfo* vs) {
     bool scaled = false;
     for (const DescriptorBinding& b : vs->refl.bindings)
         if (b.type == DescriptorType::UniformBuffer && b.name != "support_buffer") scaled = true;
+    // agl's dof_vignetting (agl_technique_pfx.sharcb, every variation): black rings fading out, placed in clip space by
+    // c3[8..10]. A scene effect drawn like UI (no depth test, no sampled target); squeezed, its outer ring ended inside
+    // a wide picture and the scene showed undarkened beyond it.
+    if (vs->hash == "9b35e64bb337eace") scaled = false;
     if (!off.empty() && off.find(vs->hash) != std::string::npos) scaled = false;
     if (!only.empty()) scaled = only.find(vs->hash) != std::string::npos;
     return cache[vs] = scaled;
