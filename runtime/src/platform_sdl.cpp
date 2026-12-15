@@ -194,7 +194,7 @@ void window_size(uint32_t& w, uint32_t& h) {
 void screen_size(uint32_t& w, uint32_t& h) { window_size(w, h); }
 float default_render_scale() { return 1.0f; }
 
-// ---- input: first SDL gamepad + keyboard (sampled on the main thread) -----------------------------------------
+// ---- input: SDL gamepads, one per player + keyboard (sampled on the main thread) -------------------------------
 
 // Input options from config.ini (the settings screen writes them), re-read when the config changes.
 struct InputOptions {
@@ -267,16 +267,19 @@ static void read_gamepad(SDL_Gamepad* pad, const InputOptions& opt, PadState& p)
     p.ry = axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
 }
 
-// Every controller is open, and one of them drives player 1 (pad_choice.h): the first of SDL's list, unless it does not
-// react and another one's button is pressed.
-static void sample_gamepads(const InputOptions& opt, PadState& p) {
+SDL_Gamepad* g_pads[kMaxPlayers] = {};  // the controller that holds each player
+PadState g_players[kMaxPlayers];        // players 2..: their last sample, under g_pad_lock
+bool g_player_on[kMaxPlayers] = {};
+
+// Every controller is open, and each one that joins holds a player (pad_choice.h).
+static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPlayers]) {
     static std::vector<SDL_Gamepad*> open;  // in SDL's order
     struct Refused {
         uint64_t next = 0, wait = 250'000'000;  // when it is tried again, and the time after that
     };
     static std::map<SDL_JoystickID, Refused> refused;
     static std::set<SDL_JoystickID> unknown;  // logged
-    static PadChoice choice;
+    static PadSlots<kMaxPlayers> slots;
     auto name = [](const char* n) { return n ? n : "?"; };
     std::erase_if(open, [&](SDL_Gamepad* pad) {
         if (SDL_GamepadConnected(pad)) return false;
@@ -325,20 +328,27 @@ static void sample_gamepads(const InputOptions& opt, PadState& p) {
         open = std::move(found);
         SDL_free(ids);
     }
-    std::vector<PadChoice::Pad> pads;
+    std::vector<PadSlots<kMaxPlayers>::Pad> pads;
     std::vector<PadState> states(open.size());
     for (size_t i = 0; i < open.size(); i++) {
         read_gamepad(open[i], opt, states[i]);
-        pads.push_back({SDL_GetGamepadID(open[i]), states[i].buttons & ~uint64_t(kZL | kZR),
-                        SDL_GetGamepadAxis(open[i], SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
-                        SDL_GetGamepadAxis(open[i], SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)});
+        pads.push_back({SDL_GetGamepadID(open[i]), states[i].buttons & ~uint64_t(kZL | kZR)});
     }
-    const uint32_t used = choice.choose(pads, SDL_GetTicks());
-    SDL_Gamepad* pad = nullptr;
-    for (size_t i = 0; i < open.size(); i++)
-        if (pads[i].id == used) pad = open[i], p = states[i];
-    if (pad && pad != g_gamepad && open.size() > 1) nx::log("input: player 1: %s", name(SDL_GetGamepadName(pad)));
-    g_gamepad = pad;  // rumble and the button icons go by it too
+    slots.update(pads, SDL_GetTicks());
+    for (int k = 0; k < kMaxPlayers; k++) {
+        SDL_Gamepad* pad = nullptr;
+        for (size_t i = 0; i < open.size(); i++)
+            if (pads[i].id == slots.player(k)) {
+                pad = open[i];
+                if (!slots.withheld(k)) players[k] = states[i];
+            }
+        if (pad && pad != g_pads[k]) {
+            SDL_SetGamepadPlayerIndex(pad, k);  // the player lights, on controllers that have them
+            nx::log("input: player %d: %s", k + 1, name(SDL_GetGamepadName(pad)));
+        }
+        g_pads[k] = pad;
+    }
+    g_gamepad = g_pads[0];  // rumble and the button icons go by it too
 }
 
 PadKeys g_keys;
@@ -348,13 +358,15 @@ static nx::LastDevice g_last;                    // sample_input's thread only
 static std::atomic<nx::InputDevice> g_last_device{nx::InputDevice::None};
 
 static void sample_input() {
-    PadState p;
     const InputOptions& opt = input_options();
-    sample_gamepads(opt, p);
+    PadState players[kMaxPlayers];
+    sample_gamepads(opt, players);
+    uint64_t pads_held = 0;
+    for (const PadState& q : players) pads_held |= pad_held(q);
+    PadState& p = players[0];  // player 1: its controller, the keyboard and the settings screen
     const uint64_t pad_buttons = p.buttons;  // the controller's alone, for the last device
     const bool pad_stick = p.lx || p.ly || p.rx || p.ry;
     bool bound_key = false;
-    const uint64_t pads_held = pad_held(p);
     // Keyboard: the bindings from config.ini (defaults laid out for ACNH: WASD left stick, IJKL camera, arrows
     // D-pad, Space A, Shift B, X X, F Y, Q/E L/R, Z/C ZL/ZR, Enter +, Esc -).
     // The keys also go to the game as a USB keyboard (hle_hid.cpp). While its text entry takes them, they type and
@@ -426,7 +438,11 @@ static void sample_input() {
     p.buttons |= ui_keys;
     bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly, ui_keys);
     p.buttons = nx::ui::ui_filter_game_buttons(p.buttons, ui);
-    if (ui) p = PadState{}, std::memset(usb, 0, sizeof usb), mods = 0;
+    if (ui) {
+        for (PadState& q : players) q = PadState{};
+        std::memset(usb, 0, sizeof usb);
+        mods = 0;
+    }
     if (nx::ui::ui_text_field()) std::memset(usb, 0, sizeof usb), mods = 0;
     nx::plat::set_keyboard(mods, usb);
     // The mouse: its left button touches the console's screen where the picture is (the game's own touch support).
@@ -443,6 +459,7 @@ static void sample_input() {
     }
     std::lock_guard lk(g_pad_lock);
     g_pad = p;
+    for (int k = 1; k < kMaxPlayers; k++) g_players[k] = players[k], g_player_on[k] = g_pads[k] != nullptr;
 }
 
 // ---- settings screen hooks (platform.h) --------------------------------------------------------------------------
@@ -601,7 +618,13 @@ bool pick_result(uint32_t id, std::string& path) {
     return true;
 }
 
-bool read_player_pad(int, PadState&) { return false; }  // player 1 only on this host
+bool read_player_pad(int index, PadState& p) {
+    if (index < 1 || index >= kMaxPlayers) return false;
+    std::lock_guard lk(g_pad_lock);
+    if (!g_player_on[index]) return false;
+    p = g_players[index];
+    return true;
+}
 
 void read_pad(PadState& p) {
     {
