@@ -322,7 +322,8 @@ void rumble_thread() {
 
 }  // namespace
 
-void rumble(float low_freq, float high_freq, uint32_t duration_ms) {
+void rumble(float low_freq, float high_freq, uint32_t duration_ms, int player) {
+    if (player) return;  // player 1 only on this host
     auto level = [](float v) { return v > 0.0f ? int(std::lround(std::min(v, 1.0f) * 255.0f)) : 0; };
     Level l{level(low_freq), level(high_freq)};
     State& s = state();

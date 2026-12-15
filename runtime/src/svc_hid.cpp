@@ -50,24 +50,24 @@ uint32_t send_vibration_values(IpcCtx& c) {
         return 0;
 
     if (!config_get_bool("input.rumble", true)) return 0;
-    // Keep each device's latest value; the game may update them separately.
-    static Vibration devices[kDeviceCount];
+    // Keep each player's devices' latest value; the game may update them separately.
+    static Vibration devices[plat::kMaxPlayers][kDeviceCount];
     const auto now = Clock::now();
-    bool player_one = false;
+    bool sent[plat::kMaxPlayers] = {};
     const uint64_t count = handles.size / handle_size;
     for (uint64_t i = 0; i < count; ++i) {
         const uint32_t handle = ld<uint32_t>(handles.addr + i * handle_size);
-        if (((handle >> 8) & 0xff) != 0) continue;
-        const uint32_t device = (handle >> 16) & 0xff;
-        if (device >= kDeviceCount) continue;
-        player_one = true;
+        const uint32_t player = (handle >> 8) & 0xff, device = (handle >> 16) & 0xff;
+        if (player >= uint32_t(plat::kMaxPlayers) || device >= kDeviceCount) continue;
+        sent[player] = true;
         const auto* value = as<VibrationValue>(values.addr + i * value_size);
-        devices[device] = {amplitude(value->amplitude_low), amplitude(value->amplitude_high),
-                           now + std::chrono::milliseconds(kDurationMs)};
+        devices[player][device] = {amplitude(value->amplitude_low), amplitude(value->amplitude_high),
+                                   now + std::chrono::milliseconds(kDurationMs)};
     }
-    if (player_one) {
-        auto [low, high] = mix_vibrations(devices, now);
-        plat::rumble(low, high, low > 0.001f || high > 0.001f ? kDurationMs : 0);
+    for (int player = 0; player < plat::kMaxPlayers; player++) {
+        if (!sent[player]) continue;
+        auto [low, high] = mix_vibrations(devices[player], now);
+        plat::rumble(low, high, low > 0.001f || high > 0.001f ? kDurationMs : 0, player);
     }
     return 0;
 }
