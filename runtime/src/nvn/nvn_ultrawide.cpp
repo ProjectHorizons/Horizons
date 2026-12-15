@@ -870,6 +870,8 @@ void pane_calculate(CPU& c) {
     // draw the captured time and date), its minimap (MapMini's N_InOut_00: the part L_MapMini_00 with its frame and
     // backing, at 78%) and the loading screen's corner icon (Load's N_Icon_00: its parts right of the middle, the
     // island, plane, ship and the rest, at 79% to 84%, some wider than the screen; L_Mol_00 and L_Tips_00 are not).
+    // And the title screen's settings hint (Title's N_InSaveDataSetting_00: placed in the middle, its icons and texts
+    // at -900 to -631), moved to the left edge.
     auto named = [](const Pane* q, const char* n) { return q && std::strncmp(q->name, n, 24) == 0; };
     auto has_child = [&](const Pane* q, const char* n) {
         const nn::util::IntrusiveListNode* head = &q->children;
@@ -879,7 +881,8 @@ void pane_calculate(CPU& c) {
         return false;
     };
     const Pane* up = p->parent;
-    const bool hud = !root && ((named(p, "N_Pos_00") && named(up, "L_Clock_00")) ||
+    const bool title_settings = !root && named(p, "N_InSaveDataSetting_00");
+    const bool hud = !root && (title_settings || (named(p, "N_Pos_00") && named(up, "L_Clock_00")) ||
                                (named(p, "N_InOut_00") && has_child(p, "L_MapMini_00")) ||
                                (named(up, "N_Icon_00") && has_child(up, "L_Tips_00") && p->translate[0] > 0.0f));
     // Kept on its key by name: the software keyboard's key hint (N_Key in N_BtnCnt, the Swkbd key parts' only one) on
@@ -944,7 +947,8 @@ void pane_calculate(CPU& c) {
         if (r != g_panes.end() && !nested && std::fabs(pm00) > 1e-3f && std::fabs(pm11) > 1e-3f) {
             const float W = r->second.base[0] * 0.5f, H = r->second.base[1] * 0.5f;
             const float w = std::fabs(p->size[0] * pm00), h = std::fabs(p->size[1] * pm11);
-            if (hud || (std::fabs(gx) >= W * 0.88f && w < W * 0.6f)) shift[0] = std::copysign(W * (kx - 1.0f), gx) / pm00;
+            if (hud || (std::fabs(gx) >= W * 0.88f && w < W * 0.6f))
+                shift[0] = std::copysign(W * (kx - 1.0f), title_settings ? -1.0f : gx) / pm00;
             if (std::fabs(gy) >= H * 0.88f && h < H * 0.6f) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
         }
         if (shift[0] == 0.0f && shift[1] == 0.0f) {
