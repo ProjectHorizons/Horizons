@@ -49,8 +49,12 @@ flow JoinFromTitle():
             run GoHome()
         else:
             run FirstInternet()
-            run System_ServerRegistration::UserRegist(WithLogin=true, Terminate=false, WithSave=true)
-            if EventFlowSystemActor.CheckErrorType(2):
+            run System_ServerRegistration::UserRegist_CloudIslandSession(WithLogin=true, Terminate=false, WithSave=false)
+            if SubflowResults@2[0] != 0:
+                EventFlowSystemActor.MessageUnlockNext()
+                EventFlowSystemActor.OpenMessageWindow('Dialog/DIALOG_Msg:10702', true)
+                run GoHome()
+            elif EventFlowSystemActor.CheckErrorType(2):
                 run GoHome()
             elif (System.EventFlags['cPlayer:UploadPlayerProfileIllegal']) and (not System.EventFlags['cPlayer:ImprovePlayerProfile']):
                 run Fail(Message='Dialog/DIALOG_Msg:10702', Home=true)
