@@ -6,7 +6,7 @@
 
 #include "pad_choice.h"
 
-using Slots = nx::plat::PadSlots<4>;
+using Slots = nx::plat::PadSlots;
 
 namespace {
 
@@ -148,5 +148,5 @@ int main() {
     removed();
     full();
     if (!g_failed) std::printf("pad_choice_test: ok\n");
-    return g_failed ? 1 : 0;
+    return g_failed != 0;
 }

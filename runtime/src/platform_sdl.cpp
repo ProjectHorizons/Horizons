@@ -267,9 +267,11 @@ static void read_gamepad(SDL_Gamepad* pad, const InputOptions& opt, PadState& p)
     p.ry = axis(SDL_GAMEPAD_AXIS_RIGHTY, true);
 }
 
+namespace {
 SDL_Gamepad* g_pads[kMaxPlayers] = {};  // the controller that holds each player
 PadState g_players[kMaxPlayers];        // players 2..: their last sample, under g_pad_lock
 bool g_player_on[kMaxPlayers] = {};
+}  // namespace
 
 // Every controller is open, and each one that joins holds a player (pad_choice.h).
 static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPlayers]) {
@@ -279,7 +281,8 @@ static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPla
     };
     static std::map<SDL_JoystickID, Refused> refused;
     static std::set<SDL_JoystickID> unknown;  // logged
-    static PadSlots<kMaxPlayers> slots;
+    static_assert(PadSlots::kPlayers == kMaxPlayers);
+    static PadSlots slots;
     auto name = [](const char* n) { return n ? n : "?"; };
     std::erase_if(open, [&](SDL_Gamepad* pad) {
         if (SDL_GamepadConnected(pad)) return false;
@@ -328,7 +331,7 @@ static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPla
         open = std::move(found);
         SDL_free(ids);
     }
-    std::vector<PadSlots<kMaxPlayers>::Pad> pads;
+    std::vector<PadSlots::Pad> pads;
     std::vector<PadState> states(open.size());
     for (size_t i = 0; i < open.size(); i++) {
         read_gamepad(open[i], opt, states[i]);

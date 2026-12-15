@@ -174,7 +174,7 @@ struct PadState {
 };
 void read_pad(PadState& p);  // player 1
 // Players 2.. (index 1..kMaxPlayers-1): one more controller each (platform_mac.cpp, platform_linux.cpp,
-// platform_sdl.cpp). false while that player has none, and on hosts that only drive player 1.
+// platform_sdl.cpp). false while that player has none, and on Android, which drives player 1 only.
 constexpr int kMaxPlayers = 4;
 bool read_player_pad(int index, PadState& p);
 void rumble(float low_freq, float high_freq, uint32_t duration_ms);

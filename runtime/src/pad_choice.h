@@ -14,9 +14,10 @@ namespace nx::plat {
 // - Two that react to the same press, within kTogether of each other, are copies of one controller (the real one and
 //   DS4Windows' virtual one, say): a press that one which holds a player, or one earlier in SDL's list, made too does
 //   not join. A press of its own still does, so two players pressing at once lose only that press.
-template <int kPlayers>
 class PadSlots {
 public:
+    static constexpr int kPlayers = 4;  // kMaxPlayers (platform.h)
+
     struct Pad {
         uint32_t id = 0;
         uint64_t buttons = 0;  // without the triggers: some rest half way
@@ -26,7 +27,7 @@ public:
     void update(const std::vector<Pad>& pads, uint64_t now_ms) {
         std::vector<Known> known;
         for (const Pad& p : pads) {
-            const auto old = std::find_if(known_.begin(), known_.end(), [&](const Known& k) { return k.id == p.id; });
+            const auto old = find(p.id);
             Known k = old != known_.end() ? *old : Known{p.id, p.buttons};
             if (p.buttons & ~k.down) {
                 k.pressed = now_ms, k.any = true;
@@ -70,7 +71,7 @@ private:
         uint64_t since = 0;
     };
 
-    typename std::vector<Known>::iterator find(uint32_t id) {
+    std::vector<Known>::iterator find(uint32_t id) {
         return std::find_if(known_.begin(), known_.end(), [&](const Known& k) { return k.id == id; });
     }
 
