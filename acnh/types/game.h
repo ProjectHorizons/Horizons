@@ -238,15 +238,20 @@ struct SystemFlowLauncherParams {
     uint8_t _unk_8[0xc];
     float _unk_14;     // 1.0
     uint8_t _unk_18[4];
-    uint32_t _unk_1c;  // 1
-    uint8_t _unk_20[0x10];
+    // The launcher's first state. 1: start the flow, or cCheck first when flags bit 0 is set
+    uint32_t mode;
+    // Bit 0 with mode 1: cCheck waits for the player and holds them with a PlayerControlLockMgr lock, and
+    // cWaitEndFlow lets go
+    uint32_t flags;
+    uint8_t _unk_24[0xc];
     sead::FixedSafeString<char, 128> flow;  // "<file>/<entry>"
     uint32_t _unk_c8;  // 7
     uint8_t _unk_cc[0xc];
 };
 static_assert(offsetof(SystemFlowLauncherParams, profile) == 0x4);
 static_assert(offsetof(SystemFlowLauncherParams, _unk_14) == 0x14);
-static_assert(offsetof(SystemFlowLauncherParams, _unk_1c) == 0x1c);
+static_assert(offsetof(SystemFlowLauncherParams, mode) == 0x1c);
+static_assert(offsetof(SystemFlowLauncherParams, flags) == 0x20);
 static_assert(offsetof(SystemFlowLauncherParams, flow) == 0x30);
 static_assert(offsetof(SystemFlowLauncherParams, _unk_c8) == 0xc8);
 static_assert(sizeof(SystemFlowLauncherParams) == 0xd8);
