@@ -53,11 +53,13 @@ Profiled g_threads[kThreads];
 thread_local int t_slot = -1;
 
 uint64_t interval_us() {
-    static const uint64_t us = [] {
-        const char* e = std::getenv("NX_CPU_PROFILE");
-        return e ? uint64_t(std::max(100, std::atoi(e))) : 0;
-    }();
-    return us;
+    // Read again until set: on iOS NX_CPU_PROFILE comes from metal/env.txt, read after the first threads register.
+    static std::atomic<uint64_t> us{0};
+    if (uint64_t v = us.load(std::memory_order_relaxed)) return v;
+    const char* e = std::getenv("NX_CPU_PROFILE");
+    const uint64_t v = e ? uint64_t(std::max(100, std::atoi(e))) : 0;
+    if (v) us.store(v, std::memory_order_relaxed);
+    return v;
 }
 
 void on_sigprof(int, siginfo_t*, void* ctx) {
@@ -143,7 +145,13 @@ void sampler() {
                         if (dladdr(reinterpret_cast<void*>(pc), &di) && di.dli_fname &&
                             di.dli_fbase != dladdr_main_base()) {
                             const char* lib = std::strrchr(di.dli_fname, '/');
-                            name = std::string(lib ? lib + 1 : di.dli_fname) + ":" + (di.dli_sname ? di.dli_sname : "?");
+                            // +offset from the image's start: the game library's functions are local symbols
+                            // (iOS: acnh_game.framework), named afterwards from its symbol table
+                            char off[32];
+                            std::snprintf(off, sizeof off, " +%llx",
+                                          (unsigned long long)(pc - uint64_t(di.dli_fbase)));
+                            name = std::string(lib ? lib + 1 : di.dli_fname) + ":" +
+                                   (di.dli_sname ? di.dli_sname : "?") + off;
                         }
                         it = names.emplace(pc, name).first;
                     }
