@@ -77,6 +77,7 @@ Swap swap_in(const std::string& data_root, const std::filesystem::path& staging,
 bool copy_tree(const std::filesystem::path& src, const std::filesystem::path& dst, std::string* error);
 
 std::string island_display_name(const std::filesystem::path& device_save);
+std::string utf8_from_utf16le(const uint8_t* p, size_t chars);
 std::string last_modified(const std::filesystem::path& device_save);
 
 // Copies the live user/device_save tree into profile_dir/device_save (+ device_save.size), checked against the live

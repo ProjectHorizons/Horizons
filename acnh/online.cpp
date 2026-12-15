@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <initializer_list>
 #include <string>
 #include <utility>
 
@@ -13,6 +12,7 @@
 
 #include "acnh_types.h"
 #include "config.h"
+#include "game_call.h"
 #include "hle_ldn.h"
 #include "mods.h"
 #include "online_flows.h"
@@ -38,7 +38,6 @@ constexpr uint64_t kGateOpen = 0x4ac1240;     // a pointer to the gate's flags: 
 // (main+1c54ad0); a search copies the code searched in (main+1c4c4e0). The message tag that shows it reads it here
 // (main+1acc990).
 constexpr uint64_t kDodoCode = 0x526d370;     // sead::WBufferedSafeString
-constexpr uint64_t kStageName = 0x54cdaf8;    // sead::SafeString
 constexpr uint64_t kStageHash = 0x54cdaf0;    // u32, of the stage's name
 constexpr uint64_t kControlLocks = 0x4ca4ab8;  // game::PlayerControlLockMgr*
 constexpr uint64_t kIsPlayerLocked = 0x9738a0;  // bool isPlayerLocked(u8* player, 0)
@@ -54,25 +53,6 @@ uint64_t main_base() { return g_main; }
 template <typename T>
 T* global(uint64_t offset) {
     return *as<T*>(main_base() + offset);
-}
-
-// A call into the game from the frame callback: the registers back as they were after it, as mods.cpp's host_call
-// leaves them for the instruction the game was at
-uint64_t guest_call(CPU& c, uint64_t offset, std::initializer_list<uint64_t> args) {
-    const CPU saved = c;
-    int k = 0;
-    for (uint64_t a : args) c.x[k++] = a;
-    call(c, main_base() + offset);
-    const uint64_t result = c.x[0];
-    std::memcpy(c.x, saved.x, sizeof c.x);
-    std::memcpy(c.v, saved.v, sizeof c.v);
-    c.nf = saved.nf, c.zf = saved.zf, c.cf = saved.cf, c.vf = saved.vf;
-    return result;
-}
-
-std::string stage_name() {
-    const char* name = as<sead::SafeString>(main_base() + kStageName)->string_top;
-    return name ? name : "";
 }
 
 // hold_player: on the island, the player is held while the flow runs, or a villager talk started meanwhile never shows
@@ -91,7 +71,7 @@ void launch_system_flow(CPU& c, const char* file_entry, bool hold_player) {
     std::strncpy(p->flow.buffer, file_entry, sizeof p->flow.buffer - 1);
     p->_unk_c8 = 7;
     const uint64_t manager = *as<uint64_t>(main_base() + kActorMgr);
-    const uint32_t actor = uint32_t(guest_call(c, kSpawnActor, {manager, block, 0, 1}));
+    const uint32_t actor = uint32_t(guest_call(c, main_base() + kSpawnActor, {manager, block, 0, 1}));
     log("online: started %s (actor %x)", file_entry, actor);
 }
 
@@ -127,9 +107,9 @@ std::u16string wide(const std::string& code) { return std::u16string(code.begin(
 // Whether the player is on their island with nothing going on, as the game's own menus wait for: no player is held
 // by a talk, an event or a menu (modkit's acnh/screen.luau asks the same before it opens one)
 bool free_on_island(CPU& c) {
-    if (stage_name() != "MainField" || !global<void>(kControlLocks)) return false;
+    if (stage_name(main_base()) != "MainField" || !global<void>(kControlLocks)) return false;
     for (uint8_t player = 0; player < 8; player++)
-        if (guest_call(c, kIsPlayerLocked, {uint64_t(&player), 0}) & 1) return false;
+        if (guest_call(c, main_base() + kIsPlayerLocked, {uint64_t(&player), 0}) & 1) return false;
     return true;
 }
 
@@ -185,7 +165,7 @@ void frame(CPU& c) {
     last = h;
     online_publish_host(h);
     // The save is read in Boot: until then Env holds the game's defaults (north)
-    const std::string stage = stage_name();
+    const std::string stage = stage_name(main_base());
     const auto* env = global<acnh::Env>(kEnv);
     discord_presence_hemisphere(env && stage != "InvalidStage" && stage != "Boot" ? int(env->hemisphere) : -1);
     join_from_island(c, h);
