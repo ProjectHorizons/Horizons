@@ -23,6 +23,7 @@ void smaa_install(uint64_t main);              // smaa.cpp
 void online_install(uint64_t main);            // online.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
 void switch_player_install(uint64_t main);     // switch_player.cpp
+void text_entry_install(uint64_t main);        // text_entry.cpp
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull};
 
@@ -113,6 +114,8 @@ void game::after_init() {
     if (b) audio_mute_install(main_base());
     else log("acnh: main is not 3.0.3's: muting music, effects or dialog is off");
     if (b) switch_player_install(main_base());
+    if (b) text_entry_install(main_base());
+    else log("acnh: main is not 3.0.3's: keys that type wait before they press a button");
     mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
 
