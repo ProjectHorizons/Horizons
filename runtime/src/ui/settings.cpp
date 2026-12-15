@@ -1513,6 +1513,13 @@ void page_controls() {
     row("controls.hide_mouse", "controls.hide_mouse.desc", [&](float w) { toggle("input.hide_mouse", true, w); });
 #endif
     row("controls.deadzone", nullptr, [&](float w) { slider("input.deadzone", 5, 50, 24, "%d%%", w); });
+    for (const char* stick : {"invert_l", "invert_r"})  // hle_hid.cpp: invert_sticks
+        row((std::string("controls.") + stick).c_str(), nullptr, [&](float w) {
+            combo(std::string("input.") + stick, "none",
+                  {{"none", tr("controls.invert.none")}, {"x", tr("controls.invert.x")},
+                   {"y", tr("controls.invert.y")}, {"xy", tr("controls.invert.xy")}},
+                  w);
+        });
 #if defined(__ANDROID__)
     // A controller whose X and Y arrive swapped (platform_android_input.cpp: swap_xy).
     row("controls.swap_xy", "controls.swap_xy.desc", [&](float w) { toggle("input.swap_xy", false, w); });

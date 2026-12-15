@@ -125,6 +125,23 @@ std::atomic<uint64_t> g_held_buttons{0}, g_held_from{0}, g_held_until{0};
 // hid_hold_until: buttons held through a frame, renewed each frame by a press that lasts (decorating mode's click).
 std::atomic<uint64_t> g_until_buttons{0}, g_until_frame{0};
 
+// input.invert_l / input.invert_r ("x", "y" or "xy"): the player's own sticks flipped, before any scripted stick.
+void invert_sticks(PadState& p) {
+    static bool lx, ly, rx, ry;
+    static uint64_t gen = ~0ull;
+    if (uint64_t g = config_generation(); g != gen) {
+        gen = g;
+        const std::string l = config_get("input.invert_l", "none"), r = config_get("input.invert_r", "none");
+        lx = l == "x" || l == "xy", ly = l == "y" || l == "xy";
+        rx = r == "x" || r == "xy", ry = r == "y" || r == "xy";
+    }
+    auto flip = [](int32_t& v) { v = -std::max(v, -kStickMax); };  // -32768 would flip past the stick's range
+    if (lx) flip(p.lx);
+    if (ly) flip(p.ly);
+    if (rx) flip(p.rx);
+    if (ry) flip(p.ry);
+}
+
 // Stick directions as buttons, like the hid sysmodule reports them.
 void stick_buttons(PadState& p) {
     constexpr int32_t t = kStickMax / 2;
@@ -155,6 +172,7 @@ PadState read() {
     if (g_frame >= g_held_from && g_frame < g_held_until) p.buttons |= g_held_buttons;
     if (g_frame <= g_until_frame) p.buttons |= g_until_buttons;
     read_pad(p);
+    invert_sticks(p);
     bool stick = false;  // after the pad: the script's stick wins while it holds it; LUp with LLeft is a diagonal
     for (const auto& s : script)
         if ((s.lx || s.ly || s.ry) && g_frame >= s.frame && g_frame < s.frame + 8) {
@@ -175,6 +193,7 @@ bool read_player(uint32_t id, PadState& p) {
         return true;
     }
     if (id >= uint32_t(kMaxPlayers) || !read_player_pad(int(id), p)) return false;
+    invert_sticks(p);
     stick_buttons(p);
     return true;
 }
