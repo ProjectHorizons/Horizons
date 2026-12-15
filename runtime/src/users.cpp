@@ -7,6 +7,7 @@
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <utility>
 
 #include <nx/runtime.h>
 
@@ -223,6 +224,30 @@ void user_opened(uint64_t lo, uint64_t hi) {
     std::lock_guard lk(g_users_mtx);
     g_last = u;
     g_have_last = true;
+}
+
+namespace {
+std::mutex g_switch_mtx;
+UserInfo g_switch;
+}  // namespace
+
+void user_request_switch(uint64_t lo, uint64_t hi) {
+    UserInfo u;
+    if (!user_find(lo, hi, &u)) return;
+    std::lock_guard lk(g_switch_mtx);
+    g_switch = u;
+}
+
+bool user_switch_pending() {
+    std::lock_guard lk(g_switch_mtx);
+    return g_switch.valid();
+}
+
+bool user_take_switch(UserInfo* out) {
+    std::lock_guard lk(g_switch_mtx);
+    if (!g_switch.valid()) return false;
+    *out = std::exchange(g_switch, {});
+    return true;
 }
 
 UserInfo user_last_opened() {

@@ -28,6 +28,10 @@ UserInfo user_boot();
 void user_set_next(uint64_t lo, uint64_t hi);  // the user the next start boots into
 void user_opened(uint64_t lo, uint64_t hi);    // remember it as the last opened user
 UserInfo user_last_opened();                   // else the boot user
+// Play as this user now, without starting the game again: the game takes it at its next frame (acnh/switch_player.cpp)
+void user_request_switch(uint64_t lo, uint64_t hi);
+bool user_switch_pending();
+bool user_take_switch(UserInfo* out);  // the game thread: the user asked for, once
 // The save folder of a user, relative to the data root's "user" folder: "save" for the first user (the one every
 // earlier version used), "save_<uid hex>" for the others.
 std::string user_save_dir(uint64_t lo, uint64_t hi);

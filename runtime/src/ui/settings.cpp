@@ -5,6 +5,7 @@
 // when the screen is narrow or portrait), each setting a row with its name and a short explanation on the left and
 // the control on the right (under them when narrow). Sizes are in design pixels times `scale` (ui.cpp).
 #include "../hle_ldn.h"
+#include "../online_join.h"
 #include "../rustendo.h"
 #include "../online_diag.h"
 #include "../save_unlink.h"
@@ -174,6 +175,7 @@ void page_nav_item() {
 std::string g_toast;
 double g_toast_until = 0;
 bool g_restart_note = false;
+UserInfo g_switch_to;  // "Play now" asks the quit popup to switch to this player instead (users.h)
 void drag_scroll(bool horizontal = false);  // below: a finger dragged over a list scrolls it
 void section(const char* key);
 
@@ -1684,6 +1686,13 @@ void players_section(float bw) {
     if (button(tr("saves.players.add"), bw))
         if (UserInfo u = user_create(); u.valid()) pick(u);
     ImGui::EndDisabled();
+    if (next.lo != now.lo || next.hi != now.hi) {
+        ImGui::SameLine();
+        // The switch goes back to the game's boot scene: not with other players' islands joined
+        ImGui::BeginDisabled(join_busy(online_host(), ldn_net_up()));
+        if (button(tr("saves.players.play_now"), bw)) g_switch_to = next;
+        ImGui::EndDisabled();
+    }
 }
 
 void page_saves() {
@@ -2281,30 +2290,38 @@ bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
             dl->AddText(f, fs, ImVec2(x, std::round(y)), col, msg.c_str(), nullptr, wrap);
         }
     }
-    if (g_quit_confirm) ImGui::OpenPopup("quit");
-    if (g_quit_confirm) {
+    const bool switching = g_switch_to.valid();
+    if (g_quit_confirm || switching) ImGui::OpenPopup("quit");
+    if (g_quit_confirm || switching) {
         const float width = std::max(1.0f, std::min(400.0f * scale, ds.x - 32.0f * scale));
         ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, ds.y));
     }
     if (ImGui::BeginPopupModal("quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
-        ImGui::TextWrapped("%s", tr("common.quit_confirm"));
+        ImGui::TextWrapped("%s", switching ? trf("saves.players.switch_confirm", g_switch_to.nickname).c_str()
+                                           : tr("common.quit_confirm"));
         ImGui::Dummy(ImVec2(0, 8.0f * scale));
         const float yes_w = std::max(90.0f * scale, ImGui::CalcTextSize(tr("common.yes")).x + 24.0f * scale);
         const float no_w = std::max(90.0f * scale, ImGui::CalcTextSize(tr("common.no")).x + 24.0f * scale);
         const float gap = 12.0f * scale;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - yes_w - no_w - gap) * 0.5f));
         if (theme_button(tr("common.yes"), ImVec2(yes_w, 0), true)) {
-            game_clock_save();
-            save_settings();
-            olsc_backup_on_exit();  // as when the window is closed
-            plat::exit_process(0);
+            if (switching) {
+                user_request_switch(g_switch_to.lo, g_switch_to.hi);
+                g_switch_to = {}, ImGui::CloseCurrentPopup();
+                open = false;
+            } else {
+                game_clock_save();
+                save_settings();
+                olsc_backup_on_exit();  // as when the window is closed
+                plat::exit_process(0);
+            }
         }
         ImGui::SameLine(0, gap);
         bool cancel = theme_button(tr("common.no"), ImVec2(no_w, 0));
         ImGui::SetItemDefaultFocus();
         if (cancel || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            g_quit_confirm = false, ImGui::CloseCurrentPopup();
+            g_quit_confirm = false, g_switch_to = {}, ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     if (g_must_quit) ImGui::OpenPopup("must_quit");
