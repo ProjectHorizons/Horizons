@@ -971,6 +971,19 @@ void pane_calculate(CPU& c) {
         return;
     }
     const float ty = std::max(1.0f, 1.0f / k);  // backgrounds cover the whole target, however tall
+    // The circle wipes (WipeCircle, WipeHotel, WipeStudy, WipeTidyingMol, WipeVisitorDemo): the hole P_Circle_*
+    // (2210 across when open, the 16:9 layout's diagonal) carries the bands around it as its children (P_L_* / P_R_*
+    // on its sides, P_T_* / P_B_* above and below), which reach the layout's edges when it closes. Scaled as a whole
+    // on every frame, as the 16:9 wipe covers the layout: the tests below would take the shrinking hole for a
+    // background only while it is large, and the wipe would jump to half its size halfway.
+    if (r != g_panes.end() && !nested && std::strncmp(p->name, "P_Circle_", 9) == 0 &&
+        (has_child(p, "P_L_00") || has_child(p, "P_L_01"))) {
+        const float cover = std::max(kx, ty), want[2] = {cover, cover};
+        follow(p, p->scale, fix.set, fix.base, want);
+        fix.applied[0] = fix.applied[1] = cover;
+        if (k == 1.0f) g_panes.erase(pane);
+        return;
+    }
     // A picture or window that covered the whole 16:9 layout last frame (its global matrix, layout units), under
     // no other such pane: scaled up about its middle to cover the target.
     follow(p, p->scale, fix.set, fix.base, nullptr);
@@ -987,9 +1000,14 @@ void pane_calculate(CPU& c) {
         const float mx = m03 + m00 * cx, my = m13 + m11 * cy;  // its middle in the layout
         // (90%: a background under a pane an animation scales to 0.94 counts as one)
         const float W = r->second.base[0] * 0.45f, H = r->second.base[1] * 0.45f;
-        auto tall_cover = [](float my, float hh, float H) { return my - hh <= -H && my + hh >= H && hh < H * 4; };
-        wide = mx - hw <= -W && mx + hw >= W && hw < W * 4;
-        tall = tall_cover(my, hh, H);
+        // Not too large, by its own size: with the scale written here, a 2272-high one (WipeDevice's P_Base_00, at
+        // 32:9) would be too large every other frame and lose its scale (a flicker).
+        const float hw1 = hw / fix.applied[0], hh1 = hh / fix.applied[1];
+        auto tall_cover = [](float my, float hh, float hh1, float H) {
+            return my - hh <= -H && my + hh >= H && hh1 < H * 4;
+        };
+        wide = mx - hw <= -W && mx + hw >= W && hw1 < W * 4;
+        tall = tall_cover(my, hh, hh1, H);
         // A band only when it is thin and at an edge (the cutscene bars, 342 rows), not a 600-row panel.
         if (wide && !tall && hh > H * 0.7f) wide = false;
         if (tall && !wide && hw > W * 0.7f) tall = false;
@@ -1000,17 +1018,16 @@ void pane_calculate(CPU& c) {
         // as much as the target would be taken for one already that large and given its own scale back, every other
         // frame (a flicker at the sides).
         const float TW = r->second.base[0] * 0.5f * kx, TH = r->second.base[1] * 0.5f * ty;
-        const float hw1 = hw / fix.applied[0], hh1 = hh / fix.applied[1];
         if (full && (kx <= 1.0f || (mx - hw1 <= -TW && mx + hw1 >= TW)) &&
             (ty <= 1.0f || (my - hh1 <= -TH && my + hh1 >= TH)))
             full = false;
-        // A band as tall as the layout on one side (to the middle at most), past its edge (the circle wipe's P_L_00 /
-        // P_R_00, 1019 wide, to 1125 of 960; they meet in the middle when it closes): stretched outward about its
-        // inner edge, so its outer edge passes the target's by as much. The squeeze alone would leave the scene
+        // A band as tall as the layout on one side (to the middle at most), past its edge (two such bands meeting in
+        // the middle, as the circle wipe's did before the circle was scaled as a whole above): stretched outward about
+        // its inner edge, so its outer edge passes the target's by as much. The squeeze alone would leave the scene
         // showing beside it.
         const float cur = fix.base[0] != 0.0f ? p->scale[0] / fix.base[0] : 1.0f;
         const float hw0 = cur > 0.0f ? hw / cur : hw, half = r != g_panes.end() ? r->second.base[0] * 0.5f : 0.0f;
-        if (!full && r != g_panes.end() && !nested && kx > 1.0f && !wide && tall_cover(my, hh, H) && m00 > 0.0f &&
+        if (!full && r != g_panes.end() && !nested && kx > 1.0f && !wide && tall_cover(my, hh, hh1, H) && m00 > 0.0f &&
             hw0 > 1.0f && (mx < 0.0f ? -(mx - hw) : mx + hw) >= half && (mx < 0.0f ? mx + hw : hw - mx) <= half * 0.05f) {
             side = full = true;
             side_f = 1.0f + half * (kx - 1.0f) / (2.0f * hw0);
