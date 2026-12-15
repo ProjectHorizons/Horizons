@@ -882,8 +882,13 @@ void pane_calculate(CPU& c) {
     const bool hud = !root && ((named(p, "N_Pos_00") && named(up, "L_Clock_00")) ||
                                (named(p, "N_InOut_00") && has_child(p, "L_MapMini_00")) ||
                                (named(up, "N_Icon_00") && has_child(up, "L_Tips_00") && p->translate[0] > 0.0f));
+    // Kept on its key by name: the software keyboard's key hint (N_Key in N_BtnCnt, the Swkbd key parts' only one) on
+    // the right column (BS, line break, Enter at x 794), which the game places in the key's corner, at 91%; and
+    // BS's N_KeyT / N_KeyP inside it.
+    auto is_key_hint = [&](const Pane* q) { return q && named(q, "N_Key") && named(q->parent, "N_BtnCnt"); };
+    const bool key_hint = is_key_hint(p) || is_key_hint(up);
     // Plain panes (nn::ui2d::Pane, and the game's own null pane class): groups that may sit at a screen edge.
-    const bool group = !root && (vptr == kNullVtable || vptr == kGameNullVtable || hud);
+    const bool group = !root && !key_hint && (vptr == kNullVtable || vptr == kGameNullVtable || hud);
     static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to look at
     if ((!root && !picture && !group) || (k == 1.0f && !touched.load(std::memory_order_relaxed))) return;
     touched = true;
