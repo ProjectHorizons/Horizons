@@ -142,6 +142,7 @@ void temporal_update();          // each present: the settings screen's anti-ali
 // The tonemap reads temporal AA's picture-sized output in place of the smaller scene (sampled_view, nvn_sets.cpp's
 // render scales): `img` itself, or what stands in for it this draw; temporal_tonemap_done after the tonemap's draw.
 GpuImage* temporal_sample_redirect(GpuImage* img);
+GpuImage* sampled_depth_redirect(GpuImage* img);  // nvn_draw.cpp: the copy a draw samples of the depth it tests
 void temporal_tonemap_done();
 VkInstance vk_instance();
 // Temporal AA's object motion vectors (nvn_temporal.cpp, nvn_spirv_motion.cpp): with temporal AA on, every draw gets

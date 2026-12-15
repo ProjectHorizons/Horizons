@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <tuple>
 #include <cstring>
 #include <map>
 #include <set>
@@ -918,6 +919,86 @@ bool shadow_target(const Targets& t) {
     return d && uw_shadow_map(*d);
 }
 
+// A draw that samples the depth image it has bound without writing it (a floor light's beam, fs f7533324, fading
+// where it meets the scene) has it attached and sampled at once. Vulkan leaves that undefined outside a read-only
+// depth layout, and NVIDIA's driver samples it as compressed tiles: the beam is cut in blocks. The draw samples a copy
+// of the depth taken right before it instead (sampled_depth_redirect).
+struct DepthCopy {
+    GpuImage img;
+    VkImage from = VK_NULL_HANDLE;
+    uint64_t writes = 0, frame = 0;  // g_depth_writes and the present when copied
+};
+// shortcut: one copy per size and format, kept for the session (none freed while the GPU may read it); a resize
+// leaves the old one behind.
+std::map<std::tuple<uint32_t, uint32_t, VkFormat>, DepthCopy> g_depth_copies;
+uint64_t g_depth_writes = 0;  // draws that wrote a depth target (replay thread; clears are not, the copy is per frame)
+thread_local GpuImage* t_sampled_depth = nullptr;  // during build_sets: sampled as t_depth_copy
+thread_local GpuImage* t_depth_copy = nullptr;
+
+GpuImage* sampled_bound_depth(const Targets& tt) {
+    GpuImage* d = tt.depth && !(*g_state).depth.depth_write ? image_of(tt.depth) : nullptr;
+    if (d)
+        for (const ResolvedTexture& r : (*g_textures).resolved)
+            if (r.texture && image_of(r.texture) == d) return d;
+    return nullptr;
+}
+
+GpuImage* depth_copy(VkCommandBuffer cb, GpuImage& depth) {
+    DepthCopy& c = g_depth_copies[{depth.width, depth.height, depth.format}];
+    if (!c.img.image) {
+        VkDevice d = vk_device();
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.flags = depth.mutable_format ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0;
+        ci.imageType = VK_IMAGE_TYPE_2D, ci.format = depth.format, ci.extent = {depth.width, depth.height, 1};
+        ci.mipLevels = 1, ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT, ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        VkMemoryRequirements req{};
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        bool ok = p_vkCreateImage(d, &ci, nullptr, &c.img.image) == VK_SUCCESS;
+        if (ok) {
+            p_vkGetImageMemoryRequirements(d, c.img.image, &req);
+            ai.allocationSize = req.size;
+            ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            ok = p_vkAllocateMemory(d, &ai, nullptr, &c.img.memory) == VK_SUCCESS;
+        }
+        if (ok) {
+            p_vkBindImageMemory(d, c.img.image, c.img.memory, 0);
+            vi.image = c.img.image, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = depth.format;
+            vi.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            ok = p_vkCreateImageView(d, &vi, nullptr, &c.img.view) == VK_SUCCESS;
+        }
+        if (!ok) {
+            if (c.img.view) p_vkDestroyImageView(d, c.img.view, nullptr);
+            if (c.img.image) p_vkDestroyImage(d, c.img.image, nullptr);
+            if (c.img.memory) p_vkFreeMemory(d, c.img.memory, nullptr);
+            g_depth_copies.erase({depth.width, depth.height, depth.format});
+            static bool logged = false;
+            if (!logged) logged = true, log("nvn: no image to copy a sampled depth target into: sampled as bound");
+            return nullptr;
+        }
+        GpuImage& g = c.img;
+        g.format = depth.format, g.aspect = depth.aspect, g.width = depth.width, g.height = depth.height;
+        g.swizzle = depth.swizzle, g.nvn_format = depth.nvn_format, g.mutable_format = depth.mutable_format;
+        g.uw = depth.uw, g.sx = depth.sx, g.sy = depth.sy;
+        log("nvn: a draw samples the depth it tests: drawn with a copy (%ux%u)", depth.width, depth.height);
+    }
+    if (c.from == depth.image && c.writes == g_depth_writes && c.frame == g_replay_presents) return &c.img;
+    if (*g_rendering) draw_end_rendering(cb, 5);
+    const VkImageLayout was = depth.layout;
+    transition(cb, depth, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    transition(cb, c.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageCopy r{};
+    r.srcSubresource = r.dstSubresource = {depth.aspect, 0, 0, 1};
+    r.extent = {depth.width, depth.height, 1};
+    p_vkCmdCopyImage(cb, depth.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, c.img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                     1, &r);
+    transition(cb, depth, was == VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_GENERAL : was);
+    transition(cb, c.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    c.from = depth.image, c.writes = g_depth_writes, c.frame = g_replay_presents;
+    return &c.img;
+}
+
 bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, const Cmd& c) {
     (*g_stats).total++;
     if ((*g_state).rasterizer_discard || !(*g_state).render_enable) return false;  // nothing reaches the targets
@@ -1171,7 +1252,13 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         draw_end_rendering(cb, 1);
     }
 
+    if (GpuImage* sampled = sampled_bound_depth(tt)) {
+        if (worker_bail("sampled depth target")) return false;
+        if (GpuImage* copy = depth_copy(cb, *sampled)) t_sampled_depth = sampled, t_depth_copy = copy;
+    }
+    if (tt.depth && (*g_state).depth.depth_write) g_depth_writes++;
     build_sets(cb, *shaders, layout);
+    t_sampled_depth = t_depth_copy = nullptr;
     if ((*t_bail)) return false;
     draw_part(1);
     // Vertex and index data before the pass begins: a range a dispatch of this submit wrote may need a GPU copy
@@ -1456,6 +1543,8 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
 }
 
 }  // namespace
+
+GpuImage* sampled_depth_redirect(GpuImage* img) { return img && img == t_sampled_depth ? t_depth_copy : img; }
 
 void draw_end_submit() {  // after the submit's fence: compute results to guest memory, debug snapshots
     debug_snapshots_write();
