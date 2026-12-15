@@ -270,6 +270,28 @@ struct SoftwareKeyboardMgr {
 };
 static_assert(offsetof(SoftwareKeyboardMgr, data) == 0x28);
 
+// The software keyboard's USB keyboard input, read each frame by main+31e65e0 (through nn::hid::GetKeyboardState)
+struct SoftwareKeyboardKeys {
+    uint8_t _unk_0[0x16db];
+    // Set by the keyboard layout's opening state once the keyboard is in (main+3220ea0), clear while it is closed or
+    // closing (runtime trace): main+31e65e0 turns keys into the text entry's events only while it is set.
+    bool text_entry;
+};
+static_assert(offsetof(SoftwareKeyboardKeys, text_entry) == 0x16db);
+
+struct SoftwareKeyboardLayout {
+    uint8_t _unk_0[0x17f8];
+    SoftwareKeyboardKeys* keys;  // main+3202ac0
+};
+static_assert(offsetof(SoftwareKeyboardLayout, keys) == 0x17f8);
+
+// [main+5255a60] (main+3220ea0, main+31e74e0)
+struct SoftwareKeyboardLayoutMgr {
+    uint8_t _unk_0[0x20];
+    SoftwareKeyboardLayout* layout;
+};
+static_assert(offsetof(SoftwareKeyboardLayoutMgr, layout) == 0x20);
+
 // The online session (State_7101C41828). The values below were read on a host and a visitor (two instances, 3.0.3).
 struct NetSessionManager {
     uint8_t _unk_0[0x380];
