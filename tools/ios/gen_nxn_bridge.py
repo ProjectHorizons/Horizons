@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 # The bridge from the recompiled game's NVN calls (guest registers in a CPU) to nxnative's NVN implementations (native
 # C functions, third_party/nxnative/dm/gfx/nvn/hle_nvn.c). Reads every NVN(...) / NVN_NOPROTO(...) definition there and
-# writes runtime/src/mtl/nxn_bridge_gen.inc: per function, an HLE that passes the guest's argument registers to it in
+# writes nxn_bridge_gen.inc: per function, an HLE that passes the guest's argument registers to it in
 # AAPCS64 order (integers and pointers from x0.., float and double from v0..) and puts its result back.
-# Usage: python tools/ios/gen_nxn_bridge.py   (from the repository root; the output is committed)
+# Usage: python tools/ios/gen_nxn_bridge.py <out .inc>   (CMakeLists.txt runs it at build time, into the build folder)
 import os
 import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(ROOT, 'third_party/nxnative/dm/gfx/nvn/hle_nvn.c')
-OUT = os.path.join(ROOT, 'runtime/src/mtl/nxn_bridge_gen.inc')
 
 # 64-bit integer types; every other integer type (int, uint32_t, the NVN enums and flags) is 32 bits.
 WIDE = {'size_t', 'ptrdiff_t', 'uint64_t', 'int64_t', 'intptr_t', 'uintptr_t', 'NVNbufferAddress', 'NVNtextureHandle',
@@ -57,7 +56,7 @@ def param_type(p):
     return re.sub(r'\s*\b\w+\s*$', '', p).strip() or p
 
 
-def main():
+def main(out):
     src = open(SRC, encoding='utf-8').read()
     defs = []
     for m in re.finditer(r'^NVN(?:_NOPROTO)?\(\s*(\w+)\s*,', src, re.M):
@@ -121,9 +120,12 @@ def main():
     for name in table:
         lines.append(f'    {{"{name}", b_{name}}},')
     lines.append('};')
-    open(OUT, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
-    print(f'{len(table)} bridged, {len(seen) - len(table)} left out -> {os.path.relpath(OUT, ROOT)}')
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    open(out, 'w', encoding='utf-8', newline='\n').write('\n'.join(lines) + '\n')
+    print(f'{len(table)} bridged, {len(seen) - len(table)} left out -> {out}')
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    if len(sys.argv) != 2:
+        sys.exit('usage: gen_nxn_bridge.py <out .inc>')
+    sys.exit(main(sys.argv[1]))

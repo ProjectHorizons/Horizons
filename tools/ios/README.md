@@ -8,7 +8,7 @@ comes from your own copy, prepared on your computer like the desktop game folder
 saves load, Luau mods run (their screens and phone apps included). `nx.log` in the app's folder (Files app) says what
 happened.
 
-Needs: an iPhone or iPad with 8 GB of memory (iPhone 15 Pro or newer; A17 Pro / M1 or newer) on iOS 16+ and a
+Needs: an iPhone or iPad with 8 GB of memory (iPhone 15 Pro or newer; A17 Pro / M1 or newer) on iOS 26+ and a
 computer with the prepared game folder. The touch controls are drawn over the picture (`touch_layout.cpp`, as on
 Android); a paired controller works too.
 

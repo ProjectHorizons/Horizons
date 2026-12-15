@@ -4,7 +4,8 @@
 //
 // nxnative's NVN functions are native C functions; the recompiled game calls procs with its registers in a CPU. Each
 // proc the game asks for (nvnBootstrapLoader, nvnDeviceGetProcAddress) is a thunk to a generated bridge
-// (nxn_bridge_gen.inc, tools/ios/gen_nxn_bridge.py) that passes the argument registers on and puts the result back.
+// (nxn_bridge_gen.inc, made at build time by tools/ios/gen_nxn_bridge.py) that passes the argument registers on and
+// puts the result back.
 //
 // Its data, beside the game in the app's Documents (metal/): the iOS shader library of its translation chain
 // (b-<chain>.img, 25,014 metallibs for ACNH 3.0.3) and the game's tables (dm/shader_map.tsv, cb_extent.tsv, ...).

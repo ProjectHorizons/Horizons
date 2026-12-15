@@ -796,10 +796,19 @@ elseif(APPLE)
             COMMENT "nxnative's Metal shaders for iphoneos")
         add_custom_target(nxn_msl DEPENDS ${NXN_GEN}/host_msl_gen.h)
         add_dependencies(acnh nxn_msl)
+        # The register bridge to nxnative's NVN functions (nxn_bridge.cpp includes it), made from hle_nvn.c
+        set(NXN_BRIDGE_GEN ${CMAKE_BINARY_DIR}/nxn_bridge/nxn_bridge_gen.inc)
+        add_custom_command(OUTPUT ${NXN_BRIDGE_GEN}
+            COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/ios/gen_nxn_bridge.py ${NXN_BRIDGE_GEN}
+            DEPENDS ${NXN}/gfx/nvn/hle_nvn.c ${CMAKE_SOURCE_DIR}/tools/ios/gen_nxn_bridge.py
+            COMMENT "nxnative's NVN register bridge")
+        set_source_files_properties(runtime/src/mtl/nxn_bridge.cpp PROPERTIES
+            INCLUDE_DIRECTORIES "${CMAKE_BINARY_DIR}/nxn_bridge" OBJECT_DEPENDS ${NXN_BRIDGE_GEN})
         set_source_files_properties(${NXN_SOURCES} PROPERTIES
             COMPILE_OPTIONS "-w;-fobjc-arc;-fno-lto"
             INCLUDE_DIRECTORIES "${NXN}/gfx/nvn/include;${CMAKE_SOURCE_DIR}/third_party/nxnative/gen;${NXN_GEN}")
-        target_sources(acnh PRIVATE ${NXN_SOURCES} runtime/src/mtl/nxn_host.c runtime/src/mtl/nxn_bridge.cpp runtime/src/mtl/ios_overlay.mm)
+        target_sources(acnh PRIVATE ${NXN_SOURCES} runtime/src/mtl/nxn_host.c runtime/src/mtl/nxn_bridge.cpp runtime/src/mtl/ios_overlay.mm
+                    ${NXN_BRIDGE_GEN})
         # The settings screen over the Metal picture: ImGui's Metal backend (ui/ui_metal.mm), when ImGui is there
         if(EXISTS "${NX_IMGUI_DIR}/backends/imgui_impl_metal.mm")
             target_sources(acnh PRIVATE runtime/src/ui/ui_metal.mm ${NX_IMGUI_DIR}/backends/imgui_impl_metal.mm)
