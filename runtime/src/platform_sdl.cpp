@@ -273,8 +273,9 @@ PadState g_players[kMaxPlayers];        // players 2..: their last sample, under
 bool g_player_on[kMaxPlayers] = {};
 }  // namespace
 
-// Every controller is open, and each one that joins holds a player (pad_choice.h).
-static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPlayers]) {
+// Every controller is open, and each one that joins holds a player (pad_choice.h). `any`: every player's controller as
+// it is, the press that joins included (the settings screen and the last device go by any of them).
+static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPlayers], PadState& any) {
     static std::vector<SDL_Gamepad*> open;  // in SDL's order
     struct Refused {
         uint64_t next = 0, wait = 250'000'000;  // when it is tried again, and the time after that
@@ -344,6 +345,9 @@ static void sample_gamepads(const InputOptions& opt, PadState (&players)[kMaxPla
             if (pads[i].id == slots.player(k)) {
                 pad = open[i];
                 if (!slots.withheld(k)) players[k] = states[i];
+                any.buttons |= states[i].buttons;
+                for (auto axis : {&PadState::lx, &PadState::ly, &PadState::rx, &PadState::ry})
+                    if (!(any.*axis)) any.*axis = states[i].*axis;
             }
         if (pad && pad != g_pads[k]) {
             SDL_SetGamepadPlayerIndex(pad, k);  // the player lights, on controllers that have them
@@ -362,13 +366,13 @@ static std::atomic<nx::InputDevice> g_last_device{nx::InputDevice::None};
 
 static void sample_input() {
     const InputOptions& opt = input_options();
-    PadState players[kMaxPlayers];
-    sample_gamepads(opt, players);
+    PadState players[kMaxPlayers], any;
+    sample_gamepads(opt, players, any);
     uint64_t pads_held = 0;
     for (const PadState& q : players) pads_held |= pad_held(q);
-    PadState& p = players[0];  // player 1: its controller, the keyboard and the settings screen
-    const uint64_t pad_buttons = p.buttons;  // the controller's alone, for the last device
-    const bool pad_stick = p.lx || p.ly || p.rx || p.ry;
+    PadState& p = players[0];  // player 1: its controller and the keyboard
+    const uint64_t pad_buttons = any.buttons;  // the controllers' alone, for the last device
+    const bool pad_stick = any.lx || any.ly || any.rx || any.ry;
     bool bound_key = false;
     // Keyboard: the bindings from config.ini (defaults laid out for ACNH: WASD left stick, IJKL camera, arrows
     // D-pad, Space A, Shift B, X X, F Y, Q/E L/R, Z/C ZL/ZR, Enter +, Esc -).
@@ -439,7 +443,7 @@ static void sample_input() {
     // The settings screen takes the input while it is open (and watches for its Minus + Plus combo).
     ui_keys &= ~p.buttons;
     p.buttons |= ui_keys;
-    bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly, ui_keys);
+    bool ui = nx::ui::ui_pad(p.buttons | any.buttons, p.lx ? p.lx : any.lx, p.ly ? p.ly : any.ly, ui_keys);
     p.buttons = nx::ui::ui_filter_game_buttons(p.buttons, ui);
     if (ui) {
         for (PadState& q : players) q = PadState{};
@@ -540,12 +544,13 @@ std::string controller_kind() {
     }
 }
 
-void rumble(float low_freq, float high_freq, uint32_t duration_ms) {
+void rumble(float low_freq, float high_freq, uint32_t duration_ms, int player) {
+    if (player < 0 || player >= kMaxPlayers) return;
     uint16_t low16 = static_cast<uint16_t>(std::clamp(low_freq, 0.0f, 1.0f) * 65535.0f);
     uint16_t high16 = static_cast<uint16_t>(std::clamp(high_freq, 0.0f, 1.0f) * 65535.0f);
     std::lock_guard lk(g_main_lock);
-    g_main_work.push_back([low16, high16, duration_ms] {
-        if (g_gamepad) SDL_RumbleGamepad(g_gamepad, low16, high16, duration_ms);
+    g_main_work.push_back([low16, high16, duration_ms, player] {
+        if (SDL_Gamepad* pad = player ? g_pads[player] : g_gamepad) SDL_RumbleGamepad(pad, low16, high16, duration_ms);
     });
 }
 

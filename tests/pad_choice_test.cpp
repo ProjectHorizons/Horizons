@@ -104,6 +104,15 @@ void copies() {  // the copy of one that holds a player, or of one earlier in SD
     EXPECT(h.slots.player(0) == 1 && h.slots.player(1) == 0);
     h.tap(2);  // a press of its own still joins: two players who pressed at once lose only that press
     EXPECT(h.slots.player(1) == 2);
+
+    Host busy;  // player 1 pressing another button at the same moment is no copy's
+    busy.connect({{1}, {2}});
+    busy.tap(1);
+    busy.pad(1).buttons = kA;
+    busy.run(10);
+    busy.pad(2).buttons = kB;
+    busy.run(80);
+    EXPECT(busy.slots.player(1) == 2);
 }
 
 void removed() {  // a player's controller gone frees its player; the others keep theirs

@@ -11,9 +11,9 @@ namespace nx::plat {
 //
 // - Buttons already down when a controller connects do not count until they are pressed again.
 // - One that gives no input (a receiver, an interface of the controller that stays silent) never joins.
-// - Two that react to the same press, within kTogether of each other, are copies of one controller (the real one and
+// - Two that press the same button within kTogether of each other are copies of one controller (the real one and
 //   DS4Windows' virtual one, say): a press that one which holds a player, or one earlier in SDL's list, made too does
-//   not join. A press of its own still does, so two players pressing at once lose only that press.
+//   not join. A press of its own still does, so two players pressing the same button at once lose only that press.
 class PadSlots {
 public:
     static constexpr int kPlayers = 4;  // kMaxPlayers (platform.h)
@@ -29,9 +29,10 @@ public:
         for (const Pad& p : pads) {
             const auto old = find(p.id);
             Known k = old != known_.end() ? *old : Known{p.id, p.buttons};
-            if (p.buttons & ~k.down) {
-                k.pressed = now_ms, k.any = true;
-                if (slot(p.id) < 0 && !k.waits) k.waits = true, k.since = now_ms;
+            if (const uint64_t pressed = p.buttons & ~k.down) {
+                for (int b = 0; b < 64; b++)
+                    if (pressed >> b & 1) k.at[b] = now_ms;
+                if (slot(p.id) < 0 && !k.waits) k.waits = true, k.since = now_ms, k.joins = pressed;
             }
             k.down = p.buttons;
             known.push_back(k);
@@ -42,10 +43,15 @@ public:
         for (auto k = known_.begin(); k != known_.end(); ++k) {
             if (!k->waits || now_ms - k->since <= kTogether) continue;
             k->waits = false;
+            auto together = [&](const Known& o) {  // o pressed one of the joining buttons within kTogether of k
+                for (int b = 0; b < 64; b++)
+                    if (k->joins >> b & 1 && o.at[b] && o.at[b] + kTogether >= k->since && o.at[b] <= k->since + kTogether)
+                        return true;
+                return false;
+            };
             bool copy = false;
             for (auto o = known_.begin(); o != known_.end(); ++o)
-                copy |= o != k && o->any && (slot(o->id) >= 0 || o < k) && o->pressed + kTogether >= k->since &&
-                        o->pressed <= k->since + kTogether;
+                copy |= o != k && (slot(o->id) >= 0 || o < k) && together(*o);
             const int s = slot(0);  // the first free player
             if (copy || s < 0) continue;
             slots_[s] = k->id, joining_[s] = true;
@@ -65,10 +71,10 @@ private:
     static constexpr uint64_t kTogether = 50;  // ms
     struct Known {
         uint32_t id = 0;
-        uint64_t down = 0, pressed = 0;  // what is down, when something was last pressed
-        bool any = false;                // something was pressed
-        bool waits = false;              // a press at `since` that may join, once kTogether shows it is no copy's
-        uint64_t since = 0;
+        uint64_t down = 0;    // what is down
+        uint64_t at[64] = {};  // when each button was last pressed, 0: never
+        bool waits = false;    // a press of `joins` at `since` that may join, once kTogether shows it is no copy's
+        uint64_t since = 0, joins = 0;
     };
 
     std::vector<Known>::iterator find(uint32_t id) {

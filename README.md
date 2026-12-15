@@ -53,7 +53,7 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
   wider aspect ratios (16:10, 21:9, 32:9, phone ratios), FSR 1, and on Windows FSR 3.1/4 and DLSS (DLAA).
 - **In-game settings screen** (F1, or Minus + Plus on a controller) in 12 languages.
 - **Controllers** (anything SDL3 recognises), remappable keyboard, the mouse as the touch screen, and **Party Play**
-  (up to four controllers) on macOS and Linux.
+  (up to four controllers) on Windows, macOS and Linux.
 - **Saves:** import from JKSV, Checkpoint, yuzu and its forks, Ryujinx/Ryubing, Project Dodo or another Project
   Horizons; export for JKSV and Checkpoint; automatic backups and save profiles.
 - **Mods:** RomFS (LayeredFS) mods, NookKit JSON patch mods and Luau script mods ([modkit](modkit/README.md)),

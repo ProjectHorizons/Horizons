@@ -1,5 +1,5 @@
 // nn::hid at the API level: the Npad states come from the platform (player 1: its controller + keyboard + mouse; players
-// 2-4: one more controller each where the host has them, not on Android). Vibration goes to player 1's controller.
+// 2-4: one more controller each where the host has them, not on Android). Vibration goes to each player's controller.
 #include <chrono>
 #include <cctype>
 #include <atomic>
@@ -384,10 +384,12 @@ void BindNpadStyleSetUpdateEvent(CPU& c) {  // (const u32& id, SystemEventType*,
     log("hid: style set event bound for id %#x, signalled", id);
 }
 
+// The game asks for each player's and hands them to its VibrationTarget, whose values come back with them
+// (SendVibrationValue, svc_hid.cpp): type 1, the player in byte 1, the device (0) in byte 2.
 void GetVibrationDeviceHandles(CPU& c) {
     uint32_t id = c.x[2] ? ld<uint32_t>(c.x[2]) : 0;
-    if (id == 0 && c.x[0] && int32_t(c.x[1]) > 0) {
-        st<uint32_t>(c.x[0], 1);
+    if (id < uint32_t(kMaxPlayers) && c.x[0] && int32_t(c.x[1]) > 0) {
+        st<uint32_t>(c.x[0], 1 | id << 8);
         c.x[0] = 1;
         return;
     }
@@ -402,11 +404,12 @@ void GetVibrationDeviceInfo(CPU& c) {
 void SendVibrationValue(CPU& c) {
     if (config_get_bool("input.rumble", true) && c.x[1]) {
         const auto* v = as<VibrationValue>(c.x[1]);
+        const int player = c.x[0] ? int(ld<uint32_t>(c.x[0]) >> 8 & 0xff) : 0;
         float amp_low = v->amplitude_low, amp_high = v->amplitude_high;
         if (amp_low > 0.001f || amp_high > 0.001f) {
-            plat::rumble(amp_low, amp_high, 60);
+            plat::rumble(amp_low, amp_high, 60, player);
         } else {
-            plat::rumble(0.0f, 0.0f, 0);
+            plat::rumble(0.0f, 0.0f, 0, player);
         }
     }
     c.x[0] = 0;
