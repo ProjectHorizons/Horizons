@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- A framework's Info.plist in the iOS app (package_ipa.sh's test library; add_game.py holds the same for the game's) -->
+<!-- A framework's Info.plist in the iOS app (add_game.py holds the same for the game's) -->
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key><string>en</string>

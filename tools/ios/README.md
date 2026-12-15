@@ -52,6 +52,10 @@ The Metal backend (`[video] backend = metal`, `runtime/src/mtl/nxn_bridge.cpp`) 
 and the tables in `metal/dm/`, made from your own copy like the rest: keep them to yourself); its own settings go in
 `metal/dm/env.txt`, one `KEY=VALUE` a line.
 
+Making `metal/` needs a Mac with Xcode (nxnative's shader translation runs Apple's Metal compiler), so it can't be made
+on Windows or Linux. Without it, leave `[video] backend` unset: the player then draws through Vulkan on MoltenVK, which
+works but is slower than the Metal backend.
+
 ## How it differs from the desktop player
 
 - Memory (`runtime/src/memory.cpp`, `nx/cpu.h`, `nx/runtime.h`): an app signed with a free Apple ID has only a
