@@ -56,6 +56,58 @@ Making `metal/` needs a Mac with Xcode (nxnative's shader translation runs Apple
 on Windows or Linux. Without it, leave `[video] backend` unset: the player then draws through Vulkan on MoltenVK, which
 works but is slower than the Metal backend.
 
+### Making `metal/` on a Mac
+
+`metal/` is what nxnative's own build of the game puts in its IPA for the graphics: the shader library and its tables.
+So on the Mac, build Animal Crossing once with nxnative and take those two things out of its IPA.
+
+Needs: a Mac with Apple silicon, macOS 26.6 or newer, Xcode 27.2 with its iOS platform (Xcode > Settings >
+Components), Homebrew and an arm64 Python 3.12 or newer; your game as `.nsp`/`.xci` files (the base game and the 3.0.3
+update, the version the player runs) and your `prod.keys`.
+
+1. **nxnative at the commit the player has.** The player loads only the shader library of its own translation chain
+   (`b-<chain>`, from `third_party/nxnative/dm/gfx/nvn/dmsh_chain.h`), so use the commit in
+   `third_party/nxnative/UPSTREAM_COMMIT`, not nxnative's latest:
+
+   ```
+   sudo xcode-select -s /Applications/Xcode.app
+   xcodebuild -downloadComponent MetalToolchain
+   git clone https://github.com/seedds/nxnative.git && cd nxnative
+   git checkout <the commit in third_party/nxnative/UPSTREAM_COMMIT>
+   brew install xcodegen zstd glslang
+   python3 -m pip install lz4 "capstone>=5,<6" fonttools nsz zbic "backports.zstd; python_version < '3.14'"
+   ```
+
+   nxnative's `README.md` at that commit has the same steps, if any of them changes.
+
+2. **Build the game's IPA.** `--romfs separate` leaves the game files out, as `metal/` doesn't need them:
+
+   ```
+   python3 scripts/build_ipa_from_nsp.py <folder with the game's .nsp files> -k <path of prod.keys> --romfs separate
+   ```
+
+   The first build takes 30 to 60 minutes (the shaders are translated and compiled) and needs about twice the game's
+   size plus 10 GB of free disk space. The IPA is saved in the game's folder.
+
+3. **Take `metal/` out of it.** In the IPA's app (`Payload/<name>.app`), `msl/b-<chain>.img` is the shader library and
+   `dm/` holds its tables (`shader_map.tsv`, `c1_full.tsv`, `cb_extent.tsv`, ...):
+
+   ```
+   mkdir ipa && cd ipa && unzip -q "<the IPA>"
+   mkdir -p metal && cp Payload/*.app/msl/b-*.img metal/ && cp -R Payload/*.app/dm metal/
+   ```
+
+   Check that the `.img`'s name is `b-` followed by the `DMSH_CHAIN` value of `dmsh_chain.h` above. If it is not, step 1
+   used another nxnative commit.
+
+4. **Onto the phone.** Copy this `metal` folder into the app's folder (Files app > On My iPhone > Horizons), beside
+   `romfs`, and set `[video] backend = metal` in `config.ini`. `nx.log` then says
+   "metal: graphics through nxnative's NVN -> Metal layer". Settings for nxnative (`KEY=VALUE` a line) go in
+   `metal/env.txt`.
+
+`metal/` is made from your own copy of the game, like the game library: keep it to yourself. Make it again when a new
+version of the player comes with another nxnative commit.
+
 ## How it differs from the desktop player
 
 - Memory (`runtime/src/memory.cpp`, `nx/cpu.h`, `nx/runtime.h`): an app signed with a free Apple ID has only a
