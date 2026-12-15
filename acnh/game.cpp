@@ -20,6 +20,9 @@ void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 void font_swap_install(uint64_t main);         // font_swap.cpp
 void online_install(uint64_t main);            // online.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
+namespace nvn {
+void uw_install(uint64_t main);  // nvn_ultrawide.cpp
+}
 
 const game::Info game::kInfo = {"acnh", "Animal Crossing: New Horizons", 0x01006F8002326000ull};
 
@@ -106,6 +109,8 @@ void game::after_init() {
     else log("acnh: main is not 3.0.3's: joining and opening the gate from Discord are off");
     if (b) audio_mute_install(main_base());
     else log("acnh: main is not 3.0.3's: muting music, effects or dialog is off");
+    if (b) nvn::uw_install(main_base());
+    else log("acnh: main is not 3.0.3's: clips moved past the 16:9 picture stay empty");
     mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
 

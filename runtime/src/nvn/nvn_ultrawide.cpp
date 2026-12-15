@@ -23,6 +23,7 @@
 
 #include "acnh_types.h"
 #include "kernel.h"
+#include "mods.h"
 #include "platform.h"
 
 namespace nx::nvn {
@@ -1085,6 +1086,50 @@ void pane_calculate(CPU& c) {
 }
 }  // namespace
 NX_HOOK(0x27d4c0, pane_calculate);
+
+// ---- clips past the 16:9 picture -----------------------------------------------------------------------------------
+// The layout framework's ScissorPane (vtable main+4a75350; its Draw, main+3a30844) clips its children to its rectangle
+// in the target's pixels, clamped to the 1920x1080 picture, and draws none of them when that leaves nothing. A group
+// the edge test above moved takes its clips along, past the picture's edge at the widest aspects (MapMini's
+// N_Scissor_00 at 32:9: from 2.5:1 on, the minimap without its map). Such a clip, entirely outside the 16:9 layout,
+// draws as the ScissorPane does with no scissor state: through the base Pane::Draw (main+27e140), unclipped. Clips the
+// game itself places outside the picture (the phone's other pages) still draw nothing. A detour: no hooks.txt entry.
+namespace {
+constexpr uint64_t kScissorDraw = 0x3a30844, kPaneDraw = 0x27e140;
+
+void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
+    const auto* p = as<Pane>(c.x[0]);
+    bool past = false;
+    if (g_wanted_k.load(std::memory_order_relaxed) != 1.0f) {
+        std::lock_guard lk(g_pane_lock);
+        const Pane* top = nullptr;
+        bool moved = false;
+        int depth = 0;
+        for (const Pane* a = p->parent; a && depth < 32; a = a->parent, depth++) {
+            if (!a->parent) top = a;
+            else if (auto q = g_panes.find(uint64_t(a)); q != g_panes.end() && (q->second.tset[0] | q->second.tset[1]))
+                moved = true;
+        }
+        const auto r = moved && top ? g_panes.find(uint64_t(top)) : g_panes.end();
+        if (r != g_panes.end()) {
+            const float W = r->second.base[0] * 0.5f, H = r->second.base[1] * 0.5f;
+            const float hw = std::fabs(p->size[0] * p->global_matrix[0][0]) * 0.5f;
+            const float hh = std::fabs(p->size[1] * p->global_matrix[1][1]) * 0.5f;
+            const int bx = p->base_position & 3, by = p->base_position >> 2 & 3;  // its middle, as that Draw takes it
+            const float mx = p->global_matrix[0][3] + (bx == 1 ? hw : bx == 2 ? -hw : 0.0f);
+            const float my = p->global_matrix[1][3] + (by == 1 ? -hh : by == 2 ? hh : 0.0f);
+            past = mx - hw >= W || mx + hw <= -W || my - hh >= H || my + hh <= -H;
+        }
+    }
+    if (past) call(c, kModuleBase + kPaneDraw);
+    else call_past_detour(c, address, original);
+}
+}  // namespace
+
+void uw_install(uint64_t main) {
+    if (!set_detour(main + kScissorDraw, scissor_draw, 0))
+        log("ultrawide: no ScissorPane draw at main+%llx", (unsigned long long)kScissorDraw);
+}
 
 PerThread<UwTarget> g_uw;
 
