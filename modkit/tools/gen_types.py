@@ -163,6 +163,76 @@ FOUND = {
     "FieldItemCells": {"virtuals": {"grid": "0x0 FieldItemGrid*()"}},
     "FieldItemGrid": {"fields": {"save": "0x8 ptr"},
                       "virtuals": {"width": "0x18 u32()", "height": "0x20 u32()", "offset": "0x28 u64(s32 x, s32 z)"}},
+    # The ground: grids of cells from the field's origin. walk is where actors can go, a room's floor and stairs stamped
+    # in it (RoomState.stampGround); terrain is what furniture is checked against (0x87bf30)
+    # findModel: a model's ground, <name>.pbc, when the stage has loaded it (0x847800; the first argument is not read)
+    "GroundMgr": {"instance": 0x4bfae30, "size": 0x11f0,
+                  "fields": {"terrain": "0x90 GroundGrid*", "walk": "0xa8 GroundGrid*"},
+                  "functions": {"findModel": "0x847800 GroundModel*(ptr unused, SafeString* name)"}},
+    # setAttribute: each corner of the area's cells; setHeight: all heights of them. flags: one per cell, no furniture
+    # where bit 2 is set (0x87bf30). stamp: a model's cells from at (turned by angle, 0 90 180 or 270; heights raised by
+    # lift) into these, and its cells into area; false when it does not fit. Corners of attribute 7, 11 or 15 are left
+    # as they were, 13 become the room's floor and 14 its landing; with block, flag 0x80 on cells with no corner of 7
+    # (0x86cca0). refresh: the flags of the cells in and around area, after a stamp (0x86e9e0). stepHeight: corners this
+    # far apart in height or more make an edge (0x86e9e0). upper: a second layer of cells, used where its corners are not
+    # 7 (0x86e9e0); emptied to height -500, attribute 7 with the first (0x861ef0)
+    "GroundGrid": {"fields": {"stepHeight": "0x30 f32", "width": "0x38 u32", "depth": "0x3c u32", "count": "0x48 u32",
+                              "cells": "0x50 GroundCell*", "upperCount": "0x58 u32", "upper": "0x60 GroundCell*",
+                              "flagCount": "0x68 u32", "flags": "0x70 u32*"},
+                   "methods": {"setAttribute": "0x8748a0 void(ItemArea* area, u8 attribute)",
+                               "setHeight": "0x8747f0 void(ItemArea* area, f32 height)",
+                               "stamp": "0x86cca0 bool(GroundModel* model, FieldCell* at, ItemArea* area, bool block, "
+                                        "f32 lift, f32 angle)",
+                               "refresh": "0x86e9e0 void(ItemArea* area)"}},
+    # A cell's ground at each corner: a row of ColGroundAttributeParam (7 is none)
+    "GroundCell": {"size": 0x34, "fields": {"heights": "0x0 f32[12]", "attributes": "0x30 u8[4]"}},
+    # A model's ground, its .pbc: width x depth cells (GroundCell, from 0x14 on), the first offsetX, offsetZ cells from
+    # where it is stamped (-6, -6 for RoomMdlFloor6x6)
+    "GroundModel": {"fields": {"magic": "0x0 u32", "width": "0x4 u32", "depth": "0x8 u32", "offsetX": "0xc s32",
+                               "offsetZ": "0x10 s32"}},
+    # Scenes: current is a Scene when the name of its kind is "Stage" (0x16a1a40 checks its MurmurHash3)
+    "SceneMgr": {"instance": 0x59ed670, "fields": {"current": "0x330 Scene*", "kind": "0x338 u32"}},
+    # stageId: MurmurHash3 of the stage's name (0x16bc300), NpcHouse6 0xe716ff8. room: which of the stage's rooms, 0
+    # the first (a house's main room, its stairs go up: 0x16a1a40; IdrMuseumArt_<room>: 0x16b79b0)
+    "Scene": {"fields": {"stageId": "0x244 u32", "room": "0x248 s32"}},
+    # The room indoors, where furniture may go: cells min to max, centred on 32 (updateBounds, from the stage and the
+    # type). setWidth and setDepth change room 20's size and rebuild it; with save, the save's room too (0x1711060)
+    "RoomMgr": {"instance": 0x5192338, "size": 0x1010,
+                "fields": {"minX": "0xd88 s32", "minZ": "0xd8c s32", "maxX": "0xd98 s32", "maxZ": "0xd9c s32",
+                           "room": "0xda0 RoomState"},
+                "methods": {"updateBounds": "0x16b6228 void()"},
+                "functions": {"setWidth": "0x1711060 void(s32 index, bool save)",
+                              "setDepth": "0x17111c0 void(s32 index, bool save)"}},
+    # type, from pickType: a villager's house 2, or 1 when its save says so; 20 one of widthIndex x depthIndex (tiles
+    # index * 2 + 4) with a door in the stages that have one (0x169f740). A player's house by its level and room: level
+    # 1 is 1, 2 is 2, 3 is 6; room 0 at levels 4 to 8 is 7 to 11; rooms 1, 2, 3 are 3, 4, 5; room 4 is 17, room 5 is
+    # 18. class: 1 for type 1, 2 for 2 to 5, 3 for 6 to 16, 4 for 17 and 18, 5 for 19, 6 for 20. pickType: type and
+    # what goes with it from the stage and the save, as the room is set up (init) and rebuilt (0x16e3150). room:
+    # Scene.room up to 8 (0x16e2e74). villagerHouse: which villager's house in the save (0x16e3150). floor: the floor's
+    # item; floorAttribute and landingAttribute: the ground attribute of the floor and the landing, the Floorboards of
+    # RoomFloorParam and RoomLandingParam (0x16f1f38, 0x16f21e0)
+    # rebuild: the shell (the IndoorActorRoom, by its handle) again; pending until actors can be made (0x16f3100)
+    # stampGround: the type's floor and stairs into the ground's walk cells, from their models' .pbc (RoomMdlFloor6x6
+    # around cell 32, 32 for type 2), as the room loads (0x16b79b0) and rebuilds. clear: the walk cells first (height
+    # 40, attribute 7) and what was stamped (0x844ce0). upstairs: room 0's stairs go up too (RoomMdlStairsNmlUp); in
+    # the other rooms they go down (0x16ea654). ready: rebuild and the save's writes do nothing until it is set
+    # (0x16f3100, 0x16eff3c). picked: pickType has run; landing is then the room's own (0x16f21e0). What the save keeps
+    # of the room, its Unknown_E13A81F4 (0x16eff3c, 0x27f8f68): widthIndex and depthIndex its SizeX and SizeZ, infoBits,
+    # landing (LandingUniqueID), dimmingColor, dimmingPower, and the My Designs of the wall, the accent wall and the
+    # floor (-1 none)
+    "RoomState": {"size": 0x218,
+                  "fields": {"type": "0xa8 s32", "shell": "0xac u32", "floor": "0xb4 SaveItemName",
+                             "room": "0x128 s32", "villagerHouse": "0x138 s32", "ready": "0x144 bool",
+                             "rebuildPending": "0x1a0 bool", "upstairs": "0x1bd bool", "picked": "0x1c0 bool",
+                             "widthIndex": "0x1c4 s32", "depthIndex": "0x1c8 s32", "infoBits": "0x1cc u16",
+                             "landing": "0x1ce u16", "dimmingColor": "0x1d0 u8", "dimmingPower": "0x1d4 f32",
+                             "wallDesign": "0x1f0 s32", "accentWallDesign": "0x1fc s32", "floorDesign": "0x208 s32"},
+                  "methods": {"class": "0x16f3710 s32()", "pickType": "0x16e3150 void(bool init)",
+                              "rebuild": "0x16f3100 void(bool arg)", "stampGround": "0x16eacdc void(bool clear)",
+                              "floorAttribute": "0x16f1f38 u8()", "landingAttribute": "0x16f21e0 u8()"}},
+    # build: the shell's parts for the room's type (RoomMdlFloor6x6 for type 2, RoomMdlFloor%dx%d for 20), from heap
+    # (the current one when nil)
+    "IndoorActorRoom": {"virtuals": {"build": "0x38 void(ptr arg, Heap* heap)"}},
     "TextBuffer": {"size": 0x10, "fields": {"text": "0x0 ptr", "length": "0x8 s32", "room": "0xc s32"},
                    "methods": {"set": "0x37d1670 u32(cstr text, s32 length)"}},
     # pick: a day's pattern from UniqId and the date, by the hemisphere's rates; events: festivals' own (EventDay00,
