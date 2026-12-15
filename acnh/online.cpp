@@ -75,13 +75,16 @@ std::string stage_name() {
     return name ? name : "";
 }
 
-void launch_system_flow(CPU& c, const char* file_entry) {
+// hold_player: on the island, the player is held while the flow runs, or a villager talk started meanwhile never shows
+// its dialogue. The GrowUp stage, where the game's selector launches with the same params, has no one to hold.
+void launch_system_flow(CPU& c, const char* file_entry, bool hold_player) {
     static uint64_t block = kernel_alloc(sizeof(acnh::SystemFlowLauncherParams));  // reused: the spawn copies it
     auto* p = as<acnh::SystemFlowLauncherParams>(block);
     *p = {};
     p->profile = kFlowLauncher;
     p->_unk_14 = 1.0f;
-    p->_unk_1c = 1;
+    p->mode = 1;
+    p->flags = hold_player ? 1 : 0;
     p->flow.vtable = as<void>(main_base() + kFixedSafeString128);
     p->flow.string_top = p->flow.buffer;
     p->flow.capacity = sizeof p->flow.buffer;
@@ -146,7 +149,7 @@ void join_from_island(CPU& c, const OnlineHost& h) {
     }
     told = false;
     const std::optional<std::string> code = online_take_join();
-    if (code && set_search_text(wide(*code))) launch_system_flow(c, "PH_Online/JoinFromIsland");
+    if (code && set_search_text(wide(*code))) launch_system_flow(c, "PH_Online/JoinFromIsland", true);
 }
 
 // Once per boot, 2 s after the player's own island is up: a gate the player closes later stays closed
@@ -163,7 +166,7 @@ void auto_open(CPU& c, const OnlineHost& h) {
     if (since == std::chrono::steady_clock::time_point{}) since = now;
     if (now - since < std::chrono::seconds(2)) return;
     done = true;
-    launch_system_flow(c, "PH_Online/OpenGate");
+    launch_system_flow(c, "PH_Online/OpenGate", true);
 }
 
 // NX_ONLINE_JOIN=<Dodo Code>[@<seconds>]: a join as Discord would post it, at boot or that long after, for trying the
@@ -212,7 +215,7 @@ void growup_selector(CPU& c, uint64_t address, Fn original, int) {
     if (cont && online_join_pending()) {
         const std::optional<std::string> code = online_take_join();
         if (code && set_search_text(wide(*code))) {
-            launch_system_flow(c, "PH_Online/JoinFromTitle");
+            launch_system_flow(c, "PH_Online/JoinFromTitle", false);
             c.x[0] = 0;
             return;
         }
