@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -68,6 +69,21 @@ constexpr Region kMain[] = {{0x000110, 0x1e339c}, {0x1e34b0, 0x3d089c}, {0x5b3e6
 constexpr Region kPersonal[] = {{0x00110, 0x37acc}, {0x37be0, 0x3ce5c}};
 constexpr size_t kRecord = 0x66690, kRecordSize = 0x58, kSignature = 0x28;  // signature: the u64 and the string
 constexpr size_t kIsland = 0x978f90, kIslandSize = 0x50, kIslandPassword = 32;  // main.dat: the island's sign-in
+
+// main.dat's table of the 8 residents and the account each belongs to: the game links a user by writing its Uid at
+// index * 0x48 (main+0x27191c0); the table is at 0x1e34c0 in saves of three islands, an empty slot all zero.
+struct ResidentRecord {
+    uint64_t uid_lo, uid_hi;
+    uint32_t island_id;
+    char16_t island_name[10];
+    uint32_t unknown_28;  // 1 in every save seen
+    uint32_t player_id;
+    char16_t player_name[10];
+    uint32_t unknown_44;
+};
+static_assert(offsetof(ResidentRecord, island_name) == 0x14 && offsetof(ResidentRecord, player_id) == 0x2c);
+static_assert(offsetof(ResidentRecord, player_name) == 0x30 && sizeof(ResidentRecord) == 0x48);
+constexpr size_t kResidents = 0x1e34c0;
 
 std::mutex g_mu;
 std::string g_last;  // under g_mu
@@ -219,6 +235,20 @@ bool island_record(const uint8_t* p) {
 }
 
 }  // namespace
+
+std::vector<Resident> residents(const std::string& device_save) {
+    std::vector<Resident> out;
+    Pair main;
+    if (!open_pair(main, fs::u8path(device_save), "main", kMainSize, kMain).empty()) return out;
+    for (int k = 0; k < 8; k++) {
+        ResidentRecord r;
+        std::memcpy(&r, main.data.data() + kResidents + k * sizeof r, sizeof r);
+        if (r.uid_lo || r.uid_hi)
+            out.push_back({r.uid_lo, r.uid_hi,
+                           save_storage::utf8_from_utf16le(reinterpret_cast<const uint8_t*>(r.player_name), 10)});
+    }
+    return out;
+}
 
 bool unlink(const std::string& device_save, std::string& message) {
     const fs::path dir = fs::u8path(device_save);

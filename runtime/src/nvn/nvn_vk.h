@@ -3,7 +3,6 @@
 #pragma once
 
 #include <atomic>
-#include <ctime>
 #include "nvn_per_thread.h"
 
 #include <memory>
@@ -127,6 +126,8 @@ void temporal_projection(uint64_t object, float base_x, float base_y, float (&ou
 std::shared_ptr<const TemporalFrame> temporal_submit();        // game thread, nvnQueueSubmit
 void temporal_allow(std::shared_ptr<const TemporalFrame> frame);  // replay thread, before gpu_submit
 void temporal_note_depth(GpuImage* depth);                     // a draw writing depth
+bool temporal_depth_draw(const GpuImage* depth, bool write, bool colour);  // true: temporal_keep_depth now
+void temporal_keep_depth(VkCommandBuffer cb, GpuImage& depth);  // no pass open
 bool temporal_is_tonemap(const std::string& fs_hash);
 // No pass open; `scene` is the tonemap's input, `screen` its target (the picture's size when upscaling).
 void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage* screen);
@@ -141,6 +142,7 @@ void temporal_update();          // each present: the settings screen's anti-ali
 // The tonemap reads temporal AA's picture-sized output in place of the smaller scene (sampled_view, nvn_sets.cpp's
 // render scales): `img` itself, or what stands in for it this draw; temporal_tonemap_done after the tonemap's draw.
 GpuImage* temporal_sample_redirect(GpuImage* img);
+GpuImage* sampled_depth_redirect(GpuImage* img);  // nvn_draw.cpp: the copy a draw samples of the depth it tests
 void temporal_tonemap_done();
 VkInstance vk_instance();
 // Temporal AA's object motion vectors (nvn_temporal.cpp, nvn_spirv_motion.cpp): with temporal AA on, every draw gets
@@ -461,15 +463,6 @@ void draw_begin_worker(bool fresh);  // nvn_draw.cpp: a worker's own draw state 
 // nvn_replay.cpp: one command as replay_list replays it (not CallList); cb may change (the submit's parts).
 void replay_cmd(VkCommandBuffer& cb, Targets& st, const Cmd& c, const CmdList& list);
 bool parallel_replay_on();  // nvn_parallel.cpp
-inline uint64_t thread_cpu_ns() {  // the calling thread's CPU time; 0 where there is none to read (Windows)
-#if defined(CLOCK_THREAD_CPUTIME_ID)
-    timespec ts{};
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
-    return uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
-#else
-    return 0;
-#endif
-}
 void parallel_replay(VkCommandBuffer& cb, Targets& st, const std::vector<std::shared_ptr<CmdList>>& lists,
                      size_t split_after);
 inline std::atomic<const char*> g_bail_reason{nullptr};  // the latest worker_bail's, for the log

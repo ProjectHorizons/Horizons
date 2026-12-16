@@ -238,15 +238,20 @@ struct SystemFlowLauncherParams {
     uint8_t _unk_8[0xc];
     float _unk_14;     // 1.0
     uint8_t _unk_18[4];
-    uint32_t _unk_1c;  // 1
-    uint8_t _unk_20[0x10];
+    // The launcher's first state. 1: start the flow, or cCheck first when flags bit 0 is set
+    uint32_t mode;
+    // Bit 0 with mode 1: cCheck waits for the player and holds them with a PlayerControlLockMgr lock, and
+    // cWaitEndFlow lets go
+    uint32_t flags;
+    uint8_t _unk_24[0xc];
     sead::FixedSafeString<char, 128> flow;  // "<file>/<entry>"
     uint32_t _unk_c8;  // 7
     uint8_t _unk_cc[0xc];
 };
 static_assert(offsetof(SystemFlowLauncherParams, profile) == 0x4);
 static_assert(offsetof(SystemFlowLauncherParams, _unk_14) == 0x14);
-static_assert(offsetof(SystemFlowLauncherParams, _unk_1c) == 0x1c);
+static_assert(offsetof(SystemFlowLauncherParams, mode) == 0x1c);
+static_assert(offsetof(SystemFlowLauncherParams, flags) == 0x20);
 static_assert(offsetof(SystemFlowLauncherParams, flow) == 0x30);
 static_assert(offsetof(SystemFlowLauncherParams, _unk_c8) == 0xc8);
 static_assert(sizeof(SystemFlowLauncherParams) == 0xd8);
@@ -264,6 +269,28 @@ struct SoftwareKeyboardMgr {
     SoftwareKeyboardData* data;
 };
 static_assert(offsetof(SoftwareKeyboardMgr, data) == 0x28);
+
+// The software keyboard's USB keyboard input, read each frame by main+31e65e0 (through nn::hid::GetKeyboardState)
+struct SoftwareKeyboardKeys {
+    uint8_t _unk_0[0x16db];
+    // Set by the keyboard layout's opening state once the keyboard is in (main+3220ea0), clear while it is closed or
+    // closing (runtime trace): main+31e65e0 turns keys into the text entry's events only while it is set.
+    bool text_entry;
+};
+static_assert(offsetof(SoftwareKeyboardKeys, text_entry) == 0x16db);
+
+struct SoftwareKeyboardLayout {
+    uint8_t _unk_0[0x17f8];
+    SoftwareKeyboardKeys* keys;  // main+3202ac0
+};
+static_assert(offsetof(SoftwareKeyboardLayout, keys) == 0x17f8);
+
+// [main+5255a60] (main+3220ea0, main+31e74e0)
+struct SoftwareKeyboardLayoutMgr {
+    uint8_t _unk_0[0x20];
+    SoftwareKeyboardLayout* layout;
+};
+static_assert(offsetof(SoftwareKeyboardLayoutMgr, layout) == 0x20);
 
 // The online session (State_7101C41828). The values below were read on a host and a visitor (two instances, 3.0.3).
 struct NetSessionManager {
@@ -296,6 +323,80 @@ struct NetSingleton {
 };
 static_assert(offsetof(NetSingleton, manager) == 0x10);
 static_assert(offsetof(NetSingleton, online) == 0x80);
+
+// How far the world bends away from the camera: main+1564334 bends each point before it projects it.
+struct WorldCurve {
+    uint8_t _unk_0[0x38];
+    float offset;  // added to z
+    float blend;   // 0 flat, 1 fully bent
+    float angle;   // degrees the world turns over 160 units of z
+};
+static_assert(offsetof(WorldCurve, offset) == 0x38);
+static_assert(offsetof(WorldCurve, blend) == 0x3c);
+static_assert(offsetof(WorldCurve, angle) == 0x40);
+
+// [main+5131900]
+struct WorldCurveOwner {
+    uint8_t _unk_0[0x78];
+    WorldCurve* curve;
+};
+static_assert(offsetof(WorldCurveOwner, curve) == 0x78);
+
+// The house's decorating mode, as its cursor move (main+13ce120) reads it; the Switch 2 Edition's is laid out alike.
+struct InteriorEdit {
+    uint8_t _unk_0[0x378];
+    int32_t mode;  // 3 floor, 4 wall, 5 ceiling
+    uint8_t _unk_37c[0x44];
+    int32_t state;
+    uint8_t _unk_3c4[0x218];
+    // Its input's actions (0x37, a bit each) as the input fill (main+13f6c90) sets them: the ones main+13d395c tests,
+    // and a second set the fill writes alongside
+    uint32_t action_bits[2];
+    uint32_t action_bits2[2];
+    uint8_t _unk_5ec[0xec];
+    float stick[2];  // the stick that moves the cursor
+    uint8_t _unk_6e0[0x40];
+    uint8_t held_item[0x248];  // the held item, main+13eed1c's first argument (main+13ce64c): only its address is used
+    // The selected items (main+13ce6c4): a list through `selected_next`, each item's node `selected_node` bytes in
+    uint64_t selected_prev, selected_next;
+    uint32_t _unk_978;
+    int32_t selected_node;
+    uint8_t _unk_980[0xbc];
+    float cursor[3];  // where the cursor is in the room; on a wall: along it, unused, down from the ceiling
+    uint8_t _unk_a48[0xa0];
+    float clamp_correction[3];  // what the cursor clamp took off the move: clamped minus asked (main+13cedd8)
+    int32_t clamp_frames;       // frames the clamp has held the cursor (main+13cedf0)
+    uint8_t _unk_af8[0x30];
+    int32_t surface;  // 2..5 the walls, a quarter turn of the camera each (main+13ce120)
+};
+static_assert(offsetof(InteriorEdit, mode) == 0x378);
+static_assert(offsetof(InteriorEdit, state) == 0x3c0);
+static_assert(offsetof(InteriorEdit, action_bits) == 0x5dc);
+static_assert(offsetof(InteriorEdit, action_bits2) == 0x5e4);
+static_assert(offsetof(InteriorEdit, stick) == 0x6d8);
+static_assert(offsetof(InteriorEdit, held_item) == 0x720);
+static_assert(offsetof(InteriorEdit, selected_next) == 0x970);
+static_assert(offsetof(InteriorEdit, selected_node) == 0x97c);
+static_assert(offsetof(InteriorEdit, cursor) == 0xa3c);
+static_assert(offsetof(InteriorEdit, clamp_correction) == 0xae8);
+static_assert(offsetof(InteriorEdit, clamp_frames) == 0xaf4);
+static_assert(offsetof(InteriorEdit, surface) == 0xb28);
+
+// Where main+13c7f10 finds the house room the editor's walls belong to: [main+4ab2720]
+struct LayoutOwner {
+    uint8_t _unk_0[0x330];
+    uint64_t layout;      // none: the default room info
+    uint32_t layout_key;  // looked up in [main+4ab2640] (its vtable slot 3) for the name to hash
+};
+static_assert(offsetof(LayoutOwner, layout) == 0x330);
+static_assert(offsetof(LayoutOwner, layout_key) == 0x338);
+
+// main+54c04a0, or [main+4ac3a80] when that name hashes to 0x758f7eaf (main+13c7f68)
+struct RoomInfo {
+    uint8_t _unk_0[0x38];
+    uint32_t room;  // the wall functions' third argument (main+143e6b0, main+143e900)
+};
+static_assert(offsetof(RoomInfo, room) == 0x38);
 
 // [main+4ca7238], the island's weather (modkit's types.Env), in the save as it is in memory (+0x651f0 is its
 // SaveWeather). There from the first frame with the game's defaults: hemisphere 0, and UpdateTime and UniqId filled, so

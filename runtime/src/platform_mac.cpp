@@ -7,11 +7,18 @@
 //
 // Data: NX_DATA_ROOT or "private/acnh": analysis/{main,sdk}.bin, extract/romfs, user/.
 // Settings: NX_<KEY> environment variables, as on Windows.
+//
+// iOS (NX_IOS) uses this file too: SDL3 runs UIKit there and calls main (SDL_main.h). The data folder is the app's
+// Documents (the Files app shows it), the window always fills the screen in landscape, MoltenVK is the app's
+// Frameworks/MoltenVK.framework, the guest's memory is one block (memory.cpp) and the game library is in the app's
+// Frameworks (game_folder.cpp). Going to the background counts as minimized: iOS stops apps that draw there.
 #include <dlfcn.h>
 #include <pthread.h>
 #include <cstdlib>
 #include <mach/mach.h>
+#if !NX_IOS
 #include <mach/mach_vm.h>
+#endif
 #include <mach/thread_switch.h>
 #include <pthread/qos.h>
 #include <sched.h>
@@ -42,6 +49,9 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_metal.h>
 #include <SDL3/SDL_vulkan.h>
+#if NX_IOS
+#include <SDL3/SDL_main.h>  // main below becomes SDL_main, which SDL calls once UIKit is up
+#endif
 
 #define VK_NO_PROTOTYPES
 #define VK_USE_PLATFORM_METAL_EXT
@@ -60,6 +70,12 @@
 #include "mouse_hide.h"
 #include "pad_keys.h"
 #include "platform.h"
+#if NX_METAL
+#include "mtl/mtl_shaders.h"
+#endif
+#if NX_IOS
+#include "mtl/nxn_bridge.h"
+#endif
 #include "sdl_audio_frame.h"
 #include "sdl_audio_queue.h"
 
@@ -123,6 +139,16 @@ void update_refresh_hz();  // below, with display_refresh_hz
 // silently replace whatever is already mapped. mach_vm_allocate with VM_FLAGS_FIXED takes the exact range or fails
 // when any of it is in use.
 bool reserve(uint64_t addr, uint64_t size) {
+#if NX_IOS
+    // Not used for the guest on iOS (one block, memory.cpp): the address as a hint, given back if not taken.
+    void* p = mmap(reinterpret_cast<void*>(addr), size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED) return false;
+    if (uint64_t(p) != addr) {
+        munmap(p, size);
+        return false;
+    }
+    return true;
+#else
     mach_vm_address_t a = addr;
     if (mach_vm_allocate(mach_task_self(), &a, size, VM_FLAGS_FIXED) != KERN_SUCCESS) {
         mach_vm_address_t r = addr;  // name what is in the way (svcs and the guest layout are in runtime.h)
@@ -141,6 +167,7 @@ bool reserve(uint64_t addr, uint64_t size) {
         return false;
     }
     return true;
+#endif
 }
 
 bool commit(uint64_t addr, uint64_t size) {
@@ -234,6 +261,9 @@ uint64_t read_at(FILE* f, int64_t off, void* buf, uint64_t size) {
     if (size > uint64_t(SSIZE_MAX)) return 0;  // the game passes -1 as "everything": fread read nothing
     int fd = fileno(f);
     uint64_t done = 0;
+#if NX_IOS
+    nx::nxn::write_prepare(buf, size_t(size));  // the kernel's write into a page the Metal backend protects fails (EFAULT)
+#endif
     while (done < size) {
         ssize_t n = pread(fd, static_cast<uint8_t*>(buf) + done, size_t(size - done), off + int64_t(done));
         if (n < 0 && errno == EINTR) continue;
@@ -275,6 +305,17 @@ bool headless() {
 void* create_window() {
     run_on_main([] {
         if (g_window) return;
+#if NX_IOS
+        // The whole screen, landscape (SDL_HINT_ORIENTATIONS in main), with the home indicator and status bar hidden.
+        g_window = SDL_CreateWindow(nx_game_window_title(nx::game::kInfo.title).c_str(), 0, 0,
+                                    SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                        SDL_WINDOW_METAL);
+        if (!g_window) {
+            log_line(SDL_GetError());
+            return;
+        }
+        if (false) {
+#else
         int w = 1280, h = 720;
         std::string r = setting("resolution");
         if (!r.empty()) std::sscanf(r.c_str(), "%dx%d", &w, &h);
@@ -287,6 +328,7 @@ void* create_window() {
         }
         nx::plat::set_window_icon(g_window);
         if (!headless()) {
+#endif
             SDL_RaiseWindow(g_window);  // without an app bundle it does not come to the front
             // The saved choice (video.fullscreen): the window opened in a window though the settings said full screen.
             if (setting("fullscreen") == "1") SDL_SetWindowFullscreen(g_window, true);
@@ -463,6 +505,10 @@ static_assert(PadKeys::kKeys == SDL_SCANCODE_COUNT);
 
 static nx::LastDevice g_last;                    // sample_input's thread only
 static std::atomic<nx::InputDevice> g_last_device{nx::InputDevice::None};
+#if NX_IOS
+void ios_touch_event(const SDL_Event& e);  // platform_ios_touch.cpp (this file is inside nx::plat here)
+void ios_touch_pad(PadState& p);
+#endif
 
 static void sample_input() {
     const InputOptions& opt = input_options();
@@ -541,6 +587,9 @@ static void sample_input() {
     if (focused && nx::ui::ui_visible()) nx::ui::amiibo_importer_poll();
     nx::nfp_host::poll();
     // The settings screen takes the input while it is open (and watches for its Minus + Plus combo).
+#if NX_IOS
+    nx::plat::ios_touch_pad(p);  // the drawn touch controls, and their gear
+#endif
     ui_keys &= ~p.buttons;
     p.buttons |= ui_keys;
     bool ui = nx::ui::ui_pad(p.buttons, p.lx, p.ly, ui_keys);
@@ -561,6 +610,8 @@ static void sample_input() {
         bool focus = SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS;
         hide_mouse_for_pad(opt.hide_mouse && focus, pads_held, mx, my, mb);
         nx::plat::set_mouse_touch(!ui && !nx::ui::ui_wants_mouse() && focus && (mb & SDL_BUTTON_LMASK) && ww > 0 && wh > 0, mx / float(ww), my / float(wh), !ui);
+        nx::plat::set_mouse_right(!ui && !nx::ui::ui_wants_mouse() && focus && (mb & SDL_BUTTON_RMASK) && ww > 0 && wh > 0,
+                                  mx / float(ww), my / float(wh));
     }
     std::lock_guard lk(g_pad_lock);
     g_pad = p;
@@ -632,12 +683,13 @@ std::string controller_kind() {
     }
 }
 
-void rumble(float low_freq, float high_freq, uint32_t duration_ms) {
+void rumble(float low_freq, float high_freq, uint32_t duration_ms, int player) {
+    if (player < 0 || player >= kMaxPlayers) return;
     uint16_t low16 = static_cast<uint16_t>(std::clamp(low_freq, 0.0f, 1.0f) * 65535.0f);
     uint16_t high16 = static_cast<uint16_t>(std::clamp(high_freq, 0.0f, 1.0f) * 65535.0f);
     std::lock_guard lk(g_main_lock);
-    g_main_work.push_back([low16, high16, duration_ms] {
-        if (g_gamepad) SDL_RumbleGamepad(g_gamepad, low16, high16, duration_ms);
+    g_main_work.push_back([low16, high16, duration_ms, player] {
+        if (SDL_Gamepad* pad = player ? g_pads[player] : g_gamepad) SDL_RumbleGamepad(pad, low16, high16, duration_ms);
     });
 }
 
@@ -906,12 +958,41 @@ void thread_cpu_watch() {
 }
 }  // namespace
 
+#if NX_IOS
+namespace nx::nvn { void vk_background(bool entering); }  // nvn_vk.cpp
+extern "C" void dm_gfx_suspend(int on);  // nxnative (Metal backend): drains and pauses its GPU work
+
+namespace {
+// SDL calls an event watch inside UIKit's own callback (the event queue is read too late: iOS may have suspended
+// the app by then, and GPU work queued in the background is fatal).
+bool SDLCALL app_lifecycle(void*, SDL_Event* e) {
+    if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        nx::plat::g_minimized = true;
+        if (nx::nxn::active()) dm_gfx_suspend(1);
+        else nx::nvn::vk_background(true);
+    } else if (e->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        if (nx::nxn::active()) dm_gfx_suspend(0);
+        else nx::nvn::vk_background(false);
+    }
+    return true;
+}
+}  // namespace
+#endif
+
 // ---- crash handler and entry ----------------------------------------------------------------------------------
 
 namespace {
 
 void crash_handler(int sig, siginfo_t* info, void* uc) {
     if ((sig == SIGSEGV || sig == SIGBUS) && nx::plat::write_watch_fault(info->si_addr)) return;  // write_watch.cpp
+#if NX_IOS
+    // The Metal backend's write-protected texture pages (nxnative's nvn_dirty.c): a store into one marks it written and
+    // makes it writable, and the store retries. ESR's WnR bit: a write.
+    if (sig == SIGSEGV || sig == SIGBUS) {
+        const uint64_t esr = static_cast<ucontext_t*>(uc)->uc_mcontext->__es.__esr;
+        if (nx::nxn::fault(info->si_addr, (esr >> 6) & 1, uc)) return;
+    }
+#endif
     const auto* m = static_cast<ucontext_t*>(uc)->uc_mcontext;
     Dl_info d{};
     uint64_t pc = m->__ss.__pc;
@@ -944,7 +1025,14 @@ void game_thread() {
 int main(int argc, char** argv) {
     // acnh <game folder>: the prepared game folder (else NX_DATA_ROOT, else the setup's data folder)
     if (argc > 1) setenv("NX_DATA_ROOT", argv[1], 1);
+#if NX_IOS
+    // The app's Documents folder (shared in the Files app, Info.plist): romfs, spirv, config.ini, mods, user saves.
+    if (const char* home = std::getenv("HOME")) setenv("NX_DATA_ROOT", (std::string(home) + "/Documents").c_str(), 0);
+#endif
     nx::config_apply();  // config.ini -> NX_* defaults, before anything reads them (config.h)
+#if NX_METAL
+    nx::mtl::shader_check_start();  // [debug] metal_check = on only
+#endif
     if (nx::report_mode()) return 0;
     // The launcher's shader cache builder (nvn_pipeline_builder.cpp): the game's device on a hidden window, no game.
     if (std::getenv("NX_BUILD_PIPELINES")) setenv("NX_HEADLESS", "1", 1);
@@ -966,6 +1054,25 @@ int main(int argc, char** argv) {
     setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0);
     // A release package: the Vulkan loader and MoltenVK beside the player (tools/package_release_mac.sh), before any
     // installed ones. A VK_DRIVER_FILES or SDL_VULKAN_LIBRARY in the environment wins.
+#if NX_IOS
+    // MoltenVK is the Vulkan library itself (no loader, no ICD file), in the app's Frameworks: a framework or a plain
+    // dylib, as its release packs it (package_ipa.sh).
+    if (const char* base = SDL_GetBasePath()) {
+        for (const char* rel : {"Frameworks/MoltenVK.framework/MoltenVK", "Frameworks/libMoltenVK.dylib"}) {
+            const std::string lib = std::string(base) + rel;
+            if (access(lib.c_str(), R_OK) == 0) {
+                setenv("SDL_VULKAN_LIBRARY", lib.c_str(), 0);
+                break;
+            }
+        }
+    }
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    // Fingers go to the drawn touch controls (platform_ios_touch.cpp), not to SDL's mouse: a finger on a button must not
+    // also touch the game's screen.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");  // the first swipe up only shows it: no leaving by accident
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");     // sound with the silent switch on, like a game
+#else
     if (const char* base = SDL_GetBasePath()) {
         // Inside ProjectHorizons.app the libraries are in Contents/MacOS with the player, the ICD file in
         // Contents/Resources (SDL's base there); in a plain folder both are beside the player.
@@ -978,6 +1085,7 @@ int main(int argc, char** argv) {
             setenv("VK_DRIVER_FILES", icd.c_str(), 0);
         }
     }
+#endif
     // One app id with the launcher: Wayland and the taskbars find the icon in io.github.projecthorizons.desktop.
     SDL_SetAppMetadata(NX_PRODUCT_NAME, NX_VERSION_STRING, "io.github.projecthorizons");
     // Controllers while another window is in front: only when the player asks (F1 > Controls; off by default).
@@ -987,6 +1095,9 @@ int main(int argc, char** argv) {
         return 1;
     }
 
+#if NX_IOS
+    SDL_AddEventWatch(app_lifecycle, nullptr);
+#endif
     nx::plat::start_memory_guard();  // before anything can grow: a leak must never freeze the machine
 #ifdef NX_GAME_DYNAMIC
     if (!nx::plat::load_game_or_explain()) return 1;  // game_folder.cpp
@@ -1013,16 +1124,26 @@ int main(int argc, char** argv) {
             nx::ui::ui_event(e);
             if (e.type == SDL_EVENT_KEY_DOWN) nx::plat::key_pressed(int(e.key.scancode), SDL_TextInputActive(g_window));
             if (e.type == SDL_EVENT_TEXT_INPUT) nx::plat::key_typed(e.text.text);
+#if NX_IOS
+            nx::plat::ios_touch_event(e);
+#endif
             switch (e.type) {
             case SDL_EVENT_QUIT:
                 nx::log("platform: quit requested (window closed / Cmd-Q)");
                 nx::olsc_backup_on_exit();
                 nx::game_clock_save();
                 exit_process(0);
+            case SDL_EVENT_TERMINATING:  // iOS ends the app (the app switcher, low memory in the background)
+                nx::log("platform: the system is ending the app");
+                nx::olsc_backup_on_exit();
+                nx::game_clock_save();
+                exit_process(0);
+            case SDL_EVENT_WILL_ENTER_BACKGROUND:  // iOS: no drawing in the background (Metal work there is fatal)
             case SDL_EVENT_WINDOW_MINIMIZED:
             case SDL_EVENT_WINDOW_HIDDEN:
                 g_minimized = true;
                 break;
+            case SDL_EVENT_DID_ENTER_FOREGROUND:
             case SDL_EVENT_WINDOW_RESTORED:
             case SDL_EVENT_WINDOW_SHOWN:
                 g_minimized = false;

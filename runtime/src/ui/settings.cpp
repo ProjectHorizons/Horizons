@@ -5,6 +5,7 @@
 // when the screen is narrow or portrait), each setting a row with its name and a short explanation on the left and
 // the control on the right (under them when narrow). Sizes are in design pixels times `scale` (ui.cpp).
 #include "../hle_ldn.h"
+#include "../online_join.h"
 #include "../rustendo.h"
 #include "../online_diag.h"
 #include "../save_unlink.h"
@@ -174,6 +175,7 @@ void page_nav_item() {
 std::string g_toast;
 double g_toast_until = 0;
 bool g_restart_note = false;
+UserInfo g_switch_to;  // "Play now" asks the quit popup to switch to this player instead (users.h)
 void drag_scroll(bool horizontal = false);  // below: a finger dragged over a list scrolls it
 void section(const char* key);
 
@@ -202,14 +204,22 @@ bool needs_restart(const std::string& key) {
         return false;  // LDN reads online.enabled at session start; Rustendo reads mode live
     }
 #if defined(__ANDROID__)
-    for (const char* k : {"video.upscaler", "video.fsr_sharpness_pct", "video.antialiasing", "video.frame_gen"})
+    for (const char* k : {"video.upscaler", "video.fsr_sharpness_pct", "video.frame_gen"})
         if (key == k) return false;
+    constexpr bool fxaa_live = true;  // the present pass is always on
+#else
+    constexpr bool fxaa_live = false;
 #endif
-    // Supersampling (ssaa15 / ssaa2) is the screen scale, taken live (nvn_ultrawide.cpp); FXAA is the present pass's,
-    // chosen at start: only a change to or from it waits.
+    // Supersampling (ssaa15 / ssaa2) is the screen scale, taken live (nvn_ultrawide.cpp); FXAA is the present pass's
+    // and SMAA the game's (acnh/smaa.cpp, lookup textures made at boot), chosen at start: only a change to or from
+    // them waits.
     if (key == "video.antialiasing") {
-        static const bool fxaa_at_start = config_get("video.antialiasing", "off") == "fxaa";
-        return fxaa_at_start != (config_get("video.antialiasing", "off") == "fxaa");
+        auto at_boot = [&] {
+            const std::string v = config_get("video.antialiasing", "off");
+            return (v == "fxaa" && !fxaa_live) || v == "smaa" ? v : std::string();
+        };
+        static const std::string at_start = at_boot();
+        return at_start != at_boot();
     }
     // Only the built-in frame generation is chosen at start (NX_FRAMEGEN); AMD's is read live (config.cpp).
     if (key == "video.frame_gen") {
@@ -1269,10 +1279,10 @@ void page_video() {
     const std::string temporal = config_get("video.temporal", "off"), aa = config_get("video.antialiasing", "off");
 #if defined(_WIN32)
     const bool nvidia = nvn::gpu_is_nvidia();
-    const std::string method = temporal != "off" ? temporal : aa == "fxaa" ? "fxaa" : "off";
+    const std::string method = temporal != "off" ? temporal : aa == "fxaa" || aa == "smaa" ? aa : "off";
 #else
     const bool nvidia = false;
-    const std::string method = aa == "fxaa" ? "fxaa" : "off";
+    const std::string method = aa == "fxaa" || aa == "smaa" ? aa : "off";
 #endif
     row("video.aa", "video.aa.desc", [&](float w) {
         Choices methods;
@@ -1280,14 +1290,15 @@ void page_video() {
         if (nvidia || method == "dlaa") methods.push_back({"dlaa", tr("video.aa.dlss")});
         methods.push_back({"fsr", tr("video.aa.fsr")});
 #endif
+        methods.push_back({"smaa", tr("video.aa.smaa")});
         methods.push_back({"fxaa", tr("video.aa.fxaa")});
         methods.push_back({"off", console("video.aa.off")});
-        // DLSS and FSR are read live; the restart note follows FXAA's video.antialiasing
+        // DLSS and FSR are read live; the restart note follows FXAA's and SMAA's video.antialiasing
         choice("video.antialiasing", method, methods, w, [&](const std::string& m) {
             const bool temporal_m = m == "dlaa" || m == "fsr";
             store("video.temporal", temporal_m ? m : "off");
-            if (m == "fxaa") store("video.antialiasing", "fxaa");
-            else if (aa == "fxaa") store("video.antialiasing", "off");  // supersampling kept otherwise
+            if (m == "fxaa" || m == "smaa") store("video.antialiasing", m);
+            else if (aa == "fxaa" || aa == "smaa") store("video.antialiasing", "off");  // supersampling kept otherwise
             if (!temporal_m && config_get("video.frame_gen", "off") == "fsr") store("video.frame_gen", "off");
         });
     });
@@ -1317,7 +1328,7 @@ void page_video() {
 
     // Upscaling quality, supersampling, HDR, filtering, legacy FSR 1, GPU / shaders — tweak only if needed.
     section("video.section.aa");
-    if (method != "fxaa")
+    if (method != "fxaa" && method != "smaa")
         row("video.supersample", "video.supersample.desc", [&](float w) {
             combo("video.antialiasing", "off",
                   {{"off", tr("video.supersample.native")}, {"ssaa15", tr("video.supersample.15")}, {"ssaa2", tr("video.supersample.2")}}, w);
@@ -1502,6 +1513,13 @@ void page_controls() {
     row("controls.hide_mouse", "controls.hide_mouse.desc", [&](float w) { toggle("input.hide_mouse", true, w); });
 #endif
     row("controls.deadzone", nullptr, [&](float w) { slider("input.deadzone", 5, 50, 24, "%d%%", w); });
+    for (const char* stick : {"invert_l", "invert_r"})  // hle_hid.cpp: invert_sticks
+        row((std::string("controls.") + stick).c_str(), nullptr, [&](float w) {
+            combo(std::string("input.") + stick, "none",
+                  {{"none", tr("controls.invert.none")}, {"x", tr("controls.invert.x")},
+                   {"y", tr("controls.invert.y")}, {"xy", tr("controls.invert.xy")}},
+                  w);
+        });
 #if defined(__ANDROID__)
     // A controller whose X and Y arrive swapped (platform_android_input.cpp: swap_xy).
     row("controls.swap_xy", "controls.swap_xy.desc", [&](float w) { toggle("input.swap_xy", false, w); });
@@ -1675,6 +1693,13 @@ void players_section(float bw) {
     if (button(tr("saves.players.add"), bw))
         if (UserInfo u = user_create(); u.valid()) pick(u);
     ImGui::EndDisabled();
+    if (next.lo != now.lo || next.hi != now.hi) {
+        ImGui::SameLine();
+        // The switch goes back to the game's boot scene: not with other players' islands joined
+        ImGui::BeginDisabled(join_busy(online_host(), ldn_net_up()));
+        if (button(tr("saves.players.play_now"), bw)) g_switch_to = next;
+        ImGui::EndDisabled();
+    }
 }
 
 void page_saves() {
@@ -1980,9 +2005,9 @@ void page_mods() {
 // PgUp / PgDn page buttons, "(Esc)" on the resume button); with a controller its buttons are.
 // A finger dragged over a list scrolls it, as on any phone (ImGui alone scrolls with a wheel or the bar, so on a touch
 // screen the rows below the first screenful could not be reached). Past a few pixels the press is no longer a tap:
-// the item under the finger lets go, so lifting it does not press a button or open a list. Phones only.
+// the item under the finger lets go, so lifting it does not press a button or open a list. Phones only (Android, iOS).
 void drag_scroll(bool horizontal) {
-#if defined(__ANDROID__)
+#if defined(__ANDROID__) || NX_IOS
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || g_slider_held) return;
     if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
     const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 12.0f * g_scale);
@@ -2272,30 +2297,38 @@ bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
             dl->AddText(f, fs, ImVec2(x, std::round(y)), col, msg.c_str(), nullptr, wrap);
         }
     }
-    if (g_quit_confirm) ImGui::OpenPopup("quit");
-    if (g_quit_confirm) {
+    const bool switching = g_switch_to.valid();
+    if (g_quit_confirm || switching) ImGui::OpenPopup("quit");
+    if (g_quit_confirm || switching) {
         const float width = std::max(1.0f, std::min(400.0f * scale, ds.x - 32.0f * scale));
         ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, ds.y));
     }
     if (ImGui::BeginPopupModal("quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
-        ImGui::TextWrapped("%s", tr("common.quit_confirm"));
+        ImGui::TextWrapped("%s", switching ? trf("saves.players.switch_confirm", g_switch_to.nickname).c_str()
+                                           : tr("common.quit_confirm"));
         ImGui::Dummy(ImVec2(0, 8.0f * scale));
         const float yes_w = std::max(90.0f * scale, ImGui::CalcTextSize(tr("common.yes")).x + 24.0f * scale);
         const float no_w = std::max(90.0f * scale, ImGui::CalcTextSize(tr("common.no")).x + 24.0f * scale);
         const float gap = 12.0f * scale;
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (ImGui::GetContentRegionAvail().x - yes_w - no_w - gap) * 0.5f));
         if (theme_button(tr("common.yes"), ImVec2(yes_w, 0), true)) {
-            game_clock_save();
-            save_settings();
-            olsc_backup_on_exit();  // as when the window is closed
-            plat::exit_process(0);
+            if (switching) {
+                user_request_switch(g_switch_to.lo, g_switch_to.hi);
+                g_switch_to = {}, ImGui::CloseCurrentPopup();
+                open = false;
+            } else {
+                game_clock_save();
+                save_settings();
+                olsc_backup_on_exit();  // as when the window is closed
+                plat::exit_process(0);
+            }
         }
         ImGui::SameLine(0, gap);
         bool cancel = theme_button(tr("common.no"), ImVec2(no_w, 0));
         ImGui::SetItemDefaultFocus();
         if (cancel || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
-            g_quit_confirm = false, ImGui::CloseCurrentPopup();
+            g_quit_confirm = false, g_switch_to = {}, ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     if (g_must_quit) ImGui::OpenPopup("must_quit");

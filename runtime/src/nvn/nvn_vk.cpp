@@ -808,6 +808,25 @@ VkPhysicalDevice vk_physical() { return g_physical; }
 VkQueue vk_queue() { return g_queue; }
 VkInstance vk_instance() { return g_instance; }
 std::mutex& vk_queue_mutex() { return g_queue_mx; }
+
+// iOS: Metal work queued while the app is in the background fails its command buffer, which MoltenVK reports as
+// VK_ERROR_DEVICE_LOST at the next submit (ios8 on the iPhone 16 Pro: a "GPU hang" each time the Files app or the home
+// screen came up). The queue is held from the system's will-enter-background call (the main thread, inside UIKit's
+// callback, so it is done before the app is suspended) until the app is in front again: the replay and present
+// threads wait at their next submit, the game with them. Main thread only (both calls).
+void vk_background(bool entering) {
+    static bool parked = false;
+    if (entering == parked || !g_queue) return;
+    if (entering) {
+        g_queue_mx.lock();
+        p_vkQueueWaitIdle(g_queue);
+        log("nvn/vk: the app went to the background: GPU work held");
+    } else {
+        g_queue_mx.unlock();
+        log("nvn/vk: the app is in front again: GPU work goes on");
+    }
+    parked = entering;
+}
 uint32_t vk_queue_family() { return g_family; }
 bool vk_depth_clip_control() { return g_depth_clip_control; }
 bool vk_fragment_interlock() { return g_fragment_interlock; }
@@ -1031,7 +1050,7 @@ void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_
     size_t split_after = gpu_profile_on() || zero_draws_on() ? SIZE_MAX : frame_plan_split(lists);
     if (parallel_plan_on()) parallel_plan_frame(lists);  // docs/PARALLEL_REPLAY.md, P0: logged only
     uint64_t t0 = plat::monotonic_ns();
-    const uint64_t cpu0 = thread_cpu_ns();
+    const uint64_t cpu0 = plat::thread_cpu_ns();
     const FrameTimes f0 = frame_times();
     Targets st;
     if (parallel_replay_on()) {  // docs/PARALLEL_REPLAY.md
@@ -1049,7 +1068,7 @@ void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_
     g_timing.submits++;
     g_timing.replay_ns += plat::monotonic_ns() - t0 - (f1.encode_ns - f0.encode_ns) - (f1.fence_ns - f0.fence_ns);
     // the replay thread's own CPU time over the same span: the rest of the replay time it was off the CPU
-    g_timing.replay_cpu_ns += thread_cpu_ns() - cpu0;
+    g_timing.replay_cpu_ns += plat::thread_cpu_ns() - cpu0;
     g_timing.upload_bytes += async ? frame_upload_used() : g_upload_used;
     gpu_profile_mark(g_cb, "end");
     if (async)  // the profile, zero-draw queries and snapshots read this submit's results right below: waited for

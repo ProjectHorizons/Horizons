@@ -5,9 +5,20 @@
 // to <user>/backups/save-link-fix/<island> <date time> (never pruned, not in the Saves page's backup list).
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace nx::save_unlink {
+
+// A resident and the user account it belongs to, from main.dat's table of the island's 8 residents.
+struct Resident {
+    uint64_t lo = 0, hi = 0;  // account::Uid
+    std::string name;
+};
+// The residents of the save in `device_save`, in the table's order (empty slots left out); empty when there is no save
+// or it is not a 3.0.x save with every hash right.
+std::vector<Resident> residents(const std::string& device_save);
 
 // Unlink the save in `device_save` (main.dat, mainHeader.dat, Villager0..7). Refuses anything it does not recognise
 // (not version 3.0.x, a hash that does not match) and changes nothing then. `message` says what happened.

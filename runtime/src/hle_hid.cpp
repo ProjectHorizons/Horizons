@@ -1,5 +1,5 @@
 // nn::hid at the API level: the Npad states come from the platform (player 1: its controller + keyboard + mouse; players
-// 2-4: one more controller each where the host has them, macOS and Linux for now). Vibration goes to player 1's controller.
+// 2-4: one more controller each where the host has them, not on Android). Vibration goes to each player's controller.
 #include <chrono>
 #include <cctype>
 #include <atomic>
@@ -122,6 +122,25 @@ void poll_live(std::vector<Scripted>& script) {
 
 // hid_hold_buttons: buttons the game side holds down for a while (a click on a list item ends with an A press).
 std::atomic<uint64_t> g_held_buttons{0}, g_held_from{0}, g_held_until{0};
+// hid_hold_until: buttons held through a frame, renewed each frame by a press that lasts (decorating mode's click).
+std::atomic<uint64_t> g_until_buttons{0}, g_until_frame{0};
+
+// input.invert_l / input.invert_r ("x", "y" or "xy"): the player's own sticks flipped, before any scripted stick.
+void invert_sticks(PadState& p) {
+    static bool lx, ly, rx, ry;
+    static uint64_t gen = ~0ull;
+    if (uint64_t g = config_generation(); g != gen) {
+        gen = g;
+        const std::string l = config_get("input.invert_l", "none"), r = config_get("input.invert_r", "none");
+        lx = l == "x" || l == "xy", ly = l == "y" || l == "xy";
+        rx = r == "x" || r == "xy", ry = r == "y" || r == "xy";
+    }
+    auto flip = [](int32_t& v) { v = -std::max(v, -kStickMax); };  // -32768 would flip past the stick's range
+    if (lx) flip(p.lx);
+    if (ly) flip(p.ly);
+    if (rx) flip(p.rx);
+    if (ry) flip(p.ry);
+}
 
 // Stick directions as buttons, like the hid sysmodule reports them.
 void stick_buttons(PadState& p) {
@@ -151,7 +170,9 @@ PadState read() {
             (unsigned long long)g_frame.load(), (unsigned long long)g_sampling + 1);
     last = p.buttons;
     if (g_frame >= g_held_from && g_frame < g_held_until) p.buttons |= g_held_buttons;
+    if (g_frame <= g_until_frame) p.buttons |= g_until_buttons;
     read_pad(p);
+    invert_sticks(p);
     bool stick = false;  // after the pad: the script's stick wins while it holds it; LUp with LLeft is a diagonal
     for (const auto& s : script)
         if ((s.lx || s.ly || s.ry) && g_frame >= s.frame && g_frame < s.frame + 8) {
@@ -172,6 +193,7 @@ bool read_player(uint32_t id, PadState& p) {
         return true;
     }
     if (id >= uint32_t(kMaxPlayers) || !read_player_pad(int(id), p)) return false;
+    invert_sticks(p);
     stick_buttons(p);
     return true;
 }
@@ -362,10 +384,12 @@ void BindNpadStyleSetUpdateEvent(CPU& c) {  // (const u32& id, SystemEventType*,
     log("hid: style set event bound for id %#x, signalled", id);
 }
 
+// The game asks for each player's and hands them to its VibrationTarget, whose values come back with them
+// (SendVibrationValue, svc_hid.cpp): type 1, the player in byte 1, the device (0) in byte 2.
 void GetVibrationDeviceHandles(CPU& c) {
     uint32_t id = c.x[2] ? ld<uint32_t>(c.x[2]) : 0;
-    if (id == 0 && c.x[0] && int32_t(c.x[1]) > 0) {
-        st<uint32_t>(c.x[0], 1);
+    if (id < uint32_t(kMaxPlayers) && c.x[0] && int32_t(c.x[1]) > 0) {
+        st<uint32_t>(c.x[0], 1 | id << 8);
         c.x[0] = 1;
         return;
     }
@@ -380,11 +404,12 @@ void GetVibrationDeviceInfo(CPU& c) {
 void SendVibrationValue(CPU& c) {
     if (config_get_bool("input.rumble", true) && c.x[1]) {
         const auto* v = as<VibrationValue>(c.x[1]);
+        const int player = c.x[0] ? int(ld<uint32_t>(c.x[0]) >> 8 & 0xff) : 0;
         float amp_low = v->amplitude_low, amp_high = v->amplitude_high;
         if (amp_low > 0.001f || amp_high > 0.001f) {
-            plat::rumble(amp_low, amp_high, 60);
+            plat::rumble(amp_low, amp_high, 60, player);
         } else {
-            plat::rumble(0.0f, 0.0f, 0);
+            plat::rumble(0.0f, 0.0f, 0, player);
         }
     }
     c.x[0] = 0;
@@ -410,6 +435,7 @@ std::mutex g_touch_lock;
 float g_box[4] = {0, 0, 1, 1};
 Touch g_mouse;
 bool g_mouse_tap = false;  // pressed since the last sample: a click shorter than a frame still touches once
+bool g_mouse_right = false;  // the right button down over the picture (set_mouse_right)
 // Where the mouse is over the picture with its button up, and a count of its moves (mouse_take_hover).
 struct Hover {
     int32_t x = 0, y = 0;
@@ -600,6 +626,33 @@ bool touch_held(int32_t& x, int32_t& y) {
     return true;
 }
 
+// The mouse's last point on the 1280x720 screen: where its left button is down (`down`; fingers are not the mouse),
+// else where it last hovered; `moves` counts its hovering moves (as mouse_take_hover does, without taking them).
+// False before either happened.
+bool mouse_point(int32_t& x, int32_t& y, uint64_t& moves, bool& down) {
+    std::lock_guard lk(g_touch_lock);
+    moves = g_hover.moves;
+    down = g_mouse.down;
+    if (g_mouse.down) {
+        x = g_mouse.x, y = g_mouse.y;
+        return true;
+    }
+    if (!g_hover.moves) return false;
+
+    x = g_hover.x, y = g_hover.y;
+    return true;
+}
+
+bool mouse_right_down() {
+    std::lock_guard lk(g_touch_lock);
+    return g_mouse_right;
+}
+
+void hid_hold_until(uint64_t buttons, uint64_t last_frame) {
+    g_until_buttons = buttons;
+    g_until_frame = last_frame;
+}
+
 void hid_hold_buttons(uint64_t buttons, uint32_t frames) {
     // After a hold still running, two frames up first: each hold is a press of its own.
     uint64_t from = g_frame + 1, until = g_held_until;
@@ -755,6 +808,12 @@ bool touch_point(float u, float v, int32_t& px, int32_t& py) {
     return x >= 0 && x < 1 && y >= 0 && y < 1;
 }
 }  // namespace
+
+void set_mouse_right(bool down, float u, float v) {
+    std::lock_guard lk(g_touch_lock);
+    int32_t px, py;
+    g_mouse_right = touch_point(u, v, px, py) && down;
+}
 
 void set_mouse_touch(bool down, float u, float v, bool hovers) {
     std::lock_guard lk(g_touch_lock);

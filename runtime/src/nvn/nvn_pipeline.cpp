@@ -293,7 +293,11 @@ VkShaderModule module_of(const ShaderInfo* s, const uint8_t* kinds = nullptr, ui
                 std::fclose(f);
                 std::string cmd = std::getenv("NX_SPIRV_TOOL") ? std::string(std::getenv("NX_SPIRV_TOOL")) + " " + in + " " + out + " " + s->hash
                                                                 : std::string("spirv-opt ") + opt + " " + in + " -o " + out + " 2>/dev/null";
+#if NX_IOS  // diagnostic only; iOS cannot run a tool
+                if ((void)cmd, false)
+#else
                 if (std::system(cmd.c_str()) == 0)
+#endif
                     if (FILE* g = std::fopen(out.c_str(), "rb")) {
                         std::vector<uint32_t> o(1 << 20);
                         size_t words = std::fread(o.data(), 4, o.size(), g);
@@ -1782,7 +1786,7 @@ GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture) {
 VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape& shape, const ViewInfo* view,
                          VkImageLayout* layout) {
     *layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    GpuImage* img = temporal_sample_redirect(ensure_contents(cb, texture));  // upscaling: the tonemap's input
+    GpuImage* img = sampled_depth_redirect(temporal_sample_redirect(ensure_contents(cb, texture)));  // upscaling: the tonemap's input; a draw's own depth: a copy
     static uint64_t no_image = 0, incompatible = 0;
     if (!img) {
         if (++no_image % 100000 == 1) log("nvn/vk: dummy sampled: %llu with no image, %llu with an incompatible view",
