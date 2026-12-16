@@ -780,6 +780,16 @@ namespace {
 constexpr uint64_t kPictureVtable = 0x474d418, kWindowVtable = 0x474de58, kPartsVtable = 0x474d310;
 constexpr uint64_t kNullVtable = 0x474d1f8, kGameNullVtable = 0x4a85590;  // nn::ui2d::Pane, the game's null pane
 constexpr uint64_t kGamePictureVtable = 0x4a87220;  // the game's own Picture class (P_BlackBG_00, P_Up_00)
+// The game's alignment pane (Calculate main+3a31010): when +0xdd is set it lays its children out in a row (main+3a31850)
+// centred (+0xdc 0), from its left edge (1) or from its right edge (2), its width (size[0]) giving the edges; then
+// clears +0xdd.
+constexpr uint64_t kAlignVtable = 0x4a860d8;
+struct AlignPane {
+    uint8_t head[0xdc];
+    uint8_t mode;
+    uint8_t dirty;
+};
+static_assert(offsetof(AlignPane, dirty) == 0xdd);
 struct PaneFix {
     uint32_t set[2] = {};   // the size (root) or scale (background) written last
     float base[2] = {};     // the game's own
@@ -871,21 +881,43 @@ void pane_calculate(CPU& c) {
     // Placed short of the outer eighth the edge test below looks at, and moved to their side's edge by name: the field
     // HUD's clock (N_Pos_00 in MainScreen's full-screen part L_Clock_00, at 83% of the half width: the pictures that
     // draw the captured time and date), its minimap (MapMini's N_InOut_00: the part L_MapMini_00 with its frame and
-    // backing, at 78%) and the loading screen's corner icon (Load's N_Icon_00: its parts right of the middle, the
-    // island, plane, ship and the rest, at 79% to 84%, some wider than the screen; L_Mol_00 and L_Tips_00 are not).
+    // backing, at 78%), its corner parts in N_All_00 (the room guide's light and D-pad icons L_GuideRoom_00, the
+    // customer's photo L_Album_00 / L_AlbumHotel_00, L_Road_00, L_EffectCloth_00, L_EffectClothGuide_00,
+    // L_NpcOnOffGuide_00: at 78% to 88%; its balloons and L_MealEf_00 are not) and the loading screen's corner icon
+    // (Load's N_Icon_00: its parts right of the middle, the island, plane, ship and the rest, at 79% to 84%, some wider
+    // than the screen; L_Mol_00 and L_Tips_00 are not).
     // And the title screen's settings hint (Title's N_InSaveDataSetting_00: placed in the middle, its icons and texts
-    // at -900 to -631), moved to the left edge.
+    // at -900 to -631), moved to the left edge; the decorating mode's sides (Interior*'s and CloudIslandModeChange's
+    // N_InOutLeft_* and N_InOutRight_*: groups at the middle holding the icons of one side, at -912 to -730 and 370 to
+    // 877), moved to their side's edge; and the storage menus' panel (StorageInterior*, the only layouts with
+    // N_InOutCategory_00 under the root: the groups beside it at x 540 to 570, list, frames and backing; the tab bar in
+    // N_InOutCategory_00 stays in the middle), moved to the right edge as one, so its parts at the edge do not leave it.
     auto named = [](const Pane* q, const char* n) { return q && std::strncmp(q->name, n, 24) == 0; };
-    auto has_child = [&](const Pane* q, const char* n) {
+    auto child = [&](const Pane* q, const char* n) -> const Pane* {
+        if (!q) return nullptr;
         const nn::util::IntrusiveListNode* head = &q->children;
         int count = 0;
         for (const auto* node = head->next; node && node != head && count < 64; node = node->next, count++)
-            if (named(reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link)), n)) return true;
-        return false;
+            if (auto* c = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link)); named(c, n)) return c;
+        return nullptr;
     };
+    auto has_child = [&](const Pane* q, const char* n) { return child(q, n) != nullptr; };
     const Pane* up = p->parent;
     const bool title_settings = !root && named(p, "N_InSaveDataSetting_00");
-    const bool hud = !root && (title_settings || (named(p, "N_Pos_00") && named(up, "L_Clock_00")) ||
+    const bool left = title_settings || (!root && std::strncmp(p->name, "N_InOutLeft_", 12) == 0);
+    const bool storage_panel = !root && up && !up->parent && p->translate[0] >= 540.0f &&
+                               !named(p, "N_InOutCategory_00") && has_child(up, "N_InOutCategory_00");
+    const bool right = (!root && std::strncmp(p->name, "N_InOutRight_", 13) == 0) || storage_panel;
+    auto main_corner = [&] {
+        static const char* const kNames[] = {"L_GuideRoom_00",   "L_Album_00",            "L_AlbumHotel_00",
+                                             "L_Road_00",        "L_EffectCloth_00",      "L_EffectClothGuide_00",
+                                             "L_NpcOnOffGuide_00"};
+        return named(up, "N_All_00") && std::any_of(std::begin(kNames), std::end(kNames), [&](const char* n) {
+                   return named(p, n);
+               });
+    };
+    const bool hud = !root && (left || right || main_corner() ||
+                               (named(p, "N_Pos_00") && named(up, "L_Clock_00")) ||
                                (named(p, "N_InOut_00") && has_child(p, "L_MapMini_00")) ||
                                (named(up, "N_Icon_00") && has_child(up, "L_Tips_00") && p->translate[0] > 0.0f));
     // Kept on its key by name: the software keyboard's key hint (N_Key in N_BtnCnt, the Swkbd key parts' only one) on
@@ -895,8 +927,9 @@ void pane_calculate(CPU& c) {
     const bool key_hint = is_key_hint(p) || is_key_hint(up);
     // Plain panes (nn::ui2d::Pane, and the game's own null pane class): groups that may sit at a screen edge.
     const bool group = !root && !key_hint && (vptr == kNullVtable || vptr == kGameNullVtable || hud);
+    const bool align = !root && vptr == kAlignVtable;
     static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to look at
-    if ((!root && !picture && !group) || (k == 1.0f && !touched.load(std::memory_order_relaxed))) return;
+    if ((!root && !picture && !group && !align) || (k == 1.0f && !touched.load(std::memory_order_relaxed))) return;
     touched = true;
     std::lock_guard lk(g_pane_lock);
     auto it = g_panes.find(pane);
@@ -937,6 +970,21 @@ void pane_calculate(CPU& c) {
             nested = true;
     }
     const auto r = top ? g_panes.find(top) : g_panes.end();
+    if (align) {
+        // The screens' button-guide rows (N_Align_* of KeyGuide, KeyGuideSkip, MainScreen, VideogameKeyGuide and
+        // RadioExercisesStrapGuide: 1790 to 1810 of the 1920 wide; the next widest alignment pane is 1000), widened by
+        // the width the target adds, so a row laid out from an edge stays at that edge of the window; laid out again.
+        follow(p, p->size, fix.set, fix.base, nullptr);
+        const float pm00 = std::fabs(p->parent->global_matrix[0][0]);
+        float add[2] = {0.0f, 0.0f};
+        if (r != g_panes.end() && !nested && pm00 > 1e-3f && fix.base[0] * pm00 > r->second.base[0] * 0.75f)
+            add[0] = r->second.base[0] * (kx - 1.0f) / pm00;
+        const uint32_t before = bits_of(p->size[0]);
+        if (add[0] != 0.0f || (fix.set[0] | fix.set[1])) follow(p, p->size, fix.set, fix.base, add, true);
+        if (bits_of(p->size[0]) != before) as<AlignPane>(pane)->dirty = 1;
+        if (add[0] == 0.0f) g_panes.erase(pane);
+        return;
+    }
     if (group) {
         // A group placed at an edge of the 16:9 screen (the footer's button hints at x = +-960, a clock in a corner):
         // its place in the outer eighth of the layout (the keyboard's outer key columns, at 86%, are not), and not
@@ -951,7 +999,7 @@ void pane_calculate(CPU& c) {
             const float W = r->second.base[0] * 0.5f, H = r->second.base[1] * 0.5f;
             const float w = std::fabs(p->size[0] * pm00), h = std::fabs(p->size[1] * pm11);
             if (hud || (std::fabs(gx) >= W * 0.88f && w < W * 0.6f))
-                shift[0] = std::copysign(W * (kx - 1.0f), title_settings ? -1.0f : gx) / pm00;
+                shift[0] = std::copysign(W * (kx - 1.0f), left ? -1.0f : right ? 1.0f : gx) / pm00;
             if (std::fabs(gy) >= H * 0.88f && h < H * 0.6f) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
         }
         if (shift[0] == 0.0f && shift[1] == 0.0f) {
