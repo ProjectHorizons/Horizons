@@ -1160,40 +1160,101 @@ NX_HOOK(0x27d4c0, pane_calculate);
 
 // ---- clips past the 16:9 picture -----------------------------------------------------------------------------------
 // The layout framework's ScissorPane (vtable main+4a75350; its Draw, main+3a30844) clips its children to its rectangle
-// in the target's pixels, clamped to the 1920x1080 picture, and draws none of them when that leaves nothing. A group
-// the edge test above moved takes its clips along, past the picture's edge at the widest aspects (MapMini's
-// N_Scissor_00 at 32:9: from 2.5:1 on, the minimap without its map). Such a clip, entirely outside the 16:9 layout,
-// draws as the ScissorPane does with no scissor state: through the base Pane::Draw (main+27e140), unclipped. Clips the
-// game itself places outside the picture (the phone's other pages) still draw nothing. A detour: no hooks.txt entry.
+// in the target's pixels: its global rectangle times target / layout size, from the target's middle, clamped to the
+// target and to the clip it is in; set through main+37e7c94 (nvnCommandBufferSetScissor), its children drawn through
+// the base Pane::Draw (main+27e140) with it as the current clip, the outer clip set again after. Nothing is drawn when
+// the clamp leaves nothing. The guest's target is the 16:9 one, so a clip the edge test above moved with its group
+// (MapMini's N_Scissor_00, the storage menus' list) would be clamped to the 16:9 picture: in nothing past its edge,
+// in part across it. Such a clip is drawn here as that Draw draws it, not clamped across: the renderer takes its sides
+// beyond the guest's target along the squeezed axis as they are (draw_viewport). A detour: no hooks.txt entry.
 namespace {
-constexpr uint64_t kScissorDraw = 0x3a30844, kPaneDraw = 0x27e140;
+constexpr uint64_t kScissorDraw = 0x3a30844, kPaneDraw = 0x27e140, kSetScissor = 0x37e7c94;
+constexpr uint64_t kScissorRectVtable = 0x4a65888, kScissorRotation = 0x59e77d0;  // main+; what main+3a30844 builds
+
+struct ScissorTarget {  // the target's size in pixels
+    uint8_t head[0x8];
+    float w, h;
+};
+struct ScissorRect {  // a clip: pixels from the target's top left, as main+37e7c94 reads it
+    uint64_t vtable;
+    float x0, y0, x1, y1;
+    int32_t rotation;
+    float z[2];
+};
+static_assert(offsetof(ScissorRect, x0) == 0x8 && offsetof(ScissorRect, rotation) == 0x18 && offsetof(ScissorRect, z) == 0x1c);
+struct ScissorState {  // the draw's clip state (DrawInfo +0x1a0)
+    uint64_t target;     // ScissorTarget*
+    uint64_t _08;
+    uint64_t full;       // ScissorRect*: the whole target
+    uint64_t current;    // ScissorRect*: the clip drawn in, null for none
+    uint64_t commands;   // its +0xb8: the command buffer
+    uint8_t pixels;      // the pane's units are the target's pixels (no layout scale)
+    uint8_t _29[7];
+};
+static_assert(offsetof(ScissorState, pixels) == 0x28 && sizeof(ScissorState) == 0x30);
+struct DrawInfoClip {
+    uint8_t head[0xc0];
+    uint64_t layout;  // its +0x28: the layout's size (1920x1080)
+    uint8_t mid[0x1a0 - 0xc8];
+    uint64_t scissor;  // ScissorState*
+};
+static_assert(offsetof(DrawInfoClip, layout) == 0xc0 && offsetof(DrawInfoClip, scissor) == 0x1a0);
+
+// Calls guest code on a copy of the context whose stack starts 0x200 below the caller's (edit_mouse.cpp's guest()).
+void guest_call(CPU& c, uint64_t target, uint64_t a0, uint64_t a1, uint64_t a2) {
+    CPU saved = c;
+    c.x[0] = a0, c.x[1] = a1, c.x[2] = a2;
+    c.x[31] = (saved.x[31] - 0x200) & ~0xfull;
+    call(c, kModuleBase + target);
+    c = saved;
+}
 
 void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
     const auto* p = as<Pane>(c.x[0]);
-    bool past = false;
+    bool moved = false;
     if (g_wanted_k.load(std::memory_order_relaxed) != 1.0f) {
         std::lock_guard lk(g_pane_lock);
-        const Pane* top = nullptr;
-        bool moved = false;
         int depth = 0;
-        for (const Pane* a = p->parent; a && depth < 32; a = a->parent, depth++) {
-            if (!a->parent) top = a;
-            else if (auto q = g_panes.find(uint64_t(a)); q != g_panes.end() && (q->second.tset[0] | q->second.tset[1]))
+        for (const Pane* a = p->parent; a && a->parent && depth < 32; a = a->parent, depth++)
+            if (auto q = g_panes.find(uint64_t(a)); q != g_panes.end() && (q->second.tset[0] | q->second.tset[1]))
                 moved = true;
-        }
-        const auto r = moved && top ? g_panes.find(uint64_t(top)) : g_panes.end();
-        if (r != g_panes.end()) {
-            const float W = r->second.base[0] * 0.5f, H = r->second.base[1] * 0.5f;
-            const float hw = std::fabs(p->size[0] * p->global_matrix[0][0]) * 0.5f;
-            const float hh = std::fabs(p->size[1] * p->global_matrix[1][1]) * 0.5f;
-            const int bx = p->base_position & 3, by = p->base_position >> 2 & 3;  // its middle, as that Draw takes it
-            const float mx = p->global_matrix[0][3] + (bx == 1 ? hw : bx == 2 ? -hw : 0.0f);
-            const float my = p->global_matrix[1][3] + (by == 1 ? -hh : by == 2 ? hh : 0.0f);
-            past = mx - hw >= W || mx + hw <= -W || my - hh >= H || my + hh <= -H;
-        }
     }
-    if (past) call(c, kModuleBase + kPaneDraw);
-    else call_past_detour(c, address, original);
+    auto* info = as<DrawInfoClip>(c.x[1]);
+    if (!moved || !(p->flags & 1) || !info->scissor || !p->global_alpha) return call_past_detour(c, address, original);
+    const auto& state = *as<ScissorState>(info->scissor);
+    const auto& target = *as<ScissorTarget>(state.target);
+    const float* layout = as<float>(info->layout + 0x28);
+    const float fx = state.pixels ? 1.0f : target.w / layout[0], fy = state.pixels ? 1.0f : target.h / layout[1];
+    const float hw = fx * std::fabs(p->size[0] * p->global_matrix[0][0]) * 0.5f;
+    const float hh = fy * std::fabs(p->size[1] * p->global_matrix[1][1]) * 0.5f;
+    const int bx = p->base_position & 3, by = p->base_position >> 2 & 3;
+    float mx = fx * p->global_matrix[0][3] + (bx == 2 ? -hw : bx == 1 ? hw : 0.0f) + target.w * 0.5f;
+    float my = fy * p->global_matrix[1][3] + (by == 2 ? hh : by == 1 ? -hh : 0.0f) + target.h * 0.5f;
+    float x0 = mx - hw, x1 = mx + hw;  // not clamped to the 16:9 width
+    float y0 = std::max(0.0f, my - hh), y1 = std::min(my + hh, target.h);
+    if (target.w <= x1 - x0) x0 = 0.0f, x1 = target.w;
+    if (target.h <= y1 - y0) y0 = 0.0f, y1 = target.h;
+    if (state.current) {
+        const auto& outer = *as<ScissorRect>(state.current);
+        x0 = std::max(outer.x0, x0), y0 = std::max(outer.y0, y0), x1 = std::min(outer.x1, x1), y1 = std::min(outer.y1, y1);
+    }
+    auto px = [](float v) { return float(int32_t(std::floor(v + 0.5f))); };
+    x0 = px(x0), x1 = px(x1), y0 = px(y0), y1 = px(y1);
+    if (!(x0 < x1 && y0 < y1)) return;
+    // The clip and the state drawn in, where the game keeps them: below the caller's stack, above the calls' 0x200.
+    const uint64_t rect_at = (c.x[31] - 0x100) & ~0xfull, state_at = rect_at + 0x30;
+    *as<ScissorRect>(rect_at) = {kModuleBase + kScissorRectVtable, x0, y0, x1, y1,
+                                 *as<int32_t>(kModuleBase + kScissorRotation), {0.0f, 1.0f}};
+    ScissorState inner = state;
+    inner.current = rect_at;
+    *as<ScissorState>(state_at) = inner;
+    const uint64_t outer_state = info->scissor, draw_arg = c.x[2];
+    guest_call(c, kSetScissor, rect_at, state.commands, state.target);
+    as<DrawInfoClip>(c.x[1])->scissor = state_at;
+    guest_call(c, kPaneDraw, c.x[0], c.x[1], draw_arg);
+    as<DrawInfoClip>(c.x[1])->scissor = outer_state;
+    const auto& back = *as<ScissorState>(outer_state);
+    guest_call(c, kSetScissor, back.current ? back.current : back.full, back.commands, back.target);
 }
 
 // ---- create ranges ------------------------------------------------------------------------------------------------
