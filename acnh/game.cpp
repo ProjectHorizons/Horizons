@@ -150,7 +150,8 @@ void game::after_init() {
     if (b) text_entry_install(main_base());
     else log("acnh: main is not 3.0.3's: keys that type wait before they press a button");
     if (b) nvn::uw_install(main_base());
-    else log("acnh: main is not 3.0.3's: wide pictures keep clips past 16:9 empty and objects at their sides missing");
+    else log("acnh: main is not 3.0.3's: wide pictures keep clips past 16:9 empty, name balloons at its edge and objects at "
+             "their sides missing");
     mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
 

@@ -1352,7 +1352,33 @@ void create_range(CPU& c, uint64_t address, Fn original, int slot) {
 }
 }  // namespace
 
+// ---- item name balloons ------------------------------------------------------------------------------------------
+// NameWindowCtrlSeq (vtable main+4a01130; its update main+3012438) keeps an item's name balloon on the screen: its
+// middle clamped to half the width at main+4099340 ({1920, 1080}) or main+4099348 ({960, 540}) less half its own, its
+// tail moved by what the clamp took so it still points at the item. Over an item past the 16:9 picture (the storage
+// menus' panel at the right edge) the balloon stopped at the picture's edge, its tail stretched to the item. Those
+// widths are scaled by kx while the update runs, as the create ranges are (they are read from memory there).
+namespace {
+constexpr uint64_t kNameWindowUpdate = 0x3012438, kScreenWidths[] = {0x4099340, 0x4099348};
+
+void name_window_update(CPU& c, uint64_t address, Fn original, int) {
+    const float k = g_wanted_k.load(std::memory_order_relaxed);
+    if (k <= 1.0f) return call_past_detour(c, address, original);
+    static std::mutex lock;  // two updates at once would scale the widths twice and restore them wrong
+    std::lock_guard lk(lock);
+    float game[std::size(kScreenWidths)];
+    for (size_t i = 0; i < std::size(kScreenWidths); i++) {
+        float& w = *as<float>(kModuleBase + kScreenWidths[i]);
+        game[i] = w, w *= k;
+    }
+    call_past_detour(c, address, original);
+    for (size_t i = 0; i < std::size(kScreenWidths); i++) *as<float>(kModuleBase + kScreenWidths[i]) = game[i];
+}
+}  // namespace
+
 void uw_install(uint64_t main) {
+    if (!set_detour(main + kNameWindowUpdate, name_window_update, 0))
+        log("ultrawide: no name balloon update at main+%llx", (unsigned long long)kNameWindowUpdate);
     if (!set_detour(main + kScissorDraw, scissor_draw, 0))
         log("ultrawide: no ScissorPane draw at main+%llx", (unsigned long long)kScissorDraw);
     for (int i = 0; i < int(std::size(kCreateRanges)); i++)
