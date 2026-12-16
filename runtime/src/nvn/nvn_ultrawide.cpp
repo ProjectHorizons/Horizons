@@ -1124,11 +1124,55 @@ void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
     if (past) call(c, kModuleBase + kPaneDraw);
     else call_past_detour(c, address, original);
 }
+
+// ---- outdoor furniture's create range ------------------------------------------------------------------------------
+// FtrActorMgrModeOutdoor (vtable main+48a5ce0) creates placed furniture only inside a range around the player, made at
+// main+13a2864 (this = x0) from the params in use (ctor main+13a6d20): mCreateRangeLeft and Right to the sides, Near /
+// Far along z, and Tilt, how much narrower the near edge is than the far one; snapped to 5-unit cells. Sized for 16:9:
+// past it, furniture at the sides of a wider picture is missing until the player walks closer. A view k times wider
+// sees k times as far to the sides at every depth, so Left, Right and Tilt are scaled by k for the call.
+struct FloatParam {  // agl-style float parameter; its getter (main+60cba4) returns &value
+    uint8_t head[0x24];
+    float value;
+    uint8_t tail[0x8];
+};
+static_assert(sizeof(FloatParam) == 0x30);
+struct FtrRangeParams {
+    uint8_t head[0x60];
+    FloatParam left, right, near_z, far_z, tilt;
+};
+static_assert(offsetof(FtrRangeParams, left) == 0x60 && offsetof(FtrRangeParams, tilt) == 0x120);
+struct FtrActorMgrModeOutdoor {
+    uint8_t head[0x16f50];
+    uint32_t param_count;
+    uint32_t pad;
+    uint64_t params;  // FtrRangeParams*[param_count]
+    uint8_t pad2[0x17dc0 - 0x16f60];
+    uint32_t param_index;  // set from the map in use (main+13a2630)
+};
+static_assert(offsetof(FtrActorMgrModeOutdoor, params) == 0x16f58);
+static_assert(offsetof(FtrActorMgrModeOutdoor, param_index) == 0x17dc0);
+constexpr uint64_t kFtrCreateRange = 0x13a2864;
+
+void ftr_create_range(CPU& c, uint64_t address, Fn original, int) {
+    const float k = g_wanted_k.load(std::memory_order_relaxed);
+    const auto* mgr = as<FtrActorMgrModeOutdoor>(c.x[0]);
+    auto* p = mgr->param_index < mgr->param_count
+                  ? as<FtrRangeParams>(*as<uint64_t>(mgr->params + mgr->param_index * 8ull))
+                  : nullptr;
+    if (k <= 1.0f || camera_off() || !p) return call_past_detour(c, address, original);
+    const float left = p->left.value, right = p->right.value, tilt = p->tilt.value;
+    p->left.value *= k, p->right.value *= k, p->tilt.value *= k;
+    call_past_detour(c, address, original);
+    p->left.value = left, p->right.value = right, p->tilt.value = tilt;
+}
 }  // namespace
 
 void uw_install(uint64_t main) {
     if (!set_detour(main + kScissorDraw, scissor_draw, 0))
         log("ultrawide: no ScissorPane draw at main+%llx", (unsigned long long)kScissorDraw);
+    if (!set_detour(main + kFtrCreateRange, ftr_create_range, 0))
+        log("ultrawide: no furniture create range at main+%llx", (unsigned long long)kFtrCreateRange);
 }
 
 PerThread<UwTarget> g_uw;
