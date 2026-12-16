@@ -1,6 +1,6 @@
 // Scripted input for unattended runs: NX_INPUT_SCRIPT="<seconds>:<button>:<hold seconds>;..." presses buttons at
 // fixed times after the first pad read, e.g. "70:A:0.2;74:A:0.2;80:RIGHT:5" (buttons: A B X Y L R ZL ZR PLUS MINUS
-// LEFT RIGHT UP DOWN; the directions also push the left stick). Added on top of the real pad and keyboard.
+// LEFT RIGHT UP DOWN; the directions also push the left stick; SLEFT SRIGHT SUP SDOWN push only the stick). Added on top of the real pad and keyboard.
 //
 // NX_INPUT_RECORD=1 (or a file path): what the player does is written in that same format, to
 // <data root>/input_record.txt: every press of a button, and the stick past half way as a direction, from the first
@@ -35,6 +35,8 @@ std::vector<Press> parse(const char* s) {
         {"L", kL, 0, 0},          {"R", kR, 0, 0},          {"ZL", kZL, 0, 0},        {"ZR", kZR, 0, 0},
         {"PLUS", kPlus, 0, 0},    {"MINUS", kMinus, 0, 0},  {"LEFT", kLeft, -kStickMax, 0},
         {"RIGHT", kRight, kStickMax, 0}, {"UP", kUp, 0, kStickMax}, {"DOWN", kDown, 0, -kStickMax},
+        {"SLEFT", 0, -kStickMax, 0},     {"SRIGHT", 0, kStickMax, 0}, {"SUP", 0, 0, kStickMax},
+        {"SDOWN", 0, 0, -kStickMax},
     };
     std::vector<Press> v;
     std::string all = s;
@@ -52,7 +54,7 @@ std::vector<Press> parse(const char* s) {
         std::string button = item.substr(a + 1, b - a - 1);
         for (const Name& n : names)
             if (button == n.name) p.bits = n.bits, p.lx = n.lx, p.ly = n.ly;
-        if (p.bits) v.push_back(p);
+        if (p.bits || p.lx || p.ly) v.push_back(p);
     }
     return v;
 }
