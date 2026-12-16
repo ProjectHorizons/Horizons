@@ -1,15 +1,18 @@
 # ctest abi_text: the game library ABI headers' "ios-only" lines (runtime/abi_text.cmake) are no part of the other
 # platforms' ABI only if, off iOS, the headers preprocess to the same code without them. Run with -P:
 #   -DSRC=<source folder> -DWORK=<scratch folder> -DCXX=<compiler> "-DPP=<flags: preprocess to stdout, no line markers>"
-#   -DINC=<include flag> [-DCASE=unbalanced: an end mark missing, which must stop the build]
+#   -DINC=<include flag> [-DCASE=unbalanced|stray_end|mid_line: a mistake in the marks, which must stop the build]
 include("${SRC}/runtime/abi_text.cmake")
 
-if(CASE STREQUAL "unbalanced")
-    nx_abi_text_without_ios("a\n// ios-only {\nb\n// ios-only {\nc\n// ios-only }\nd\n" got)
+if(CASE)
+    set(unbalanced "a\n// ios-only {\nb\n// ios-only {\nc\n// ios-only }\nd\n")  # an end mark missing
+    set(stray_end "a\n// ios-only }\nb\n")
+    set(mid_line "a // ios-only {\nb\n// ios-only }\nc\n")
+    nx_abi_text_without_ios("${${CASE}}" got)
     message(FATAL_ERROR "accepted: ${got}")
 endif()
 
-nx_abi_text_without_ios("a\n// ios-only { x\nb\n// ios-only }\nc\n" got)
+nx_abi_text_without_ios("// ios-only {\nx\n// ios-only }\na\n// ios-only { x\nb\n// ios-only }\nc\n" got)
 if(NOT got STREQUAL "a\nc\n")
     message(FATAL_ERROR "the region and its mark lines should go: got \"${got}\"")
 endif()
@@ -22,6 +25,7 @@ foreach(h cpu.h module.h runtime.h)
     file(WRITE "${WORK}/other/nx/${h}" "${t}")
 endforeach()
 file(WRITE "${WORK}/tu.cpp" "#include <nx/cpu.h>\n#include <nx/module.h>\n#include <nx/runtime.h>\n")
+separate_arguments(PP NATIVE_COMMAND "${PP}")
 foreach(v full other)
     execute_process(COMMAND "${CXX}" ${PP} "${INC}${WORK}/${v}" "${WORK}/tu.cpp" OUTPUT_VARIABLE out ERROR_VARIABLE err
                     RESULT_VARIABLE rc)

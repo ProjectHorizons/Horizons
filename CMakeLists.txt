@@ -225,18 +225,21 @@ if(NX_TESTS AND NOT ANDROID)
     endif()
     add_test(NAME rustendo COMMAND rustendo_test)
     if(MSVC)
-        set(nx_pp /EP /std:c++20)
+        set(nx_pp "/EP /std:c++20")  # one string: a list would reach cmake as separate arguments
         set(nx_pp_inc /I)
     else()
-        set(nx_pp -E -P -std=c++20)
+        set(nx_pp "-E -P -std=c++20")
         set(nx_pp_inc -I)
     endif()
     set(nx_abi_test -DSRC=${CMAKE_SOURCE_DIR} -DWORK=${CMAKE_BINARY_DIR}/abi_text_test -DCXX=${CMAKE_CXX_COMPILER}
         "-DPP=${nx_pp}" -DINC=${nx_pp_inc})
     add_test(NAME abi_text COMMAND ${CMAKE_COMMAND} ${nx_abi_test} -P ${CMAKE_SOURCE_DIR}/tests/abi_text_test.cmake)
-    add_test(NAME abi_text_unbalanced COMMAND ${CMAKE_COMMAND} ${nx_abi_test} -DCASE=unbalanced
-             -P ${CMAKE_SOURCE_DIR}/tests/abi_text_test.cmake)
-    set_tests_properties(abi_text_unbalanced PROPERTIES PASS_REGULAR_EXPRESSION "without its")
+    # the marks' mistakes, each of which must stop the build: an end mark missing, one alone, one inside a line
+    foreach(c unbalanced stray_end mid_line)
+        add_test(NAME abi_text_${c} COMMAND ${CMAKE_COMMAND} ${nx_abi_test} -DCASE=${c}
+                 -P ${CMAKE_SOURCE_DIR}/tests/abi_text_test.cmake)
+        set_tests_properties(abi_text_${c} PROPERTIES PASS_REGULAR_EXPRESSION "nx ABI headers: ")
+    endforeach()
     add_executable(nex_watch_test tests/nex_watch_test.cpp runtime/src/nex_watch.cpp)
     target_include_directories(nex_watch_test PRIVATE runtime/src)
     add_test(NAME nex_watch COMMAND nex_watch_test)
