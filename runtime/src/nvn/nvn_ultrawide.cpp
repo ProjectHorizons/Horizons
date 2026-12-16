@@ -796,7 +796,9 @@ using nn::ui2d::Pane;
 // `want`, written as base * want[0..1] (`add`: base + want).
 void follow(Pane* p, float* w, uint32_t set[2], float base[2], const float* want, bool add = false) {
     uint32_t cur[2] = {bits_of(w[0]), bits_of(w[1])};
-    if (cur[0] != set[0] || cur[1] != set[1]) base[0] = f32_of(cur[0]), base[1] = f32_of(cur[1]);
+    // Each on its own: an animation may set one (WipeInterior's columns drop by their y alone), the other still ours
+    for (int i = 0; i < 2; i++)
+        if (cur[i] != set[i]) base[i] = f32_of(cur[i]);
     if (!want) return;
     bool changed = false;
     for (int i = 0; i < 2; i++) {
