@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -34,9 +36,8 @@ constexpr double k169 = 16.0 / 9.0;
 
 struct Scale {
     float s = 1, k = 1;
-    float r = 1;  // the 3D scene's share of it when temporal AA upscales (temporal_wanted_ratio)
-    bool operator==(const Scale& o) const { return s == o.s && k == o.k && r == o.r; }
-    bool operator!=(const Scale& o) const { return !(*this == o); }
+    float r = 1;  // the 3D scene's share when temporal AA upscales
+    bool operator==(const Scale&) const = default;
 };
 std::mutex g_scale_lock;
 Scale g_wanted, g_current;                // under g_scale_lock; g_current written by uw_apply (GPU lock)
@@ -45,19 +46,32 @@ std::map<uint32_t, Scale> g_history;      // wanted generation -> its scale, unt
 std::atomic<uint32_t> g_allowed{1};       // the newest wanted generation the submit being replayed may apply
 std::atomic<uint32_t> g_gen{0};           // the generation of g_current
 std::atomic<float> g_k{1.0f}, g_s{1.0f};  // g_current, read without the lock (draws)
-std::atomic<float> g_r{1.0f};             // g_current.r (temporal_render_ratio)
-std::atomic<float> g_wanted_k{1.0f};      // g_wanted.k (cameras: the frames the game records from now on)
+std::atomic<float> g_r{1.0f};
+std::atomic<float> g_wanted_k{1.0f};      // g_wanted.k: the frames the game records from now on
+std::atomic<uint32_t> g_display_rows{0};  // the screen's rows when the scale was taken (0: unknown)
+
+bool env_is(const char* name, char value) {
+    const char* e = std::getenv(name);
+    return e && e[0] == value;
+}
+
+float f32_of(uint32_t u) { return std::bit_cast<float>(u); }
+uint32_t bits_of(float f) { return std::bit_cast<uint32_t>(f); }
 
 // The environment (scripts, presets) wins over config.ini, which the settings screen changes while the game runs.
 std::string setting(const char* env, const char* key, const char* fallback) {
-    if (const char* e = config_env_override(env)) return e;  // set before the game; NX_AA from config.ini is not
+    if (const char* e = config_env_override(env)) return e;
     return config_get(key, fallback);
 }
 
-// NX_WINDOW_SCRIPT=<present>:<w>x<h>,...: from that present on, the window is taken to be that size (headless runs,
-// where nothing resizes the hidden window: live resizing checked with dumped frames). Or, while the game runs, a file
-// named window_size in the data folder holding "<w>x<h>" (checked once a second; kept, not deleted; an empty or
-// missing file: the real window).
+// Never more rows than the screen has (NX_UW_CAP=0: no cap).
+bool row_cap() {
+    static const bool cap = !env_is("NX_UW_CAP", '0');
+    return cap;
+}
+
+// The window's size. NX_WINDOW_SCRIPT=<present>:<w>x<h>,... (headless runs) or a window_size file holding "<w>x<h>"
+// in the data folder (checked once a second) stand in for it.
 void window_px(uint64_t present, uint32_t& w, uint32_t& h) {
     plat::window_size(w, h);
     static uint32_t live_w = 0, live_h = 0;
@@ -91,49 +105,41 @@ void window_px(uint64_t present, uint32_t& w, uint32_t& h) {
     }
 }
 
-// video.aspect / NX_ULTRAWIDE: "16:9" (or empty, "0": the game's own), "auto" ("window", "1": the window's shape),
-// "21:9", "2560x1080", ... k = that aspect over 16:9. video.resolution / NX_RENDER_HEIGHT: "native" (the game's own
-// 1080 rows, 720 in handheld mode), a row count for the 16:9 part of the picture (360 .. 2160), or "window" (the
-// rows the picture takes in the window).
-std::atomic<uint32_t> g_display_rows{0};  // the window's rows when the scale was taken (uw_resize's cap)
-
 Scale wanted(uint64_t present) {
     uint32_t ww = 0, wh = 0;
-    plat::screen_size(ww, wh);  // the display's own rows (Android's window size is the render-scaled one); 0: no cap
+    plat::screen_size(ww, wh);  // the display's own rows (Android's window size is the render-scaled one)
     g_display_rows.store(ww && wh ? std::min(ww, wh) : 0, std::memory_order_relaxed);
     window_px(present, ww, wh);
-    const double window = double(ww) / double(wh);
+    // video.aspect / NX_ULTRAWIDE: "16:9" (the game's), "auto" / "window" / "1" (the window's), "21:9", "2560x1080", ...
     std::string a = setting("NX_ULTRAWIDE", "video.aspect", plat::kDefaultAspect);
     double aspect = k169, n = 0, d = 0;
     if (a == "auto" || a == "window" || a == "1")
-        aspect = window;
+        aspect = double(ww) / double(wh);
     else if ((std::sscanf(a.c_str(), "%lf:%lf", &n, &d) == 2 || std::sscanf(a.c_str(), "%lfx%lf", &n, &d) == 2) && n > 0 && d > 0)
         aspect = n / d;
     double k = std::clamp(aspect / k169, 0.5, 3.0);
     if (std::fabs(k - 1.0) < 0.02) k = 1.0;
     k = std::round(k * 256.0) / 256.0;  // a few distinct values: each makes its own UI pipelines
+    // video.resolution / NX_RENDER_HEIGHT: "native", "auto" (what this GPU keeps at 30 fps), "window" (the rows the
+    // picture takes in the window) or the 16:9 part's rows.
     const double native = config_is_handheld() ? 720.0 : 1080.0;
     std::string r = setting("NX_RENDER_HEIGHT", "video.resolution", plat::kDefaultResolution);
     double s = 1.0;
-    if (r == "auto") {  // the rows this GPU keeps at 30 frames a second (plat::default_render_scale of 1080)
+    if (r == "auto") {
         s = std::round(1080.0 * plat::default_render_scale()) / native;
     } else if (r == "window") {
-        double rows = std::min(double(wh), double(ww) / (k169 * k));  // the picture's rows, fit in the window
+        double rows = std::min(double(wh), double(ww) / (k169 * k));
         s = rows / (native * std::max(1.0, 1.0 / k));
     } else if (int rows = std::atoi(r.c_str()); rows > 0) {
         s = rows / native;
     }
-    s *= plat::dynamic_render_scale();  // thermal.cpp: fewer rows while the GPU cannot keep up (output unchanged)
-    s = std::clamp(s, 0.25, 2.0);  // 2: 2160 rows (4K)
-    // Never more rows than the screen has (NX_UW_CAP=0: no cap). Taken here, in the scale every target and every
-    // shader patch uses: capping the targets alone would leave the shaders that read a target by pixel position at
-    // the uncapped scale, and in a window of fewer rows than asked the 3D picture would zoom into its top left corner.
-    static const bool cap = !(std::getenv("NX_UW_CAP") && std::getenv("NX_UW_CAP")[0] == '0');
-    if (const uint32_t rows = g_display_rows.load(std::memory_order_relaxed); cap && rows >= 240)
+    s *= plat::dynamic_render_scale();  // fewer rows while the GPU cannot keep up
+    s = std::clamp(s, 0.25, 2.0);
+    // Capped in the scale itself, which the shaders reading targets by pixel position use too: capping the targets
+    // alone would zoom the 3D picture into its top left corner.
+    if (const uint32_t rows = g_display_rows.load(std::memory_order_relaxed); row_cap() && rows >= 240)
         s = std::min(s, double(rows) / (native * std::max(1.0, 1.0 / k)));
-    // video.antialiasing / NX_AA supersampling: that many times the rows, scaled down again when presented. After the
-    // screen's cap, which is what it goes past (before it, the cap would undo it). 3: 1.5x of a 2160-row (4K)
-    // screen.
+    // Supersampling after the cap, which is what it goes past.
     std::string aa = setting("NX_AA", "video.antialiasing", "off");
     if (aa == "ssaa15") s *= 1.5;
     else if (aa == "ssaa2") s *= 2.0;
@@ -171,8 +177,7 @@ void init_scale() {
 
 void uw_update(uint64_t present) {
     init_scale();
-    // A new size is taken once it has held for a quarter of a second: dragging a window's edge makes one change,
-    // not one per frame (the present step keeps the old picture's shape meanwhile, with bars).
+    // A new size is taken once it has held for a quarter of a second: dragging a window's edge makes one change.
     static Scale last;
     static uint64_t since = 0;
     static uint64_t next_check = 0;
@@ -189,7 +194,7 @@ void uw_update(uint64_t present) {
     if (w == g_wanted) return;
     g_wanted = w;
     g_history[++g_wanted_gen] = w;
-    g_wanted_k = w.k;  // the cameras of the next frame the game records (uw_cameras, right after this)
+    g_wanted_k = w.k;
 }
 
 uint32_t uw_wanted_generation() {
@@ -220,48 +225,34 @@ void uw_apply() {
 }
 
 bool uw_widen_texture(Texture& t) {
-    // Render targets (flags 8), the window textures (display, 1) and the scene colour (flags 0); not packaged assets (4).
-    // 2D arrays too (target 4): a 960x540x2 target (fmt 0x11) left at 16:9 smears the right of a wider screen.
-    static const bool off = std::getenv("NX_SCREEN_SCALE") && std::getenv("NX_SCREEN_SCALE")[0] == '0';
+    // Render targets, window textures and the scene colour, 2D or 2D arrays; not packaged assets (flags 4).
+    static const bool off = env_is("NX_SCREEN_SCALE", '0');
     if (off || (t.target != 1 && t.target != 4) || (t.flags & 4) || t.width < 16 || t.height < 9) return false;
-    // Pitch-linear (a stride) and smaller than the screen: a picture the CPU reads or writes at the game's size.
-    // Happy Home Paradise decodes each photo's JPEG into a 960x540 one, and draws a new photo into another it copies
-    // out to encode; widened, the first would be cleared and the second read back from the wrong region.
-    // The screen-sized one (the camera's 1280x720 photo) keeps the screen scale for the album.
+    // A pitch-linear one smaller than the screen is a picture the CPU reads or writes at the game's size (Happy Home
+    // Paradise's photos); the screen-sized one (the camera's photo) is scaled for the album.
     if (t.stride && t.width != 1920 && t.width != 1280) return false;
     double r = double(t.width) / double(t.height);
     if (std::fabs(r - k169) / k169 > 0.03) return false;
-    // The 1920x1080 and 1280x720 chains (halved down to the bloom's 30x17, heights padded: 480x272), not a UI layer
-    // that happens to be about 16:9 (318x177).
+    // The 1920x1080 and 1280x720 chains halved down to the bloom's, not a UI layer that happens to be about 16:9.
     bool chain = false;
     for (uint32_t w : {1920u, 1280u})
         for (uint32_t n = 0; n < 8; n++) chain |= t.width == w >> n;
     if (!chain) return false;
     init_scale();
-    static std::map<std::string, int> seen;  // each distinct shape once, for the study log
+    static std::set<std::string> seen;
     static std::mutex seen_lock;
     char key[64];
     std::snprintf(key, sizeof key, "%ux%u f%x fmt%x", t.width, t.height, t.flags, t.format);
-    if (std::lock_guard lk(seen_lock); seen[key]++ == 0) log("nvn: screen target %s", key);
-    // NX_UW_EXCLUDE="<w>x<h> f<flags> fmt<format>,...": these shapes stay at the game's size (bisecting).
-    if (const char* ex = std::getenv("NX_UW_EXCLUDE"); ex && std::strstr(ex, key)) return false;
+    if (std::lock_guard lk(seen_lock); seen.insert(key).second) log("nvn: screen target %s", key);
     t.uw = true;
     t.base_w = t.width, t.base_h = t.height;
     uw_resize(t);
     return true;
 }
 
-// A target at the picture's size when the scene is upscaled. NX_UPSCALE_PICTURE="<w>x<h> f<flags> fmt<format>,...":
-// these shapes too (bisecting).
+// A target at the picture's size when the scene is upscaled: the window textures and the tonemap's.
 bool uw_picture_target(const Texture& t) {
-    if (t.flags & 1) return true;  // the window textures
-    if (t.format == 0x3d && (t.flags & 8) && (t.base_w == 1920 || t.base_w == 1280)) return true;
-    if (const char* ex = std::getenv("NX_UPSCALE_PICTURE")) {
-        char key[64];
-        std::snprintf(key, sizeof key, "%ux%u f%x fmt%x", t.base_w, t.base_h, t.flags, t.format);
-        return std::strstr(ex, key) != nullptr;
-    }
-    return false;
+    return (t.flags & 1) || (t.format == 0x3d && (t.flags & 8) && (t.base_w == 1920 || t.base_w == 1280));
 }
 
 Shadows shadows_quality() {
@@ -284,17 +275,15 @@ Shadows shadows_quality() {
 
 namespace {
 std::mutex g_shadow_lock;
-// Shapes of square depth targets a draw tested or wrote with colour targets: not shadow maps, so neither skipped nor
-// halved from then on (under the lock). Learned in every mode. By the game's size and the format only: the structs
-// over the same storage differ in their flags.
+// Square depth targets drawn with colour targets, by the game's size and format (the structs over one storage differ
+// in their flags): not shadow maps, from then on neither skipped nor halved (under the lock).
 std::set<std::string> g_not_shadow;
 std::string shadow_shape(const Texture& t) {
     char key[48];
     std::snprintf(key, sizeof key, "%ux%u fmt%x", t.uw ? t.base_w : t.width, t.uw ? t.base_h : t.height, t.format);
     return key;
 }
-// The shape of the game's shadow maps: a square depth render target of 1024 texels or more (ACNH's: 2048x2048, 2D,
-// format 0x32, made anew in its transient pool every frame). Not a screen target.
+// A shadow map's shape: a square depth render target of 1024 texels or more, not a screen target.
 bool square_depth(const Texture& t) {
     const uint32_t w = t.uw ? t.base_w : t.width, h = t.uw ? t.base_h : t.height;
     return (!t.uw || t.shadow) && (t.target == 1 || t.target == 4) && (format_aspect(t.format) & 1) && w == h &&
@@ -322,7 +311,7 @@ void uw_shadow_full_size(Texture& t) {
 
 bool uw_shadow_texture(Texture& t) {
     if (t.uw || shadows_quality() != Shadows::Low || !square_depth(t) || not_shadow(t)) return false;
-    static std::set<std::string> seen;  // each shape once in the log
+    static std::set<std::string> seen;
     if (std::lock_guard lk(g_shadow_lock); seen.insert(shadow_shape(t)).second)
         log("nvn: shadow map %s t%u f%x drawn at half size", shadow_shape(t).c_str(), t.target, t.flags);
     init_scale();
@@ -334,7 +323,7 @@ bool uw_shadow_texture(Texture& t) {
 
 void uw_resize(Texture& t) {
     if (!t.uw) return;
-    if (t.shadow) {  // half the game's size whatever the screen scale (uw_shadow_texture)
+    if (t.shadow) {  // half the game's size whatever the screen scale
         t.width = std::max(1u, t.base_w / 2), t.height = std::max(1u, t.base_h / 2);
         t.uw_gen = g_gen.load();
         return;
@@ -346,22 +335,15 @@ void uw_resize(Texture& t) {
         c = g_current, gen = g_gen.load();
     }
     double sx = double(c.s) * std::max(1.0, double(c.k)), sy = double(c.s) * std::max(1.0, 1.0 / double(c.k));
-    // Never more rows than the screen has: in handheld mode the scale that takes the 720-row targets to the asked
-    // rows would also take the game's 1080-row output past the rows of a 1080-row screen, to be scaled down again.
-    // NX_UW_CAP=0: no cap.
-    static const bool cap = !(std::getenv("NX_UW_CAP") && std::getenv("NX_UW_CAP")[0] == '0');
-    // The scene's targets are capped by the scale itself (wanted()): the shaders that read targets by pixel position
-    // scale with it. Only targets taller than the scene (handheld mode's 1080-row window textures over a 720-row scene)
-    // are capped here, on their own: the present crops them by their own scale.
+    // The scene's targets are capped by the scale itself (wanted()). Only targets taller than the scene (handheld
+    // mode's 1080-row window textures over a 720-row scene) are capped here: the present crops them by their own scale.
     const double scene = config_is_handheld() ? 720.0 : 1080.0;
     if (const uint32_t rows = g_display_rows.load(std::memory_order_relaxed);
-        cap && rows >= 240 && t.base_h > scene && t.base_h * sy > rows) {
+        row_cap() && rows >= 240 && t.base_h > scene && t.base_h * sy > rows) {
         const double f = double(rows) / (double(t.base_h) * sy);
         sx *= f, sy *= f;
     }
-    // Upscaling (temporal_render_ratio): the 3D scene's targets smaller, the picture's own full size: the screen target
-    // the tonemap draws into and the UI goes on (RGB10A2 render target at the chain's top) and the window textures.
-    if (c.r < 1.0f && !uw_picture_target(t)) sx *= c.r, sy *= c.r;
+    if (c.r < 1.0f && !uw_picture_target(t)) sx *= c.r, sy *= c.r;  // upscaled: the 3D scene's targets smaller
     t.width = std::max(1u, uint32_t(std::lround(t.base_w * sx)));
     t.height = std::max(1u, uint32_t(std::lround(t.base_h * sy)));
     t.uw_gen = gen;
@@ -376,133 +358,59 @@ void uw_crop(const GpuImage& img, const int32_t in[4], int32_t out[4]) {
     out[0] = x, out[1] = y, out[2] = w, out[3] = h;
 }
 
-// NX_UW_SCAN=<present>: once, at that present, lists where guest memory (heap, main's data and bss) holds the numbers
-// of the 16:9 picture (aspect 16/9 and 9/16 floats, 1920x1080 and 1280x720 as int and float pairs), with context.
-void uw_scan(uint64_t present) {
-    static const char* e = std::getenv("NX_UW_SCAN");
-    static const uint64_t at = e ? std::strtoull(e, nullptr, 10) : 0;
-    static bool done = false;
-    if (!e || done || present < at) return;
-    done = true;
-    auto f32 = [](float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; };
-    struct Pat { const char* name; uint32_t a, b; bool pair; };
-    const Pat pats[] = {{"f32 16/9", f32(16.f / 9.f), 0, false}, {"f32 9/16", f32(9.f / 16.f), 0, false},
-                        {"u32 1920,1080", 1920, 1080, true}, {"f32 1920,1080", f32(1920.f), f32(1080.f), true},
-                        {"u32 1280,720", 1280, 720, true}, {"f32 1280,720", f32(1280.f), f32(720.f), true},
-                        {"u32 1080,1920", 1080, 1920, true}, {"f32 960,540", f32(960.f), f32(540.f), true}};
-    struct Range { uint64_t lo, hi; const char* name; };
-    std::vector<Range> ranges{{kHeapBase, kHeapBase + heap_size(), "heap"}};
-    if (const LoadedModule* m = module_at(kModuleBase)) {
-        const ModuleInfo* mi = m->info;
-        ranges.push_back({mi->base + mi->data, mi->base + mi->bss + mi->bss_size, "main data/bss"});
-    }
-    for (const Range& r : ranges)
-        for (const Pat& p : pats) {
-            int hits = 0;
-            for (uint64_t a = r.lo; a + 8 <= r.hi; a += 4) {
-                const uint32_t* w = reinterpret_cast<const uint32_t*>(a);
-                if (w[0] != p.a || (p.pair && w[1] != p.b)) continue;
-                if (hits++ >= 40) break;
-                std::string ctx;
-                for (int k = -4; k < 8; k++) {
-                    uint64_t q = a + 4 * k;
-                    if (q < r.lo || q + 4 > r.hi) continue;
-                    uint32_t u = *reinterpret_cast<const uint32_t*>(q);
-                    float f;
-                    std::memcpy(&f, &u, 4);
-                    char b[40];
-                    std::snprintf(b, sizeof b, " %s%g/%x", k == 0 ? "[" : "", double(f), u);
-                    ctx += b;
-                }
-                log("uwscan %s %s at %llx (main+%llx):%s", r.name, p.name, (unsigned long long)a,
-                    (unsigned long long)(a - kModuleBase), ctx.c_str());
-            }
-            log("uwscan %s %s: %d hits%s", r.name, p.name, hits, hits > 40 ? "+" : "");
-        }
-}
-
 // ---- camera aspect -----------------------------------------------------------------------------------------------
-// The game draws its views through sead::PerspectiveProjection objects (acnh_types.h). Its vtable is
-// main+0x4a65608 (with NX_UW_SCAN every {fovy, sin, cos, tan, 16/9} on the heap sits 0xB0 into an object with that
-// vptr); its slot 11, doUpdateMatrix (main+37e5968), makes the projection matrix from near, tan(fovy / 2), aspect and
-// offset whenever the object is dirty. An instruction hook on its first instruction (acnh/hooks.txt, x0 = this)
-// sets the aspect to k * 16/9 before the matrix is made: the Hor+ view (same vertical field of view, wider horizontal);
-// a narrower picture (k < 1) also gets a taller field of view, tan(fovy' / 2) = tan(fovy / 2) / k (Vert+). The fields
-// are rewritten, not only the matrix, so the game's own getters (culling) agree with it. The objects the hook has seen
-// are kept; at each present they are rewritten again and marked dirty when the wanted k changed (a window resize), so a
-// view the game does not touch every frame follows too. A projection whose aspect the game set to something else
-// (shadow and cube-map views) is left alone; a field of view the game changes is followed.
+// doUpdateMatrix's hook gives each sead::PerspectiveProjection the wanted aspect before its matrix is made: the same
+// vertical field of view, wider (Hor+). The fields themselves are rewritten, so the game's culling agrees. The objects
+// seen are kept and rewritten at each change of k, so a view the game does not update every frame follows too.
 namespace {
-constexpr uint64_t kProjectionVtable = 0x4a65608;  // sead::PerspectiveProjection's vptr (main+)
-constexpr uint64_t kLayerRenderer = 0x59e9268;     // agl::lyr::Renderer::sInstance (main+)
+constexpr uint64_t kProjectionVtable = 0x4a65608;
+constexpr uint64_t kLayerRenderer = 0x59e9268;  // agl::lyr::Renderer::sInstance
+constexpr uint64_t kMinimapCameraCalls[] = {0x376d214, 0x376d224};  // the HUD minimap's own camera: left as it is
 struct Camera {
-    bool skip = false;                     // not widened (see projection_update)
+    bool skip = false;
     uint32_t aspect_set = 0, fov_set = 0;  // what was written last
     uint32_t fov_base = 0;                 // the game's own field of view
     uint32_t offset_set[2] = {};           // the offset written last (temporal AA's jitter)
     float offset_base[2] = {};             // the game's own
 };
 std::mutex g_cam_lock;
-std::unordered_map<uint64_t, Camera> g_cams;  // the sead::PerspectiveProjection objects the hook has seen
+std::unordered_map<uint64_t, Camera> g_cams;
 
-float f32_of(uint32_t u) {
-    float f;
-    std::memcpy(&f, &u, 4);
-    return f;
+// A remembered object's memory can be unmapped since: read it only while it is still mapped.
+bool has_vtable(uint64_t object, uint64_t size, uint64_t vtable) {
+    return vm_readable(object, size) && uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + vtable;
 }
-uint32_t bits_of(float f) {
-    uint32_t u;
-    std::memcpy(&u, &f, 4);
-    return u;
-}
-
-// A remembered object's memory can be unmapped since (the game shrinks its heap, unmaps physical memory): reading it
-// then would crash the game at the next aspect change. Read only what the memory map says is still readable.
-bool readable(uint64_t object, uint64_t size) {
-    return vm_readable(object, size);
-}
-
 bool is_projection(uint64_t object) {
-    return readable(object, sizeof(sead::PerspectiveProjection)) &&
-           uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kProjectionVtable;
+    return has_vtable(object, sizeof(sead::PerspectiveProjection), kProjectionVtable);
 }
 
-// Whether a projection is the 3D UI layer's (c3D_UI: the design editor's easel) or a copy the game made of it, whose
-// near, far and field of view are the same.
+// The 3D UI layer's projection (the design editor's easel), or a copy the game made of it.
 bool is_ui_projection(const sead::PerspectiveProjection* p) {
     const auto* renderer = *as<agl::lyr::Renderer*>(kModuleBase + kLayerRenderer);
-    if (!readable(uint64_t(renderer), sizeof *renderer) || renderer->layer_capacity < 3) return false;
-
-    if (!readable(uint64_t(renderer->layers), 3 * sizeof renderer->layers[0])) return false;
-
+    if (!vm_readable(uint64_t(renderer), sizeof *renderer) || renderer->layer_capacity < 3) return false;
+    if (!vm_readable(uint64_t(renderer->layers), 3 * sizeof renderer->layers[0])) return false;
     const agl::lyr::Layer* layer = renderer->layers[2];
-    if (!readable(uint64_t(layer), sizeof *layer) || !is_projection(uint64_t(layer->projection))) return false;
-
+    if (!vm_readable(uint64_t(layer), sizeof *layer) || !is_projection(uint64_t(layer->projection))) return false;
     const sead::PerspectiveProjection& ui = *layer->projection;
     return p->near_z == ui.near_z && p->far_z == ui.far_z && p->fovy == ui.fovy;
 }
 
-// One projection for the wanted k (under g_cam_lock). `dirty`: mark it for sead to make the matrix again.
+// One projection for the wanted k (under g_cam_lock). `dirty`: marked for sead to make the matrix again.
 void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
     if (c.skip) return;
-    const uint32_t wide_bits = bits_of(float(16.0 / 9.0) * k);
+    const uint32_t wide_bits = bits_of(float(k169) * k);
     auto* p = as<sead::PerspectiveProjection>(object);
     uint32_t a = bits_of(p->aspect), f = bits_of(p->fovy);
-    float cur_aspect = f32_of(a);
-    bool is_169 = std::fabs(cur_aspect - float(16.0 / 9.0)) < 0.01f;
-    if (is_169) c.fov_base = f;            // the game's 16:9 view (new, or set again)
-    else if (!c.aspect_set || a != c.aspect_set) return;  // an aspect of the game's own: not ours to change
-    else if (f != c.fov_set) c.fov_base = f;      // the game changed the field of view
+    if (std::fabs(p->aspect - float(k169)) < 0.01f) c.fov_base = f;  // the game's 16:9 view (new, or set again)
+    else if (!c.aspect_set || a != c.aspect_set) return;             // an aspect of the game's own (shadows, cubes)
+    else if (f != c.fov_set) c.fov_base = f;                         // the game changed the field of view
     uint32_t fov = c.fov_base;
-    // A taller screen (4:3, 16:10) keeps the game's vertical field of view and sees less at the sides (Hor-): with
-    // the field made taller (Vert+) the corners would show ground the game culled.
-    // Only the world's cameras: the game's are narrow (a 22 degree vertical field, 0.384 rad). The 3D screens of the UI
-    // (the map app, the NookPhone: 40 degrees, far plane 10000) keep Vert+, or their sides would be cut off.
-    // NX_UW_VERT_PLUS=1: Vert+ for all.
-    static const bool vert_plus = std::getenv("NX_UW_VERT_PLUS") && std::getenv("NX_UW_VERT_PLUS")[0] == '1';
+    // The world's cameras are narrow (0.384 rad): a taller screen sees less at the sides (Hor-), as a taller field
+    // would show ground the game culled. The UI's 3D screens (the map app, the NookPhone) get a taller field (Vert+),
+    // or their sides would be cut off.
     const bool world = f32_of(c.fov_base) < 0.5f;
-    if (k < 1.0f && (vert_plus || !world)) fov = bits_of(2.0f * std::atan(std::tan(f32_of(c.fov_base) * 0.5f) / k));
-    if (a != wide_bits || f != fov) {  // with the half-angle terms the matrix is made from
+    if (k < 1.0f && !world) fov = bits_of(2.0f * std::atan(std::tan(f32_of(c.fov_base) * 0.5f) / k));
+    if (a != wide_bits || f != fov) {
         float half = f32_of(fov) * 0.5f;
         p->fovy = f32_of(fov);
         p->aspect = f32_of(wide_bits);
@@ -512,11 +420,9 @@ void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
         if (dirty) p->base.dirty = p->base.device_dirty = true;
     }
     c.aspect_set = wide_bits, c.fov_set = fov;
-    // Temporal AA (nvn_temporal.cpp): the world's cameras get this frame's jitter in their offset (a fraction of the
-    // frustum) on top of the game's own, which is followed when the game sets it again. The game copies
-    // projections it has seen jittered (field and room copies of the main one): an offset under a pixel's width is
-    // ours, not the game's, so its own is 0 then (taken as is, the copies would be jittered twice).
-    // Not the 3D UI layer's, which DLSS / FSR never see: jittered, it would shake.
+    // Temporal AA: the world's cameras get this frame's jitter on top of the game's offset. The game copies
+    // projections it has seen jittered: an offset under a pixel's width is ours, its own is 0 then. Not the 3D UI
+    // layer's, which DLSS / FSR never see.
     if (world && temporal_on() && !is_ui_projection(p)) {
         const uint32_t ox = bits_of(p->offset[0]), oy = bits_of(p->offset[1]);
         auto own = [](uint32_t b) { return std::fabs(f32_of(b)) < 0.002f ? 0.0f : f32_of(b); };
@@ -525,19 +431,19 @@ void rewrite(uint64_t object, Camera& c, float k, bool dirty) {
         temporal_projection(object, c.offset_base[0], c.offset_base[1], out);
         c.offset_set[0] = bits_of(out[0]), c.offset_set[1] = bits_of(out[1]);
         if (ox != c.offset_set[0] || oy != c.offset_set[1]) {
-            p->offset[0] = f32_of(c.offset_set[0]);
-            p->offset[1] = f32_of(c.offset_set[1]);
+            p->offset[0] = out[0];
+            p->offset[1] = out[1];
             if (dirty) p->base.dirty = p->base.device_dirty = true;
         }
     }
 }
 
 bool camera_off() {
-    static const bool off = std::getenv("NX_UW_CAMERA") && std::getenv("NX_UW_CAMERA")[0] == '0';
+    static const bool off = env_is("NX_UW_CAMERA", '0');
     return off;
 }
 
-// main+37e5968, sead::PerspectiveProjection::doUpdateMatrix(this = x0, Matrix44f* dst = x1), before its first load.
+// sead::PerspectiveProjection::doUpdateMatrix(this, Matrix44f* dst), before its first load.
 void projection_update(CPU& c) {
     const uint64_t object = c.x[0];
     if (camera_off() || !is_projection(object)) return;
@@ -546,34 +452,19 @@ void projection_update(CPU& c) {
     auto it = g_cams.find(object);
     if (it == g_cams.end()) {
         it = g_cams.emplace(object, Camera{}).first;
-        // The HUD's minimap renders the island through a camera of its own (updated from main+376d224): widened, the
-        // map comes out squeezed into the right of its frame. NX_UW_SKIP_LR=<offset>: another call site's cameras left
-        // alone too (bisecting).
-        static const uint64_t skip_lr = std::getenv("NX_UW_SKIP_LR") ? std::strtoull(std::getenv("NX_UW_SKIP_LR"), nullptr, 16) : 0;
-        const uint64_t lr = c.x[30] - kModuleBase;
-        if (lr == 0x376d214 || lr == 0x376d224 || (skip_lr && lr == skip_lr)) it->second.skip = true;
-        static const bool trace = std::getenv("NX_UW_ORTHO_TRACE") != nullptr;
-        if (trace) {
-            auto* p = as<sead::PerspectiveProjection>(object);
-            log("uwpersp %llx: near %g far %g fovy %g aspect %g offset %g,%g (from main+%llx)", (unsigned long long)object,
-                double(p->near_z), double(p->far_z), double(p->fovy), double(p->aspect), double(p->offset[0]),
-                double(p->offset[1]),
-                (unsigned long long)(c.x[30] - kModuleBase));
-        }
+        it->second.skip = std::ranges::find(kMinimapCameraCalls, c.x[30] - kModuleBase) != std::end(kMinimapCameraCalls);
         static size_t most = 0;  // the game makes some cameras anew each frame
         if (g_cams.size() > most && (g_cams.size() & (g_cams.size() - 1)) == 0) {
             most = g_cams.size();
             log("nvn: screen scale: %zu camera projections seen", g_cams.size());
         }
     }
-    rewrite(object, it->second, k, false);  // made right after this: no need to mark it
+    rewrite(object, it->second, k, false);  // made right after this
 }
 
-// main+37e573c, sead::Projection::project(this, Vector3f* dst, const Vector3f& view_pos) once dst
-// holds the point on screen (-1..1), before its epilogue (this = x20, dst = x19). The game places 2D things over the
-// world with it (the tool ring around the player); with temporal AA's jitter in the matrix they would shake a pixel
-// each frame. The jitter is taken back out: an offset o makes the matrix's [0][2] / [1][2] 2 * o, which moves a point
-// by -2 * o on screen (w = -z).
+// sead::Projection::project(this = x20, Vector3f* dst = x19, view_pos) once dst holds the point on screen. The game
+// places 2D things over the world with it (the tool ring): temporal AA's jitter is taken back out, or they would
+// shake. An offset o moves a point by -2 * o on screen.
 void projection_project(CPU& c) {
     const uint64_t object = c.x[20];
     std::lock_guard lk(g_cam_lock);
@@ -591,17 +482,14 @@ NX_HOOK(0x37e5968, projection_update);
 NX_HOOK(0x37e573c, projection_project);
 
 // ---- depth of field: the detect pass's texel grid -----------------------------------------------------------------
-// agl's DepthOfField draw (main+3834ac0) gives dof_mipmap_detect (fragment shader cca9d76236e34e13) the scene
-// colour's size as c3[7] = (1/w, 1/h, w, h), from its TextureData. The shader snaps its UV to that texel grid,
-// gathers the 2x2 depth there and weights the colour texels at the same grid points with it. On a screen target of
-// another size the grid misses the texel centres, the weights land on other texels than the colours, and the sharp
-// foreground leaks into the background blur as blocky specks along its edges. Hooked where the four are stored
-// (stp s0, s1 at main+38365a8: s0 w, s1 h, s2 1/w, s3 1/h; x27 the draw's input): the target's own size.
+// The DepthOfField draw gives the detect shader the scene colour's size, to which it snaps its UV. On a screen
+// target of another size the grid misses the texel centres and the sharp foreground leaks into the blur as specks.
+// Hooked where the size is stored (s0 w, s1 h, s2 1/w, s3 1/h; x27 the draw's input): the target's own size.
 namespace {
 void dof_detect_texel_size(CPU& c) {
-    if (!readable(c.x[27], sizeof(agl::DepthOfFieldInput))) return;
+    if (!vm_readable(c.x[27], sizeof(agl::DepthOfFieldInput))) return;
     const agl::TextureData* td = as<agl::DepthOfFieldInput>(c.x[27])->color;
-    if (!readable(uint64_t(td), sizeof(agl::TextureData))) return;
+    if (!vm_readable(uint64_t(td), sizeof(agl::TextureData))) return;
     auto* pool = get<DescriptorPool>(recorded_texture_pool());
     if (!pool) return;
     uint64_t guest = 0;
@@ -618,15 +506,10 @@ void dof_detect_texel_size(CPU& c) {
 NX_HOOK(0x38365a8, dof_detect_texel_size);
 
 // ---- UI projection -------------------------------------------------------------------------------------------------
-// sead::OrthoProjection (vtable main+0x4a65688): its doUpdateMatrix (main+37e5b6c, slot 11) makes the matrix from those
-// whenever the object is dirty. The game's 2D layers (nn::ui2d layouts) are drawn through such projections of the 16:9
-// screen in layout units (-960..960 by 540..-540). An instruction hook on its first instruction (x0 = this) widens a
-// 16:9 one by k (or makes it taller by 1 / k), about its middle: the layouts then span the whole target, unstretched,
-// the 16:9 part in the middle. As with the cameras, the objects seen are kept, rewritten and marked dirty at each
-// change of k, and values the game sets again are followed. Projections of other shapes (shadow maps, square targets)
-// are left alone. NX_UW_ORTHO=0: off (the UI is then squeezed by its draws, nvn_draw.cpp).
+// NX_UW_ORTHO=1: the 16:9 sead::OrthoProjections widened at the source instead of the UI squeeze (nvn_draw.cpp). Off:
+// it leaves ghosts of the 3D scene in the Nook Inc. scenes at 21:9.
 namespace {
-constexpr uint64_t kOrthoVtable = 0x4a65688;  // sead::OrthoProjection's vptr (main+)
+constexpr uint64_t kOrthoVtable = 0x4a65688;
 struct Ortho {
     uint32_t set[4] = {};  // top, bottom, left, right written last
     float base[4] = {};    // the game's own
@@ -634,10 +517,7 @@ struct Ortho {
 };
 std::unordered_map<uint64_t, Ortho> g_orthos;  // under g_cam_lock
 
-bool is_ortho(uint64_t object) {
-    return readable(object, sizeof(sead::OrthoProjection)) &&
-           uint64_t(as<sead::Projection>(object)->vtable) == kModuleBase + kOrthoVtable;
-}
+bool is_ortho(uint64_t object) { return has_vtable(object, sizeof(sead::OrthoProjection), kOrthoVtable); }
 
 // One ortho projection for the wanted k (under g_cam_lock).
 void rewrite_ortho(uint64_t object, Ortho& o, float k, bool dirty) {
@@ -666,31 +546,18 @@ void rewrite_ortho(uint64_t object, Ortho& o, float k, bool dirty) {
     if (changed && dirty) p->base.dirty = p->base.device_dirty = true;
 }
 
-// Off unless NX_UW_ORTHO=1: widening the 2D projections leaves ghosts of the 3D scene in the Nook Inc. scenes at 21:9;
-// the UI squeeze (nvn_draw.cpp) lays them out right.
 bool ortho_off() {
-    static const bool off = !(std::getenv("NX_UW_ORTHO") && std::getenv("NX_UW_ORTHO")[0] == '1');
+    static const bool off = !env_is("NX_UW_ORTHO", '1');
     return off;
 }
 
-// main+37e5b6c, sead::OrthoProjection::doUpdateMatrix(this = x0, Matrix44f* dst = x1), before its first load.
+// sead::OrthoProjection::doUpdateMatrix(this, Matrix44f* dst), before its first load.
 void ortho_update(CPU& c) {
     const uint64_t object = c.x[0];
     if (ortho_off() || !is_ortho(object)) return;
     const float k = g_wanted_k.load(std::memory_order_relaxed);
     std::lock_guard lk(g_cam_lock);
-    auto it = g_orthos.find(object);
-    if (it == g_orthos.end()) {
-        it = g_orthos.emplace(object, Ortho{}).first;
-        static const bool trace = std::getenv("NX_UW_ORTHO_TRACE") != nullptr;
-        if (trace) {
-            auto* p = as<sead::OrthoProjection>(object);
-            log("uwortho %llx: near %g far %g top %g bottom %g left %g right %g (from main+%llx)",
-                (unsigned long long)object, double(p->near_z), double(p->far_z), double(p->bounds[0]),
-                double(p->bounds[1]), double(p->bounds[2]), double(p->bounds[3]), (unsigned long long)(c.x[30] - kModuleBase));
-        }
-    }
-    rewrite_ortho(object, it->second, k, false);  // made right after this
+    rewrite_ortho(object, g_orthos[object], k, false);  // made right after this
 }
 }  // namespace
 NX_HOOK(0x37e5b6c, ortho_update);
@@ -699,508 +566,362 @@ bool uw_ortho_on() { return !ortho_off(); }
 
 void uw_cameras(uint64_t present) {
     uw_update(present);
-    {  // DEBUG: a file uw_cams: every sead::PerspectiveProjection / OrthoProjection on the heap, once
-        static uint64_t next = 0;
-        if (uint64_t now = plat::monotonic_ns(); now >= next && plat::debug_files()) {
-            next = now + 1'000'000'000;
-            std::string path = plat::data_root() + "/uw_cams";
-            if (FILE* fp = plat::fopen_utf8(path, "rb")) {
-                std::fclose(fp);
-                std::remove(path.c_str());
-                const uint64_t pv = kModuleBase + kProjectionVtable, ov = kModuleBase + kOrthoVtable;
-                const uint64_t end = kHeapBase + heap_size() - sizeof(sead::PerspectiveProjection);
-                for (uint64_t a = kHeapBase; a <= end; a += 8) {
-                    const uint64_t v = *reinterpret_cast<const uint64_t*>(a);
-                    if (v != pv && v != ov) continue;
-                    // An ortho's bounds print where a perspective's fovy, sin, cos and tan do.
-                    const auto* p = as<const sead::PerspectiveProjection>(a);
-                    const auto &m = p->base.matrix, &d = p->base.device_matrix;
-                    std::lock_guard lk(g_cam_lock);
-                    log("uwcams %llx %s dirty %d/%d known %d m00 %g m11 %g dev00 %g dev11 %g | %g %g %g %g %g %g %g",
-                        (unsigned long long)a, v == pv ? "persp" : "ortho", p->base.dirty, p->base.device_dirty,
-                        int(g_cams.count(a) + g_orthos.count(a)), double(m[0][0]), double(m[1][1]), double(d[0][0]),
-                        double(d[1][1]), double(p->near_z), double(p->far_z), double(p->fovy),
-                        double(p->sin_half_fovy), double(p->cos_half_fovy), double(p->tan_half_fovy),
-                        double(p->aspect));
-                }
-            }
-        }
-    }
     static float last_k = 1.0f;
     const float k = g_wanted_k.load(std::memory_order_relaxed);  // the frames the game records from now on
-    if (temporal_present(present) && k == last_k && !camera_off()) {  // a new jitter: the world's cameras made again
-        std::lock_guard lk(g_cam_lock);
-        for (auto it = g_cams.begin(); it != g_cams.end();) {
-            if (!is_projection(it->first)) {
-                it = g_cams.erase(it);
-                continue;
-            }
-            rewrite(it->first, it->second, k, true);
-            ++it;
-        }
-        return;
-    }
-    if (k == last_k) return;  // the hooks keep every projection the game updates in step
-    last_k = k;
+    const bool jitter = temporal_present(present) && !camera_off();  // a new jitter: the world's cameras made again
+    if (k == last_k && !jitter) return;  // the hooks keep every projection the game updates in step
     std::lock_guard lk(g_cam_lock);
-    if (!ortho_off())
-        for (auto it = g_orthos.begin(); it != g_orthos.end();) {
-            if (!is_ortho(it->first)) {
-                it = g_orthos.erase(it);
-                continue;
-            }
-            rewrite_ortho(it->first, it->second, k, true);
-            ++it;
-        }
-    if (camera_off()) return;
-    for (auto it = g_cams.begin(); it != g_cams.end();) {
-        if (!is_projection(it->first)) {  // freed or reused memory: no longer a projection
-            it = g_cams.erase(it);
-            continue;
-        }
-        rewrite(it->first, it->second, k, true);
-        ++it;
-    }
+    auto refresh = [k](auto& objects, bool (*valid)(uint64_t), auto rewrite_one) {
+        for (auto it = objects.begin(); it != objects.end();)
+            if (!valid(it->first)) it = objects.erase(it);  // freed or reused memory
+            else rewrite_one(it->first, it->second, k, true), ++it;
+    };
+    if (k != last_k && !ortho_off()) refresh(g_orthos, is_ortho, rewrite_ortho);
+    last_k = k;
+    if (!camera_off()) refresh(g_cams, is_projection, rewrite);
 }
 
 // ---- UI layouts ----------------------------------------------------------------------------------------------------
-// The UI is nn::ui2d. Its panes (nn::ui2d::Pane, acnh_types.h, vtable main+474d1f8; Picture
-// main+474d418, Window main+474de58): Pane::Calculate (main+27d4c0, slot
-// 0x98; Picture, Window and TextBox call it first) makes the global matrix from them (main+27d74c): a pane whose
-// basePosition bits 4-5 / 6-7 name its parent's left/right or top/bottom edge is placed from the parent's size.
-// The draws already show the 16:9 layout in proportion in the middle of a wider or taller target (the UI squeeze,
-// nvn_draw.cpp: layout units then span the whole target, 1920 * k wide). An instruction hook at Pane::Calculate's
-// entry (x0 = the pane) also, at another aspect:
-// - gives a screen layout's root pane (no parent, 16:9, 1280 wide or more) the size of the whole target, so the panes
-//   anchored to its edges (clock, button hints) go to the edges of the screen;
-// - scales the pictures and windows that cover the whole 16:9 layout (backgrounds) up to cover the target (the
-//   outermost such pane only), instead of leaving bars beside them.
-// Sizes and scales the game (or an animation) sets again are followed, as the cameras' fields are. NX_UW_LAYOUT=0: off.
+// The UI is squeezed into the 16:9 middle of a wider target (nvn_draw.cpp). Pane::Calculate's hook also widens each
+// screen layout's root to the target, moves what sits at its edges out to the target's, and scales what covers it
+// (backgrounds, wipes) to cover the target. Values the game or an animation sets again are followed.
 namespace {
+using nn::ui2d::Pane;
 constexpr uint64_t kPictureVtable = 0x474d418, kWindowVtable = 0x474de58, kPartsVtable = 0x474d310;
-constexpr uint64_t kNullVtable = 0x474d1f8, kGameNullVtable = 0x4a85590;  // nn::ui2d::Pane, the game's null pane
-constexpr uint64_t kGamePictureVtable = 0x4a87220;  // the game's own Picture class (P_BlackBG_00, P_Up_00)
-// The game's alignment pane (Calculate main+3a31010): when +0xdd is set it lays its children out in a row (main+3a31850)
-// centred (+0xdc 0), from its left edge (1) or from its right edge (2), its width (size[0]) giving the edges; then
-// clears +0xdd.
+constexpr uint64_t kNullVtable = 0x474d1f8, kGameNullVtable = 0x4a85590, kGamePictureVtable = 0x4a87220;
 constexpr uint64_t kAlignVtable = 0x4a860d8;
-struct AlignPane {
+
+struct AlignPane {  // lays its children out in a row again while `dirty`: centred, or from its left or right edge
     uint8_t head[0xdc];
     uint8_t mode;
     uint8_t dirty;
 };
 static_assert(offsetof(AlignPane, dirty) == 0xdd);
+
 struct PaneFix {
-    uint32_t set[2] = {};   // the size (root) or scale (background) written last
+    uint32_t set[2] = {};   // the size or scale written last
     float base[2] = {};     // the game's own
-    uint32_t tset[2] = {};  // a background's translate written last, and the game's own
-    float tbase[2] = {};
-    float applied[2] = {1.0f, 1.0f};  // the scale written last (in the global matrix of the next Calculate)
+    uint32_t tset[2] = {};  // the translate written last
+    float tbase[2] = {};    // the game's own
+    float applied[2] = {1.0f, 1.0f};  // the scale written last, in the global matrix of the next Calculate
 };
 std::mutex g_pane_lock;
 std::unordered_map<uint64_t, PaneFix> g_panes;
 
-using nn::ui2d::Pane;
-
-// A pair of floats of the pane: values the game set again (not what we wrote last, `set`) become the `base`; with
-// `want`, written as base * want[0..1] (`add`: base + want).
-void follow(Pane* p, float* w, uint32_t set[2], float base[2], const float* want, bool add = false) {
-    uint32_t cur[2] = {bits_of(w[0]), bits_of(w[1])};
-    // Each on its own: an animation may set one (WipeInterior's columns drop by their y alone), the other still ours
+// A pair of the pane's floats: a value the game set again (not the one written last) becomes the base, each on its
+// own (an animation may set one). With `want`, written as base * want (or base + want).
+void follow(Pane* p, float* v, uint32_t set[2], float base[2], const float* want, bool add = false) {
     for (int i = 0; i < 2; i++)
-        if (cur[i] != set[i]) base[i] = f32_of(cur[i]);
+        if (bits_of(v[i]) != set[i]) base[i] = v[i];
     if (!want) return;
     bool changed = false;
     for (int i = 0; i < 2; i++) {
-        uint32_t v = bits_of(add ? base[i] + want[i] : base[i] * want[i]);
-        changed |= v != cur[i];
-        w[i] = f32_of(v), set[i] = v;
+        const uint32_t b = bits_of(add ? base[i] + want[i] : base[i] * want[i]);
+        changed |= b != bits_of(v[i]);
+        v[i] = f32_of(b), set[i] = b;
     }
-    // Pane::Calculate makes the global matrix again only when flag 0x10 is set or the parent's was made again
-    // (main+27d548): what SetTranslate / SetScale / SetSize do, done here too.
-    if (changed) p->flags |= 0x10;
+    if (changed) p->flags |= 0x10;  // the global matrix made again, as SetTranslate / SetScale / SetSize do
 }
 
-bool is_screen_root(const Pane* p, float w, float h) {
-    return !p->parent && w >= 1279.0f && std::fabs(w / h - 16.0f / 9.0f) < 0.02f;
-}
+bool named(const Pane* p, const char* name) { return p && std::strncmp(p->name, name, 24) == 0; }
+bool prefixed(const Pane* p, const char* prefix) { return p && std::strncmp(p->name, prefix, std::strlen(prefix)) == 0; }
+std::string name_of(const Pane* p) { return {p->name, strnlen(p->name, 24)}; }
 
-// NX_UW_LAYOUT_TRACE: a layout's panes (4 levels), with their global position and size in layout units.
-void trace_tree(const Pane* p, int depth) {
-    char name[25] = {};
-    std::memcpy(name, p->name, 24);
-    const float m00 = p->global_matrix[0][0], m11 = p->global_matrix[1][1];
-    log("uwtree %*s%-24s vt +%llx base %02x flags %02x pos %.0f,%.0f size %.0fx%.0f scale %.2f,%.2f global %.0f,%.0f x%.2f,%.2f",
-        depth * 2, "", name, (unsigned long long)(uint64_t(p->vtable) - kModuleBase),
-        p->base_position, p->flags,
-        double(p->translate[0]), double(p->translate[1]), double(p->size[0]), double(p->size[1]),
-        double(p->scale[0]), double(p->scale[1]), double(p->global_matrix[0][3]), double(p->global_matrix[1][3]),
-        double(m00), double(m11));
-    if (depth >= 4) return;
+// The first child for which `f` is true (at most 64 looked at: a broken list never loops).
+template <class F>
+const Pane* find_child(const Pane* p, F&& f) {
+    if (!p) return nullptr;
     const nn::util::IntrusiveListNode* head = &p->children;
     int n = 0;
     for (const auto* node = head->next; node && node != head && n < 64; node = node->next, n++)
-        trace_tree(reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link)), depth + 1);
+        if (const auto* c = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link)); f(c)) return c;
+    return nullptr;
+}
+const Pane* child(const Pane* p, const char* name) {
+    return find_child(p, [&](const Pane* c) { return named(c, name); });
 }
 
-// main+27d4c0, nn::ui2d::Pane::Calculate(this = x0, DrawInfo&, CalculateContext&, bool), before its first instruction.
-void pane_calculate(CPU& c) {
-    static const bool off = std::getenv("NX_UW_LAYOUT") && std::getenv("NX_UW_LAYOUT")[0] == '0';
-    const uint64_t pane = c.x[0];
-    const float k = g_wanted_k.load(std::memory_order_relaxed);
-    if (off || !pane) return;
-    auto* p = as<Pane>(pane);
-    const uint64_t vptr = uint64_t(p->vtable) - kModuleBase;
-    if (plat::debug_files()) {  // DEBUG uw_probe file: a pane name; its state at each 30th Calculate
-        static char probe[32] = {};
-        static uint64_t next = 0, calls = 0;
-        static std::mutex m;
-        std::lock_guard lk(m);
-        if (uint64_t now = plat::monotonic_ns(); now >= next) {
-            next = now + 1'000'000'000;
-            std::memset(probe, 0, sizeof probe);
-            if (FILE* fp = plat::fopen_utf8(plat::data_root() + "/uw_probe", "rb")) {
-                if (std::fscanf(fp, "%31s", probe) != 1) probe[0] = 0;
-                std::fclose(fp);
-            }
-        }
-        if (probe[0] && std::strncmp(p->name, probe, 24) == 0 && calls++ % 30 == 0)
-            log("uwprobe %llx %s vt +%llx parent %llx k %.4f flags %02x base %02x pos %.1f,%.1f scale %.3f,%.3f size %.0fx%.0f "
-                "global %.3f %.3f %.1f / %.3f %.3f %.1f lr main+%llx", (unsigned long long)pane, probe,
-                (unsigned long long)vptr, (unsigned long long)p->parent, double(k),
-                p->flags, p->base_position,
-                double(p->translate[0]), double(p->translate[1]), double(p->scale[0]), double(p->scale[1]),
-                double(p->size[0]), double(p->size[1]), double(p->global_matrix[0][0]), double(p->global_matrix[0][1]),
-                double(p->global_matrix[0][3]), double(p->global_matrix[1][0]), double(p->global_matrix[1][1]), double(p->global_matrix[1][3]),
-                (unsigned long long)(c.x[30] - kModuleBase));
-    }
-    const bool root = !p->parent;  // a layout's root pane (any class)
-    // Pictures and windows; and a screen mask (a parts pane named L_Mask: what is drawn beside it is cut away).
-    const bool picture = vptr == kPictureVtable || vptr == kWindowVtable || vptr == kGamePictureVtable ||
-                         (vptr == kPartsVtable && std::memcmp(p->name, "L_Mask", 6) == 0);
-    // Placed short of the outer eighth the edge test below looks at, and moved to their side's edge by name: the field
-    // HUD's clock (N_Pos_00 in MainScreen's full-screen part L_Clock_00, at 83% of the half width: the pictures that
-    // draw the captured time and date), its minimap (MapMini's N_InOut_00: the part L_MapMini_00 with its frame and
-    // backing, at 78%), its corner parts in N_All_00 (the room guide's light and D-pad icons L_GuideRoom_00, the
-    // customer's photo L_Album_00 / L_AlbumHotel_00, L_Road_00, L_EffectCloth_00, L_EffectClothGuide_00,
-    // L_NpcOnOffGuide_00: at 78% to 88%; its balloons and L_MealEf_00 are not) and the loading screen's corner icon
-    // (Load's N_Icon_00: its parts right of the middle, the island, plane, ship and the rest, at 79% to 84%, some wider
-    // than the screen; L_Mol_00 and L_Tips_00 are not).
-    // And the title screen's settings hint (Title's N_InSaveDataSetting_00: placed in the middle, its icons and texts
-    // at -900 to -631), moved to the left edge; the decorating mode's sides (Interior*'s and CloudIslandModeChange's
-    // N_InOutLeft_* and N_InOutRight_*: groups at the middle holding the icons of one side, at -912 to -730 and 370 to
-    // 877), moved to their side's edge; and the storage menus' panel (StorageInterior*, the only layouts with
-    // N_InOutCategory_00 under the root: the groups beside it at x 540 to 570, list, frames and backing; the tab bar in
-    // N_InOutCategory_00 stays in the middle), moved to the right edge as one, so its parts at the edge do not leave it.
-    auto named = [](const Pane* q, const char* n) { return q && std::strncmp(q->name, n, 24) == 0; };
-    auto child = [&](const Pane* q, const char* n) -> const Pane* {
-        if (!q) return nullptr;
-        const nn::util::IntrusiveListNode* head = &q->children;
-        int count = 0;
-        for (const auto* node = head->next; node && node != head && count < 64; node = node->next, count++)
-            if (auto* c = reinterpret_cast<const Pane*>(uintptr_t(node) - offsetof(Pane, link)); named(c, n)) return c;
-        return nullptr;
-    };
-    auto has_child = [&](const Pane* q, const char* n) { return child(q, n) != nullptr; };
-    const Pane* up = p->parent;
-    const bool title_settings = !root && named(p, "N_InSaveDataSetting_00");
-    const bool left = title_settings || (!root && std::strncmp(p->name, "N_InOutLeft_", 12) == 0);
-    const bool storage_panel = !root && up && !up->parent && p->translate[0] >= 540.0f &&
-                               !named(p, "N_InOutCategory_00") && has_child(up, "N_InOutCategory_00");
-    const bool right = (!root && std::strncmp(p->name, "N_InOutRight_", 13) == 0) || storage_panel;
-    auto main_corner = [&] {
-        static const char* const kNames[] = {"L_GuideRoom_00",   "L_Album_00",            "L_AlbumHotel_00",
-                                             "L_Road_00",        "L_EffectCloth_00",      "L_EffectClothGuide_00",
-                                             "L_NpcOnOffGuide_00"};
-        return named(up, "N_All_00") && std::any_of(std::begin(kNames), std::end(kNames), [&](const char* n) {
-                   return named(p, n);
-               });
-    };
-    const bool hud = !root && (left || right || main_corner() ||
-                               (named(p, "N_Pos_00") && named(up, "L_Clock_00")) ||
-                               (named(p, "N_InOut_00") && has_child(p, "L_MapMini_00")) ||
-                               (named(up, "N_Icon_00") && has_child(up, "L_Tips_00") && p->translate[0] > 0.0f));
-    // Kept on its key by name: the software keyboard's key hint (N_Key in N_BtnCnt, the Swkbd key parts' only one) on
-    // the right column (BS, line break, Enter at x 794), which the game places in the key's corner, at 91%; and
-    // BS's N_KeyT / N_KeyP inside it.
-    auto is_key_hint = [&](const Pane* q) { return q && named(q, "N_Key") && named(q->parent, "N_BtnCnt"); };
-    const bool key_hint = is_key_hint(p) || is_key_hint(up);
-    // Plain panes (nn::ui2d::Pane, and the game's own null pane class): groups that may sit at a screen edge.
-    const bool group = !root && !key_hint && (vptr == kNullVtable || vptr == kGameNullVtable || hud);
-    const bool align = !root && vptr == kAlignVtable;
-    static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to look at
-    if ((!root && !picture && !group && !align) || (k == 1.0f && !touched.load(std::memory_order_relaxed))) return;
-    touched = true;
-    std::lock_guard lk(g_pane_lock);
-    auto it = g_panes.find(pane);
-    if (k == 1.0f && it == g_panes.end()) return;  // nothing changed yet
-    PaneFix& fix = it != g_panes.end() ? it->second : g_panes[pane];
-    // Taller than 16:9 (16:10, 4:3): layouts keep the 16:9 height, in the middle. A root made taller would send what
-    // is anchored to its bottom edge out of place (the dialogue's "next" arrow under its box), while the box, placed
-    // from the middle, stays. Backgrounds still cover the whole target (below). NX_UW_TALL_EDGES=1: taller.
-    static const bool tall_edges = std::getenv("NX_UW_TALL_EDGES") && std::getenv("NX_UW_TALL_EDGES")[0] == '1';
-    const float kx = std::max(1.0f, k), ky = tall_edges ? std::max(1.0f, 1.0f / k) : 1.0f;
-    if (root) {
-        // The size the game gave it (followed), widened to the target when it is a screen layout.
-        follow(p, p->size, fix.set, fix.base, nullptr);
-        static const bool trace_roots = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
-        static std::set<uint64_t> seen_roots;
-        if (trace_roots && seen_roots.insert(pane).second) {
-            char name[25] = {};
-            std::memcpy(name, p->name, 24);
-            log("uwlayout root %llx: %s vt +%llx %.0fx%.0f", (unsigned long long)pane, name, (unsigned long long)vptr,
-                double(fix.base[0]), double(fix.base[1]));
-        }
-        if (!is_screen_root(p, fix.base[0], fix.base[1])) return void(g_panes.erase(pane));
-        const float want[2] = {kx, ky};
-        follow(p, p->size, fix.set, fix.base, want);
-        static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;  // each screen layout's tree, once
-        static std::map<uint64_t, int> traced;
-        if (trace && ++traced[pane] == 60) trace_tree(p, 0);
-        return;
-    }
-    // The screen layout this pane is in (its top root, widened above), and whether a pane above it was moved or
-    // scaled here already.
-    uint64_t top = 0;
-    bool nested = false;
+// NX_UW_LAYOUT_TRACE: what is done to a pane, once per kind.
+bool traced(const char* kind, const Pane* p) {
+    static const bool on = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
+    static std::set<std::pair<const char*, const Pane*>> seen;  // under g_pane_lock
+    return on && seen.emplace(kind, p).second;
+}
+void trace_tree(const Pane* p, int depth) {
+    log("uwtree %*s%-24s vt +%llx base %02x flags %02x pos %.0f,%.0f size %.0fx%.0f scale %.2f,%.2f global %.0f,%.0f "
+        "x%.2f,%.2f", depth * 2, "", name_of(p).c_str(), (unsigned long long)(uint64_t(p->vtable) - kModuleBase),
+        p->base_position, p->flags, double(p->translate[0]), double(p->translate[1]), double(p->size[0]),
+        double(p->size[1]), double(p->scale[0]), double(p->scale[1]), double(p->global_matrix[0][3]),
+        double(p->global_matrix[1][3]), double(p->global_matrix[0][0]), double(p->global_matrix[1][1]));
+    if (depth < 4) find_child(p, [&](const Pane* c) { return trace_tree(c, depth + 1), false; });
+}
+
+// The fixes above a pane (under g_pane_lock).
+struct Above {
+    const PaneFix* root = nullptr;  // its screen layout's root, widened
+    bool moved = false;             // a pane between them moved
+    bool fixed = false;             // a pane between them moved or scaled
+};
+Above above(const Pane* p) {
+    Above a;
     int depth = 0;
-    for (const Pane* a = p->parent; a && depth < 32; a = a->parent, depth++) {
-        if (!a->parent) top = uint64_t(a);
-        else if (auto q = g_panes.find(uint64_t(a)); q != g_panes.end() && (q->second.tset[0] | q->second.tset[1] | q->second.set[0]))
-            nested = true;
-    }
-    const auto r = top ? g_panes.find(top) : g_panes.end();
-    if (align) {
-        // The screens' button-guide rows (N_Align_* of KeyGuide, KeyGuideSkip, MainScreen, VideogameKeyGuide and
-        // RadioExercisesStrapGuide: 1790 to 1810 of the 1920 wide; the next widest alignment pane is 1000), widened by
-        // the width the target adds, so a row laid out from an edge stays at that edge of the window; laid out again.
-        follow(p, p->size, fix.set, fix.base, nullptr);
-        const float pm00 = std::fabs(p->parent->global_matrix[0][0]);
-        float add[2] = {0.0f, 0.0f};
-        if (r != g_panes.end() && !nested && pm00 > 1e-3f && fix.base[0] * pm00 > r->second.base[0] * 0.75f)
-            add[0] = r->second.base[0] * (kx - 1.0f) / pm00;
-        const uint32_t before = bits_of(p->size[0]);
-        if (add[0] != 0.0f || (fix.set[0] | fix.set[1])) follow(p, p->size, fix.set, fix.base, add, true);
-        if (bits_of(p->size[0]) != before) as<AlignPane>(pane)->dirty = 1;
-        if (add[0] == 0.0f) g_panes.erase(pane);
-        return;
-    }
-    if (group) {
-        // A group placed at an edge of the 16:9 screen (the footer's button hints at x = +-960, a clock in a corner):
-        // its place in the outer eighth of the layout (the keyboard's outer key columns, at 86%, are not), and not
-        // itself as wide as the screen. Moved outward by the width (or height) the target adds on that side, so it
-        // stays at the edge of the window.
-        follow(p, p->translate, fix.tset, fix.tbase, nullptr);
-        const Pane* parent = p->parent;
-        const float pm00 = parent->global_matrix[0][0], pm11 = parent->global_matrix[1][1];
-        const float gx = parent->global_matrix[0][3] + pm00 * fix.tbase[0], gy = parent->global_matrix[1][3] + pm11 * fix.tbase[1];
-        float shift[2] = {0.0f, 0.0f};
-        if (r != g_panes.end() && !nested && std::fabs(pm00) > 1e-3f && std::fabs(pm11) > 1e-3f) {
-            const float W = r->second.base[0] * 0.5f, H = r->second.base[1] * 0.5f;
-            const float w = std::fabs(p->size[0] * pm00), h = std::fabs(p->size[1] * pm11);
-            if (hud || (std::fabs(gx) >= W * 0.88f && w < W * 0.6f))
-                shift[0] = std::copysign(W * (kx - 1.0f), left ? -1.0f : right ? 1.0f : gx) / pm00;
-            if (std::fabs(gy) >= H * 0.88f && h < H * 0.6f) shift[1] = std::copysign(H * (ky - 1.0f), gy) / pm11;
+    for (const Pane* q = p->parent; q && depth < 32; q = q->parent, depth++) {
+        const auto it = g_panes.find(uint64_t(q));
+        if (it == g_panes.end()) continue;
+        if (!q->parent) {
+            a.root = &it->second;
+        } else {
+            a.moved |= (it->second.tset[0] | it->second.tset[1]) != 0;
+            a.fixed |= a.moved || it->second.set[0];
         }
-        if (shift[0] == 0.0f && shift[1] == 0.0f) {
-            if (fix.tset[0] | fix.tset[1]) {  // moved before: the game's place back
-                const float zero[2] = {0.0f, 0.0f};
-                follow(p, p->translate, fix.tset, fix.tbase, zero, true);
-            }
-            g_panes.erase(pane);
-            return;
-        }
-        follow(p, p->translate, fix.tset, fix.tbase, shift, true);
-        static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
-        static std::set<uint64_t> traced;
-        if (trace && traced.insert(pane).second) {
-            char name[25] = {};
-            std::memcpy(name, p->name, 24);
-            log("uwlayout edge %llx: %s at %.0f,%.0f moved %.0f,%.0f", (unsigned long long)pane, name, double(gx), double(gy),
-                double(shift[0]), double(shift[1]));
-        }
-        return;
     }
-    const float ty = std::max(1.0f, 1.0f / k);  // backgrounds cover the whole target, however tall
-    // The circle wipes (WipeCircle, WipeHotel, WipeStudy, WipeTidyingMol, WipeVisitorDemo): the hole P_Circle_*
-    // (2210 across when open, the 16:9 layout's diagonal) carries the bands around it as its children (P_L_* / P_R_*
-    // on its sides, P_T_* / P_B_* above and below), which reach the layout's edges when it closes. Scaled as a whole
-    // on every frame, as the 16:9 wipe covers the layout: the tests below would take the shrinking hole for a
-    // background only while it is large, and the wipe would jump to half its size halfway.
-    if (r != g_panes.end() && !nested && std::strncmp(p->name, "P_Circle_", 9) == 0 &&
-        (has_child(p, "P_L_00") || has_child(p, "P_L_01"))) {
+    return a;
+}
+
+// Groups the edge test misses, moved by name: to the left, the right, or their own side's edge.
+enum Edge { kNoEdge = 0, kLeft = -1, kRight = 1, kOwnSide = 2 };
+Edge edge_by_name(const Pane* p) {
+    static const char* const kCorners[] = {"L_GuideRoom_00", "L_Album_00", "L_AlbumHotel_00", "L_Road_00",
+                                           "L_EffectCloth_00", "L_EffectClothGuide_00", "L_NpcOnOffGuide_00"};
+    const Pane* up = p->parent;
+    if (named(p, "N_InSaveDataSetting_00") || prefixed(p, "N_InOutLeft_")) return kLeft;  // title hint, decorating
+    if (prefixed(p, "N_InOutRight_")) return kRight;
+    // The storage menus' panel, as one: the groups beside the tab bar (N_InOutCategory_00, in the middle).
+    if (!up->parent && p->translate[0] >= 540.0f && !named(p, "N_InOutCategory_00") && child(up, "N_InOutCategory_00"))
+        return kRight;
+    if (named(up, "N_All_00") && std::ranges::any_of(kCorners, [&](const char* n) { return named(p, n); }))
+        return kOwnSide;  // the field HUD's corner parts
+    if ((named(p, "N_Pos_00") && named(up, "L_Clock_00")) || (named(p, "N_InOut_00") && child(p, "L_MapMini_00")) ||
+        (named(up, "N_Icon_00") && child(up, "L_Tips_00") && p->translate[0] > 0.0f))
+        return kOwnSide;  // the clock, the minimap, the loading screen's corner icon
+    return kNoEdge;
+}
+
+// The software keyboard's key hint, kept on its key in the right column.
+bool key_hint(const Pane* p) { return named(p, "N_Key") && named(p->parent, "N_BtnCnt"); }
+
+// The screen layout's root, given the target's width. False: not a screen layout.
+bool fix_root(Pane* p, PaneFix& fix, float kx) {
+    follow(p, p->size, fix.set, fix.base, nullptr);
+    if (traced("root", p))
+        log("uwlayout root %llx: %s vt +%llx %.0fx%.0f", (unsigned long long)p, name_of(p).c_str(),
+            (unsigned long long)(uint64_t(p->vtable) - kModuleBase), double(fix.base[0]), double(fix.base[1]));
+    if (!(fix.base[0] >= 1279.0f && std::fabs(fix.base[0] / fix.base[1] - 16.0f / 9.0f) < 0.02f)) return false;
+    const float want[2] = {kx, 1.0f};
+    follow(p, p->size, fix.set, fix.base, want);
+    static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
+    static std::map<const Pane*, int> calls;  // its tree after its first animations
+    if (trace && ++calls[p] == 60) trace_tree(p, 0);
+    return true;
+}
+
+// A button-guide row (about as wide as the layout; no other alignment pane is half as wide), widened by what the target
+// adds and laid out again, so a row laid out from an edge stays at it.
+bool fix_align(Pane* p, PaneFix& fix, const float* layout, float kx) {
+    follow(p, p->size, fix.set, fix.base, nullptr);
+    const float pm00 = std::fabs(p->parent->global_matrix[0][0]);
+    const bool row = layout && pm00 > 1e-3f && fix.base[0] * pm00 > layout[0] * 0.75f;
+    const float add[2] = {row ? layout[0] * (kx - 1.0f) / pm00 : 0.0f, 0.0f};
+    const uint32_t before = bits_of(p->size[0]);
+    if (add[0] != 0.0f || (fix.set[0] | fix.set[1])) follow(p, p->size, fix.set, fix.base, add, true);
+    if (bits_of(p->size[0]) != before) reinterpret_cast<AlignPane*>(p)->dirty = 1;
+    return add[0] != 0.0f;
+}
+
+// A group at an edge of the layout (in its outer eighth and not itself as wide: the footer's button hints, a clock),
+// or placed by name, moved out by the width the target adds on its side. False: not at an edge (back in its place).
+bool fix_edge(Pane* p, PaneFix& fix, const float* layout, float kx, Edge edge) {
+    follow(p, p->translate, fix.tset, fix.tbase, nullptr);
+    const auto& pm = p->parent->global_matrix;
+    const float gx = pm[0][3] + pm[0][0] * fix.tbase[0];
+    float shift[2] = {0.0f, 0.0f};
+    if (layout && std::fabs(pm[0][0]) > 1e-3f && std::fabs(pm[1][1]) > 1e-3f) {
+        const float W = layout[0] * 0.5f;
+        if (edge || (std::fabs(gx) >= W * 0.88f && std::fabs(p->size[0] * pm[0][0]) < W * 0.6f))
+            shift[0] = std::copysign(W * (kx - 1.0f), edge == kLeft || edge == kRight ? float(edge) : gx) / pm[0][0];
+    }
+    if (shift[0] != 0.0f || (fix.tset[0] | fix.tset[1])) follow(p, p->translate, fix.tset, fix.tbase, shift, true);
+    if (shift[0] != 0.0f && traced("edge", p))
+        log("uwlayout edge %llx: %s at %.0f moved %.0f", (unsigned long long)p, name_of(p).c_str(), double(gx),
+            double(shift[0]));
+    return shift[0] != 0.0f;
+}
+
+// The wipes that cover the 16:9 layout, scaled as a whole every frame (the cover test would drop a closing one
+// halfway): the circle wipes' hole (its bands are its children), the decorating wipes' columns and their icon.
+enum class Wipe { None, Circle, Column, Icon };
+bool wipe_columns(const Pane* p) { return p && child(p, "P_Base_00") && child(p, "P_Base_07"); }
+Wipe wipe_of(const Pane* p) {
+    if (prefixed(p, "P_Circle_") && (child(p, "P_L_00") || child(p, "P_L_01"))) return Wipe::Circle;
+    if (prefixed(p, "P_Base_0") && wipe_columns(p->parent)) return Wipe::Column;
+    if (named(p, "P_Icon_00") && (wipe_columns(p->parent) || wipe_columns(child(p->parent, "N_Type_00"))))
+        return Wipe::Icon;
+    return Wipe::None;
+}
+void fix_wipe(Wipe wipe, Pane* p, PaneFix& fix, const float* layout, float kx, float ty) {
+    if (wipe == Wipe::Circle) {
         const float cover = std::max(kx, ty), want[2] = {cover, cover};
         follow(p, p->scale, fix.set, fix.base, want);
         fix.applied[0] = fix.applied[1] = cover;
-        if (k == 1.0f) g_panes.erase(pane);
-        return;
-    }
-    // The decorating wipes (WipeInterior*, the only layouts with P_Base_00 and P_Base_07 side by side): eight columns
-    // P_Base_00 to _07, 240 wide at x -840 to 840, that drop in turn to cover the 16:9 layout. Each stretched across
-    // and moved out by kx, so together they cover the target.
-    auto wipe_columns = [&](const Pane* q) { return q && has_child(q, "P_Base_00") && has_child(q, "P_Base_07"); };
-    if (r != g_panes.end() && !nested && std::strncmp(p->name, "P_Base_0", 8) == 0 && wipe_columns(up)) {
+    } else if (wipe == Wipe::Column) {  // across, and out from the middle
         const float want[2] = {kx, 1.0f};
         follow(p, p->scale, fix.set, fix.base, want);
         follow(p, p->translate, fix.tset, fix.tbase, want);
         fix.applied[0] = kx, fix.applied[1] = 1.0f;
-        if (k == 1.0f) g_panes.erase(pane);
-        return;
-    }
-    // Their corner icon (P_Icon_00 beside the columns, or beside N_Type_00 holding them, at x 755; only faded and
-    // swapped by its animations), moved to the right edge as the groups at an edge are.
-    if (r != g_panes.end() && !nested && named(p, "P_Icon_00") && (wipe_columns(up) || wipe_columns(child(up, "N_Type_00")))) {
-        const float pm00 = up->global_matrix[0][0];
-        const float add[2] = {std::fabs(pm00) > 1e-3f ? r->second.base[0] * 0.5f * (kx - 1.0f) / pm00 : 0.0f, 0.0f};
+    } else {  // to the right edge
+        const float pm00 = p->parent->global_matrix[0][0];
+        const float add[2] = {std::fabs(pm00) > 1e-3f ? layout[0] * 0.5f * (kx - 1.0f) / pm00 : 0.0f, 0.0f};
         follow(p, p->translate, fix.tset, fix.tbase, add, true);
-        if (k == 1.0f) g_panes.erase(pane);
-        return;
     }
-    // A picture or window that covered the whole 16:9 layout last frame (its global matrix, layout units), under
-    // no other such pane: scaled up about its middle to cover the target.
+}
+
+// A picture or window that covered the layout last frame, scaled about its middle to cover the target: evenly, or
+// along a thin band at an edge (the cutscene bars). A band as tall as the layout from its edge to the middle at most
+// is stretched out from its inner edge. False: not one (the game's values back).
+bool fix_cover(Pane* p, PaneFix& fix, const float* layout, float kx, float ty) {
     follow(p, p->scale, fix.set, fix.base, nullptr);
     follow(p, p->translate, fix.tset, fix.tbase, nullptr);
     const float w = p->size[0], h = p->size[1];
-    const uint8_t basepos = p->base_position;
-    const float cx = (basepos & 3) == 1 ? w * 0.5f : (basepos & 3) == 2 ? -w * 0.5f : 0.0f;  // the middle, from the
-    const float cy = (basepos >> 2 & 3) == 1 ? -h * 0.5f : (basepos >> 2 & 3) == 2 ? h * 0.5f : 0.0f;  // base point
-    bool full = r != g_panes.end() && !nested, wide = false, tall = false, side = false;
-    float side_f = 1.0f;  // a side band's horizontal scale
-    if (full) {
-        const float m00 = p->global_matrix[0][0], m03 = p->global_matrix[0][3], m11 = p->global_matrix[1][1], m13 = p->global_matrix[1][3];
-        const float hw = std::fabs(m00) * w * 0.5f, hh = std::fabs(m11) * h * 0.5f;
-        const float mx = m03 + m00 * cx, my = m13 + m11 * cy;  // its middle in the layout
-        // (90%: a background under a pane an animation scales to 0.94 counts as one)
-        const float W = r->second.base[0] * 0.45f, H = r->second.base[1] * 0.45f;
-        // Not too large, by its own size: with the scale written here, a 2272-high one (WipeDevice's P_Base_00, at
-        // 32:9) would be too large every other frame and lose its scale (a flicker).
+    const int bx = p->base_position & 3, by = p->base_position >> 2 & 3;
+    const float cx = bx == 1 ? w * 0.5f : bx == 2 ? -w * 0.5f : 0.0f;  // its middle, from its base point
+    const float cy = by == 1 ? -h * 0.5f : by == 2 ? h * 0.5f : 0.0f;
+    const auto& m = p->global_matrix;
+    const float hw = std::fabs(m[0][0]) * w * 0.5f, hh = std::fabs(m[1][1]) * h * 0.5f;
+    const float mx = m[0][3] + m[0][0] * cx, my = m[1][3] + m[1][1] * cy;
+    bool full = false, wide = false, tall = false, side = false;
+    float side_f = 1.0f;
+    if (layout) {
+        const float W = layout[0] * 0.45f, H = layout[1] * 0.45f;  // 90%: under a pane an animation scales to 0.94
+        // Its own size, without the scale written last: with it, one would pass the tests every other frame (a flicker)
         const float hw1 = hw / fix.applied[0], hh1 = hh / fix.applied[1];
-        auto tall_cover = [](float my, float hh, float hh1, float H) {
-            return my - hh <= -H && my + hh >= H && hh1 < H * 4;
-        };
+        const bool spans_y = my - hh <= -H && my + hh >= H && hh1 < H * 4;
         wide = mx - hw <= -W && mx + hw >= W && hw1 < W * 4;
-        tall = tall_cover(my, hh, hh1, H);
-        // A band only when it is thin and at an edge (the cutscene bars, 342 rows), not a 600-row panel.
-        if (wide && !tall && hh > H * 0.7f) wide = false;
+        tall = spans_y;
+        if (wide && !tall && hh > H * 0.7f) wide = false;  // a band only when thin, not a panel
         if (tall && !wide && hw > W * 0.7f) tall = false;
         full = (wide && kx > 1.0f) || (tall && ty > 1.0f) || (wide && tall);
-        // Already as large as the whole target on the axes that grew (the NookPhone's 2940x2272 frame around its
-        // screen, a glow scaled up by its animation): scaling it would move its cut-out off the phone.
-        // Its own size, without the scale written here last frame: with it, a 1920-wide background covering exactly
-        // as much as the target would be taken for one already that large and given its own scale back, every other
-        // frame (a flicker at the sides).
-        const float TW = r->second.base[0] * 0.5f * kx, TH = r->second.base[1] * 0.5f * ty;
+        // Already covering the target where it grew (the NookPhone's frame): scaled, its cut-out would leave the phone.
+        const float TW = layout[0] * 0.5f * kx, TH = layout[1] * 0.5f * ty;
         if (full && (kx <= 1.0f || (mx - hw1 <= -TW && mx + hw1 >= TW)) &&
             (ty <= 1.0f || (my - hh1 <= -TH && my + hh1 >= TH)))
             full = false;
-        // A band as tall as the layout on one side (to the middle at most), past its edge (two such bands meeting in
-        // the middle, as the circle wipe's did before the circle was scaled as a whole above): stretched outward about
-        // its inner edge, so its outer edge passes the target's by as much. The squeeze alone would leave the scene
-        // showing beside it.
         const float cur = fix.base[0] != 0.0f ? p->scale[0] / fix.base[0] : 1.0f;
-        const float hw0 = cur > 0.0f ? hw / cur : hw, half = r != g_panes.end() ? r->second.base[0] * 0.5f : 0.0f;
-        if (!full && r != g_panes.end() && !nested && kx > 1.0f && !wide && tall_cover(my, hh, hh1, H) && m00 > 0.0f &&
-            hw0 > 1.0f && (mx < 0.0f ? -(mx - hw) : mx + hw) >= half && (mx < 0.0f ? mx + hw : hw - mx) <= half * 0.05f) {
+        const float hw0 = cur > 0.0f ? hw / cur : hw, half = layout[0] * 0.5f;
+        if (!full && kx > 1.0f && !wide && spans_y && m[0][0] > 0.0f && hw0 > 1.0f &&
+            (mx < 0.0f ? hw - mx : mx + hw) >= half && (mx < 0.0f ? mx + hw : hw - mx) <= half * 0.05f) {
             side = full = true;
             side_f = 1.0f + half * (kx - 1.0f) / (2.0f * hw0);
         }
-        static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
-        static std::set<uint64_t> traced;
-        if (trace && !full && w >= 1000.0f && traced.insert(pane).second) {
-            char name[25] = {};
-            std::memcpy(name, p->name, 24);
-            log("uwlayout large %llx: %s vt +%llx %.0fx%.0f mid %.0f,%.0f half %.0fx%.0f", (unsigned long long)pane, name,
-                (unsigned long long)vptr, double(w), double(h), double(mx), double(my), double(hw), double(hh));
-        }
+        if (!full && w >= 1000.0f && traced("large", p))
+            log("uwlayout large %llx: %s vt +%llx %.0fx%.0f mid %.0f,%.0f half %.0fx%.0f", (unsigned long long)p,
+                name_of(p).c_str(), (unsigned long long)(uint64_t(p->vtable) - kModuleBase), double(w), double(h),
+                double(mx), double(my), double(hw), double(hh));
     }
     if (!full) {
-        if (fix.set[0]) {  // scaled before (another aspect, or no longer full-screen): the game's values back
+        if (fix.set[0]) {
             const float one[2] = {1.0f, 1.0f}, zero[2] = {0.0f, 0.0f};
             follow(p, p->scale, fix.set, fix.base, one);
             follow(p, p->translate, fix.tset, fix.tbase, zero, true);
         }
-        g_panes.erase(pane);
-        return;
+        return false;
     }
-    // As large as the layout: scaled evenly to cover the target. As wide (or as tall) only, a band at an edge (the
-    // cutscene bars): stretched along it.
-    // DEBUG uw_cover file: a factor on the cover scale (A/B while the game runs)
-    static float dbg = 1.0f;
-    static uint64_t dbg_next = 0;
-    if (plat::debug_files() && plat::monotonic_ns() >= dbg_next) {
-        dbg_next = plat::monotonic_ns() + 1'000'000'000;
-        float f = 1.0f;
-        if (FILE* fp = plat::fopen_utf8(plat::data_root() + "/uw_cover", "rb")) {
-            if (std::fscanf(fp, "%f", &f) != 1) f = 1.0f;
-            std::fclose(fp);
-        }
-        dbg = f;
-    }
-    const float cover = std::max(kx, ty) * dbg;
+    const float cover = std::max(kx, ty);
     float want[2] = {wide && tall ? cover : wide ? kx : 1.0f, wide && tall ? cover : tall ? ty : 1.0f};
     float shift[2] = {-(want[0] - 1.0f) * fix.base[0] * cx, -(want[1] - 1.0f) * fix.base[1] * cy};  // middle kept
-    if (side) {  // the inner edge kept (local x: cx + w / 2 on the left side, cx - w / 2 on the right)
-        const float inner = cx + (p->global_matrix[0][3] + p->global_matrix[0][0] * cx < 0.0f ? w : -w) * 0.5f;
+    if (side) {  // the inner edge kept
+        const float inner = cx + (mx < 0.0f ? w : -w) * 0.5f;
         want[0] = side_f, want[1] = 1.0f;
         shift[0] = (1.0f - side_f) * fix.base[0] * inner, shift[1] = 0.0f;
     }
     follow(p, p->scale, fix.set, fix.base, want);
     follow(p, p->translate, fix.tset, fix.tbase, shift, true);
-    fix.applied[0] = side ? 1.0f : want[0], fix.applied[1] = side ? 1.0f : want[1];  // side bands: `cur` above
-    static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
-    static std::set<uint64_t> traced;
-    if (trace && traced.insert(pane).second) {
-        char name[25] = {};
-        std::memcpy(name, p->name, 24);
-        log("uwlayout cover %llx: %s %.0fx%.0f base %02x x%.2f", (unsigned long long)pane, name, double(w), double(h), basepos, double(cover));
+    fix.applied[0] = side ? 1.0f : want[0], fix.applied[1] = side ? 1.0f : want[1];
+    if (traced("cover", p))
+        log("uwlayout cover %llx: %s %.0fx%.0f base %02x x%.2f", (unsigned long long)p, name_of(p).c_str(), double(w),
+            double(h), p->base_position, double(cover));
+    return true;
+}
+
+// nn::ui2d::Pane::Calculate(this, DrawInfo&, CalculateContext&, bool), at its entry. NX_UW_LAYOUT=0: off.
+void pane_calculate(CPU& c) {
+    static const bool off = env_is("NX_UW_LAYOUT", '0');
+    auto* p = as<Pane>(c.x[0]);
+    if (off || !c.x[0]) return;
+    const uint64_t vt = uint64_t(p->vtable) - kModuleBase;
+    const float k = g_wanted_k.load(std::memory_order_relaxed);
+    const Pane* up = p->parent;
+    const Edge edge = up ? edge_by_name(p) : kNoEdge;
+    const bool picture = vt == kPictureVtable || vt == kWindowVtable || vt == kGamePictureVtable ||
+                         (vt == kPartsVtable && prefixed(p, "L_Mask"));  // a screen mask
+    const bool group = up && !key_hint(p) && !key_hint(up) && (vt == kNullVtable || vt == kGameNullVtable || edge);
+    const bool align = up && vt == kAlignVtable;
+    static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to undo
+    if ((up && !picture && !group && !align) || (k == 1.0f && !touched.load(std::memory_order_relaxed))) return;
+    touched = true;
+    std::lock_guard lk(g_pane_lock);
+    auto it = g_panes.find(c.x[0]);
+    if (k == 1.0f && it == g_panes.end()) return;
+    PaneFix& fix = it != g_panes.end() ? it->second : g_panes[c.x[0]];
+    const float kx = std::max(1.0f, k), ty = std::max(1.0f, 1.0f / k);
+    bool keep;
+    if (!up) {
+        keep = fix_root(p, fix, kx);
+    } else {
+        const Above a = above(p);
+        const float* layout = a.root && !a.fixed ? a.root->base : nullptr;  // null: left to the pane above
+        const Wipe wipe = layout && !group && !align ? wipe_of(p) : Wipe::None;
+        if (align) keep = fix_align(p, fix, layout, kx);
+        else if (group) keep = fix_edge(p, fix, layout, kx, edge);
+        else if (wipe != Wipe::None) fix_wipe(wipe, p, fix, layout, kx, ty), keep = k != 1.0f;
+        else keep = fix_cover(p, fix, layout, kx, ty);
     }
+    if (!keep) g_panes.erase(c.x[0]);
 }
 }  // namespace
 NX_HOOK(0x27d4c0, pane_calculate);
 
-// ---- clips past the 16:9 picture -----------------------------------------------------------------------------------
-// The layout framework's ScissorPane (vtable main+4a75350; its Draw, main+3a30844) clips its children to its rectangle
-// in the target's pixels: its global rectangle times target / layout size, from the target's middle, clamped to the
-// target and to the clip it is in; set through main+37e7c94 (nvnCommandBufferSetScissor), its children drawn through
-// the base Pane::Draw (main+27e140) with it as the current clip, the outer clip set again after. Nothing is drawn when
-// the clamp leaves nothing. The guest's target is the 16:9 one, so a clip the edge test above moved with its group
-// (MapMini's N_Scissor_00, the storage menus' list) would be clamped to the 16:9 picture: in nothing past its edge,
-// in part across it. Such a clip is drawn here as that Draw draws it, not clamped across: the renderer takes its sides
-// beyond the guest's target along the squeezed axis as they are (draw_viewport). A detour: no hooks.txt entry.
+// ---- drawing past the 16:9 picture ---------------------------------------------------------------------------------
 namespace {
 constexpr uint64_t kScissorDraw = 0x3a30844, kPaneDraw = 0x27e140, kSetScissor = 0x37e7c94;
-constexpr uint64_t kScissorRectVtable = 0x4a65888, kScissorRotation = 0x59e77d0;  // main+; what main+3a30844 builds
+constexpr uint64_t kScissorRectVtable = 0x4a65888, kScissorRotation = 0x59e77d0;
+constexpr uint64_t kCaptureDraw = 0x3a2e5d0;
+constexpr uint64_t kNameWindowUpdate = 0x3012438, kScreenSizes[] = {0x4099340, 0x4099348};  // {1920, 1080}, {960, 540}
 
-struct ScissorTarget {  // the target's size in pixels
+struct ScissorTarget {
     uint8_t head[0x8];
-    float w, h;
+    float w, h;  // pixels
 };
-struct ScissorRect {  // a clip: pixels from the target's top left, as main+37e7c94 reads it
+struct ScissorRect {  // pixels from the target's top left
     uint64_t vtable;
     float x0, y0, x1, y1;
     int32_t rotation;
     float z[2];
 };
 static_assert(offsetof(ScissorRect, x0) == 0x8 && offsetof(ScissorRect, rotation) == 0x18 && offsetof(ScissorRect, z) == 0x1c);
-struct ScissorState {  // the draw's clip state (DrawInfo +0x1a0)
-    uint64_t target;     // ScissorTarget*
+struct ScissorState {
+    uint64_t target;    // ScissorTarget*
     uint64_t _08;
-    uint64_t full;       // ScissorRect*: the whole target
-    uint64_t current;    // ScissorRect*: the clip drawn in, null for none
-    uint64_t commands;   // its +0xb8: the command buffer
-    uint8_t pixels;      // the pane's units are the target's pixels (no layout scale)
+    uint64_t full;      // ScissorRect*: the whole target
+    uint64_t current;   // ScissorRect*: the clip drawn in, null for none
+    uint64_t commands;  // the command buffer at its +0xb8
+    uint8_t pixels;     // the pane's units are the target's pixels
     uint8_t _29[7];
 };
 static_assert(offsetof(ScissorState, pixels) == 0x28 && sizeof(ScissorState) == 0x30);
-struct DrawInfoClip {
+struct LayoutInfo {
+    uint8_t head[0x28];
+    float size[2];  // 1920x1080
+};
+static_assert(offsetof(LayoutInfo, size) == 0x28);
+struct DrawInfo {
     uint8_t head[0xc0];
-    uint64_t layout;  // its +0x28: the layout's size (1920x1080)
+    LayoutInfo* layout;
     uint8_t mid[0x1a0 - 0xc8];
     uint64_t scissor;  // ScissorState*
 };
-static_assert(offsetof(DrawInfoClip, layout) == 0xc0 && offsetof(DrawInfoClip, scissor) == 0x1a0);
+static_assert(offsetof(DrawInfo, layout) == 0xc0 && offsetof(DrawInfo, scissor) == 0x1a0);
 
-// Calls guest code on a copy of the context whose stack starts 0x200 below the caller's (edit_mouse.cpp's guest()).
+// Guest code on a copy of the context, its stack 0x200 below the caller's.
 void guest_call(CPU& c, uint64_t target, uint64_t a0, uint64_t a1, uint64_t a2) {
     CPU saved = c;
     c.x[0] = a0, c.x[1] = a1, c.x[2] = a2;
@@ -1209,15 +930,26 @@ void guest_call(CPU& c, uint64_t target, uint64_t a0, uint64_t a1, uint64_t a2) 
     c = saved;
 }
 
-// The layout's width while a capture copies the frame (capture_draw) and the game's; a clip drawn inside a capture
-// (LDialogMap's N_Scissor_01) is laid out with the game's.
+// The original run with each value times k, the game's values back after: for the values it reads from memory there.
+// The caller locks the values against another call scaling them at once.
+void call_scaled(CPU& c, uint64_t address, Fn original, std::span<float* const> values, float k) {
+    float game[8];
+    for (size_t i = 0; i < values.size(); i++) game[i] = *values[i], *values[i] *= k;
+    call_past_detour(c, address, original);
+    for (size_t i = 0; i < values.size(); i++) *values[i] = game[i];
+}
+
+// The layout's width while a capture copies the frame, and the game's.
 thread_local struct {
     float* width;
     float game;
 } g_capture{};
 
+// ScissorPane clamps its clip to the guest's 16:9 target, so a clip moved out with its group (the minimap's, a storage
+// list's) lost what is past the edge. Such a clip is drawn as the game draws it, unclamped across: the renderer takes
+// sides past the guest's target as they are (draw_viewport).
 void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
-    if (float* w = g_capture.width) {
+    if (float* w = g_capture.width) {  // in a capture's copy (a map dialog's clip): the game's width
         const float wide = *w;
         *w = g_capture.game, g_capture.width = nullptr;
         scissor_draw(c, address, original, 0);
@@ -1228,23 +960,20 @@ void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
     bool moved = false;
     if (g_wanted_k.load(std::memory_order_relaxed) != 1.0f) {
         std::lock_guard lk(g_pane_lock);
-        int depth = 0;
-        for (const Pane* a = p->parent; a && a->parent && depth < 32; a = a->parent, depth++)
-            if (auto q = g_panes.find(uint64_t(a)); q != g_panes.end() && (q->second.tset[0] | q->second.tset[1]))
-                moved = true;
+        moved = above(p).moved;
     }
-    auto* info = as<DrawInfoClip>(c.x[1]);
+    auto* info = as<DrawInfo>(c.x[1]);
     if (!moved || !(p->flags & 1) || !info->scissor || !p->global_alpha) return call_past_detour(c, address, original);
     const auto& state = *as<ScissorState>(info->scissor);
     const auto& target = *as<ScissorTarget>(state.target);
-    const float* layout = as<float>(info->layout + 0x28);
+    const float* layout = info->layout->size;
     const float fx = state.pixels ? 1.0f : target.w / layout[0], fy = state.pixels ? 1.0f : target.h / layout[1];
     const float hw = fx * std::fabs(p->size[0] * p->global_matrix[0][0]) * 0.5f;
     const float hh = fy * std::fabs(p->size[1] * p->global_matrix[1][1]) * 0.5f;
     const int bx = p->base_position & 3, by = p->base_position >> 2 & 3;
     float mx = fx * p->global_matrix[0][3] + (bx == 2 ? -hw : bx == 1 ? hw : 0.0f) + target.w * 0.5f;
     float my = fy * p->global_matrix[1][3] + (by == 2 ? hh : by == 1 ? -hh : 0.0f) + target.h * 0.5f;
-    float x0 = mx - hw, x1 = mx + hw;  // not clamped to the 16:9 width
+    float x0 = mx - hw, x1 = mx + hw;
     float y0 = std::max(0.0f, my - hh), y1 = std::min(my + hh, target.h);
     if (target.w <= x1 - x0) x0 = 0.0f, x1 = target.w;
     if (target.h <= y1 - y0) y0 = 0.0f, y1 = target.h;
@@ -1255,7 +984,7 @@ void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
     auto px = [](float v) { return float(int32_t(std::floor(v + 0.5f))); };
     x0 = px(x0), x1 = px(x1), y0 = px(y0), y1 = px(y1);
     if (!(x0 < x1 && y0 < y1)) return;
-    // The clip and the state drawn in, where the game keeps them: below the caller's stack, above the calls' 0x200.
+    // The clip and the state drawn in, where the game keeps them: below the caller's stack, above the calls'.
     const uint64_t rect_at = (c.x[31] - 0x100) & ~0xfull, state_at = rect_at + 0x30;
     *as<ScissorRect>(rect_at) = {kModuleBase + kScissorRectVtable, x0, y0, x1, y1,
                                  *as<int32_t>(kModuleBase + kScissorRotation), {0.0f, 1.0f}};
@@ -1264,31 +993,50 @@ void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
     *as<ScissorState>(state_at) = inner;
     const uint64_t outer_state = info->scissor, draw_arg = c.x[2];
     guest_call(c, kSetScissor, rect_at, state.commands, state.target);
-    as<DrawInfoClip>(c.x[1])->scissor = state_at;
+    info->scissor = state_at;
     guest_call(c, kPaneDraw, c.x[0], c.x[1], draw_arg);
-    as<DrawInfoClip>(c.x[1])->scissor = outer_state;
+    info->scissor = outer_state;
     const auto& back = *as<ScissorState>(outer_state);
     guest_call(c, kSetScissor, back.current ? back.current : back.full, back.commands, back.target);
 }
 
+// A capture pane with no texture of its own (x6 null: the menus' frosted glass) copies the frame behind it, sampled by
+// its size and place over the layout's. The frame holds kx layouts' widths: the layout is as wide while it copies.
+// Its children are drawn in it: a capture inside one finds the layout widened already.
+void capture_draw(CPU& c, uint64_t address, Fn original, int) {
+    const float k = g_wanted_k.load(std::memory_order_relaxed);
+    if (k <= 1.0f || c.x[6] || g_capture.width) return call_past_detour(c, address, original);
+    float* width = &as<DrawInfo>(c.x[1])->layout->size[0];
+    g_capture = {width, *width};
+    call_scaled(c, address, original, {&width, 1}, k);
+    g_capture.width = nullptr;
+}
+
+// NameWindowCtrlSeq keeps an item's name balloon inside the screen's size, its tail moved by what that took: over an
+// item past the 16:9 picture (the storage panel at the right edge) it stopped at the picture's edge.
+void name_window_update(CPU& c, uint64_t address, Fn original, int) {
+    const float k = g_wanted_k.load(std::memory_order_relaxed);
+    if (k <= 1.0f) return call_past_detour(c, address, original);
+    static std::mutex lock;
+    std::lock_guard lk(lock);
+    float* widths[] = {as<float>(kModuleBase + kScreenSizes[0]), as<float>(kModuleBase + kScreenSizes[1])};
+    call_scaled(c, address, original, widths, k);
+}
+
 // ---- create ranges ------------------------------------------------------------------------------------------------
-// The game creates the field's objects only inside ranges around the player, each made by a function of its own from
-// float params built into the code (no file holds them): Left and Right to the sides, Near / Far along z, and Tilt,
-// how much narrower the near edge is than the far one; snapped to 5-unit cells. Sized for 16:9: past them, objects at
-// the sides of a wider picture are missing until the player walks closer. A view k times wider sees k times as far to
-// the sides at every depth, so each range's Left, Right and Tilt are scaled by k while its function runs.
-struct FloatParam {  // agl-style float parameter; its getter (main+60cba4) returns &value
+// The game creates the field's objects only inside ranges around the player, sized for 16:9: past them, objects at the
+// sides of a wider picture are missing until the player walks closer. A view k times wider sees k times as far to the
+// sides at every depth, so each range's Left, Right and Tilt (how much narrower its near edge is) are scaled by k.
+struct FloatParam {
     uint8_t head[0x24];
     float value;
     uint8_t tail[0x8];
 };
 static_assert(sizeof(FloatParam) == 0x30);
-struct RangeParams {  // one range's params, in this order wherever they are
+struct RangeParams {
     FloatParam left, right, near_z, far_z, tilt;
 };
 
-// Outdoor furniture: FtrActorMgrModeOutdoor (vtable main+48a5ce0), range at main+13a2864 (this = x0), the params in
-// use (ctor main+13a6d20, mCreateRange*) picked from a list by the map.
 struct FtrRangeParams {
     uint8_t head[0x60];
     RangeParams create;
@@ -1300,25 +1048,21 @@ struct FtrActorMgrModeOutdoor {
     uint32_t pad;
     uint64_t params;  // FtrRangeParams*[param_count]
     uint8_t pad2[0x17dc0 - 0x16f60];
-    uint32_t param_index;  // set from the map in use (main+13a2630)
+    uint32_t param_index;  // the map in use
 };
 static_assert(offsetof(FtrActorMgrModeOutdoor, params) == 0x16f58);
 static_assert(offsetof(FtrActorMgrModeOutdoor, param_index) == 0x17dc0);
 
-// Field items and trees: the param singleton main+504f7f0 (ctor main+1120170; main+10d5570 passes it as x0), ranges
-// at main+1125ddc from mTreeArea* (trees) and mArea* (the other items), and on the two maps main+10d5570 tells apart
-// by name hash (0x55b5d9de, 0x2b2a6204; the furniture's second params too) at main+112622c from mLandingArea*: Left,
-// Right, Near, Far, no Tilt.
 struct FieldItemParams {
     uint8_t head[0x8450];
     RangeParams tree, item;
     uint8_t pad[0x86c0 - 0x8630];
-    FloatParam landing_left, landing_right;
+    FloatParam landing_left, landing_right;  // on two maps; no Tilt
 };
 static_assert(offsetof(FieldItemParams, tree) == 0x8450 && offsetof(FieldItemParams, item) == 0x8540);
 static_assert(offsetof(FieldItemParams, landing_left) == 0x86c0);
 
-struct Sides {  // what is scaled; tilt null for a range without one
+struct Sides {  // tilt null for a range without one; left null: no range
     FloatParam *left, *right, *tilt;
 };
 Sides sides(RangeParams* p) { return {&p->left, &p->right, &p->tilt}; }
@@ -1326,21 +1070,21 @@ struct CreateRange {
     uint64_t function;
     const char* what;
     int count;
-    Sides (*ranges)(const CPU&, int);  // the function's ranges, by index below count (left null: none)
+    Sides (*ranges)(const CPU&, int);  // the function's ranges, by index below count
 };
 const CreateRange kCreateRanges[] = {
-    {0x13a2864, "outdoor furniture", 1,
+    {0x13a2864, "outdoor furniture create range", 1,
      [](const CPU& c, int) -> Sides {
          const auto* mgr = as<FtrActorMgrModeOutdoor>(c.x[0]);
          if (mgr->param_index >= mgr->param_count) return {};
          return sides(&as<FtrRangeParams>(*as<uint64_t>(mgr->params + mgr->param_index * 8ull))->create);
      }},
-    {0x1125ddc, "field items and trees", 2,
+    {0x1125ddc, "field items and trees create range", 2,
      [](const CPU& c, int i) -> Sides {
          auto* p = as<FieldItemParams>(c.x[0]);
          return sides(i ? &p->item : &p->tree);
      }},
-    {0x112622c, "field items (two maps)", 1,
+    {0x112622c, "field items (two maps) create range", 1,
      [](const CPU& c, int) -> Sides {
          auto* p = as<FieldItemParams>(c.x[0]);
          return {&p->landing_left, &p->landing_right, nullptr};
@@ -1351,78 +1095,27 @@ void create_range(CPU& c, uint64_t address, Fn original, int slot) {
     const float k = g_wanted_k.load(std::memory_order_relaxed);
     const CreateRange& r = kCreateRanges[slot];
     if (k <= 1.0f || camera_off()) return call_past_detour(c, address, original);
-    static std::mutex lock;  // two calls at once would scale the params twice and restore them wrong
+    static std::mutex lock;
     std::lock_guard lk(lock);
-    FloatParam* scaled[6];  // taken before the call: x0 is its result after
-    float game[6];
-    int n = 0;
-    for (int i = 0; i < r.count; i++) {
-        const Sides s = r.ranges(c, i);
-        for (FloatParam* f : {s.left, s.right, s.tilt})
-            if (s.left && f) scaled[n] = f, game[n++] = f->value, f->value *= k;
-    }
-    call_past_detour(c, address, original);
-    for (int i = 0; i < n; i++) scaled[i]->value = game[i];
-}
-}  // namespace
-
-// ---- captures of the frame -------------------------------------------------------------------------------------
-// A capture pane with no texture of its own to draw into (CaptureTexture, main+3a2e5d0 with x6 null: the menus' frosted
-// glass, the storage menus' N_Capture_00) copies the frame behind it into a texture through a quad that samples the
-// frame by the pane's size over the layout's (its +0x28 / +0x2c, 1920x1080) and its middle over its size. The frame is
-// the target's, whose width holds kx layouts' at 32:9 (the UI squeezed into it), so the copy took a wider strip off to
-// the side: the scene behind the glass did not meet the scene around it. The layout's width is kx times its own while
-// that copy is made.
-namespace {
-constexpr uint64_t kCaptureDraw = 0x3a2e5d0;
-
-void capture_draw(CPU& c, uint64_t address, Fn original, int) {
-    const float k = g_wanted_k.load(std::memory_order_relaxed);
-    // Its children are drawn in it: a capture inside one finds the layout widened already.
-    if (k <= 1.0f || c.x[6] || g_capture.width) return call_past_detour(c, address, original);
-    float& width = *as<float>(as<DrawInfoClip>(c.x[1])->layout + 0x28);
-    g_capture = {&width, width};
-    width *= k;
-    call_past_detour(c, address, original);
-    width = g_capture.game, g_capture.width = nullptr;
-}
-}  // namespace
-
-// ---- item name balloons ------------------------------------------------------------------------------------------
-// NameWindowCtrlSeq (vtable main+4a01130; its update main+3012438) keeps an item's name balloon on the screen: its
-// middle clamped to half the width at main+4099340 ({1920, 1080}) or main+4099348 ({960, 540}) less half its own, its
-// tail moved by what the clamp took so it still points at the item. Over an item past the 16:9 picture (the storage
-// menus' panel at the right edge) the balloon stopped at the picture's edge, its tail stretched to the item. Those
-// widths are scaled by kx while the update runs, as the create ranges are (they are read from memory there).
-namespace {
-constexpr uint64_t kNameWindowUpdate = 0x3012438, kScreenWidths[] = {0x4099340, 0x4099348};
-
-void name_window_update(CPU& c, uint64_t address, Fn original, int) {
-    const float k = g_wanted_k.load(std::memory_order_relaxed);
-    if (k <= 1.0f) return call_past_detour(c, address, original);
-    static std::mutex lock;  // two updates at once would scale the widths twice and restore them wrong
-    std::lock_guard lk(lock);
-    float game[std::size(kScreenWidths)];
-    for (size_t i = 0; i < std::size(kScreenWidths); i++) {
-        float& w = *as<float>(kModuleBase + kScreenWidths[i]);
-        game[i] = w, w *= k;
-    }
-    call_past_detour(c, address, original);
-    for (size_t i = 0; i < std::size(kScreenWidths); i++) *as<float>(kModuleBase + kScreenWidths[i]) = game[i];
+    float* values[6];  // taken before the call: x0 is its result after
+    size_t n = 0;
+    for (int i = 0; i < r.count; i++)
+        if (const Sides s = r.ranges(c, i); s.left)
+            for (FloatParam* f : {s.left, s.right, s.tilt})
+                if (f) values[n++] = &f->value;
+    call_scaled(c, address, original, {values, n}, k);
 }
 }  // namespace
 
 void uw_install(uint64_t main) {
-    if (!set_detour(main + kCaptureDraw, capture_draw, 0))
-        log("ultrawide: no capture pane draw at main+%llx", (unsigned long long)kCaptureDraw);
-    if (!set_detour(main + kNameWindowUpdate, name_window_update, 0))
-        log("ultrawide: no name balloon update at main+%llx", (unsigned long long)kNameWindowUpdate);
-    if (!set_detour(main + kScissorDraw, scissor_draw, 0))
-        log("ultrawide: no ScissorPane draw at main+%llx", (unsigned long long)kScissorDraw);
+    auto install = [main](uint64_t at, DetourFn fn, int slot, const char* what) {
+        if (!set_detour(main + at, fn, slot)) log("ultrawide: no %s at main+%llx", what, (unsigned long long)at);
+    };
+    install(kCaptureDraw, capture_draw, 0, "capture pane draw");
+    install(kNameWindowUpdate, name_window_update, 0, "name balloon update");
+    install(kScissorDraw, scissor_draw, 0, "ScissorPane draw");
     for (int i = 0; i < int(std::size(kCreateRanges)); i++)
-        if (!set_detour(main + kCreateRanges[i].function, create_range, i))
-            log("ultrawide: no %s create range at main+%llx", kCreateRanges[i].what,
-                (unsigned long long)kCreateRanges[i].function);
+        install(kCreateRanges[i].function, create_range, i, kCreateRanges[i].what);
 }
 
 PerThread<UwTarget> g_uw;
@@ -1450,30 +1143,23 @@ bool uw_is_ui_vertex_shader(const ShaderInfo* vs) {
 
 bool uw_vs_scaled(const ShaderInfo* vs) {
     static std::map<const ShaderInfo*, bool> cache;
-    static const std::string off = std::getenv("NX_UW_NOSCALE") ? std::getenv("NX_UW_NOSCALE") : "";
-    static const std::string only = std::getenv("NX_UW_SCALE") ? std::getenv("NX_UW_SCALE") : "";
     static PerThread<std::unordered_map<const ShaderInfo*, bool>*> front_pt;  // the thread's own answers, no lock
     auto*& front = *front_pt;
     if (!front) front = new std::unordered_map<const ShaderInfo*, bool>();
     if (auto f = front->find(vs); f != front->end()) return f->second;
-    std::lock_guard lk(cache_mutex());  // the parallel replay's workers too (docs/PARALLEL_REPLAY.md)
+    std::lock_guard lk(cache_mutex());  // the parallel replay's workers too
     auto it = cache.find(vs);
     if (it != cache.end()) return (*front)[vs] = it->second;
-    bool scaled = false;
-    for (const DescriptorBinding& b : vs->refl.bindings)
-        if (b.type == DescriptorType::UniformBuffer && b.name != "support_buffer") scaled = true;
-    // agl's dof_vignetting (agl_technique_pfx.sharcb, every variation): black rings fading out, placed in clip space by
-    // c3[8..10]. A scene effect drawn like UI (no depth test, no sampled target); squeezed, its outer ring ended inside
-    // a wide picture and the scene showed undarkened beyond it.
-    if (vs->hash == "9b35e64bb337eace") scaled = false;
-    if (!off.empty() && off.find(vs->hash) != std::string::npos) scaled = false;
-    if (!only.empty()) scaled = only.find(vs->hash) != std::string::npos;
-    return cache[vs] = scaled;
+    // agl's dof_vignetting is a scene effect drawn like UI: squeezed, its rings ended inside a wide picture.
+    const bool scaled = vs->hash != "9b35e64bb337eace" &&
+                        std::ranges::any_of(vs->refl.bindings, [](const DescriptorBinding& b) {
+                            return b.type == DescriptorType::UniformBuffer && b.name != "support_buffer";
+                        });
+    return cache[vs] = (*front)[vs] = scaled;
 }
 
 
-// ---- gl_Position.xy * spec constants (modelled on patch_clip_z, nvn_spirv_clip.cpp) ----------------------------------
-
+// ---- gl_Position.xy * spec constants (as patch_clip_z, nvn_spirv_clip.cpp) -----------------------------------------
 namespace {
 enum : uint32_t {
     OpEntryPoint = 15, OpTypeInt = 21, OpTypeFloat = 22, OpTypeVector = 23, OpTypePointer = 32, OpSpecConstant = 50,
