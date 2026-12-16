@@ -1209,7 +1209,21 @@ void guest_call(CPU& c, uint64_t target, uint64_t a0, uint64_t a1, uint64_t a2) 
     c = saved;
 }
 
+// The layout's width while a capture copies the frame (capture_draw) and the game's; a clip drawn inside a capture
+// (LDialogMap's N_Scissor_01) is laid out with the game's.
+thread_local struct {
+    float* width;
+    float game;
+} g_capture{};
+
 void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
+    if (float* w = g_capture.width) {
+        const float wide = *w;
+        *w = g_capture.game, g_capture.width = nullptr;
+        scissor_draw(c, address, original, 0);
+        *w = wide, g_capture.width = w;
+        return;
+    }
     const auto* p = as<Pane>(c.x[0]);
     bool moved = false;
     if (g_wanted_k.load(std::memory_order_relaxed) != 1.0f) {
@@ -1352,6 +1366,28 @@ void create_range(CPU& c, uint64_t address, Fn original, int slot) {
 }
 }  // namespace
 
+// ---- captures of the frame -------------------------------------------------------------------------------------
+// A capture pane with no texture of its own to draw into (CaptureTexture, main+3a2e5d0 with x6 null: the menus' frosted
+// glass, the storage menus' N_Capture_00) copies the frame behind it into a texture through a quad that samples the
+// frame by the pane's size over the layout's (its +0x28 / +0x2c, 1920x1080) and its middle over its size. The frame is
+// the target's, whose width holds kx layouts' at 32:9 (the UI squeezed into it), so the copy took a wider strip off to
+// the side: the scene behind the glass did not meet the scene around it. The layout's width is kx times its own while
+// that copy is made.
+namespace {
+constexpr uint64_t kCaptureDraw = 0x3a2e5d0;
+
+void capture_draw(CPU& c, uint64_t address, Fn original, int) {
+    const float k = g_wanted_k.load(std::memory_order_relaxed);
+    // Its children are drawn in it: a capture inside one finds the layout widened already.
+    if (k <= 1.0f || c.x[6] || g_capture.width) return call_past_detour(c, address, original);
+    float& width = *as<float>(as<DrawInfoClip>(c.x[1])->layout + 0x28);
+    g_capture = {&width, width};
+    width *= k;
+    call_past_detour(c, address, original);
+    width = g_capture.game, g_capture.width = nullptr;
+}
+}  // namespace
+
 // ---- item name balloons ------------------------------------------------------------------------------------------
 // NameWindowCtrlSeq (vtable main+4a01130; its update main+3012438) keeps an item's name balloon on the screen: its
 // middle clamped to half the width at main+4099340 ({1920, 1080}) or main+4099348 ({960, 540}) less half its own, its
@@ -1377,6 +1413,8 @@ void name_window_update(CPU& c, uint64_t address, Fn original, int) {
 }  // namespace
 
 void uw_install(uint64_t main) {
+    if (!set_detour(main + kCaptureDraw, capture_draw, 0))
+        log("ultrawide: no capture pane draw at main+%llx", (unsigned long long)kCaptureDraw);
     if (!set_detour(main + kNameWindowUpdate, name_window_update, 0))
         log("ultrawide: no name balloon update at main+%llx", (unsigned long long)kNameWindowUpdate);
     if (!set_detour(main + kScissorDraw, scissor_draw, 0))
