@@ -2,6 +2,7 @@
 # platforms' ABI only if, off iOS, the headers preprocess to the same code without them. Run with -P:
 #   -DSRC=<source folder> -DWORK=<scratch folder> -DCXX=<compiler> "-DPP=<flags: preprocess to stdout, no line markers>"
 #   -DINC=<include flag> [-DCASE=unbalanced|stray_end|mid_line: a mistake in the marks, which must stop the build]
+cmake_minimum_required(VERSION 3.25)  # -P sets no policies: CMake 3.x would read while(TRUE) as a variable (CMP0012)
 include("${SRC}/runtime/abi_text.cmake")
 
 if(CASE)
