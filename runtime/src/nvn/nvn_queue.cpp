@@ -446,7 +446,6 @@ void QueuePresentTexture(CPU& c) {
     last_in = t_in;
     work_from = plat::monotonic_ns();
     uint64_t n = ++g_presents;
-    uw_scan(n);
     uw_cameras(n);
     tl("present<", n);
     if (g_tl_from != UINT64_MAX && n == g_tl_from + 8) {
