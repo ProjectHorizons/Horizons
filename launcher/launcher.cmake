@@ -26,6 +26,7 @@ add_executable(projecthorizons_launcher WIN32
     launcher/save_log_stub.cpp
     runtime/src/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
+    runtime/src/ui/settings_catalog.cpp
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.rc>
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.manifest>
     ${NX_LAUNCHER_IMGUI}/imgui.cpp ${NX_LAUNCHER_IMGUI}/imgui_draw.cpp ${NX_LAUNCHER_IMGUI}/imgui_tables.cpp

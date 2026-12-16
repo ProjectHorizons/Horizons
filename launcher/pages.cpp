@@ -19,6 +19,7 @@
 // two-column parts stack.
 #include "brand.h"
 #include "config_presets.h"
+#include "ui/settings_catalog.h"
 #include "launcher.h"
 #include "ldn_lan.h"
 #include "rustendo.h"
@@ -36,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <mutex>
 #include <set>
@@ -82,8 +84,12 @@ ImVec4 col4(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 void draw_icon(ImDrawList* dl, int icon, ImVec2 c, float r, ImU32 col) { nx::ui::theme_icon(dl, icon, c, r, col); }
 
 enum class Page {
-    Welcome, Files, Install, Build, Home, Settings, Online, Credits, Prepare, Preparing, Source, Count
+    Welcome, Files, Install, Build, Home, Game, Video, Audio, Controls, Online, Credits, Prepare, Preparing, Source, Count
 };
+
+// The settings tabs, as F1's (runtime/src/ui/settings_catalog.h).
+constexpr Page kSettingsTabs[] = {Page::Game, Page::Video, Page::Audio, Page::Controls, Page::Online};
+bool settings_tab(Page p) { return std::find(std::begin(kSettingsTabs), std::end(kSettingsTabs), p) != std::end(kSettingsTabs); }
 
 Page g_page = Page::Welcome;
 
@@ -131,7 +137,7 @@ void nav_move(int dx, int dy, int only_section = -1) {
     });
     if (current == g_nav_items.end()) return;
     // Settings form a vertical list even when some rows are outside the scrolling viewport.
-    if (only_section < 0 && (g_page == Page::Settings || g_page == Page::Online || g_page == Page::Credits) && dy) {
+    if (only_section < 0 && (settings_tab(g_page) || g_page == Page::Credits) && dy) {
         const int index = int(current - g_nav_items.begin());
         const int target_section = current->section == 1 ? 1 : (dy > 0 ? 1 : (current->section == 2 ? 1 : -1));
         for (int i = index + dy; i >= 0 && i < int(g_nav_items.size()); i += dy) {
@@ -943,6 +949,11 @@ bool choice_value(const std::string& cur, const Choices& choices, float w, float
     int at = -1;
     for (size_t i = 0; i < choices.size(); i++)
         if (choices[i].first == cur) shown = choices[i].second, at = int(i);
+    // As F1's (settings.cpp combo_control): the console's tag in the list only, a value wider than its room ending in "…".
+    const std::string tag = std::string(" · ") + tr("common.console_tag");
+    if (shown.size() > tag.size() && shown.compare(shown.size() - tag.size(), tag.size(), tag) == 0)
+        shown.resize(shown.size() - tag.size());
+    shown = nx::ui::hz_fit_value(shown, w - 2 * S(22), g_fonts);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     const bool clicked = ImGui::InvisibleButton("##c", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
@@ -1083,14 +1094,14 @@ int step_of(Page p) {
 // The pages the header's tabs open, once a game folder is remembered: Settings and Online only with a valid build.
 std::vector<Page> tab_pages() {
     std::vector<Page> pages = {Page::Home};
-    for (Page p : {Page::Settings, Page::Online})
+    for (Page p : kSettingsTabs)
         if (*g_build_problem == 0 || g_page == p) pages.push_back(p);
     pages.push_back(Page::Credits);
     return pages;
 }
 
 void open_tab(Page p) {
-    if (p == Page::Settings || p == Page::Online) load_game_ini();
+    if (settings_tab(p)) load_game_ini();
     g_page = p;
 }
 
@@ -1110,11 +1121,26 @@ void card_header(const nx::ui::HzRect& in, float height, bool controller) {
     const int step = step_of(g_page);
     if (at != pages.end()) {
         std::vector<int> icons;
-        for (Page p : pages)
-            icons.push_back(p == Page::Home ? nx::ui::kIconHouse : p == Page::Settings ? nx::ui::kIconGear
-                            : p == Page::Online ? nx::ui::kIconSignal : nx::ui::kIconInfo);
-        const char* names[] = {tr("launcher.home"), tr("launcher.home.settings"), tr("tab.online"), tr("launcher.credits")};
-        const char* name = names[g_page == Page::Home ? 0 : g_page == Page::Settings ? 1 : g_page == Page::Online ? 2 : 3];
+        // F1's icons and names for the settings tabs
+        auto icon = [](Page p) {
+            switch (p) {
+                case Page::Home: return int(nx::ui::kIconHouse);
+                case Page::Game: return int(nx::ui::kIconLeaf);
+                case Page::Video: return int(nx::ui::kIconScreen);
+                case Page::Audio: return int(nx::ui::kIconNote);
+                case Page::Controls: return int(nx::ui::kIconController);
+                case Page::Online: return int(nx::ui::kIconSignal);
+                default: return int(nx::ui::kIconInfo);
+            }
+        };
+        for (Page p : pages) icons.push_back(icon(p));
+        const char* name = g_page == Page::Home       ? tr("launcher.home")
+                           : g_page == Page::Game     ? tr("tab.game")
+                           : g_page == Page::Video    ? tr("tab.video")
+                           : g_page == Page::Audio    ? tr("tab.audio")
+                           : g_page == Page::Controls ? tr("tab.controls")
+                           : g_page == Page::Online   ? tr("tab.online")
+                                                      : tr("launcher.credits");
         const Keys k = keys(controller);
         const char *l = k.l, *r = k.r;
         const int n = int(pages.size()), picked = nx::ui::hz_tabs(left, n, int(at - pages.begin()), icons.data(), name,
@@ -3868,19 +3894,23 @@ void page_home() {
     ImGui::EndGroup();
 }
 
-// ---- settings: a few of the game's config.ini keys ------------------------------------------------------------
+// ---- settings: F1's pages (runtime/src/ui/settings_catalog.h), on the game folder's config.ini ----------------
 
-// One of the game's config.ini keys. As the game and F1 (config.cpp, settings.cpp store): a key the file leaves out
-// is the preset's, and a hand change away from the preset's value makes it "custom".
-void setting_row(const char* label, const char* desc, const char* key, const char* fallback, const Choices& choices) {
-    const std::string preset = g_game_ini.get("video.preset", "custom");
-    const char* from_preset = nx::config_preset_value(preset, key);
-    choice_row(tr(label), desc ? tr(desc) : nullptr, g_game_ini.get(key, from_preset ? from_preset : fallback), choices,
-               [&](const std::string& v) {
-                   g_game_ini.set(key, v);
-                   if (from_preset && v != from_preset) g_game_ini.set("video.preset", "custom");
-                   if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
-               });
+using nx::ui::Setting;
+using nx::ui::SettingKind;
+using nx::ui::SettingsPage;
+
+// A setting as the game reads it: a key config.ini leaves out is the preset's (config.cpp config_load).
+std::string game_setting(const std::string& key, const std::string& fallback) {
+    const char* p = nx::config_preset_value(g_game_ini.get("video.preset", "custom"), key);
+    return g_game_ini.get(key, p ? p : fallback);
+}
+
+// The player sets `key`: it and what follows from it (setting_changes, as F1), saved at once.
+void store_setting(const std::string& key, const std::string& value) {
+    if (key == "ui.language") return set_language(value);  // the launcher's own menu too
+    for (const nx::ui::SettingChange& c : nx::ui::setting_changes(key, value, game_setting)) g_game_ini.set(c.key, c.value);
+    if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
 }
 
 // The menu language: "auto" (the system's) or one of the menus'.
@@ -3890,34 +3920,133 @@ void language_row() {
     choice_row(tr("ui.language"), nullptr, menu_language(), langs, set_language);
 }
 
-void page_settings() {
-    heading(tr("app.title"), tr("launcher.settings.text"));
-    language_row();
-    setting_row("game.language", "game.language.desc", "game.language", "auto",
-                {{"auto", tr("game.language.system")}, {"en-US", "English (US)"}, {"en-GB", "English (UK)"},
-                 {"es", "Español (España)"}, {"es-419", "Español (Latinoamérica)"}, {"fr", "Français"},
-                 {"fr-CA", "Français (Canada)"}, {"de", "Deutsch"}, {"it", "Italiano"}, {"nl", "Nederlands"},
-                 {"ru", "Русский"}, {"ja", "日本語"}, {"ko", "한국어"}, {"zh-CN", "简体中文"}, {"zh-TW", "繁體中文"},
-                 {"pt-BR", "Português (Brasil)"}});
-    // The translation in the game folder, or in the package's mods/, which the game copies there as it starts
-    // (mod_fetch.cpp); the language turns it on (config.cpp).
-    const char* base = SDL_GetBasePath();
-    const bool ptbr = is_dir(g_build.data + "/mods/ptbr/romfs") || (base && is_dir(std::string(base) + "mods/ptbr/romfs"));
-    if (g_game_ini.get("game.language") == "pt-BR" && !ptbr) {
-        ImGui::TextColored(col4(kDanger), "%s", tr("launcher.settings.ptbr_missing"));
+
+// An int setting on a slider, as F1's: saved when a drag or a step ends. Returns whether it has the focus.
+bool slider_value(const std::string& key, int lo, int hi, const char* fallback, const char* fmt, float w, float h) {
+    const std::string text = game_setting(key, "");
+    int v = std::atoi(text.empty() ? fallback : text.c_str());
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + (h - ImGui::GetFrameHeight()) * 0.5f));
+    const bool changed = nx::ui::hz_slider("##s", v, lo, hi, fmt, w, true, g_scale);
+    nav_item();
+    const bool focused = nav_focused();
+    g_value_focused |= focused;
+    if (changed) g_game_ini.set(key, std::to_string(v));
+    if ((ImGui::IsItemDeactivatedAfterEdit() || (changed && !ImGui::IsItemActive())) && !g_game_ini.save())
+        toast(tr("launcher.settings.save_failed"));
+    return focused;
+}
+
+// A volume as F1's: a click on the speaker before it, or A on the slider, mutes it (mute_key) and keeps the value.
+bool volume_value(const Setting& s, float w, float h) {
+    const bool muted = nx::ui::setting_on(game_setting, s.mute_key, false);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    const bool clicked = ImGui::InvisibleButton("##mute", ImVec2(h, h));
+    draw_icon(ImGui::GetWindowDrawList(), muted ? nx::ui::kIconSpeakerOff : nx::ui::kIconSpeaker,
+              ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.32f, ImGui::IsItemHovered() ? kBlue : muted ? kDanger : kInk);
+    ImGui::SetCursorScreenPos(ImVec2(p.x + h + gap, p.y));
+    if (muted) ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+    const bool focused = slider_value(s.key, 0, 100, s.fallback, "%d%%", w - h - gap, h);
+    if (muted) ImGui::PopStyleVar();
+    if (clicked || (focused && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false) ||
+                                ImGui::IsKeyPressed(ImGuiKey_Enter, false))))
+        store_setting(s.mute_key, muted ? "0" : "1");
+    return focused;
+}
+
+bool g_show_advanced = false;  // the Video tab's Advanced switch: this session only, as F1's
+
+// A page of the catalogue as rows; its Special rows drawn by `special` (or left out).
+void draw_settings(SettingsPage page, const std::function<void(const Setting&)>& special) {
+    for (const Setting& s : nx::ui::settings_page(page)) {
+        if (s.shown && !s.shown(game_setting)) continue;
+        const char* desc_key = s.desc_of ? s.desc_of(game_setting) : s.desc;
+        const char* label = s.label ? tr(s.label) : "";
+        const char* desc = desc_key ? tr(desc_key) : nullptr;
+        switch (s.kind) {
+            case SettingKind::Section: section_line(tr(s.key)); break;
+            case SettingKind::Choice:
+                choice_row(label, desc, game_setting(s.key, s.fallback), s.choices(game_setting),
+                           [&](const std::string& v) { store_setting(s.key, v); });
+                break;
+            case SettingKind::Toggle: {
+                bool on = nx::ui::setting_on(game_setting, s.key, *s.fallback == '1');
+                if (on_off_row(label, desc, &on)) store_setting(s.key, on ? "1" : "0");
+                break;
+            }
+            case SettingKind::Slider:
+                setting_line(label, desc, [&](float w, float h, bool) {
+                    return slider_value(s.key, s.lo, s.hi, s.fallback, s.fmt, w, h);
+                });
+                break;
+            case SettingKind::Volume:
+                setting_line(label, desc, [&](float w, float h, bool) { return volume_value(s, w, h); });
+                break;
+            case SettingKind::Advanced:
+                on_off_row(label, desc, &g_show_advanced);
+                if (!g_show_advanced) return;
+                break;
+            case SettingKind::Special: special(s); break;
+        }
     }
-    setting_row("video.display", nullptr, "video.fullscreen", "0",
-                {{"0", tr("video.display.windowed")}, {"1", tr("video.display.fullscreen")}});
-    setting_row("video.window_size", nullptr, "video.window", "auto",
-                {{"auto", tr("common.auto")}, {"1280x720", "1280 × 720"}, {"1600x900", "1600 × 900"},
-                 {"1920x1080", "1920 × 1080"}, {"2560x1440", "2560 × 1440"}, {"3840x2160", "3840 × 2160"}});
-    setting_row("video.render", nullptr, "video.mode", "docked",
-                {{"docked", tr("video.render.docked")}, {"handheld", tr("video.render.handheld")}});
-    setting_row("video.upscaler", nullptr, "video.upscaler", "linear",
-                {{"linear", tr("video.upscaler.linear")}, {"fsr", tr("video.upscaler.fsr")}});
-    // No choice yet: 30, as config.cpp applies (60 only once chosen, SpeedFix or not).
-    setting_row("video.framerate", "video.framerate.desc", "video.frame_rate", "30",
-                {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")}});
+}
+
+// The island's time while the game is closed, as the game takes it up (game_clock.cpp game_clock_apply_config):
+// a stopped clock at game.clock_frozen_at, else the computer's clock plus game.time_travel_offset.
+int64_t island_unix_seconds() {
+    const int64_t real = int64_t(std::time(nullptr));
+    const int64_t offset = std::strtoll(g_game_ini.get("game.time_travel_offset", "0").c_str(), nullptr, 10);
+    const std::string frozen = g_game_ini.get("game.clock_frozen_at");
+    if (g_game_ini.get("game.clock_speed", "1") == "0" && !frozen.empty()) return std::strtoll(frozen.c_str(), nullptr, 10);
+    return real + offset;
+}
+
+// The island set to `tm` (local time), as F1's date and time rows (game_clock_set_offset).
+void set_island_time(std::tm tm) {
+    tm.tm_isdst = -1;
+    const int64_t at = int64_t(std::mktime(&tm)), real = int64_t(std::time(nullptr));
+    g_game_ini.set("game.time_travel_offset", std::to_string(at - real));
+    if (g_game_ini.get("game.clock_speed", "1") == "0") g_game_ini.set("game.clock_frozen_at", std::to_string(at));
+    if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+}
+
+std::tm island_tm() {
+    const std::time_t t = std::time_t(island_unix_seconds());
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    return tm;
+}
+
+int days_in_month(int year, int month) {
+    static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return month == 2 && leap ? 29 : days[month - 1];
+}
+
+// One part of the island's date or time (day, month, ...): its numbers as a choice.
+bool time_part(const char* id, int value, int lo, int hi, const char* fmt, float w, float h, int std::tm::*field,
+               int base = 0) {
+    Choices numbers;
+    char text[16];
+    for (int n = lo; n <= hi; n++) std::snprintf(text, sizeof text, fmt, n), numbers.push_back({std::to_string(n), text});
+    ImGui::PushID(id);
+    const bool focused = choice_value(std::to_string(value), numbers, w, h, false, [&](const std::string& v) {
+        std::tm tm = island_tm();
+        tm.*field = std::atoi(v.c_str()) - base;
+        tm.tm_mday = std::min(tm.tm_mday, days_in_month(tm.tm_year + 1900, tm.tm_mon + 1));  // 31 March -> February
+        set_island_time(tm);
+    });
+    ImGui::PopID();
+    return focused;
+}
+
+// The launcher's own settings (launcher.ini) and its shader build before play (config.ini); F1 shows them too.
+void launcher_rows() {
     // Read by play(), not by the game: the builder runs before it (shader_popup).
     bool precompile = g_game_ini.get("video.precompile_shaders", "1") != "0";
     if (on_off_row(tr("launcher.settings.precompile"), tr("launcher.settings.precompile.desc"), &precompile)) {
@@ -3960,13 +4089,166 @@ void page_settings() {
     }
 }
 
+void page_game() {
+    heading(tr("tab.game"), nullptr);
+    draw_settings(SettingsPage::Game, [](const Setting& s) {
+        const std::string name = s.key;
+        const float gap = S(8);
+        if (name == "launcher") return launcher_rows();
+        if (name == "ptbr_note") {
+            // The translation in the game folder, or in the package's mods/, which the game copies there as it starts
+            // (mod_fetch.cpp); the language turns it on (config.cpp).
+            const char* base = SDL_GetBasePath();
+            const bool ptbr =
+                is_dir(g_build.data + "/mods/ptbr/romfs") || (base && is_dir(std::string(base) + "mods/ptbr/romfs"));
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(col4(ptbr ? kInkSoft : kDanger), "%s",
+                               tr(ptbr ? "game.language.ptbr_note" : "game.language.ptbr_missing"));
+            ImGui::PopTextWrapPos();
+        } else if (name == "time_date") {
+            const std::tm tm = island_tm();
+            setting_line(tr(s.label), nullptr, [&](float w, float h, bool) {
+                const float part = (w - gap * 2) / 3;
+                const int year = tm.tm_year + 1900, month = tm.tm_mon + 1;
+                bool focused = time_part("day", tm.tm_mday, 1, days_in_month(year, month), "%02d", part, h, &std::tm::tm_mday);
+                ImGui::SameLine(0, gap);
+                focused |= time_part("month", month, 1, 12, "%02d", part, h, &std::tm::tm_mon, 1);
+                ImGui::SameLine(0, gap);
+                focused |= time_part("year", year, 2000, 2060, "%d", part, h, &std::tm::tm_year, 1900);
+                return focused;
+            });
+        } else if (name == "time_time") {
+            const std::tm tm = island_tm();
+            setting_line(tr(s.label), nullptr, [&](float w, float h, bool) {
+                const float part = (w - gap) / 2;
+                bool focused = time_part("hour", tm.tm_hour, 0, 23, "%02d", part, h, &std::tm::tm_hour);
+                ImGui::SameLine(0, gap);
+                focused |= time_part("minute", tm.tm_min, 0, 59, "%02d", part, h, &std::tm::tm_min);
+                return focused;
+            });
+        } else if (name == "time_now") {
+            const std::tm tm = island_tm();
+            char when[64];
+            std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                          tm.tm_hour, tm.tm_min);
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(col4(kInkSoft), "%s", trf("game.time_travel.island_now", when).c_str());
+            ImGui::PopTextWrapPos();
+        }
+    });
+}
+
+void page_video() {
+    heading("", nullptr);
+    draw_settings(SettingsPage::Video, [](const Setting& s) {
+        if (std::string(s.key) != "aa") return;  // the picture's size now: the running game's (F1)
+        // DLSS on the GPU the game last ran on (video.gpu_vendor, nvn_vk.cpp)
+        const std::string method = nx::ui::aa_method(game_setting);
+        const bool nvidia = g_game_ini.get("video.gpu_vendor") == "nvidia";
+        choice_row(tr(s.label), tr(s.desc), method, nx::ui::aa_methods(method, nvidia), [](const std::string& m) {
+            for (const auto& [k, v] : nx::ui::aa_changes(m, game_setting)) store_setting(k, v);
+        });
+    });
+}
+
+void page_audio() {
+    heading("", nullptr);
+    draw_settings(SettingsPage::Audio, [](const Setting&) {});
+}
+
+// A keyboard binding waiting for its key (the Controls tab): pages_key hands it the next key pressed.
+int g_capturing = -1;          // its index in kKeyBindings; -1: none
+bool g_capturing_alt = false;  // for the action's second key (input.key2.<key>)
+int g_captured = 0;            // the key's SDL scancode, once pressed
+int g_capture_ended = -1;      // the frame a capture ended: its Escape doesn't also go back
+
+// The key a binding names (an SDL scancode name, a US keyboard's) as the player's keyboard layout names it.
+std::string key_label(const std::string& name) {
+    if (name.empty()) return "-";
+    const SDL_Scancode sc = SDL_GetScancodeFromName(name.c_str());
+    const char* shown = sc != SDL_SCANCODE_UNKNOWN ? SDL_GetKeyName(SDL_GetKeyFromScancode(sc, SDL_KMOD_NONE, false)) : "";
+    return shown && *shown ? shown : name;
+}
+
+// The keyboard bindings, as F1's: each key a button that waits for the next key pressed (Escape cancels, Backspace
+// clears a second key).
+void key_rows() {
+    using nx::ui::kKeyBindings;
+    const bool cancel = g_capturing >= 0 && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+    if (g_capturing >= 0 && (g_captured || cancel)) {
+        const std::string key = std::string(g_capturing_alt ? "input.key2." : "input.key.") + kKeyBindings[g_capturing].key;
+        if (cancel || g_captured == SDL_SCANCODE_ESCAPE) {
+        } else if (g_captured == SDL_SCANCODE_BACKSPACE && g_capturing_alt) {
+            store_setting(key, "");
+        } else {
+            store_setting(key, SDL_GetScancodeName(SDL_Scancode(g_captured)));
+        }
+        g_capturing = -1, g_captured = 0, g_capture_ended = ImGui::GetFrameCount();
+    }
+    text_small(tr("controls.alt_key.desc"));
+    for (int k = 0; k < int(std::size(kKeyBindings)); k++) {
+        const nx::ui::KeyBinding& b = kKeyBindings[k];
+        ImGui::PushID(k);
+        setting_line(tr(b.action), nullptr, [&](float w, float h, bool) {
+            bool focused = false;
+            const float gap = ImGui::GetStyle().ItemSpacing.x, half = (w - gap) * 0.5f;
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            if (const int turns = nx::ui::key_binding_turns(b.key); turns >= 0)  // the way it moves, before the keys
+                nx::ui::hz_icon(ImGui::GetWindowDrawList(), nx::ui::kIconArrow, ImVec2(p.x - S(18), p.y + h * 0.5f), S(14),
+                                kInk, turns);
+            for (int alt = 0; alt < 2; alt++) {
+                if (alt) ImGui::SameLine(0, gap);
+                if (alt && k >= nx::ui::kAltKeyBindings) break;
+                ImGui::PushID(alt);
+                const std::string cur = alt ? g_game_ini.get(std::string("input.key2.") + b.key, "")
+                                            : g_game_ini.get(std::string("input.key.") + b.key, b.def);
+                const bool waiting = g_capturing == k && g_capturing_alt == bool(alt);
+                const std::string text = waiting ? tr(alt ? "controls.press_key_alt" : "controls.press_key") : key_label(cur);
+                if (button(text.c_str(), waiting ? kBlue : kMint, true, half)) g_capturing = k, g_capturing_alt = alt, g_captured = 0;
+                focused |= nav_focused();
+                ImGui::PopID();
+            }
+            return focused;
+        });
+        ImGui::PopID();
+    }
+    actions_line();
+    if (button(tr("controls.reset_keys"), kWhite)) {
+        for (const nx::ui::KeyBinding& b : kKeyBindings) g_game_ini.set(std::string("input.key.") + b.key, b.def);
+        for (int k = 0; k < nx::ui::kAltKeyBindings; k++) g_game_ini.set(std::string("input.key2.") + kKeyBindings[k].key, "");
+        toast(tr(g_game_ini.save() ? "common.saved" : "launcher.settings.save_failed"));
+    }
+}
+
+void page_controls() {
+    heading(tr("tab.controls"), nullptr);
+    draw_settings(SettingsPage::Controls, [](const Setting& s) {
+        if (std::string(s.key) == "keys") return key_rows();
+        if (std::string(s.key) == "controller") {
+            int n = 0;
+            std::string name;
+            if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
+                if (n > 0)
+                    if (const char* gp = SDL_GetGamepadNameForID(ids[0])) name = gp;
+                SDL_free(ids);
+            }
+            setting_line(tr(s.label), nullptr, [&](float w, float h, bool) {
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                nx::ui::hz_value(p, w, h, name.empty() ? tr("controls.none") : name.c_str(), kInk, false, g_scale, g_fonts);
+                ImGui::Dummy(ImVec2(w, h));
+                return false;
+            });
+        }
+    });
+}
+
 void actions_settings() {
     actions_line();
     align_right({tr("launcher.settings.open_data")});
     if (button(tr("launcher.settings.open_data"), kWhite)) open_folder(g_build.data);
 }
 
-// ---- online: local play over the network (ldn_mitm's protocol), the same settings as the game's Online page ------
+// ---- online: Rustendo and local play over the network (ldn_mitm's protocol), as F1's Online page -----------------
 
 // Rustendo: the account (browser sign-in); signed out, under it the live server or a custom one (domain + IP), as
 // the settings screen's Online page.
@@ -3981,7 +4263,6 @@ void online_server_rows() {
     static double account_read = -1.0;  // the account file again once a second (a sign-in elsewhere shows up)
     if (const double now = ImGui::GetTime(); account_read < 0.0 || now - account_read >= 1.0)
         account_read = now, nx::rustendo::load_account();
-    section_line(tr("online.section.rustendo"));
     if (!nx::rustendo::version_ok_for_online()) {
         text_small(tr("online.rustendo.need_303"));
         return;
@@ -4025,80 +4306,80 @@ void online_server_rows() {
               sizeof nat);
 }
 
-// As the settings screen's Online page: the network mode, the chosen server's rows, then Local Play.
 void page_online() {
-    heading(tr("tab.online"), nullptr);
-    std::string mode = g_game_ini.get("online.mode", "rustendo");
-    if (mode != "local") mode = "rustendo";  // a former "nextendo" too (rustendo_client.cpp mode())
-    const Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
-    choice_row(tr("online.mode"), tr("online.mode.desc"), mode, modes,
-               [](const std::string& v) { save_game_ini("online.mode", v); });
-    bool ping = g_game_ini.get("online.show_ping", "0") == "1";
-    if (on_off_row(tr("online.show_ping"), tr("online.show_ping.desc"), &ping))
-        save_game_ini("online.show_ping", ping ? "1" : "0");
-    if (mode != "local") online_server_rows();
-    section_line(tr("online.section.local"));
-    bool on = g_game_ini.get("online.enabled", "0") == "1";
-    if (on_off_row(tr("online.enabled"), tr("online.enabled.desc"), &on)) save_game_ini("online.enabled", on ? "1" : "0");
-    if (!on) return;
-    if (static const std::string address = nx::ip_text(nx::local_address()); !address.empty()) {
-        static bool shown = false;
-        // The address in the row itself, as F1's: the footer shows the explanation only while the row is lit.
-        setting_line(tr("online.address"), tr("online.address.desc"), [&](float w, float, bool) {
-            const char* dots = "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2";
-            const char* text = shown ? address.c_str() : dots;
-            const float sp = ImGui::GetStyle().ItemSpacing.x;
-            const float tw = std::max(ImGui::CalcTextSize(address.c_str()).x, ImGui::CalcTextSize(dots).x);
-            const float half = (w - tw - 2 * sp) * 0.5f;
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(text);
-            ImGui::SameLine(0, sp + tw - ImGui::CalcTextSize(text).x);  // the buttons stay put as it shows or hides
-            if (button(tr(shown ? "online.hide" : "online.show"), kMint, true, half)) shown = !shown;
-            bool focused = nav_focused();
-            ImGui::SameLine();
-            if (button(tr("online.copy"), kMint, true, half)) {
-                ImGui::SetClipboardText(address.c_str());
-                toast(tr("online.copied"));
+    heading("", nullptr);
+    draw_settings(SettingsPage::Online, [](const Setting& s) {
+        const std::string name = s.key;
+        if (name == "mode") {
+            std::string mode = g_game_ini.get("online.mode", "rustendo");
+            if (mode != "local") mode = "rustendo";  // a former "nextendo" too (rustendo_client.cpp mode())
+            const Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
+            choice_row(tr(s.label), tr(s.desc), mode, modes, [](const std::string& v) { store_setting("online.mode", v); });
+        } else if (name == "rustendo") {
+            online_server_rows();
+        } else if (name == "local_enabled") {
+            bool on = g_game_ini.get("online.enabled", "0") == "1";
+            if (on_off_row(tr(s.label), tr(s.desc), &on)) store_setting("online.enabled", on ? "1" : "0");
+        } else if (name == "local") {
+            if (static const std::string address = nx::ip_text(nx::local_address()); !address.empty()) {
+                static bool shown = false;
+                // The address in the row itself, as F1's: the footer shows the explanation only while the row is lit.
+                setting_line(tr("online.address"), tr("online.address.desc"), [&](float w, float, bool) {
+                    const char* dots = "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2";
+                    const char* text = shown ? address.c_str() : dots;
+                    const float sp = ImGui::GetStyle().ItemSpacing.x;
+                    const float tw = std::max(ImGui::CalcTextSize(address.c_str()).x, ImGui::CalcTextSize(dots).x);
+                    const float half = (w - tw - 2 * sp) * 0.5f;
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(text);
+                    ImGui::SameLine(0, sp + tw - ImGui::CalcTextSize(text).x);  // the buttons stay put as it shows or hides
+                    if (button(tr(shown ? "online.hide" : "online.show"), kMint, true, half)) shown = !shown;
+                    bool focused = nav_focused();
+                    ImGui::SameLine();
+                    if (button(tr("online.copy"), kMint, true, half)) {
+                        ImGui::SetClipboardText(address.c_str());
+                        toast(tr("online.copied"));
+                    }
+                    return focused || nav_focused();
+                });
             }
-            return focused || nav_focused();
-        });
-    }
-    const nx::AddressResult a = nx::address_check_result();
-    std::string join_text = tr("online.join.desc");
-    switch (a.check) {
-    case nx::AddressCheck::Running: join_text = tr("online.join.running"); break;
-    case nx::AddressCheck::Bad: join_text = tr("online.join.bad"); break;
-    case nx::AddressCheck::NoAnswer: join_text = tr("online.join.no_answer"); break;
-    case nx::AddressCheck::Found: join_text = trf("online.join.found", a.island); break;
-    case nx::AddressCheck::Idle: break;
-    }
-    static char join[128] = {};
-    static bool loaded = false;
-    if (!loaded) {
-        loaded = true;
-        std::snprintf(join, sizeof join, "%s", g_game_ini.get("online.join").c_str());
-        nx::address_check_start(join);
-    }
-    // The address field, and Test beside it once there is one.
-    setting_line(tr("online.join"), join_text.c_str(), [&](float w, float, bool) {
-        const float test_w = join[0] ? button_width(tr("online.join.test")) : 0.0f;
-        ImGui::SetNextItemWidth(join[0] ? w - test_w - ImGui::GetStyle().ItemSpacing.x : w);
-        ImGuiContext& ctx = *ImGui::GetCurrentContext();
-        if (ctx.NavActivateId == ImGui::GetID("##join") && ctx.NavInputSource == ImGuiInputSource_Gamepad)
-            ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
-        if (ImGui::InputText("##join", join, sizeof join)) save_game_ini("online.join", join);
-        nav_item();
-        bool focused = ImGui::IsItemFocused();
-        if (ImGui::IsItemDeactivatedAfterEdit()) nx::address_check_start(join);
-        if (join[0]) {
-            ImGui::SameLine();
-            if (button(tr("online.join.test"), kMint, true, test_w)) nx::address_check_start(join);
-            focused |= nav_focused();
+            const nx::AddressResult a = nx::address_check_result();
+            std::string join_text = tr("online.join.desc");
+            switch (a.check) {
+            case nx::AddressCheck::Running: join_text = tr("online.join.running"); break;
+            case nx::AddressCheck::Bad: join_text = tr("online.join.bad"); break;
+            case nx::AddressCheck::NoAnswer: join_text = tr("online.join.no_answer"); break;
+            case nx::AddressCheck::Found: join_text = trf("online.join.found", a.island); break;
+            case nx::AddressCheck::Idle: break;
+            }
+            static char join[128] = {};
+            static bool loaded = false;
+            if (!loaded) {
+                loaded = true;
+                std::snprintf(join, sizeof join, "%s", g_game_ini.get("online.join").c_str());
+                nx::address_check_start(join);
+            }
+            // The address field, and Test beside it once there is one.
+            setting_line(tr("online.join"), join_text.c_str(), [&](float w, float, bool) {
+                const float test_w = join[0] ? button_width(tr("online.join.test")) : 0.0f;
+                ImGui::SetNextItemWidth(join[0] ? w - test_w - ImGui::GetStyle().ItemSpacing.x : w);
+                ImGuiContext& ctx = *ImGui::GetCurrentContext();
+                if (ctx.NavActivateId == ImGui::GetID("##join") && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+                    ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+                if (ImGui::InputText("##join", join, sizeof join)) save_game_ini("online.join", join);
+                nav_item();
+                bool focused = ImGui::IsItemFocused();
+                if (ImGui::IsItemDeactivatedAfterEdit()) nx::address_check_start(join);
+                if (join[0]) {
+                    ImGui::SameLine();
+                    if (button(tr("online.join.test"), kMint, true, test_w)) nx::address_check_start(join);
+                    focused |= nav_focused();
+                }
+                return focused;
+            });
         }
-        return focused;
     });
 }
-
 
 // ---- credits: contributors and the project's references -------------------------------------------------------
 
@@ -4343,7 +4624,10 @@ void pages_init(SDL_Window* window, bool discord_join) {
         if (n == "mod_settings")  // of the first mod that has any
             for (const auto& m : (g_page = Page::Home, refresh_mods(), g_mods_open = true, g_mods_since = -1, g_mods))
                 if (g_mods_settings_id.empty() && !m.settings.empty()) g_mods_settings_id = m.id;
-        if (n == "settings") g_page = Page::Settings;
+        if (n == "settings" || n == "game") g_page = Page::Game;
+        if (n == "video") g_page = Page::Video;
+        if (n == "audio") g_page = Page::Audio;
+        if (n == "controls") g_page = Page::Controls;
         if (n == "credits") g_page = Page::Credits;
         if (n == "online") g_page = Page::Online;
         // a folder chosen as the game folder (NX_LAUNCHER_PICK), as the welcome page's card or a drop gives it
@@ -4381,6 +4665,10 @@ void pages_init(SDL_Window* window, bool discord_join) {
                g_page == Page::Home && !*g_build_problem && !g_build_stale && !g_rebuild_notice) {
         g_quick_play = true;  // a folder to prepare or rebuild again stays on the launcher
     }
+}
+
+void pages_key(int scancode) {
+    if (g_capturing >= 0 && !g_captured) g_captured = scancode;
 }
 
 void pages_drop(const std::string& path, float x, float y) {
@@ -4445,7 +4733,8 @@ void go_back() {
     if (!back_label()) return;
     const Page from = g_page;
     switch (g_page) {
-        case Page::Welcome: case Page::Settings: case Page::Online: case Page::Credits:
+        case Page::Welcome: case Page::Game: case Page::Video: case Page::Audio: case Page::Controls: case Page::Online:
+        case Page::Credits:
             g_page = Page::Home;
             break;
         case Page::Files: case Page::Source: g_page = Page::Welcome; break;
@@ -4550,7 +4839,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     apply_picks();
     if (prepare_running()) prepare_state();  // follows the job (its end) whatever the page
     const bool b_pressed = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-    if (b_pressed && !popup_before && ctx.ActiveId == 0) go_back();
+    if (b_pressed && !popup_before && ctx.ActiveId == 0 && g_capturing < 0 && g_capture_ended != ImGui::GetFrameCount()) go_back();
     ImVec2 ds = io.DisplaySize;
     g_portrait = ds.x < ds.y * 1.2f;
     // The settings screen's card (docs/UI_DESIGN.md) as the whole window, without its frame; the header 160 px.
@@ -4628,7 +4917,10 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         case Page::Install: page_install(); break;
         case Page::Build: page_build(); break;
         case Page::Home: page_home(); break;
-        case Page::Settings: page_settings(); break;
+        case Page::Game: page_game(); break;
+        case Page::Video: page_video(); break;
+        case Page::Audio: page_audio(); break;
+        case Page::Controls: page_controls(); break;
         case Page::Online: page_online(); break;
         case Page::Credits: page_credits(); break;
         case Page::Prepare: page_prepare(); break;
@@ -4640,7 +4932,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         case Page::Files: actions_files(); break;
         case Page::Install: actions_install(); break;
         case Page::Build: actions_build(); break;
-        case Page::Settings: actions_settings(); break;
+        case Page::Game: actions_settings(); break;
         case Page::Prepare: actions_prepare(); break;
         case Page::Preparing: actions_preparing(); break;
         default: break;
