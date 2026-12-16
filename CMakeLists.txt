@@ -7,21 +7,22 @@ if(WIN32)
     enable_language(RC)  # assets/projecthorizons.rc: the executables' icon
     # clang-cl + Ninja uses cmake_llvm_rc (preprocess via clang-cl, then rc.exe). That path breaks here
     # ("Empty resource compilation command", literal -I SOURCE_DIR). Compile .rc with rc.exe instead.
-    function(nx_add_windows_rc target rc_relpath)
+    function(nx_add_windows_rc target rc_path)  # rc_path: absolute, or under the source folder
         if(NOT WIN32)
             return()
         endif()
-        set(_rc "${CMAKE_SOURCE_DIR}/${rc_relpath}")
+        cmake_path(ABSOLUTE_PATH rc_path BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE _rc)
+        cmake_path(GET _rc FILENAME _rc_name)
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             set(_rc_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir/assets")
-            set(_rc_res "${_rc_dir}/projecthorizons.rc.res")
+            set(_rc_res "${_rc_dir}/${_rc_name}.res")
             file(MAKE_DIRECTORY "${_rc_dir}")
             add_custom_command(
                 OUTPUT "${_rc_res}"
                 COMMAND "${CMAKE_RC_COMPILER}" /nologo /fo "${_rc_res}" "${_rc}"
                 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/assets"
                 DEPENDS "${_rc}" "${CMAKE_SOURCE_DIR}/assets/projecthorizons.ico"
-                COMMENT "Building RC object projecthorizons.rc.res"
+                COMMENT "Building RC object ${_rc_name}.res"
                 VERBATIM)
             # EXTERNAL_OBJECT: otherwise CMake builds the .res but leaves it off the link (acnh.exe had no icon).
             set_source_files_properties("${_rc_res}" PROPERTIES EXTERNAL_OBJECT TRUE)
@@ -29,6 +30,27 @@ if(WIN32)
         else()
             target_sources(${target} PRIVATE "${_rc}")
         endif()
+    endfunction()
+    # Version information (Explorer's Details tab), assets/version.rc.in with NX_GIT_DESCRIBE. v1.1.0's executables had
+    # none when Bitdefender's cloud scan flagged its acnh_prepare.exe and zip (Gen:Suspicious.Cloud).
+    function(nx_add_version_info target description)
+        get_target_property(NX_RC_NAME ${target} OUTPUT_NAME)
+        if(NOT NX_RC_NAME)
+            set(NX_RC_NAME ${target})
+        endif()
+        set(NX_RC_DESCRIPTION "${description}")
+        set(NX_RC_VERSION "${NX_GIT_DESCRIBE}")
+        set(NX_RC_VERSION_NUM 0,0,0,0)  # a build from no release tag
+        if(NX_GIT_DESCRIBE MATCHES "^v?([0-9]+)\\.([0-9]+)(\\.([0-9]+))?")
+            set(patch "${CMAKE_MATCH_4}")
+            if(patch STREQUAL "")
+                set(patch 0)
+            endif()
+            set(NX_RC_VERSION_NUM "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${patch},0")
+        endif()
+        set(rc "${CMAKE_BINARY_DIR}/version_rc/${target}/version.rc")
+        configure_file("${CMAKE_SOURCE_DIR}/assets/version.rc.in" "${rc}" @ONLY)
+        nx_add_windows_rc(${target} "${rc}")
     endfunction()
 endif()
 
@@ -1036,6 +1058,16 @@ endif()
 set_property(SOURCE runtime/src/config.cpp runtime/src/bug_report.cpp runtime/src/ui/settings.cpp
              runtime/src/platform_sdl.cpp runtime/src/platform_linux.cpp runtime/src/platform_mac.cpp APPEND PROPERTY
              COMPILE_DEFINITIONS $<$<STREQUAL:$<TARGET_PROPERTY:NAME>,acnh>:NX_VERSION_STRING="${NX_GIT_DESCRIBE}">)
+
+if(WIN32)
+    nx_add_version_info(acnh "Project Horizons")
+    if(TARGET projecthorizons_launcher)
+        nx_add_version_info(projecthorizons_launcher "Project Horizons Launcher")
+    endif()
+    if(TARGET acnh_prepare)
+        nx_add_version_info(acnh_prepare "Project Horizons game folder preparation")
+    endif()
+endif()
 
 if("subsdk0" IN_LIST NX_MODULES AND NOT NX_GAME_FROM_FOLDER)
     target_compile_definitions(acnh PRIVATE NX_HAS_SUBSDK0)

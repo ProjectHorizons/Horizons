@@ -1,0 +1,31 @@
+// A Windows executable's version information (CMakeLists.txt, nx_add_version_info). Numbers instead of <winver.h>'s
+// names, which rc.exe finds only with the Windows SDK in INCLUDE: VS_VERSION_INFO 1, VS_FFI_FILEFLAGSMASK 0x3f,
+// VOS_NT_WINDOWS32 0x40004, VFT_APP 1.
+1 VERSIONINFO
+FILEVERSION @NX_RC_VERSION_NUM@
+PRODUCTVERSION @NX_RC_VERSION_NUM@
+FILEFLAGSMASK 0x3f
+FILEFLAGS 0
+FILEOS 0x40004
+FILETYPE 1
+FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Project Horizons"
+            VALUE "FileDescription", "@NX_RC_DESCRIPTION@"
+            VALUE "FileVersion", "@NX_RC_VERSION@"
+            VALUE "InternalName", "@NX_RC_NAME@"
+            VALUE "LegalCopyright", "MIT License (LICENSE.txt)"
+            VALUE "OriginalFilename", "@NX_RC_NAME@.exe"
+            VALUE "ProductName", "Project Horizons"
+            VALUE "ProductVersion", "@NX_RC_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
