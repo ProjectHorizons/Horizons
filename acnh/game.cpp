@@ -110,7 +110,7 @@ void game::after_init() {
     if (b) audio_mute_install(main_base());
     else log("acnh: main is not 3.0.3's: muting music, effects or dialog is off");
     if (b) nvn::uw_install(main_base());
-    else log("acnh: main is not 3.0.3's: clips moved past the 16:9 picture stay empty");
+    else log("acnh: main is not 3.0.3's: wide pictures keep clips past 16:9 empty and objects at their sides missing");
     mods_load(b ? b->version : "unknown", main_base(), kModkitLibs, sizeof kModkitLibs / sizeof *kModkitLibs);
 }
 
