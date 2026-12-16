@@ -224,6 +224,22 @@ if(NX_TESTS AND NOT ANDROID)
         target_link_libraries(rustendo_test PRIVATE Threads::Threads)
     endif()
     add_test(NAME rustendo COMMAND rustendo_test)
+    if(MSVC)
+        set(nx_pp "/EP /std:c++20")  # one string: a list would reach cmake as separate arguments
+        set(nx_pp_inc /I)
+    else()
+        set(nx_pp "-E -P -std=c++20")
+        set(nx_pp_inc -I)
+    endif()
+    set(nx_abi_test -DSRC=${CMAKE_SOURCE_DIR} -DWORK=${CMAKE_BINARY_DIR}/abi_text_test -DCXX=${CMAKE_CXX_COMPILER}
+        "-DPP=${nx_pp}" -DINC=${nx_pp_inc})
+    add_test(NAME abi_text COMMAND ${CMAKE_COMMAND} ${nx_abi_test} -P ${CMAKE_SOURCE_DIR}/tests/abi_text_test.cmake)
+    # the marks' mistakes, each of which must stop the build: an end mark missing, one alone, one inside a line
+    foreach(c unbalanced stray_end mid_line)
+        add_test(NAME abi_text_${c} COMMAND ${CMAKE_COMMAND} ${nx_abi_test} -DCASE=${c}
+                 -P ${CMAKE_SOURCE_DIR}/tests/abi_text_test.cmake)
+        set_tests_properties(abi_text_${c} PROPERTIES PASS_REGULAR_EXPRESSION "nx ABI headers: ")
+    endforeach()
     add_executable(nex_watch_test tests/nex_watch_test.cpp runtime/src/nex_watch.cpp)
     target_include_directories(nex_watch_test PRIVATE runtime/src)
     add_test(NAME nex_watch COMMAND nex_watch_test)
@@ -469,15 +485,23 @@ endfunction()
 # What the player and libacnh_game must agree on (the CPU context, the module tables, the runtime's calls): a game
 # library built from other headers is refused at start, asking for the game folder to be prepared again. Computed
 # before the game's targets and the preparation (prepare/prepare.cmake), which compiles the game folder's libraries
-# with it.
+# with it. The lines from "// ios-only {" to "// ios-only }" (code under NX_IOS alone) are part of iOS's ABI only
+# (NX_GAME_ABI_IOS): changing them does not ask the other platforms' players to prepare their game folders again.
 set(NX_ABI_TEXT "")
 foreach(h cpu.h module.h runtime.h)
     file(READ "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}" t)
     string(APPEND NX_ABI_TEXT "${t}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}")
 endforeach()
+string(SHA1 NX_GAME_ABI_IOS "${NX_ABI_TEXT}")
+string(SUBSTRING "${NX_GAME_ABI_IOS}" 0 12 NX_GAME_ABI_IOS)
+include(runtime/abi_text.cmake)
+nx_abi_text_without_ios("${NX_ABI_TEXT}" NX_ABI_TEXT)
 string(SHA1 NX_GAME_ABI "${NX_ABI_TEXT}")
 string(SUBSTRING "${NX_GAME_ABI}" 0 12 NX_GAME_ABI)
+if(NX_IOS_BUILD)
+    set(NX_GAME_ABI "${NX_GAME_ABI_IOS}")
+endif()
 
 # The launcher (launcher/): the program a player opens first. It has no game code, so it builds from a plain
 # checkout (cmake --build <dir> --target projecthorizons_launcher) and leaves the game's targets as they are.

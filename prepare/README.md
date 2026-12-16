@@ -66,8 +66,9 @@ windows-x64 (`acnh_game.dll`), linux-x64 and android-arm64 (`libacnh_game.so`) a
 the biggest files first, as many jobs as the memory holds, funcs.h precompiled per module, a response file for the
 link, Android's `DT_NEEDED` stubs (`libacnh.so`, `libc++_shared.so`, ...), `cpu_model.c` on x86-64. It is compiled
 against this checkout's `runtime/include/nx/*.h` and `runtime/src/game_abi.cpp` (built in) with the top
-`CMakeLists.txt`'s `NX_GAME_ABI`, so a library and the player of the same checkout always agree; `abi.txt`,
-`build.txt` and `rev.txt` beside it say what it was built from, and one of another runtime is built again. The x86-64
+`CMakeLists.txt`'s `NX_GAME_ABI` (`NX_GAME_ABI_IOS` for ios-arm64, which also counts the headers' `ios-only` lines), so a
+library and the player of the same checkout always agree; `abi.txt`, `build.txt` and `rev.txt` beside it say what it
+was built from, and one of another runtime is built again. The x86-64
 ones are built for the CPU they are prepared on: x86-64-v3, or x86-64-v2 where it lacks AVX2, FMA, ... (`--x86-level`
 gives another): v2 only when `cpu.txt` (`x86-64-v2`) and `rev.txt` (`<revision> x86-64-v2`) both say it
 (`runtime/src/library_level.h`). A v2 library runs on both; the launcher and the player refuse one above the CPU's
