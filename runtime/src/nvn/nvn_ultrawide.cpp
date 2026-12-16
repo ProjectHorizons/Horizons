@@ -1159,31 +1159,45 @@ struct FtrActorMgrModeOutdoor {
 static_assert(offsetof(FtrActorMgrModeOutdoor, params) == 0x16f58);
 static_assert(offsetof(FtrActorMgrModeOutdoor, param_index) == 0x17dc0);
 
-// Field items and trees: the param singleton main+504f7f0 (ctor main+1120170), range at main+1125ddc (this = x0),
-// mTreeArea* for trees, mArea* for the other items.
+// Field items and trees: the param singleton main+504f7f0 (ctor main+1120170; main+10d5570 passes it as x0), ranges
+// at main+1125ddc from mTreeArea* (trees) and mArea* (the other items), and on the two maps main+10d5570 tells apart
+// by name hash (0x55b5d9de, 0x2b2a6204; the furniture's second params too) at main+112622c from mLandingArea*: Left,
+// Right, Near, Far, no Tilt.
 struct FieldItemParams {
     uint8_t head[0x8450];
     RangeParams tree, item;
+    uint8_t pad[0x86c0 - 0x8630];
+    FloatParam landing_left, landing_right;
 };
 static_assert(offsetof(FieldItemParams, tree) == 0x8450 && offsetof(FieldItemParams, item) == 0x8540);
+static_assert(offsetof(FieldItemParams, landing_left) == 0x86c0);
 
+struct Sides {  // what is scaled; tilt null for a range without one
+    FloatParam *left, *right, *tilt;
+};
+Sides sides(RangeParams* p) { return {&p->left, &p->right, &p->tilt}; }
 struct CreateRange {
     uint64_t function;
     const char* what;
     int count;
-    RangeParams* (*ranges)(const CPU&, int);  // the function's ranges, by index below count
+    Sides (*ranges)(const CPU&, int);  // the function's ranges, by index below count (left null: none)
 };
 const CreateRange kCreateRanges[] = {
     {0x13a2864, "outdoor furniture", 1,
-     [](const CPU& c, int) -> RangeParams* {
+     [](const CPU& c, int) -> Sides {
          const auto* mgr = as<FtrActorMgrModeOutdoor>(c.x[0]);
-         if (mgr->param_index >= mgr->param_count) return nullptr;
-         return &as<FtrRangeParams>(*as<uint64_t>(mgr->params + mgr->param_index * 8ull))->create;
+         if (mgr->param_index >= mgr->param_count) return {};
+         return sides(&as<FtrRangeParams>(*as<uint64_t>(mgr->params + mgr->param_index * 8ull))->create);
      }},
     {0x1125ddc, "field items and trees", 2,
-     [](const CPU& c, int i) -> RangeParams* {
+     [](const CPU& c, int i) -> Sides {
          auto* p = as<FieldItemParams>(c.x[0]);
-         return i ? &p->item : &p->tree;
+         return sides(i ? &p->item : &p->tree);
+     }},
+    {0x112622c, "field items (two maps)", 1,
+     [](const CPU& c, int) -> Sides {
+         auto* p = as<FieldItemParams>(c.x[0]);
+         return {&p->landing_left, &p->landing_right, nullptr};
      }},
 };
 
@@ -1193,16 +1207,16 @@ void create_range(CPU& c, uint64_t address, Fn original, int slot) {
     if (k <= 1.0f || camera_off()) return call_past_detour(c, address, original);
     static std::mutex lock;  // two calls at once would scale the params twice and restore them wrong
     std::lock_guard lk(lock);
-    RangeParams* p[2] = {};  // taken before the call: x0 is its result after
-    float game[2][3];
-    for (int i = 0; i < r.count; i++)
-        if ((p[i] = r.ranges(c, i))) {
-            game[i][0] = p[i]->left.value, game[i][1] = p[i]->right.value, game[i][2] = p[i]->tilt.value;
-            p[i]->left.value *= k, p[i]->right.value *= k, p[i]->tilt.value *= k;
-        }
+    FloatParam* scaled[6];  // taken before the call: x0 is its result after
+    float game[6];
+    int n = 0;
+    for (int i = 0; i < r.count; i++) {
+        const Sides s = r.ranges(c, i);
+        for (FloatParam* f : {s.left, s.right, s.tilt})
+            if (s.left && f) scaled[n] = f, game[n++] = f->value, f->value *= k;
+    }
     call_past_detour(c, address, original);
-    for (int i = 0; i < r.count; i++)
-        if (p[i]) p[i]->left.value = game[i][0], p[i]->right.value = game[i][1], p[i]->tilt.value = game[i][2];
+    for (int i = 0; i < n; i++) scaled[i]->value = game[i];
 }
 }  // namespace
 
