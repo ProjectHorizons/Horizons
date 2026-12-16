@@ -18,6 +18,7 @@
 // key guides and explanation (as F1's). Sizes are design pixels times `scale` (main.cpp); below an aspect of 1.2 the
 // two-column parts stack.
 #include "brand.h"
+#include "config_presets.h"
 #include "launcher.h"
 #include "ldn_lan.h"
 #include "rustendo.h"
@@ -419,7 +420,23 @@ void refresh_save_profiles() {
     }
 }
 
-void load_game_ini() { g_game_ini.load(g_build.data + "/config.ini"); }
+// The menu language: the game folder's ui.language (F1's) once there is one, launcher.ini's before (the first pages).
+std::string menu_language() {
+    const std::string own = settings().get("launcher.language", "auto");
+    return *g_build_problem == 0 ? g_game_ini.get("ui.language", own) : own;
+}
+
+void load_game_ini() {
+    g_game_ini.load(g_build.data + "/config.ini");
+    if (*g_build_problem != 0) return;
+    // A language chosen in the launcher before F1 shared it: the game's from now on too.
+    if (const std::string own = settings().get("launcher.language", "auto");
+        own != "auto" && g_game_ini.get("ui.language").empty()) {
+        g_game_ini.set("ui.language", own);
+        g_game_ini.save();
+    }
+    if (!std::getenv("NX_LAUNCHER_LANG")) nx::ui::ui_set_language(menu_language());
+}
 
 // ---- dialogs --------------------------------------------------------------------------------------------------
 
@@ -1043,10 +1060,11 @@ std::string choose_label() {
     return h.substr(from, to == std::string::npos ? std::string::npos : to - from);
 }
 
-// The launcher's language ("auto": the system's), saved and applied at once.
+// The menu language ("auto": the system's), the game's too (F1), saved and applied at once.
 void set_language(const std::string& code) {
     settings().set("launcher.language", code);
     settings().save();
+    if (*g_build_problem == 0) save_game_ini("ui.language", code);
     nx::ui::ui_set_language(code.c_str());
     recheck_files();
     if (!g_prereqs.empty()) g_prereqs = check_prerequisites(g_install);
@@ -3852,19 +3870,24 @@ void page_home() {
 
 // ---- settings: a few of the game's config.ini keys ------------------------------------------------------------
 
-// One of the game's config.ini keys.
+// One of the game's config.ini keys. As the game and F1 (config.cpp, settings.cpp store): a key the file leaves out
+// is the preset's, and a hand change away from the preset's value makes it "custom".
 void setting_row(const char* label, const char* desc, const char* key, const char* fallback, const Choices& choices) {
-    choice_row(tr(label), desc ? tr(desc) : nullptr, g_game_ini.get(key, fallback), choices, [&](const std::string& v) {
-        g_game_ini.set(key, v);
-        if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
-    });
+    const std::string preset = g_game_ini.get("video.preset", "custom");
+    const char* from_preset = nx::config_preset_value(preset, key);
+    choice_row(tr(label), desc ? tr(desc) : nullptr, g_game_ini.get(key, from_preset ? from_preset : fallback), choices,
+               [&](const std::string& v) {
+                   g_game_ini.set(key, v);
+                   if (from_preset && v != from_preset) g_game_ini.set("video.preset", "custom");
+                   if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
+               });
 }
 
-// The launcher's language: "auto" (the system's) or one of the menus'.
+// The menu language: "auto" (the system's) or one of the menus'.
 void language_row() {
     Choices langs = {{"auto", tr("common.auto")}};
     for (const nx::ui::UiLanguage& l : nx::ui::ui_languages()) langs.push_back({l.code, l.native_name});
-    choice_row(tr("ui.language"), nullptr, settings().get("launcher.language", "auto"), langs, set_language);
+    choice_row(tr("ui.language"), nullptr, menu_language(), langs, set_language);
 }
 
 void page_settings() {
@@ -3892,9 +3915,8 @@ void page_settings() {
                 {{"docked", tr("video.render.docked")}, {"handheld", tr("video.render.handheld")}});
     setting_row("video.upscaler", nullptr, "video.upscaler", "linear",
                 {{"linear", tr("video.upscaler.linear")}, {"fsr", tr("video.upscaler.fsr")}});
-    // No choice yet: 60 when the SpeedFix is in the game folder, as the game itself (config.cpp).
-    setting_row("video.framerate", "video.framerate.desc", "video.frame_rate",
-                is_dir(g_build.data + "/mods/speedfix60/romfs") ? "60" : "30",
+    // No choice yet: 30, as config.cpp applies (60 only once chosen, SpeedFix or not).
+    setting_row("video.framerate", "video.framerate.desc", "video.frame_rate", "30",
                 {{"30", tr("video.framerate.30")}, {"60", tr("video.framerate.60")}});
     // Read by play(), not by the game: the builder runs before it (shader_popup).
     bool precompile = g_game_ini.get("video.precompile_shaders", "1") != "0";
