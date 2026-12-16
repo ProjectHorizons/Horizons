@@ -244,13 +244,6 @@ void config_load() {
                 if (!find(k)) g_entries.push_back({k, v});
 }
 
-std::vector<std::pair<std::string, std::string>> config_preset(const std::string& name) {
-    std::vector<std::pair<std::string, std::string>> out;
-    if (const ConfigPreset* p = config_preset_named(name))
-        for (auto& [k, v] : p->keys) out.push_back({k, v});
-    return out;
-}
-
 namespace {
 
 // The NX_* variables (and Mesa/Turnip's TU_*, MESA_*, FD_*) set before the game (a .bat's `set`, a script, the

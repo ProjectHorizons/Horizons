@@ -96,13 +96,13 @@ for arg in ('"--out"', '"--progress"', '"--dlc", "--update", "--prod-keys", "--t
     check(arg in cli, f"acnh_prepare takes {arg}")
 
 # Each setting's key and values are the game's own.
-ui = text("runtime/src/ui/settings.cpp")
+ui = text("runtime/src/ui/settings_catalog.cpp")  # the settings F1 and the launcher show
 config = text("runtime/src/config.cpp")
 platform = text("runtime/src/platform.h")
 desktop = re.findall(r'kDefaultResolution = "(\w+)"', platform)[-1]
 own = {"video.resolution": desktop, "video.fullscreen": "0", "video.show_fps": "0",
-       "video.vsync": "1" if 'toggle("video.vsync", true' in ui else "0"}
-check('config_get("video.fullscreen", "0")' in ui and "bool val = false;" in config, "the game's own defaults")
+       "video.vsync": "1" if re.search(r'toggle\("video\.vsync", [^)]*, true\)', ui) else "0"}
+check('get("video.fullscreen", "0")' in ui and "bool val = false;" in config, "the game's own defaults")
 for s in m["settings"]:
     keys = {k for c in s["choices"] for k in c["set"]}
     check(len(keys) == 1, f"setting {s['id']}: one key")
@@ -111,7 +111,8 @@ for s in m["settings"]:
     values = [c["set"][key] for c in s["choices"]]
     # RecompLauncher shows the first choice when a setting says no default
     shown = s.get("defaults", {key: values[0]}).get(key)
-    plain = re.search(rf'combo\("{re.escape(dotted)}", "([^"]*)"', ui)
+    # choice(key, label, desc, fallback, ...)
+    plain = re.search(rf'choice\("{re.escape(dotted)}", "[^"]*", (?:nullptr|"[^"]*"), "([^"]*)"', ui)
     expected = own.get(dotted, plain.group(1) if plain else None)
     check(shown == expected and shown in values, f"setting {s['id']}: shows {shown}, the game's default is {expected}")
     if f'toggle("{dotted}"' in ui:
@@ -120,9 +121,12 @@ for s in m["settings"]:
     if dotted == "video.fullscreen":
         check(sorted(values) == ["0", "1"] and f'"{dotted}"' in text("runtime/src/config.cpp"), "fullscreen")
         continue
-    at = ui.find(f'combo("{dotted}"')
+    at = ui.find(f'choice("{dotted}"')
     check(at >= 0, f"setting {s['id']}: {dotted} is a setting")
-    near = ui[max(0, at - 1500):at + 700]
+    # the setting's own entry: its choices end its lambda ("})," in a list, "}));" in a push_back)
+    near = ui[at:min(e for e in (ui.find("}),", at), ui.find("}))", at)) if e >= 0)]
+    if dotted == "video.antialiasing":  # FXAA and SMAA: the anti-aliasing choice writes them (aa_changes)
+        near += ui[ui.find("Choices aa_methods("):ui.find("std::string console_text(")]
     for v in values:
         check(f'"{v}"' in near, f"setting {s['id']}: {dotted} takes {v}")
 
