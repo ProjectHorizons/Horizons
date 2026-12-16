@@ -15,6 +15,7 @@
 #include <nx/runtime.h>
 
 #include "brand.h"
+#include "config_presets.h"
 #include "game_clock.h"
 #include "ini_file.h"
 #include "ini_key.h"
@@ -175,33 +176,6 @@ const Mapping kMappings[] = {
     {"video.root_clocks", "NX_ROOT_CLOCKS", on_off, true},  // Android, rooted phones (perf_hint.cpp)
 };
 
-// video.preset: a named group of the settings that cost the most (resolution, mode, the audio reverb). Choosing one on
-// the settings screen writes its keys; in config.ini a preset fills only the keys the file leaves out, so a hand-set
-// key still wins. "custom" (or none): nothing.
-struct Preset {
-    const char* name;
-    std::vector<std::pair<const char*, const char*>> keys;
-};
-const std::vector<Preset>& presets() {
-    static const std::vector<Preset> p = {
-        {"quality", {{"video.mode", "docked"}, {"video.resolution", "native"}, {"video.upscaler", "linear"},
-                     {"audio.reverb", "1"}}},
-        {"balanced", {{"video.mode", "handheld"}, {"video.resolution", "native"}, {"video.upscaler", "fsr"},
-                      {"audio.reverb", "1"}}},
-        // Weak PCs (dual/quad-core CPUs, Intel UHD/Iris, old APUs, 4-6 GB): TV mode drawn at 540 rows (half of 1080)
-        // and upscaled with FSR 1, no frame generation, the CPU-rendered reverb bypassed. TV mode at 540 rows costs
-        // the GPU less than handheld mode at the same rows.
-        {"low", {{"video.mode", "docked"}, {"video.resolution", "540"}, {"video.upscaler", "fsr"},
-                 {"video.frame_gen", "off"}, {"audio.reverb", "0"}}},
-    };
-    return p;
-}
-const Preset* preset_named(const std::string& name) {
-    for (const Preset& p : presets())
-        if (name == p.name) return &p;
-    return nullptr;
-}
-
 // "auto" (or no setting): the system's locale picks among the game's languages; Portuguese gets the pt-BR fan
 // translation when it is installed (the game itself has no Portuguese), else English.
 std::string system_game_language() {
@@ -265,14 +239,14 @@ void config_load() {
     parse(text, g_entries);
     // A preset named in the file supplies the keys the file leaves out (in memory: written back only if changed).
     if (ConfigEntry* e = find("video.preset"))
-        if (const Preset* p = preset_named(e->value))
+        if (const ConfigPreset* p = config_preset_named(e->value))
             for (auto& [k, v] : p->keys)
                 if (!find(k)) g_entries.push_back({k, v});
 }
 
 std::vector<std::pair<std::string, std::string>> config_preset(const std::string& name) {
     std::vector<std::pair<std::string, std::string>> out;
-    if (const Preset* p = preset_named(name))
+    if (const ConfigPreset* p = config_preset_named(name))
         for (auto& [k, v] : p->keys) out.push_back({k, v});
     return out;
 }
