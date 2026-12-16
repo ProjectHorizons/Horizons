@@ -1035,6 +1035,27 @@ void pane_calculate(CPU& c) {
         if (k == 1.0f) g_panes.erase(pane);
         return;
     }
+    // The decorating wipes (WipeInterior*, the only layouts with P_Base_00 and P_Base_07 side by side): eight columns
+    // P_Base_00 to _07, 240 wide at x -840 to 840, that drop in turn to cover the 16:9 layout. Each stretched across
+    // and moved out by kx, so together they cover the target.
+    auto wipe_columns = [&](const Pane* q) { return q && has_child(q, "P_Base_00") && has_child(q, "P_Base_07"); };
+    if (r != g_panes.end() && !nested && std::strncmp(p->name, "P_Base_0", 8) == 0 && wipe_columns(up)) {
+        const float want[2] = {kx, 1.0f};
+        follow(p, p->scale, fix.set, fix.base, want);
+        follow(p, p->translate, fix.tset, fix.tbase, want);
+        fix.applied[0] = kx, fix.applied[1] = 1.0f;
+        if (k == 1.0f) g_panes.erase(pane);
+        return;
+    }
+    // Their corner icon (P_Icon_00 beside the columns, or beside N_Type_00 holding them, at x 755; only faded and
+    // swapped by its animations), moved to the right edge as the groups at an edge are.
+    if (r != g_panes.end() && !nested && named(p, "P_Icon_00") && (wipe_columns(up) || wipe_columns(child(up, "N_Type_00")))) {
+        const float pm00 = up->global_matrix[0][0];
+        const float add[2] = {std::fabs(pm00) > 1e-3f ? r->second.base[0] * 0.5f * (kx - 1.0f) / pm00 : 0.0f, 0.0f};
+        follow(p, p->translate, fix.tset, fix.tbase, add, true);
+        if (k == 1.0f) g_panes.erase(pane);
+        return;
+    }
     // A picture or window that covered the whole 16:9 layout last frame (its global matrix, layout units), under
     // no other such pane: scaled up about its middle to cover the target.
     follow(p, p->scale, fix.set, fix.base, nullptr);
