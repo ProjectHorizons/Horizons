@@ -1125,23 +1125,29 @@ void scissor_draw(CPU& c, uint64_t address, Fn original, int) {
     else call_past_detour(c, address, original);
 }
 
-// ---- outdoor furniture's create range ------------------------------------------------------------------------------
-// FtrActorMgrModeOutdoor (vtable main+48a5ce0) creates placed furniture only inside a range around the player, made at
-// main+13a2864 (this = x0) from the params in use (ctor main+13a6d20): mCreateRangeLeft and Right to the sides, Near /
-// Far along z, and Tilt, how much narrower the near edge is than the far one; snapped to 5-unit cells. Sized for 16:9:
-// past it, furniture at the sides of a wider picture is missing until the player walks closer. A view k times wider
-// sees k times as far to the sides at every depth, so Left, Right and Tilt are scaled by k for the call.
+// ---- create ranges ------------------------------------------------------------------------------------------------
+// The game creates the field's objects only inside ranges around the player, each made by a function of its own from
+// float params built into the code (no file holds them): Left and Right to the sides, Near / Far along z, and Tilt,
+// how much narrower the near edge is than the far one; snapped to 5-unit cells. Sized for 16:9: past them, objects at
+// the sides of a wider picture are missing until the player walks closer. A view k times wider sees k times as far to
+// the sides at every depth, so each range's Left, Right and Tilt are scaled by k while its function runs.
 struct FloatParam {  // agl-style float parameter; its getter (main+60cba4) returns &value
     uint8_t head[0x24];
     float value;
     uint8_t tail[0x8];
 };
 static_assert(sizeof(FloatParam) == 0x30);
-struct FtrRangeParams {
-    uint8_t head[0x60];
+struct RangeParams {  // one range's params, in this order wherever they are
     FloatParam left, right, near_z, far_z, tilt;
 };
-static_assert(offsetof(FtrRangeParams, left) == 0x60 && offsetof(FtrRangeParams, tilt) == 0x120);
+
+// Outdoor furniture: FtrActorMgrModeOutdoor (vtable main+48a5ce0), range at main+13a2864 (this = x0), the params in
+// use (ctor main+13a6d20, mCreateRange*) picked from a list by the map.
+struct FtrRangeParams {
+    uint8_t head[0x60];
+    RangeParams create;
+};
+static_assert(offsetof(FtrRangeParams, create) == 0x60);
 struct FtrActorMgrModeOutdoor {
     uint8_t head[0x16f50];
     uint32_t param_count;
@@ -1152,27 +1158,61 @@ struct FtrActorMgrModeOutdoor {
 };
 static_assert(offsetof(FtrActorMgrModeOutdoor, params) == 0x16f58);
 static_assert(offsetof(FtrActorMgrModeOutdoor, param_index) == 0x17dc0);
-constexpr uint64_t kFtrCreateRange = 0x13a2864;
 
-void ftr_create_range(CPU& c, uint64_t address, Fn original, int) {
+// Field items and trees: the param singleton main+504f7f0 (ctor main+1120170), range at main+1125ddc (this = x0),
+// mTreeArea* for trees, mArea* for the other items.
+struct FieldItemParams {
+    uint8_t head[0x8450];
+    RangeParams tree, item;
+};
+static_assert(offsetof(FieldItemParams, tree) == 0x8450 && offsetof(FieldItemParams, item) == 0x8540);
+
+struct CreateRange {
+    uint64_t function;
+    const char* what;
+    int count;
+    RangeParams* (*ranges)(const CPU&, int);  // the function's ranges, by index below count
+};
+const CreateRange kCreateRanges[] = {
+    {0x13a2864, "outdoor furniture", 1,
+     [](const CPU& c, int) -> RangeParams* {
+         const auto* mgr = as<FtrActorMgrModeOutdoor>(c.x[0]);
+         if (mgr->param_index >= mgr->param_count) return nullptr;
+         return &as<FtrRangeParams>(*as<uint64_t>(mgr->params + mgr->param_index * 8ull))->create;
+     }},
+    {0x1125ddc, "field items and trees", 2,
+     [](const CPU& c, int i) -> RangeParams* {
+         auto* p = as<FieldItemParams>(c.x[0]);
+         return i ? &p->item : &p->tree;
+     }},
+};
+
+void create_range(CPU& c, uint64_t address, Fn original, int slot) {
     const float k = g_wanted_k.load(std::memory_order_relaxed);
-    const auto* mgr = as<FtrActorMgrModeOutdoor>(c.x[0]);
-    auto* p = mgr->param_index < mgr->param_count
-                  ? as<FtrRangeParams>(*as<uint64_t>(mgr->params + mgr->param_index * 8ull))
-                  : nullptr;
-    if (k <= 1.0f || camera_off() || !p) return call_past_detour(c, address, original);
-    const float left = p->left.value, right = p->right.value, tilt = p->tilt.value;
-    p->left.value *= k, p->right.value *= k, p->tilt.value *= k;
+    const CreateRange& r = kCreateRanges[slot];
+    if (k <= 1.0f || camera_off()) return call_past_detour(c, address, original);
+    static std::mutex lock;  // two calls at once would scale the params twice and restore them wrong
+    std::lock_guard lk(lock);
+    RangeParams* p[2] = {};  // taken before the call: x0 is its result after
+    float game[2][3];
+    for (int i = 0; i < r.count; i++)
+        if ((p[i] = r.ranges(c, i))) {
+            game[i][0] = p[i]->left.value, game[i][1] = p[i]->right.value, game[i][2] = p[i]->tilt.value;
+            p[i]->left.value *= k, p[i]->right.value *= k, p[i]->tilt.value *= k;
+        }
     call_past_detour(c, address, original);
-    p->left.value = left, p->right.value = right, p->tilt.value = tilt;
+    for (int i = 0; i < r.count; i++)
+        if (p[i]) p[i]->left.value = game[i][0], p[i]->right.value = game[i][1], p[i]->tilt.value = game[i][2];
 }
 }  // namespace
 
 void uw_install(uint64_t main) {
     if (!set_detour(main + kScissorDraw, scissor_draw, 0))
         log("ultrawide: no ScissorPane draw at main+%llx", (unsigned long long)kScissorDraw);
-    if (!set_detour(main + kFtrCreateRange, ftr_create_range, 0))
-        log("ultrawide: no furniture create range at main+%llx", (unsigned long long)kFtrCreateRange);
+    for (int i = 0; i < int(std::size(kCreateRanges)); i++)
+        if (!set_detour(main + kCreateRanges[i].function, create_range, i))
+            log("ultrawide: no %s create range at main+%llx", kCreateRanges[i].what,
+                (unsigned long long)kCreateRanges[i].function);
 }
 
 PerThread<UwTarget> g_uw;
