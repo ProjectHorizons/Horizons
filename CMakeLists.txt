@@ -23,6 +23,8 @@ if(WIN32)
                 DEPENDS "${_rc}" "${CMAKE_SOURCE_DIR}/assets/projecthorizons.ico"
                 COMMENT "Building RC object projecthorizons.rc.res"
                 VERBATIM)
+            # EXTERNAL_OBJECT: otherwise CMake builds the .res but leaves it off the link (acnh.exe had no icon).
+            set_source_files_properties("${_rc_res}" PROPERTIES EXTERNAL_OBJECT TRUE)
             target_sources(${target} PRIVATE "${_rc_res}")
         else()
             target_sources(${target} PRIVATE "${_rc}")
