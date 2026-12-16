@@ -12,7 +12,7 @@ Project Horizons runs Animal Crossing: New Horizons natively: `prepare/recomp` r
 - Never edit generated output (`gen/`); change the recompiler in `prepare/recomp` instead.
 - Any change to what the recompiler writes needs a new ID in `prepare/recomp/SOURCE`, or prepared folders keep stale code.
 - Generated function names (`main_<offset>`) and guest addresses are what hooks and mods bind to: keep them stable.
-- `runtime/include/nx/cpu.h`, `module.h` and `runtime.h` define the game library ABI (`NX_GAME_ABI`). Any edit, comments included, forces every player to rebuild the game, so touch them only when the change needs it.
+- `runtime/include/nx/cpu.h`, `module.h` and `runtime.h` define the game library ABI (`NX_GAME_ABI`). Any edit, comments included, forces every player to rebuild the game, so touch them only when the change needs it. Code under `NX_IOS` alone goes between `// ios-only {` and `// ios-only }` lines: only iOS's ABI counts those.
 - Generated code relies on C++ exceptions (guest `longjmp`) and exact floating point (`-ffp-contract=off`, no fast-math). Do not change those flags.
 
 ## Code
