@@ -3867,9 +3867,19 @@ void language_row() {
     choice_row(tr("ui.language"), nullptr, settings().get("launcher.language", "auto"), langs, set_language);
 }
 
+// The size of this page (pages_user_scale); main.cpp reads it every frame.
+void ui_scale_row() {
+    choice_row(tr("ui.scale"), tr("ui.scale.desc"), settings().get("launcher.ui_scale", "100"),
+               nx::ui::theme_user_scales(), [](const std::string& v) {
+                   settings().set("launcher.ui_scale", v);
+                   settings().save();
+               });
+}
+
 void page_settings() {
     heading(tr("app.title"), tr("launcher.settings.text"));
     language_row();
+    ui_scale_row();
     setting_row("game.language", "game.language.desc", "game.language", "auto",
                 {{"auto", tr("game.language.system")}, {"en-US", "English (US)"}, {"en-GB", "English (UK)"},
                  {"es", "Español (España)"}, {"es-419", "Español (Latinoamérica)"}, {"fr", "Français"},
@@ -4401,6 +4411,10 @@ void pages_close_requested() {
         g_confirm_quit = true;
     else
         shader_build_cancel(), g_exit = true;  // the builder has saved what it compiled each minute
+}
+
+float pages_user_scale() {
+    return g_page == Page::Settings ? nx::ui::theme_user_scale(settings().get("launcher.ui_scale", "100")) : 1.0f;
 }
 
 bool pages_busy() {

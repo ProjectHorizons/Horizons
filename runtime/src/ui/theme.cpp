@@ -426,6 +426,21 @@ float theme_scale(float width, float height) {
     return std::clamp(std::min(width / 1280.0f, height / 720.0f), 0.6f, 4.0f);
 }
 
+namespace {
+constexpr int kUserScales[] = {50, 60, 70, 80, 90, 100, 110, 125, 150};
+}
+
+float theme_user_scale(const std::string& percent) {
+    const int p = std::atoi(percent.c_str());
+    return std::find(std::begin(kUserScales), std::end(kUserScales), p) != std::end(kUserScales) ? p / 100.0f : 1.0f;
+}
+
+std::vector<std::pair<std::string, std::string>> theme_user_scales() {
+    std::vector<std::pair<std::string, std::string>> c;
+    for (int p : kUserScales) c.push_back({std::to_string(p), std::to_string(p) + " %"});
+    return c;
+}
+
 ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
