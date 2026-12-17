@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <set>
@@ -46,6 +47,7 @@
 #include "imgui_internal.h"
 
 #include "mod_manager.h"
+#include "bug_report.h"
 #include "save_lock.h"
 #include "save_log.h"
 #include "save_profiles.h"
@@ -227,6 +229,7 @@ std::string g_saves_delete_id;
 std::string g_saves_partial_id;  // its save isn't whole: waits for the player's yes to start a new island
 nx::save_storage::Replaced g_saves_replaced;  // the copies kept in user/replaced/
 bool g_saves_import_open = false;  // Import save asked: a folder of the player's, or a save found on this computer
+bool g_backups_open = false;       // Backups asked: the islands' backups, each one to restore
 struct SaveScan {
     std::mutex lock;
     bool scanning = false, scanned = false;
@@ -275,9 +278,9 @@ float g_card_right = 0;          // a choice balloon's right edge at the least, 
 bool g_prep_archive = false, g_prep_packages = false;
 
 // File dialogs answer on their own time (and maybe on another thread): queued here, applied in the frame.
-enum Target { kPickGame, kPickInstall, kPickBuild, kPickSaveImport, kPickModImportFolder, kPickModImportZip,
-              kPickPrepGame, kPickPrepDlc, kPickPrepOut, kPickPrepArchive, kPickPrepKeys, kPickPrepPackage,
-              kPickPrepPackageDlc };
+enum Target { kPickGame, kPickInstall, kPickBuild, kPickSaveImport, kPickSaveExport, kPickModImportFolder,
+              kPickModImportZip, kPickPrepGame, kPickPrepDlc, kPickPrepOut, kPickPrepArchive, kPickPrepKeys,
+              kPickPrepPackage, kPickPrepPackageDlc };
 Target slot_target(int slot) {
     switch (slot) {
         case kSlotPrepKeys: return kPickPrepKeys;
@@ -478,7 +481,8 @@ void pick(Target t) {
             SDL_ShowOpenFolderDialog(on_picked, user, g_window, is_dir(g_install) ? g_install.c_str() : nullptr, false);
             break;
         case kPickBuild: SDL_ShowOpenFolderDialog(on_picked, user, g_window, nullptr, false); break;
-        case kPickSaveImport: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
+        case kPickSaveImport:
+        case kPickSaveExport: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
         case kPickModImportFolder: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
         case kPickModImportZip: SDL_ShowOpenFileDialog(on_picked, user, g_window, mod, 2, where, false); break;
         case kPickPrepGame:
@@ -579,6 +583,12 @@ void apply_picks() {
             case kPickInstall: g_install = first, g_prereqs = check_prerequisites(g_install); break;
             case kPickBuild: use_build_folder(first); break;
             case kPickSaveImport: import_new_save(first); break;
+            case kPickSaveExport: {
+                std::string written, err;
+                toast(nx::saves::export_save(first, &written, &err) ? trf("saves.export.ok", written)
+                                                                     : trf("saves.export.fail", err));
+                break;
+            }
             case kPickModImportFolder:
             case kPickModImportZip: {
                 std::string err, id;
@@ -3044,6 +3054,74 @@ void save_import_popup() {
     ImGui::EndPopup();
 }
 
+// A backup over the island in play (saves.h restore_backup). The game writes the save in place: not while it runs.
+void restore_save_backup(const std::string& name) {
+    nx::SaveLock lock;
+    std::string err;
+    bool changed = false;
+    switch (lock.take(g_build.data, false, 500)) {
+        case nx::SaveLock::Result::Busy: err = "a game or another launcher is using the saves: close it first"; break;
+        case nx::SaveLock::Result::Failed: err = lock.error(); break;
+        default: nx::saves::restore_backup(name, &err, &changed); break;
+    }
+    if (err.empty()) toast(tr("launcher.saves.restored"));
+    else g_banner = trf("launcher.saves.restore_failed", err);
+    refresh_save_profiles();
+}
+
+// Backups: every island's (saves.h list_backups, the island in play first), each with Restore and a question before
+// it. Over the Saves window.
+void backups_popup() {
+    static std::vector<std::string> backups;
+    static std::string asked;  // the backup the question is for
+    if (!ImGui::IsPopupOpen("backups")) {
+        ImGui::OpenPopup("backups");
+        backups = nx::saves::list_backups(), asked.clear();  // again each time it opens: Back up now since
+    }
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.9f, S(640)), std::min(ds.y * 0.9f, S(620))));
+    if (!ImGui::BeginPopupModal("backups", nullptr,
+                                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove))
+        return;
+    bool done = false;
+    ImGui::TextUnformatted(tr("saves.backups"));
+    ImGui::Dummy(ImVec2(0, S(6)));
+    const char* restore_l = tr("saves.restore");
+    const float footer = S(16) + ImGui::GetFrameHeight() + (asked.empty() ? 0 : S(72));
+    ImGui::BeginChild("##backups", ImVec2(0, std::max(S(140), ImGui::GetContentRegionAvail().y - footer)),
+                      ImGuiChildFlags_Borders);
+    if (backups.empty()) text_small(tr("launcher.saves.no_backups"));
+    std::string island;  // "<island folder>/<backup>", grouped by island
+    for (const std::string& b : backups) {
+        const size_t slash = b.find('/');
+        if (b.compare(0, slash, island) != 0) island = b.substr(0, slash), text_small(island.c_str());
+        ImGui::PushID(b.c_str());
+        const float bw = button_width(restore_l), x = ImGui::GetCursorPosX();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(b.c_str() + slash + 1);
+        ImGui::SameLine(x + ImGui::GetContentRegionAvail().x - bw);
+        if (button(restore_l, kMint, true, bw)) asked = b;
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (!asked.empty()) {
+        ImGui::Dummy(ImVec2(0, S(6)));
+        ImGui::PushStyleColor(ImGuiCol_Text, col4(kInkSoft));
+        ImGui::TextWrapped("%s", tr("saves.restore.confirm"));
+        ImGui::PopStyleColor();
+        if (button(restore_l, kDanger)) restore_save_backup(asked), done = true;
+        ImGui::SameLine();
+        if (button(tr("common.no"), kWhite)) asked.clear();
+    }
+    ImGui::Dummy(ImVec2(0, S(4)));
+    align_right({tr("common.cancel")});
+    if (button(tr("common.cancel"), kWhite) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
+        ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false))
+        done = true;
+    if (done) g_backups_open = false, ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void saves_popup() {
     static bool saves_shown = false;  // counted once each time it opens: there can be many files
     if (g_saves_open && !saves_shown) g_saves_replaced = nx::save_storage::replaced(g_build.data);
@@ -3078,7 +3156,7 @@ void saves_popup() {
         const char* new_l = tr("launcher.profiles.new");
         const char* import_l = tr("launcher.saves.import_new");
         const char* close_l = tr("launcher.addons.close");
-        float footer = S(56) + ImGui::GetFrameHeight();
+        float footer = S(64) + 2 * ImGui::GetFrameHeight();
         if (!g_saves_delete_id.empty()) footer += S(72);
         if (!g_saves_partial_id.empty()) footer += S(96);
         if (g_saves_replaced.count) footer += S(48);
@@ -3230,12 +3308,27 @@ void saves_popup() {
         }
         ImGui::SameLine();
         if (button(import_l, kBlue, true, pair_w)) g_saves_import_open = true;
-        const bool import_escape = g_saves_import_open;  // Escape or B there closes the choice, not the Saves window
+        // The island in play's save, as F1's Saves page: a backup of it, all the backups, a copy of it elsewhere
+        bool has_save = false;
+        for (const auto& prof : g_save_profiles) has_save |= prof.id == g_save_profile_active && prof.has_save;
+        ImGui::Dummy(ImVec2(0, S(4)));
+        if (button(tr("saves.backup"), kMint, has_save)) {
+            std::string err, name = nx::saves::backup_now(&err);
+            toast(name.empty() ? err : trf("saves.backup.ok", name));
+        }
+        ImGui::SameLine();
+        if (button(tr("saves.backups"), kMint)) g_backups_open = true;
+        ImGui::SameLine();
+        if (button(tr("saves.export"), kMint, has_save)) pick(kPickSaveExport);
+        // Escape or B there closes that window, not the Saves window
+        const bool import_escape = g_saves_import_open || g_backups_open;
         if (g_saves_import_open) save_import_popup();
+        if (g_backups_open) backups_popup();
         align_right({close_l});
         const bool back = ImGui::IsKeyPressed(ImGuiKey_Escape) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
         if (button(close_l, kWhite) || (!import_escape && back))
-            g_saves_open = false, g_saves_delete_id.clear(), g_saves_partial_id.clear(), ImGui::CloseCurrentPopup();
+            g_saves_open = g_backups_open = false, g_saves_delete_id.clear(), g_saves_partial_id.clear(),
+            ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::PopStyleColor();
@@ -4258,6 +4351,8 @@ void actions_settings() {
 
 // ---- online: Rustendo and local play over the network (ldn_mitm's protocol), as F1's Online page -----------------
 
+bool g_friends_view = false;  // the Online tab shows the friends and requests instead of its rows (F1's Friends view)
+
 // Rustendo: the account (browser sign-in); signed out, under it the live server or a custom one (domain + IP), as
 // the settings screen's Online page.
 void online_server_rows() {
@@ -4287,7 +4382,16 @@ void online_server_rows() {
         if (button_row(account, desc.c_str(), tr("online.rustendo.sign_out"))) {
             nx::rustendo::sign_out();
             toast(tr("online.rustendo.sign_out"));
+            return;
         }
+        // Friends, as F1's: how many are online and the requests waiting, and their view
+        const nx::rustendo::FriendLists lists = nx::rustendo::friend_lists_cached();
+        int online = 0;
+        for (const auto& f : lists.friends) online += f.status != 0;
+        std::string fdesc = trf("online.friends.desc", std::to_string(online));
+        if (!lists.incoming.empty())
+            fdesc += "\n" + trf("online.friends.desc.requests", std::to_string(lists.incoming.size()));
+        if (button_row(tr("online.friends"), fdesc.c_str(), tr("online.friends.open"))) g_friends_view = true;
         return;
     }
     std::string desc = requirements;
@@ -4314,8 +4418,109 @@ void online_server_rows() {
               sizeof nat);
 }
 
+// Friend actions (send a request, accept, decline) on a thread, as F1's; their outcome shows under the friend code.
+struct FriendAction {
+    std::mutex mu;
+    std::atomic<bool> busy{false};
+    std::string message;
+} g_friend_action;
+
+void friend_action(std::function<bool(std::string&)> fn, const char* done_key) {
+    if (g_friend_action.busy.exchange(true)) return;
+    std::thread([fn = std::move(fn), done_key] {
+        std::string message;
+        const bool ok = fn(message);
+        std::lock_guard lk(g_friend_action.mu);
+        g_friend_action.message = ok && message.empty() ? tr(done_key) : message;
+        g_friend_action.busy = false;
+    }).detach();
+}
+
+std::string friend_state(const nx::rustendo::Friend& f) {
+    if (f.status == 0) return tr("online.friends.offline");
+    if (!f.app_id.empty() && std::strtoull(f.app_id.c_str(), nullptr, 16) == nx::rustendo::kAcnhTitleId)
+        return tr(f.status == 2 ? "online.friends.acnh_online" : "online.friends.acnh");
+    return tr(f.app_id.empty() ? "online.friends.online" : "online.friends.other_game");
+}
+
+// A friend as a row: the name, and at the right `state` or the request's Accept and Decline.
+void friend_row(const nx::rustendo::Friend& f, const std::string& state, bool request) {
+    ImGui::PushID(int(f.pid));
+    setting_line(f.name.c_str(), nullptr, [&](float w, float h, bool) {
+        if (!request) {
+            nx::ui::hz_value(ImGui::GetCursorScreenPos(), w, h, state.c_str(), kInkSoft, false, g_scale, g_fonts);
+            ImGui::Dummy(ImVec2(w, h));
+            return false;
+        }
+        const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        const uint64_t pid = f.pid;
+        const bool idle = !g_friend_action.busy;
+        if (button(tr("online.friends.accept"), kMint, idle, half))
+            friend_action([pid](std::string& m) { return nx::rustendo::answer_friend_request(pid, true, m); },
+                          "online.friends.accepted");
+        bool focused = nav_focused();
+        ImGui::SameLine();
+        if (button(tr("online.friends.decline"), kWhite, idle, half))
+            friend_action([pid](std::string& m) { return nx::rustendo::answer_friend_request(pid, false, m); },
+                          "online.friends.declined");
+        return focused || nav_focused();
+    });
+    ImGui::PopID();
+}
+
+// F1's Friends view: a request sent by friend code, the requests waiting both ways, then the friends, online first.
+void friends_rows() {
+    const auto acc = nx::rustendo::account();
+    if (!acc.signed_in) return void(g_friends_view = false);
+    if (button_row(tr("online.friends.back"), nullptr, tr("online.friends.back"))) return void(g_friends_view = false);
+    std::string add_desc;
+    {
+        std::lock_guard lk(g_friend_action.mu);
+        add_desc = g_friend_action.busy ? tr("online.friends.sending") : g_friend_action.message;
+    }
+    if (add_desc.empty()) add_desc = trf("online.friends.add.desc", acc.friend_code.empty() ? "-" : acc.friend_code);
+    static char code[40] = {};
+    setting_line(tr("online.friends.add"), add_desc.c_str(), [&](float w, float, bool) {
+        const char* send = tr("online.friends.send");
+        const float send_w = button_width(send);
+        ImGui::SetNextItemWidth(w - send_w - ImGui::GetStyle().ItemSpacing.x);
+        ImGuiContext& ctx = *ImGui::GetCurrentContext();
+        if (ctx.NavActivateId == ImGui::GetID("##friend_code") && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+            ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+        ImGui::InputTextWithHint("##friend_code", "SW-0000-0000-0000", code, sizeof code);
+        nav_item();
+        bool focused = ImGui::IsItemFocused();
+        ImGui::SameLine();
+        if (button(send, kMint, code[0] && !g_friend_action.busy, send_w)) {
+            const std::string c = code;
+            friend_action([c](std::string& m) { return nx::rustendo::send_friend_request(c, m); }, "online.friends.sent");
+            code[0] = 0;
+        }
+        return focused || nav_focused();
+    });
+    const nx::rustendo::FriendLists lists = nx::rustendo::friend_lists_cached();
+    if (!lists.loaded) return text_small(tr("online.friends.loading"));
+    if (!lists.incoming.empty()) {
+        section_line(tr("online.friends.incoming"));
+        for (const auto& f : lists.incoming) friend_row(f, "", true);
+    }
+    if (!lists.outgoing.empty()) {
+        section_line(tr("online.friends.outgoing"));
+        for (const auto& f : lists.outgoing) friend_row(f, tr("online.friends.pending"), false);
+    }
+    section_line(tr("online.friends.list"));
+    if (lists.friends.empty()) text_small(tr("online.friends.none"));
+    std::vector<nx::rustendo::Friend> sorted = lists.friends;  // online first, then by name
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+        if ((a.status != 0) != (b.status != 0)) return a.status != 0;
+        return a.name < b.name;
+    });
+    for (const auto& f : sorted) friend_row(f, friend_state(f), false);
+}
+
 void page_online() {
     heading("", nullptr);
+    if (g_friends_view) return friends_rows();
     draw_settings(SettingsPage::Online, [](const Setting& s) {
         const std::string name = s.key;
         if (name == "mode") {
@@ -4424,6 +4629,41 @@ void credit_entry(const char* name, const char* desc, const char* url = nullptr)
     ImGui::Dummy(ImVec2(w, h + S(2)));  // as setting_line's rows: no divider
 }
 
+// Report a problem, as F1's About page: the logs of the game's last two runs from here, config.ini and the
+// computer's model in a .zip on the desktop (bug_report.h), written on a thread: zipping a long log takes a moment.
+void report_rows() {
+    static std::atomic<int> state{0};  // 0 none, 1 writing, 2 written, 3 failed
+    static std::mutex lock;
+    static std::string path;  // the .zip (or folder) written, or the error
+    section_line(tr("report.title"));
+    text_small(tr("launcher.report.desc"));
+    const int s = state.load();
+    if (s == 1) return text_small(tr("report.working"));
+    if (button(tr("report.make"), kBlue)) {
+        state = 1;
+        std::thread([] {
+            std::string error, written = nx::write_bug_report(error);
+            std::lock_guard lk(lock);
+            path = written.empty() ? error : written;
+            state = written.empty() ? 3 : 2;
+        }).detach();
+    }
+    std::string shown;
+    {
+        std::lock_guard lk(lock);
+        shown = path;
+    }
+    if (s == 3) text_small(trf("report.failed", shown).c_str(), kDanger);
+    if (s != 2) return;
+    text_small(trf("report.done", shown).c_str());
+    if (button(tr("report.show"), kWhite)) {
+        const auto dir = std::filesystem::u8path(shown).parent_path().u8string();
+        open_folder(std::string(dir.begin(), dir.end()));
+    }
+    ImGui::SameLine();
+    if (button(tr("report.github"), kWhite)) SDL_OpenURL("https://github.com/ProjectHorizons/Horizons/issues/new");
+}
+
 void page_credits() {
     heading(tr("launcher.credits"), nullptr);
     // The people: their GitHub names; only the creators and Project Dodo's say what they are
@@ -4454,6 +4694,7 @@ void page_credits() {
     credit_entry("SwitchRecomp", tr("launcher.credits.ref.switchrecomp"), "https://github.com/bgyss/SwitchRecomp");
     credit_entry("uDPR", tr("launcher.credits.ref.udpr"), "https://github.com/shatter9652/uDPR");
     credit_entry(tr("launcher.credits.ref.ptbr.name"), tr("launcher.credits.ref.ptbr"));
+    report_rows();
 }
 
 
@@ -4739,6 +4980,7 @@ const char* back_label() {
 
 void go_back() {
     if (!back_label()) return;
+    if (g_page == Page::Online && g_friends_view) return void(g_friends_view = false);  // the Friends view first
     const Page from = g_page;
     switch (g_page) {
         case Page::Welcome: case Page::Game: case Page::Video: case Page::Audio: case Page::Controls: case Page::Online:
@@ -5009,3 +5251,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
 namespace nx::plat {
 std::string data_root() { return launcher::g_build.data; }
 }  // namespace nx::plat
+
+// bug_report.cpp's log: the game's last run from here (pipeline.cpp sets NX_LOG to it; the run before is its .prev).
+namespace nx {
+std::string log_file_path() { return launcher::g_build.data + "/nx_play.log"; }
+}  // namespace nx
