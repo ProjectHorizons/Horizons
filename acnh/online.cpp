@@ -88,6 +88,7 @@ OnlineHost read_host() {
     OnlineHost h;
     const auto* net = global<acnh::NetSingleton>(kNet);
     if (!net || !net->manager || !net->session || (net->online & ~1u) != 2) return h;
+    h.session = true;
     const auto* gate = global<uint8_t>(kGateOpen);
     h.visiting = net->manager->phase == 0x10;
     h.hosting = net->manager->hosting == 1 && gate && (gate[8] & 1);
