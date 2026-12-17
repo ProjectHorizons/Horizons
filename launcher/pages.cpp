@@ -3069,14 +3069,15 @@ void restore_save_backup(const std::string& name) {
     refresh_save_profiles();
 }
 
-// Backups: every island's (saves.h list_backups, the island in play first), each with Restore and a question before
-// it. Over the Saves window.
+// Backups: Back up now, then every island's (saves.h list_backups, the island in play first), each with Restore and a
+// question before it. Over the Saves window.
 void backups_popup() {
     static std::vector<std::string> backups;
     static std::string asked;  // the backup the question is for
+    static bool has_save = false;
     if (!ImGui::IsPopupOpen("backups")) {
         ImGui::OpenPopup("backups");
-        backups = nx::saves::list_backups(), asked.clear();  // again each time it opens: Back up now since
+        backups = nx::saves::list_backups(), asked.clear(), has_save = nx::saves::has_save();
     }
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowSize(ImVec2(std::min(ds.x * 0.9f, S(640)), std::min(ds.y * 0.9f, S(620))));
@@ -3085,6 +3086,12 @@ void backups_popup() {
         return;
     bool done = false;
     ImGui::TextUnformatted(tr("saves.backups"));
+    ImGui::Dummy(ImVec2(0, S(6)));
+    if (button(tr("saves.backup"), kBlue, has_save)) {
+        std::string err, name = nx::saves::backup_now(&err);
+        toast(name.empty() ? err : trf("saves.backup.ok", name));
+        backups = nx::saves::list_backups();  // the new one in the list
+    }
     ImGui::Dummy(ImVec2(0, S(6)));
     const char* restore_l = tr("saves.restore");
     const float footer = S(16) + ImGui::GetFrameHeight() + (asked.empty() ? 0 : S(72));
@@ -3308,15 +3315,10 @@ void saves_popup() {
         }
         ImGui::SameLine();
         if (button(import_l, kBlue, true, pair_w)) g_saves_import_open = true;
-        // The island in play's save, as F1's Saves page: a backup of it, all the backups, a copy of it elsewhere
+        // The island in play's save, as F1's Saves page: its backups (Back up now there too), a copy of it elsewhere
         bool has_save = false;  // the island in play's (list_profiles reads it from device_save)
         for (const auto& prof : g_save_profiles) has_save |= prof.id == g_save_profile_active && prof.has_save;
         ImGui::Dummy(ImVec2(0, S(4)));
-        if (button(tr("saves.backup"), kMint, has_save)) {
-            std::string err, name = nx::saves::backup_now(&err);
-            toast(name.empty() ? err : trf("saves.backup.ok", name));
-        }
-        ImGui::SameLine();
         if (button(tr("saves.backups"), kMint)) g_backups_open = true;
         ImGui::SameLine();
         if (button(tr("saves.export"), kMint, has_save)) pick(kPickSaveExport);
