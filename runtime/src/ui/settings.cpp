@@ -877,32 +877,7 @@ std::string status_text() {
     return rustendo_status_text(g_status.result);
 }
 
-// Friend actions (send a request, accept, decline) run on a worker thread too; their outcome shows on the Friends view.
-struct FriendAction {
-    std::mutex mu;
-    std::atomic<bool> busy{false};
-    std::string message;
-} g_friend_action;
-
-void friend_action(std::function<bool(std::string&)> fn, const char* done_key) {
-    if (g_friend_action.busy.exchange(true)) return;
-    std::thread([fn = std::move(fn), done_key] {
-        std::string message;
-        const bool ok = fn(message);
-        std::lock_guard lk(g_friend_action.mu);
-        g_friend_action.message = ok && message.empty() ? tr(done_key) : message;
-        g_friend_action.busy = false;
-    }).detach();
-}
-
 bool g_friends_view = false;  // the Online page shows the Friends view instead of its rows
-
-std::string friend_state(const nxo::Friend& f) {
-    if (f.status == 0) return tr("online.friends.offline");
-    if (!f.app_id.empty() && std::strtoull(f.app_id.c_str(), nullptr, 16) == nxo::kAcnhTitleId)
-        return tr(f.status == 2 ? "online.friends.acnh_online" : "online.friends.acnh");
-    return tr(f.app_id.empty() ? "online.friends.online" : "online.friends.other_game");
-}
 
 // A line of the Friends view: the name and its state on the left, `buttons` (may be none) on the right.
 void friend_line(const nxo::Friend& f, const std::string& state, const std::vector<std::pair<const char*, std::function<void()>>>& buttons) {
@@ -920,7 +895,7 @@ void friend_line(const nxo::Friend& f, const std::string& state, const std::vect
     float x = avail - float(buttons.size()) * (bw + gap) + gap;
     for (const auto& [label, act] : buttons) {
         ImGui::SameLine(x);
-        if (theme_button(tr(label), ImVec2(bw, 0)) && !g_friend_action.busy) act();
+        if (theme_button(tr(label), ImVec2(bw, 0)) && !friend_action_busy()) act();
         page_nav_item();
         x += bw + gap;
     }
@@ -934,11 +909,7 @@ void page_friends() {
         page_nav_item();
     });
     const nxo::Account acc = nxo::account();
-    std::string add_desc;
-    {
-        std::lock_guard lk(g_friend_action.mu);
-        add_desc = g_friend_action.busy ? tr("online.friends.sending") : g_friend_action.message;
-    }
+    std::string add_desc = friend_action_note();
     if (add_desc.empty()) add_desc = trf("online.friends.add.desc", acc.friend_code.empty() ? "-" : acc.friend_code);
     row("online.friends.add", add_desc.c_str(), [&](float w) {
         static char code[40] = {};
@@ -950,7 +921,7 @@ void page_friends() {
         page_nav_item();
         // under the code, in the value's column (the next line would start at the page's left edge)
         ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + ImGui::GetStyle().ItemSpacing.y));
-        if (theme_button(tr("online.friends.send"), ImVec2(w, 0)) && code[0] && !g_friend_action.busy) {
+        if (theme_button(tr("online.friends.send"), ImVec2(w, 0)) && code[0] && !friend_action_busy()) {
             const std::string c = code;
             friend_action([c](std::string& m) { return nxo::send_friend_request(c, m); }, "online.friends.sent");
             code[0] = 0;

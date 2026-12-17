@@ -4420,31 +4420,6 @@ void online_server_rows() {
               sizeof nat);
 }
 
-// Friend actions (send a request, accept, decline) on a thread, as F1's; their outcome shows under the friend code.
-struct FriendAction {
-    std::mutex mu;
-    std::atomic<bool> busy{false};
-    std::string message;
-} g_friend_action;
-
-void friend_action(std::function<bool(std::string&)> fn, const char* done_key) {
-    if (g_friend_action.busy.exchange(true)) return;
-    std::thread([fn = std::move(fn), done_key] {
-        std::string message;
-        const bool ok = fn(message);
-        std::lock_guard lk(g_friend_action.mu);
-        g_friend_action.message = ok && message.empty() ? tr(done_key) : message;
-        g_friend_action.busy = false;
-    }).detach();
-}
-
-std::string friend_state(const nx::rustendo::Friend& f) {
-    if (f.status == 0) return tr("online.friends.offline");
-    if (!f.app_id.empty() && std::strtoull(f.app_id.c_str(), nullptr, 16) == nx::rustendo::kAcnhTitleId)
-        return tr(f.status == 2 ? "online.friends.acnh_online" : "online.friends.acnh");
-    return tr(f.app_id.empty() ? "online.friends.online" : "online.friends.other_game");
-}
-
 // A friend as a row: the name, and at the right `state` or the request's Accept and Decline.
 void friend_row(const nx::rustendo::Friend& f, const std::string& state, bool request) {
     ImGui::PushID(int(f.pid));
@@ -4456,15 +4431,15 @@ void friend_row(const nx::rustendo::Friend& f, const std::string& state, bool re
         }
         const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
         const uint64_t pid = f.pid;
-        const bool idle = !g_friend_action.busy;
+        const bool idle = !nx::ui::friend_action_busy();
         if (button(tr("online.friends.accept"), kMint, idle, half))
-            friend_action([pid](std::string& m) { return nx::rustendo::answer_friend_request(pid, true, m); },
-                          "online.friends.accepted");
+            nx::ui::friend_action([pid](std::string& m) { return nx::rustendo::answer_friend_request(pid, true, m); },
+                                  "online.friends.accepted");
         bool focused = nav_focused();
         ImGui::SameLine();
         if (button(tr("online.friends.decline"), kWhite, idle, half))
-            friend_action([pid](std::string& m) { return nx::rustendo::answer_friend_request(pid, false, m); },
-                          "online.friends.declined");
+            nx::ui::friend_action([pid](std::string& m) { return nx::rustendo::answer_friend_request(pid, false, m); },
+                                  "online.friends.declined");
         return focused || nav_focused();
     });
     ImGui::PopID();
@@ -4475,11 +4450,7 @@ void friends_rows() {
     const auto acc = nx::rustendo::account();
     if (!acc.signed_in) return void(g_friends_view = false);
     if (button_row(tr("online.friends.back"), nullptr, tr("online.friends.back"))) return void(g_friends_view = false);
-    std::string add_desc;
-    {
-        std::lock_guard lk(g_friend_action.mu);
-        add_desc = g_friend_action.busy ? tr("online.friends.sending") : g_friend_action.message;
-    }
+    std::string add_desc = nx::ui::friend_action_note();
     if (add_desc.empty()) add_desc = trf("online.friends.add.desc", acc.friend_code.empty() ? "-" : acc.friend_code);
     static char code[40] = {};
     setting_line(tr("online.friends.add"), add_desc.c_str(), [&](float w, float, bool) {
@@ -4493,9 +4464,10 @@ void friends_rows() {
         nav_item();
         bool focused = ImGui::IsItemFocused();
         ImGui::SameLine();
-        if (button(send, kMint, code[0] && !g_friend_action.busy, send_w)) {
+        if (button(send, kMint, code[0] && !nx::ui::friend_action_busy(), send_w)) {
             const std::string c = code;
-            friend_action([c](std::string& m) { return nx::rustendo::send_friend_request(c, m); }, "online.friends.sent");
+            nx::ui::friend_action([c](std::string& m) { return nx::rustendo::send_friend_request(c, m); },
+                                  "online.friends.sent");
             code[0] = 0;
         }
         return focused || nav_focused();
@@ -4517,7 +4489,7 @@ void friends_rows() {
         if ((a.status != 0) != (b.status != 0)) return a.status != 0;
         return a.name < b.name;
     });
-    for (const auto& f : sorted) friend_row(f, friend_state(f), false);
+    for (const auto& f : sorted) friend_row(f, nx::ui::friend_state(f), false);
 }
 
 void page_online() {

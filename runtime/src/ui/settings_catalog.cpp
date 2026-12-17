@@ -1,10 +1,15 @@
 #include "ui/settings_catalog.h"
 
+#include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
+#include <thread>
 
 #include "config_presets.h"
 #include "platform.h"
+#include "rustendo_client.h"
 #include "ui/i18n.h"
 
 namespace nx::ui {
@@ -423,6 +428,37 @@ int key_binding_turns(const char* key) {
     if (std::strstr(key, "_down")) return 2;
     if (std::strstr(key, "_left")) return 3;
     return -1;
+}
+
+std::string friend_state(const rustendo::Friend& f) {
+    if (f.status == 0) return tr("online.friends.offline");
+    if (!f.app_id.empty() && std::strtoull(f.app_id.c_str(), nullptr, 16) == rustendo::kAcnhTitleId)
+        return tr(f.status == 2 ? "online.friends.acnh_online" : "online.friends.acnh");
+    return tr(f.app_id.empty() ? "online.friends.online" : "online.friends.other_game");
+}
+
+namespace {
+std::mutex g_friend_mu;
+std::atomic<bool> g_friend_busy{false};
+std::string g_friend_message;  // under g_friend_mu
+}  // namespace
+
+void friend_action(std::function<bool(std::string&)> fn, const char* done_key) {
+    if (g_friend_busy.exchange(true)) return;
+    std::thread([fn = std::move(fn), done_key] {
+        std::string message;
+        const bool ok = fn(message);
+        std::lock_guard lk(g_friend_mu);
+        g_friend_message = ok && message.empty() ? tr(done_key) : message;
+        g_friend_busy = false;
+    }).detach();
+}
+
+bool friend_action_busy() { return g_friend_busy; }
+
+std::string friend_action_note() {
+    std::lock_guard lk(g_friend_mu);
+    return g_friend_busy ? tr("online.friends.sending") : g_friend_message;
 }
 
 std::string console_text(const char* key) { return std::string(tr(key)) + " · " + tr("common.console_tag"); }

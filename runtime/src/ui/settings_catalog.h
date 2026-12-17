@@ -9,6 +9,10 @@
 #include <utility>
 #include <vector>
 
+namespace nx::rustendo {
+struct Friend;
+}
+
 namespace nx::ui {
 
 using Choices = std::vector<std::pair<std::string, std::string>>;  // value, shown text (already translated)
@@ -80,6 +84,14 @@ inline constexpr KeyBinding kKeyBindings[] = {
 constexpr int kAltKeyBindings = 22;  // the game buttons have a second key (input.key2.<key>): the screenshot key not
 // The direction a binding's key points, in quarter turns clockwise from up (kIconArrow's); -1 for none.
 int key_binding_turns(const char* key);
+
+// Rustendo friends, as both screens show them: a friend's state (offline, online, in ACNH or online in it, another
+// game), and a request sent, accepted or declined (rustendo.h) on a thread, one at a time. friend_action_note: what
+// it is doing or how it ended (done_key's text when the server said nothing), "" before the first.
+std::string friend_state(const rustendo::Friend& f);
+void friend_action(std::function<bool(std::string&)> fn, const char* done_key);
+bool friend_action_busy();
+std::string friend_action_note();
 
 std::string console_text(const char* key);  // the choice the console has, tagged as such
 bool lsfg_available();                       // lsfg-vk's Vulkan layer is installed
