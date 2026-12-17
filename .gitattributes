@@ -16,3 +16,6 @@ modkit/types/acnh/events.luau linguist-generated
 modkit/types/acnh/pages.luau linguist-generated
 modkit/types/acnh/tables.luau linguist-generated
 modkit/types/acnh/types.luau linguist-generated
+
+# Bundled mod files: hashed into the bundle version (tools/bundle_mods.sh), the same bytes on every system.
+assets/mods/**/*.json text eol=lf
