@@ -600,6 +600,7 @@ bool make_context(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_t dw, uint3
         return false;
     }
     bool ok = false;
+    vk_defer_drain();
 #if defined(NX_FFX)
     if (backend() == Backend::Fsr) ok = ffx_create(w, h, dw, dh);
 #endif
@@ -1384,6 +1385,7 @@ void temporal_before_tonemap(VkCommandBuffer cb, GpuImage& scene, const GpuImage
     in.reactive = &g.reactive;
     in.jx = fr->jx, in.jy = fr->jy, in.reset = reset;
     in.frame_ms = g.last.ok ? float(double(fr->ns - g.last.ns) / 1e6) : 33.3f;
+    vk_defer_drain();  // DLSS and FidelityFX record into cb through the driver, not the recorder thread
 #if defined(NX_FFX)
     ffx_fg_prepare(in, *fr, scene.width, scene.height);  // AMD frame generation's depth and motion (below)
 #endif
