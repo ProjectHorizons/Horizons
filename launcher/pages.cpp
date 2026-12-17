@@ -3064,6 +3064,7 @@ void restore_save_backup(const std::string& name) {
         case nx::SaveLock::Result::Failed: err = lock.error(); break;
         default: nx::saves::restore_backup(name, &err, &changed); break;
     }
+    lock.release();  // before the list is read again, which takes it too (ensure_migrated)
     if (err.empty()) toast(tr("launcher.saves.restored"));
     else g_banner = trf("launcher.saves.restore_failed", err);
     refresh_save_profiles();
