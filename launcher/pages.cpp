@@ -3907,8 +3907,16 @@ std::string game_setting(const std::string& key, const std::string& fallback) {
 }
 
 // The player sets `key`: it and what follows from it (setting_changes, as F1), saved at once.
+int64_t island_unix_seconds();
+
 void store_setting(const std::string& key, const std::string& value) {
     if (key == "ui.language") return set_language(value);  // the launcher's own menu too
+    // A new clock speed goes on from the island's time now, as F1's (game_clock_apply_config): stopped, at that moment.
+    if (key == "game.clock_speed") {
+        const int64_t at = island_unix_seconds();
+        g_game_ini.set("game.time_travel_offset", std::to_string(at - int64_t(std::time(nullptr))));
+        g_game_ini.set("game.clock_frozen_at", value == "0" ? std::to_string(at) : "");
+    }
     for (const nx::ui::SettingChange& c : nx::ui::setting_changes(key, value, game_setting)) g_game_ini.set(c.key, c.value);
     if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
 }
