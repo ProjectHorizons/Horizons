@@ -343,6 +343,15 @@ std::vector<Setting> online_page() {
         section("online.section.local"),
         special("local_enabled", "online.enabled", "online.enabled.desc"),  // held on while a session runs
         when(special("local"), [](Get get) { return get("online.enabled", "0") == "1"; }),  // address, join, players
+#if !defined(__ANDROID__)  // Rich Presence talks to the Discord desktop app (discord_presence.cpp): phones have none
+        section("tab.discord"),
+        toggle("discord.enabled", "discord.presence", "discord.presence.desc", true),
+        choice("discord.join", "discord.join", "discord.join.desc", "private",
+               [](Get) -> Choices {
+                   return {{"private", tr("discord.join.private")}, {"invite", tr("discord.join.invite")},
+                           {"public", tr("discord.join.public")}};
+               }),
+#endif
     };
 }
 

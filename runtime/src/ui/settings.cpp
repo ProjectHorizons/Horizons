@@ -1693,21 +1693,6 @@ void report_section() {
 // The project's Discord server (also launcher/pages.cpp)
 const char* const kDiscordUrl = "https://discord.gg/BfkxwynZBM";
 
-// The end of the Online page. Rich Presence talks to the Discord desktop app (discord_presence.cpp): phones have none.
-void presence_section() {
-#if !defined(__ANDROID__)
-    if (g_friends_view || g_fix_link_view) return;  // page_online showed a view of its own
-    section("tab.discord");
-    row("discord.presence", "discord.presence.desc", [&](float w) { toggle("discord.enabled", true, w); });
-    row("discord.join", "discord.join.desc", [&](float w) {
-        combo("discord.join", "private",
-              {{"private", tr("discord.join.private")}, {"invite", tr("discord.join.invite")},
-               {"public", tr("discord.join.public")}},
-              w);
-    });
-#endif
-}
-
 void page_about() {
     // The emblem, the name in the title font and the tagline under it.
     {
@@ -2020,7 +2005,6 @@ bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
                 break;
             case kPageOnline:
                 page_online();
-                presence_section();
                 break;
             case kPageMods: page_mods(); break;
             default:
