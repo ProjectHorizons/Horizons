@@ -3309,7 +3309,7 @@ void saves_popup() {
         ImGui::SameLine();
         if (button(import_l, kBlue, true, pair_w)) g_saves_import_open = true;
         // The island in play's save, as F1's Saves page: a backup of it, all the backups, a copy of it elsewhere
-        bool has_save = false;
+        bool has_save = false;  // the island in play's (list_profiles reads it from device_save)
         for (const auto& prof : g_save_profiles) has_save |= prof.id == g_save_profile_active && prof.has_save;
         ImGui::Dummy(ImVec2(0, S(4)));
         if (button(tr("saves.backup"), kMint, has_save)) {

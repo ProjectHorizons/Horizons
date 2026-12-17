@@ -108,6 +108,14 @@ int main(int argc, char** argv) {
         CHECK(w.activate("default") && what(w.live) == "A 4" && what(w.copy(id)) == "B 1" && w.activate("default"));
         CHECK(!w.activate("none") && !w.activate("../x") && w.active() == "default" && what(w.live) == "A 4");
     }
+    g_case = "the island in play is listed from device_save";
+    if (mine()) {
+        World w;
+        CHECK(w.ensure() && w.active() == "default");  // made before the island had a save: an empty copy
+        save(w.live, "A", 1);                             // the game saves in device_save only
+        const auto list = sp::list_profiles(w.r);
+        CHECK(list.size() == 1 && list[0].has_save && !list[0].last_modified.empty() && what(w.copy("default")).empty());
+    }
     g_case = "no save at all";
     if (mine()) {
         World w;
