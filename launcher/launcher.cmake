@@ -26,7 +26,6 @@ add_executable(projecthorizons_launcher WIN32
     launcher/save_log_stub.cpp
     runtime/src/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
-    $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.rc>
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.manifest>
     ${NX_LAUNCHER_IMGUI}/imgui.cpp ${NX_LAUNCHER_IMGUI}/imgui_draw.cpp ${NX_LAUNCHER_IMGUI}/imgui_tables.cpp
     ${NX_LAUNCHER_IMGUI}/imgui_widgets.cpp ${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdl3.cpp
@@ -46,6 +45,9 @@ foreach(font Fredoka-600 Nunito-700 Lucide-launcher)
     configure_file("${NX_LAUNCHER_GEN}/${font}.tmp" "${NX_LAUNCHER_GEN}/${font}.inc" COPYONLY)
 endforeach()
 set_target_properties(projecthorizons_launcher PROPERTIES OUTPUT_NAME "Project Horizons Launcher")
+if(WIN32)
+    nx_add_windows_rc(projecthorizons_launcher assets/projecthorizons.rc)  # its icon, as acnh's
+endif()
 target_include_directories(projecthorizons_launcher PRIVATE launcher runtime/src runtime/include ${NX_LAUNCHER_IMGUI}
     ${NX_LAUNCHER_GEN})
 nx_ui_icons(projecthorizons_launcher "${NX_LAUNCHER_GEN}")
