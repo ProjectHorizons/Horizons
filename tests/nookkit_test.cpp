@@ -1,5 +1,6 @@
 // NookKit JSON patches (runtime/src/nookkit.cpp) on the game's own files:
 //   nookkit_test <romfs> [<bcsv> <byml>]   (the RomFS with the update applied, e.g. <data root>/extract/romfs)
+//   nookkit_test --from-mod <romfs> <mod romfs> <name> <out romfs>   (a mod of whole files made into NookKit patches)
 // Every msbt of the USen archives rebuilds to its own bytes; a message patch replaces a message and adds one; a bcsv
 // patch replaces and adds rows; a pack patch replaces a BYML; bad patches fail. <bcsv> and <byml>, NookKit's own
 // output for the same patches (its nookkit-formats crate), are compared byte for byte when given.
@@ -7,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 
@@ -122,13 +124,73 @@ static int verify(const std::string& romfs, const std::string& nookkit, const st
     return failures != 0;
 }
 
+// A mod of whole files made into NookKit patches against the game's own (tmouh's SpeedFix: docs/NATIVE60.md):
+// <out>/NookKit/Pack/<name>_<archive>.json, the values of the BYML files of its Pack/*.pack that differ; <out>/NookKit/
+// Bcsv/<name>_<table>.json, the cells of its Bcsv/*.bcsv that differ; every other file, and a table that differs in
+// columns or rows, copied as it is. The patches over the game's files must give the mod's back: tables byte for byte, BYML
+// files value for value (as byml::write writes them).
+static int from_mod(const std::string& romfs, const std::string& mod, const std::string& name, const std::string& out) {
+    namespace fs = std::filesystem;
+    g_root = romfs;
+    auto write = [](const fs::path& p, const std::string& data) {
+        fs::create_directories(p.parent_path());
+        std::ofstream(p, std::ios::binary).write(data.data(), std::streamsize(data.size()));
+    };
+    auto canonical = [](const std::string& file) {
+        byml::Node n;
+        if (file.size() < 4 || !byml::parse(file, n)) return std::string("?");
+        return byml::write(n, false, uint16_t(uint8_t(file[2]) | uint8_t(file[3]) << 8));
+    };
+    for (auto& e : fs::recursive_directory_iterator(mod)) {
+        if (!e.is_regular_file()) continue;
+        const std::string rel = e.path().lexically_relative(mod).generic_string(), stem = e.path().stem().string();
+        const std::string data = read_file(e.path().string()), game = read_game_file(rel);
+        std::string json, error;
+        int n = 0;
+        if (rel.rfind("Pack/", 0) == 0 && e.path().extension() == ".pack") {
+            int whole = 0;
+            json = nookkit::pack_patches_json(stem, game, data, &n, &whole, &error);
+            if (json.empty()) {
+                std::printf("%s: %s\n", rel.c_str(), error.c_str());
+                failures++;
+                continue;
+            }
+            nookkit::PackPatches p;
+            CHECK(p.add(name, json, &error));
+            int count = 0, bad = 0;
+            const std::string applied = p.apply(stem, game, &count);
+            for (auto& [file, pf] : p.archives[stem])
+                bad += canonical(nookkit::sarc_file(applied, file)) != canonical(nookkit::sarc_file(data, file));
+            std::printf("%s: %d files as patches (%d whole), %d differ from the mod's\n", rel.c_str(), n, whole, bad);
+            failures += bad + (count != n);
+            if (n) write(fs::path(out) / "NookKit" / "Pack" / (name + "_" + stem + ".json"), json);
+        } else if (rel.rfind("Bcsv/", 0) == 0 && e.path().extension() == ".bcsv" &&
+                   !(json = nookkit::bcsv_patch_json(stem, game, data, &n, &error)).empty()) {
+            nookkit::BcsvPatches b;
+            CHECK(b.add(name, json, &error));
+            int replaced = 0, added = 0;
+            const bool same = !n || b.apply(stem, game, &replaced, &added) == data;
+            std::printf("%s: %d rows as patches: %s\n", rel.c_str(), n, same ? "same as the mod's" : "DIFFERENT");
+            failures += !same;
+            if (n) write(fs::path(out) / "NookKit" / "Bcsv" / (name + "_" + stem + ".json"), json);
+        } else {
+            if (!error.empty()) std::printf("%s: copied whole, %s\n", rel.c_str(), error.c_str());
+            write(fs::path(out) / fs::path(rel), data);
+        }
+    }
+    std::printf(failures ? "%d failures\n" : "ok\n", failures);
+    return failures != 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: nookkit_test <romfs> [<bcsv> <byml>]\n"
-                    "       nookkit_test --verify <romfs> <NookKit folder> <binary mod romfs>\n");
+                    "       nookkit_test --verify <romfs> <NookKit folder> <binary mod romfs>\n"
+                    "       nookkit_test --from-mod <romfs> <mod romfs> <name> <out romfs>\n");
         return 2;
     }
     if (std::string(argv[1]) == "--verify" && argc >= 5) return verify(argv[2], argv[3], argv[4]);
+    if (std::string(argv[1]) == "--from-mod" && argc >= 6) return from_mod(argv[2], argv[3], argv[4], argv[5]);
     g_root = argv[1];
 
     for (const char* a : {"Dialog", "LayoutMsg", "Mail", "String", "System", "TalkFtr", "TalkObj", "TalkSys", "Tutorials"}) {
@@ -188,6 +250,60 @@ int main(int argc, char** argv) {
     CHECK(packed == 1);
     std::string byml = nookkit::sarc_file(pack, "Param/NpcHouse/duk07.byml");
     CHECK(byml.compare(0, 4, std::string("YB\4\0", 4)) == 0);
+    // A mod's whole files as patches: only the files and cells that differ from the game's own, giving its files back.
+    {
+        const std::string game = read_game_file("Pack/StaticParam.pack");
+        int n = 0;
+        int whole_files = 0;
+        CHECK(nookkit::pack_patches_json("StaticParam", game, pack, &n, &whole_files, &err).empty());  // an Int64 the parser refuses
+        nookkit::PackPatches one_file, whole;
+        CHECK(one_file.add("one_file.json", R"({ "file": "Param/NpcHouse/duk07.byml", "archive": "StaticParam",
+  "data": { "b": [1, 2.5, "x\"\u0001é", true, null, -3, { "z": 0.1, "a": [] }], "c": -0.0, "d": 1e-7 } })", &err));
+        const std::string mod = one_file.apply("StaticParam", game, &n);
+        const std::string json = nookkit::pack_patches_json("StaticParam", game, mod, &n, &whole_files, &err);
+        CHECK(n == 1 && whole_files == 1 && whole.add("whole.json", json, &err));  // the game's keys are gone: whole
+        CHECK(whole.apply("StaticParam", game, &n) == mod && n == 1);
+        // A key merged into the game's own file comes back as a merge of that key alone.
+        nookkit::PackPatches key, merged;
+        CHECK(key.add("key.json", R"({ "file": "Param/NpcHouse/duk07.byml", "archive": "StaticParam", "merge": { "zz": 7 } })", &err));
+        const std::string with_key = key.apply("StaticParam", game, &n);
+        CHECK(n == 1 && with_key != game);
+        const std::string merge_json = nookkit::pack_patches_json("StaticParam", game, with_key, &n, &whole_files, &err);
+        CHECK(n == 1 && whole_files == 0 && merge_json.find("\"merge\": {\"zz\": 7}") != std::string::npos);
+        CHECK(merged.add("merged.json", merge_json, &err) && merged.apply("StaticParam", game, &n) == with_key);
+        // Merges stack on a whole file in load order: Dict keys set or added, Array items by index; a merge that
+        // does not fit is skipped.
+        nookkit::PackPatches stacked, want;
+        CHECK(stacked.add("1.json", R"({ "file": "Param/NpcHouse/duk07.byml", "archive": "StaticParam",
+  "data": { "a": [1, 2, [3, 4]], "d": { "x": 1, "y": 2 }, "s": 1 } })", &err));
+        CHECK(stacked.add("2.json", R"({ "file": "Param/NpcHouse/duk07.byml", "archive": "StaticParam",
+  "merge": { "a": { "1": 20, "2": { "0": 30 } }, "d": { "y": 3, "z": true }, "n": 0.5, "s": { "k": [] } } })", &err));
+        CHECK(stacked.add("3.json", R"({ "file": "Param/NpcHouse/duk07.byml", "archive": "StaticParam",
+  "merge": { "a": { "3": 1 } } })", &err));
+        CHECK(want.add("want.json", R"({ "file": "Param/NpcHouse/duk07.byml", "archive": "StaticParam",
+  "data": { "a": [1, 20, [30, 4]], "d": { "x": 1, "y": 3, "z": true }, "n": 0.5, "s": { "k": [] } } })", &err));
+        CHECK(stacked.apply("StaticParam", game, &n) == want.apply("StaticParam", game, &n));
+        CHECK(!want.add("bad.json", R"({ "file": "a", "archive": "b", "merge": [1] })", &err));
+        CHECK(!want.add("bad.json", R"({ "file": "a", "archive": "b", "merge": {}, "data": {} })", &err));
+        nookkit::BcsvPatches one, rows;
+        CHECK(one.add("one.json", R"({ "file": "NmlNpcParam", "rows": [ { "UniqueID u16": 3, "0xE2EFE82D": -5 } ] })", &err));
+        const std::string bcsv = read_game_file("Bcsv/NmlNpcParam.bcsv"), mod_table = one.apply("NmlNpcParam", bcsv, &replaced, &added);
+        CHECK(rows.add("rows.json", nookkit::bcsv_patch_json("NmlNpcParam", bcsv, mod_table, &n, &err), &err) && n == 1);
+        CHECK(rows.apply("NmlNpcParam", bcsv, &replaced, &added) == mod_table && replaced == 1 && added == 0);
+        CHECK(nookkit::bcsv_patch_json("NmlNpcParam", bcsv, table, &n, &err).empty());  // a row added
+        // A row whose key changed is patched by its index ("#row").
+        nookkit::BcsvPatches moved, by_index;
+        CHECK(moved.add("moved.json", R"({ "file": "NmlNpcParam", "rows": [ { "#row": 4, "UniqueID u16": 65000, "0xE2EFE82D": -5 } ] })", &err));
+        const std::string moved_table = moved.apply("NmlNpcParam", bcsv, &replaced, &added);
+        CHECK(replaced == 1 && added == 0 && moved_table.size() == bcsv.size());
+        const std::string index_json = nookkit::bcsv_patch_json("NmlNpcParam", bcsv, moved_table, &n, &err);
+        CHECK(n == 1 && index_json.find("\"#row\": 4") != std::string::npos);
+        CHECK(by_index.add("index.json", index_json, &err) && by_index.apply("NmlNpcParam", bcsv, &replaced, &added) == moved_table);
+        CHECK(!by_index.add("bad.json", R"({ "file": "T", "rows": [ { "#row": -1 } ] })", &err));
+        nookkit::BcsvPatches past;
+        CHECK(past.add("past.json", R"({ "file": "NmlNpcParam", "rows": [ { "#row": 99999, "0xE2EFE82D": 1 } ] })", &err));
+        CHECK(past.apply("NmlNpcParam", bcsv, &replaced, &added).empty());  // past the table's rows: skipped
+    }
     // NookKit's own output for the same patches (nookkit-formats), when given: byte for byte.
     if (argc >= 4) {
         CHECK(table == read_file(argv[2]));
