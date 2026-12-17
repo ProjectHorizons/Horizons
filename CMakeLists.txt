@@ -189,6 +189,15 @@ FetchContent_Declare(zstd
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(zstd)
 
+# ENet (MIT): local play through an Eden multiplayer room speaks the room's ENet protocol (runtime/src/ldn_room.cpp).
+# The version Eden builds with, fetched as a release archive on the first configure, static.
+FetchContent_Declare(enet
+    URL https://github.com/lsalzman/enet/archive/refs/tags/v1.3.18.tar.gz
+    URL_HASH SHA256=28603c895f9ed24a846478180ee72c7376b39b4bb1287b73877e5eae7d96b0dd
+    EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(enet)
+target_include_directories(enet INTERFACE "${enet_SOURCE_DIR}/include")  # its own are set for its folder only
+
 # Mbed TLS (Apache-2.0): the game's nn::ssl connections (NEX, the island services) and the AES of NSP and XCI files
 # (prepare/io/package.cpp, the launcher's too).
 # Fetched as a release archive on the first configure.
@@ -646,6 +655,8 @@ set(NX_RUNTIME_SOURCES
     runtime/src/hle_vsock.cpp
     runtime/src/ldn_link.cpp
     runtime/src/ldn_lan.cpp
+    runtime/src/ldn_room.cpp
+    runtime/src/ldn_room_join.cpp
     runtime/src/rustendo_client.cpp
     runtime/src/rustendo.cpp
     runtime/src/rustendo_http.cpp
@@ -1057,7 +1068,7 @@ target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
 target_sources(acnh PRIVATE runtime/src/nookkit.cpp runtime/src/byml.cpp runtime/src/online_flows.cpp
     runtime/src/online_join.cpp runtime/src/discord_join.cpp)
 target_include_directories(acnh PRIVATE "${NX_GEN_INC}")  # online_flow.inc
-target_link_libraries(acnh PRIVATE libzstd_static)
+target_link_libraries(acnh PRIVATE libzstd_static enet)
 if(WIN32)
     set(ZLIB_USE_STATIC_LIBS ON)  # vcpkg's static zlib (tools/setup_acnh.py): zs.lib
 endif()

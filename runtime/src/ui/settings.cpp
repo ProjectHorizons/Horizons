@@ -5,6 +5,7 @@
 // when the screen is narrow or portrait), each setting a row with its name and a short explanation on the left and
 // the control on the right (under them when narrow). Sizes are in design pixels times `scale` (ui.cpp).
 #include "../hle_ldn.h"
+#include "../ldn_room.h"
 #include "../online_join.h"
 #include "../rustendo.h"
 #include "../online_diag.h"
@@ -1130,6 +1131,48 @@ void page_online() {
             if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"), ImVec2(w, 0)))
                 status_check_start();
             page_nav_item();
+        });
+    }
+    // An Eden room, whatever the network mode and the local play switch: its address, port, this member's nickname
+    // and the room's password, each a text field.
+    section("online.section.room");
+    const auto text_row = [&](const char* key, const char* desc, ImGuiInputTextFlags flags, const char* fallback = "") {
+        row(key, desc, [&](float w) {
+            static std::map<std::string, std::string> loaded;  // each field's text, from the setting once
+            const auto it = loaded.try_emplace(key, config_get(key, fallback)).first;
+            char buf[128];
+            std::snprintf(buf, sizeof buf, "%s", it->second.c_str());
+            const std::string id = std::string("##") + key;
+            ImGui::SetNextItemWidth(w);
+            ImGuiContext& ctx = *ImGui::GetCurrentContext();
+            if (ctx.NavActivateId == ImGui::GetID(id.c_str()) && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+                ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+            if (ImGui::InputText(id.c_str(), buf, sizeof buf, flags)) store(key, it->second = buf);
+            page_nav_item();
+        });
+    };
+    text_row("online.room", tr("online.room.desc"), 0);
+    if (!config_get("online.room").empty()) {
+        text_row("online.room_port", tr("online.room_port.desc"), ImGuiInputTextFlags_CharsDecimal,
+                 std::to_string(kRoomDefaultPort).c_str());
+        text_row("online.room_name", tr("online.room_name.desc"), 0);
+        text_row("online.room_password", tr("online.room_password.desc"), ImGuiInputTextFlags_Password);
+        // Whether this game is in the room, and the button to join or leave it. Leaving waits for the end of a local
+        // play session, which goes through the room.
+        const RoomStatus room = room_status();
+        std::string arg;
+        const std::string status = trf(room_status_key(room, arg), arg);
+        row("online.room.status", status.c_str(), [&](float w) {
+            if (room.state == RoomState::Joining) {
+                ImGui::TextDisabled("%s", tr("online.room.joining"));
+            } else if (room.state == RoomState::Joined) {
+                if (ldn_enabled()) ImGui::TextDisabled("%s", tr("online.room.in_use"));
+                else if (theme_button(tr("online.room.leave"), ImVec2(w, 0))) room_leave();
+                page_nav_item();
+            } else {
+                if (theme_button(tr("online.room.join"), ImVec2(w, 0))) room_join_start();
+                page_nav_item();
+            }
         });
     }
     section("online.section.local");

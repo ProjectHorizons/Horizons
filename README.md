@@ -59,7 +59,7 @@ Join the [Discord](https://discord.gg/BfkxwynZBM) for help, testing and developm
 - **Mods:** RomFS (LayeredFS) mods, NookKit JSON patch mods and Luau script mods ([modkit](modkit/README.md)),
   managed in the launcher.
 - **Online:** the self-hostable Rustendo server for Dodo Codes ([docs/RUSTENDO.md](docs/RUSTENDO.md)) and local play
-  with PCs or a Switch running ldn_mitm ([docs/LOCAL_PLAY.md](docs/LOCAL_PLAY.md)).
+  with PCs or a Switch running ldn_mitm, or through an Eden multiplayer room ([docs/LOCAL_PLAY.md](docs/LOCAL_PLAY.md)).
 - **amiibo** through a virtual reader, **DLC** from the game folder's `aoc/`, the island clock from the computer's.
 
 **Online services on Rustendo:**
@@ -127,7 +127,7 @@ Press **F1** (controller: **Minus + Plus**) in game for the settings screen.
 | [Saves](docs/SAVES.md) | Importing, exporting, save profiles and backups |
 | [Languages and mods](docs/MODS.md) | Game languages, the pt-BR fan translation, RomFS, NookKit and Luau mods |
 | [Rustendo](docs/RUSTENDO.md) | Dodo Codes, Search for a friend, and a self-hostable online server |
-| [Local play](docs/LOCAL_PLAY.md) | Visits over the local network with PCs or a Switch running ldn_mitm |
+| [Local play](docs/LOCAL_PLAY.md) | Visits over the local network with PCs or a Switch running ldn_mitm, or through an Eden room |
 | [Android](docs/ANDROID.md) | The Android app |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Bug reports, Windows Defender, common errors, logs |
 

@@ -1,9 +1,11 @@
-// ldn_mitm's LAN packet format (runtime/src/ldn_net.h): header, zero-run compression, bounds. Exit 0 when all pass.
+// ldn_mitm's LAN packet format (runtime/src/ldn_net.h): header, zero-run compression, bounds; an Eden room's
+// (runtime/src/ldn_room.h): big-endian fields, length-prefixed strings. Exit 0 when all pass.
 #include <cstdio>
 #include <vector>
 
 #include "ldn_lan.h"
 #include "ldn_net.h"
+#include "ldn_room.h"
 
 using namespace nx;
 
@@ -97,6 +99,31 @@ int main() {
         CHECK(ldn_mask_for(0x0A930001, zt, 2) == 0xFFFFE000u);
         const uint32_t wide[2] = {0x0A000001, 0xC0A80001};  // never wider than /8
         CHECK(ldn_mask_for(0x0A000001, wide, 2) == 0xFF000000u);
+    }
+
+    {
+        // An LDN packet as Eden's RoomMember::SendLdnPacket writes it: type, local and remote address (a.b.c.d), the
+        // broadcast flag, then the data's u32 length and bytes.
+        RoomWriter w;
+        const uint8_t d[2] = {0xAB, 0xCD};
+        w.u8(kRoomLdnPacket).u8(kRoomConnect).ip(0xC0A80102).ip(0xC0A80101).u8(0).bytes(d, 2);
+        const std::vector<uint8_t> want = {6, 2, 192, 168, 1, 2, 192, 168, 1, 1, 0, 0, 0, 0, 2, 0xAB, 0xCD};
+        CHECK(w.b == want);
+        RoomReader r(w.b.data(), w.b.size());
+        CHECK(r.u8() == kRoomLdnPacket && r.u8() == kRoomConnect && r.ip() == 0xC0A80102 && r.ip() == 0xC0A80101);
+        CHECK(r.u8() == 0 && r.bytes() == std::vector<uint8_t>(d, d + 2) && r.ok && r.at == r.n);
+        CHECK(r.u8() == 0 && !r.ok);  // past the end
+
+        RoomWriter s;
+        s.str("Horizons").u16(24872).u64(0x01006F8002326000ull);
+        RoomReader sr(s.b.data(), s.b.size());
+        CHECK(sr.str() == "Horizons" && sr.u16() == 24872 && sr.u64() == 0x01006F8002326000ull && sr.ok);
+        const uint8_t lying[] = {0, 0, 0, 9, 'a'};  // a length past the end
+        RoomReader lr(lying, sizeof lying);
+        CHECK(lr.str().empty() && !lr.ok);
+
+        CHECK(room_nickname_valid("ACTI Eddy24") && room_nickname_valid("a_b-"));
+        CHECK(!room_nickname_valid("abc") && !room_nickname_valid("twenty-one characters") && !room_nickname_valid("é abc"));
     }
 
     if (!g_failed) std::printf("ldn_net: all passed\n");
