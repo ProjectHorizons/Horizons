@@ -29,6 +29,7 @@ which can be edited by hand; environment variables override it.
 | `input.key.<action>` | An SDL key name | |
 | `discord.join` | `private`, `invite`, `public` | |
 | `online.auto_open` | `0`, `1` | |
+| `online.show_dodo` | `0`, `1` | |
 
 Default keyboard: left stick W A S D, camera I J K L, D-pad arrows, A / B Space / Left Shift, X / Y X / F, L / R Q / E,
 ZL / ZR Z / C, Plus / Minus Enter / Escape. A letter, digit or Space set to a button has to be held a moment, so that
@@ -45,4 +46,5 @@ launcher. Both of you need the same online service (Rustendo, or the same custom
 signed in; otherwise the game says why.
 
 **Open my island automatically** (Settings > Online) opens your gate to anyone with the Dodo Code once your island has
-loaded, once per start of the game, as Orville would.
+loaded, once per start of the game, as Orville would. **Show my Dodo Code** shows the code in the top right corner
+while your gate is open to anyone with it.

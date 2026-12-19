@@ -38,6 +38,7 @@
 #include "config.h"
 #include "host_ping.h"
 #include "mods.h"
+#include "online_join.h"
 #include "platform.h"
 #include "ui/i18n.h"
 #include "ui/settings.h"
@@ -519,20 +520,32 @@ void draw_fps_overlay(float scale) {
     if (gen[0]) dl->AddText(ImVec2(p0.x + pad.x + fs.x, p0.y + pad.y), IM_COL32(255, 236, 140, 245), gen);
 }
 
-// The round trip to the visited island's host (host_ping.h), as the FPS counter and under it when that is shown too.
-void draw_ping_overlay(float scale, int ms, bool below_fps) {
-    char text[32];
-    if (ms >= 0) std::snprintf(text, sizeof text, host_ping_near() ? "~%d ms" : "%d ms", ms);  // ~: a router near it
-    else std::snprintf(text, sizeof text, "- ms");  // the host's router does not answer ICMP
+// A pill in the top right corner as the FPS counter's, `slot` pills under it.
+void draw_corner_pill(float scale, const char* text, int slot) {
     const ImVec2 ts = ImGui::CalcTextSize(text);
     const ImVec2 pad(10.0f * scale, 5.0f * scale);
     const float margin = 12.0f * scale, h = ts.y + pad.y * 2.0f;
-    const float top = margin + (below_fps ? h + 6.0f * scale : 0.0f);
+    const float top = margin + slot * (h + 6.0f * scale);
     const ImVec2 p1(ImGui::GetIO().DisplaySize.x - margin, top + h);
     const ImVec2 p0(p1.x - ts.x - pad.x * 2.0f, top);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     dl->AddRectFilled(p0, p1, IM_COL32(20, 18, 15, 190), 8.0f * scale);
     dl->AddText(ImVec2(p0.x + pad.x, p0.y + pad.y), IM_COL32(255, 252, 240, 245), text);
+}
+
+// The round trip to the visited island's host (host_ping.h)
+void draw_ping_overlay(float scale, int ms, int slot) {
+    char text[32];
+    if (ms >= 0) std::snprintf(text, sizeof text, host_ping_near() ? "~%d ms" : "%d ms", ms);  // ~: a router near it
+    else std::snprintf(text, sizeof text, "- ms");  // the host's router does not answer ICMP
+    draw_corner_pill(scale, text, slot);
+}
+
+// online.show_dodo: the Dodo Code while the player's gate is open to anyone with it (gate 4, acnh/types/game.h)
+std::string dodo_overlay_text() {
+    if (config_get("online.show_dodo", "0") != "1") return {};
+    const OnlineHost h = online_host();
+    return h.hosting && h.gate == 4 && !h.code.empty() ? trf("online.show_dodo.pill", h.code) : std::string();
 }
 
 }  // namespace
@@ -678,6 +691,7 @@ static ImDrawData* build_frame(float up_w, float up_h, int quarter, bool show_fp
     const bool hint = g_first_hint && pic;
     const int ping_ms = config_show_ping() ? host_ping_ms() : kPingNotVisiting;
     const bool show_ping = ping_ms != kPingNotVisiting;
+    const std::string dodo = dodo_overlay_text();
     static bool was_visible = false;
     static clock::time_point opened_at;
     const bool visible = g_visible.load();
@@ -687,7 +701,7 @@ static ImDrawData* build_frame(float up_w, float up_h, int quarter, bool show_fp
     const float notice_t = g_notice_ns ? float(now_ns - g_notice_ns) / 1e9f : -1.0f;
     const bool notice = notice_t >= 0 && notice_t < g_notice_seconds;
     const bool mods = mods_have_ui();
-    if ((!visible && !hint && !show_fps && !show_ping && !g_hdr_panel && !notice && !mods) || up_w < 1 || up_h < 1) return nullptr;
+    if ((!visible && !hint && !show_fps && !show_ping && dodo.empty() && !g_hdr_panel && !notice && !mods) || up_w < 1 || up_h < 1) return nullptr;
     if (!init()) return nullptr;
     ImGuiIO& io = ImGui::GetIO();
     float scale = theme_scale(up_w, up_h);
@@ -736,6 +750,7 @@ static ImDrawData* build_frame(float up_w, float up_h, int quarter, bool show_fp
         draw_fps_overlay(scale);
     }
     if (show_ping) draw_ping_overlay(scale, ping_ms, show_fps);
+    if (!dodo.empty()) draw_corner_pill(scale, dodo.c_str(), int(show_fps) + int(show_ping));
     ImGui::PopFont();
     ImGui::Render();
     ImDrawData* dd = ImGui::GetDrawData();
