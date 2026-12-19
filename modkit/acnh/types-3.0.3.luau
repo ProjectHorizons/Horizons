@@ -1012,7 +1012,7 @@ classes = {
 ["RoadSelectPage"]={base="PageBase",vtable=0x4a0d0d0,rtti=0x30e93ec},
 ["RoadSelectSeq"]={base="SequenceBase",vtable=0x4a0d368,rtti=0x30eda34,fields={page="0x210 RoadSelectPage*"},states="0 init ,30eada0,;1 idle 30eb660,30eb6f0,;2 appear 30eb700,30ebd98,;3 play 30ec00c,30ec670,;4 disappear 30ece54,30ed09c,;5 myDesignSelect 30ed0f8,30ed39c,"},
 ["RoadTextureCtrl"]={base="PartsCtrl",vtable=0x4a01e40,rtti=0x30219ac},
-["RoomMgr"]={size=0x1010,fields={minX="0xd88 s32",minZ="0xd8c s32",maxX="0xd98 s32",maxZ="0xd9c s32",room="0xda0 RoomState"},methods={updateBounds="0x16b6228 void()"},functions={setWidth="0x1711060 void(s32 index, bool save)",setDepth="0x17111c0 void(s32 index, bool save)"}},
+["RoomMgr"]={size=0x1010,fields={minX="0xd88 s32",minZ="0xd8c s32",maxX="0xd98 s32",maxZ="0xd9c s32",room="0xda0 RoomState"},methods={updateBounds="0x16b6228 void()"},functions={setWidth="0x1711060 void(s32 index, bool save)",setDepth="0x17111c0 void(s32 index, bool save)",stageArea="0x16ba710 bool(u32 stageId, ItemArea* area)"}},
 ["RoomSettingBgPage"]={base="PageBase",vtable=0x4a0d648,rtti=0x30eec60},
 ["RoomSettingBgSeq"]={base="SequenceBase",vtable=0x4a0d8e0,rtti=0x30efc2c,fields={page="0x210 RoomSettingBgPage*"},states="0 init ,30ef614,;1 idle 30ef620,30ef6b0,;2 appear 30ef6b4,30ef7a8,;3 play 30ef804,30ef808,;4 out 30ef80c,30ef8f0,;5 disappear 30efa5c,30efa70,"},
 ["RoomSettingPage"]={base="PageBase",vtable=0x4a0db20,rtti=0x30f1654},

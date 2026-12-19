@@ -197,12 +197,15 @@ FOUND = {
     "Scene": {"fields": {"stageId": "0x244 u32", "room": "0x248 s32"}},
     # The room indoors, where furniture may go: cells min to max, centred on 32 (updateBounds, from the stage and the
     # type). setWidth and setDepth change room 20's size and rebuild it; with save, the save's room too (0x1711060)
+    # stageArea: the cells of a stage's room by its id, false for a stage without one. What is on the walls hangs around
+    # them (0x143ecc4, 0x143e6b0). A villager's house has its own 6 x 6 or 4 x 4, not the bounds here (0x16f70e8)
     "RoomMgr": {"instance": 0x5192338, "size": 0x1010,
                 "fields": {"minX": "0xd88 s32", "minZ": "0xd8c s32", "maxX": "0xd98 s32", "maxZ": "0xd9c s32",
                            "room": "0xda0 RoomState"},
                 "methods": {"updateBounds": "0x16b6228 void()"},
                 "functions": {"setWidth": "0x1711060 void(s32 index, bool save)",
-                              "setDepth": "0x17111c0 void(s32 index, bool save)"}},
+                              "setDepth": "0x17111c0 void(s32 index, bool save)",
+                              "stageArea": "0x16ba710 bool(u32 stageId, ItemArea* area)"}},
     # type, from pickType: a villager's house 2, or 1 when its save says so; 20 one of widthIndex x depthIndex (tiles
     # index * 2 + 4) with a door in the stages that have one (0x169f740). A player's house by its level and room: level
     # 1 is 1, 2 is 2, 3 is 6; room 0 at levels 4 to 8 is 7 to 11; rooms 1, 2, 3 are 3, 4, 5; room 4 is 17, room 5 is
