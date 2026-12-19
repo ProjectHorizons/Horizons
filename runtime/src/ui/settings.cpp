@@ -1157,8 +1157,8 @@ void page_online() {
                  std::to_string(kRoomDefaultPort).c_str());
         text_row("online.room_name", tr("online.room_name.desc"), 0);
         text_row("online.room_password", tr("online.room_password.desc"), ImGuiInputTextFlags_Password);
-        // Whether this game is in the room, and the button to join or leave it. Leaving waits for the end of a local
-        // play session, which goes through the room.
+        // Whether this game is in the room, and the button to join or leave it. Both wait for the end of a local play
+        // session: its link and sockets stay on the network it started on (ldn_link.cpp, hle_vsock.cpp).
         const RoomStatus room = room_status();
         std::string arg;
         const std::string status = trf(room_status_key(room, arg), arg);
@@ -1169,6 +1169,8 @@ void page_online() {
                 if (ldn_enabled()) ImGui::TextDisabled("%s", tr("online.room.in_use"));
                 else if (theme_button(tr("online.room.leave"), ImVec2(w, 0))) room_leave();
                 page_nav_item();
+            } else if (ldn_enabled()) {
+                ImGui::TextDisabled("%s", tr("online.room.in_use"));
             } else {
                 if (theme_button(tr("online.room.join"), ImVec2(w, 0))) room_join_start();
                 page_nav_item();

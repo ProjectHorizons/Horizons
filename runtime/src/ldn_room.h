@@ -126,9 +126,19 @@ struct RoomReader {
     RoomReader(const uint8_t* data, size_t size) : p(data), n(size) {}
     bool has(size_t k) { return ok = ok && at + k <= n; }
     uint8_t u8() { return has(1) ? p[at++] : 0; }
-    uint16_t u16() { return uint16_t(u8() << 8 | u8()); }
-    uint32_t u32() { return uint32_t(u16()) << 16 | u16(); }
-    uint64_t u64() { return uint64_t(u32()) << 32 | u32(); }
+    // Each half read in its own statement: the operands of | are evaluated in no set order.
+    uint16_t u16() {
+        const uint16_t hi = u8();
+        return uint16_t(hi << 8 | u8());
+    }
+    uint32_t u32() {
+        const uint32_t hi = u16();
+        return hi << 16 | u16();
+    }
+    uint64_t u64() {
+        const uint64_t hi = u32();
+        return hi << 32 | u32();
+    }
     uint32_t ip() { return u32(); }
     std::vector<uint8_t> bytes() {
         const uint32_t k = u32();
