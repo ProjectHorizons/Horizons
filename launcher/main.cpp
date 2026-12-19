@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
         int ww = 0, wh = 0;
         SDL_GetWindowSize(window, &ww, &wh);
         float density = std::max(1.0f, SDL_GetWindowPixelDensity(window));
-        float scale = nx::ui::theme_scale(float(ww), float(wh));
+        float scale = nx::ui::theme_scale(float(ww), float(wh)) * pages_user_scale();
         if (std::fabs(scale * density - font_scale) > 0.04f || font_lang != nx::ui::ui_language()) {
             ImGui_ImplSDLRenderer3_DestroyFontsTexture();  // recreated by the next NewFrame
             fonts = nx::ui::theme_build_fonts(scale * density, "");

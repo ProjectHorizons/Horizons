@@ -222,6 +222,8 @@ const Entry kEn[] = {
     {"game.language.ptbr_missing", "The pt-BR translation is not in this game folder yet: rebuilding from the launcher adds it."},
     {"ui.language", "Menu language"},
     {"ui.language.desc", "Language of this settings screen."},
+    {"ui.scale", "Menu size"},
+    {"ui.scale.desc", "Size of the menus and their text. Smaller fits more on a big screen."},
     {"game.section.time", "Time"},
     {"game.time_travel.sync", "Real-time sync"},
     {"game.time_travel.sync.desc", "On: the island follows this computer's clock. Off: set your own date and time; it keeps running from there."},
