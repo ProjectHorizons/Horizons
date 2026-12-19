@@ -529,7 +529,8 @@ bool ldn_wanted() {
 #else
     // Local Play follows its own switch in both modes: an LDN session and Rustendo's sockets never overlap
     // (hostnet_active() is false while the session is open), so neither needs the other off.
-    return config_get("online.enabled", "0") == "1";
+    // An Eden room set is local play wanted, whether or not the local network's switch is on.
+    return config_get("online.enabled", "0") == "1" || !config_get("online.room").empty();
 #endif
 }
 

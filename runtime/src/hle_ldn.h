@@ -23,8 +23,10 @@ int ldn_peer_ips(uint32_t* out);  // the other nodes' addresses (8 at most): whe
 uint32_t link_host_address();
 
 void vsock_reset();  // the session is over: no socket stays open for the next one
+// A datagram of the game's from the Eden room (ldn_room.cpp), to the sockets at dst_port.
+void vsock_room_receive(uint32_t src_ip, uint16_t src_port, uint16_t dst_port, const uint8_t* data, size_t n);
 
-// The link between consoles, ldn_mitm's protocol (ldn_link.cpp).
+// The link between consoles, ldn_mitm's protocol (ldn_link.cpp), or an Eden room's during a room session (ldn_room.cpp).
 void link_host_start();
 void link_stop();           // host or station: every connection ends (no lock of hle_ldn.cpp held)
 void link_push_info();      // host: the NetworkInfo to every station

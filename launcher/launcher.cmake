@@ -20,6 +20,7 @@ add_executable(projecthorizons_launcher WIN32
     launcher/main.cpp launcher/pages.cpp launcher/files.cpp launcher/ini.cpp launcher/pipeline.cpp launcher/desktop.cpp
     launcher/cpu_check.cpp launcher/prepare_job.cpp
     runtime/src/ldn_lan.cpp
+    runtime/src/ldn_room_join.cpp  # the Online page's test of the Eden room settings
     runtime/src/rustendo_client.cpp
     runtime/src/rustendo.cpp
     runtime/src/rustendo_http.cpp
@@ -51,16 +52,16 @@ target_include_directories(projecthorizons_launcher PRIVATE launcher runtime/src
 nx_ui_icons(projecthorizons_launcher "${NX_LAUNCHER_GEN}")
 # No /arch:AVX2 (the top CMakeLists.txt adds it on Windows) in the launcher and the libraries it links: on a CPU
 # without AVX2 it must start, and tell the player why the game cannot run (cpu_check.cpp), instead of crashing.
-foreach(t projecthorizons_launcher nx_save_storage nx_mod_manager)
+foreach(t projecthorizons_launcher nx_save_storage nx_mod_manager enet)
     get_target_property(opts ${t} COMPILE_OPTIONS)
     if(opts)
         list(REMOVE_ITEM opts /arch:AVX2)
         set_target_properties(${t} PROPERTIES COMPILE_OPTIONS "${opts}")
     endif()
 endforeach()
-target_link_libraries(projecthorizons_launcher PRIVATE SDL3::SDL3 Threads::Threads nx_save_storage nx_mod_manager)
+target_link_libraries(projecthorizons_launcher PRIVATE SDL3::SDL3 Threads::Threads nx_save_storage nx_mod_manager enet)
 if(WIN32)
-    target_link_libraries(projecthorizons_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt advapi32)  # desktop + Rustendo PKCE
+    target_link_libraries(projecthorizons_launcher PRIVATE ole32 shell32 uuid ws2_32 bcrypt advapi32 winmm)  # desktop + Rustendo PKCE; ENet
 endif()
 # A release build (.github/workflows/build.yml) names its version: git describe would give the previous tag when the
 # packages are built before the release's tag exists.
