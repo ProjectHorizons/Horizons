@@ -3867,7 +3867,7 @@ void language_row() {
     choice_row(tr("ui.language"), nullptr, settings().get("launcher.language", "auto"), langs, set_language);
 }
 
-// The size of this page (pages_user_scale); main.cpp reads it every frame.
+// The size of this page and the Online page (pages_user_scale); main.cpp reads it every frame.
 void ui_scale_row() {
     choice_row(tr("ui.scale"), tr("ui.scale.desc"), settings().get("launcher.ui_scale", "100"),
                nx::ui::theme_user_scales(), [](const std::string& v) {
@@ -4414,7 +4414,9 @@ void pages_close_requested() {
 }
 
 float pages_user_scale() {
-    return g_page == Page::Settings ? nx::ui::theme_user_scale(settings().get("launcher.ui_scale", "100")) : 1.0f;
+    return g_page == Page::Settings || g_page == Page::Online
+               ? nx::ui::theme_user_scale(settings().get("launcher.ui_scale", "100"))
+               : 1.0f;
 }
 
 bool pages_busy() {

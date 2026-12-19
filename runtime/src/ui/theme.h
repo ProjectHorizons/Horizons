@@ -31,7 +31,7 @@ void theme_set_embedded_icons(const void* data, int size);
 
 // Design 1280x720: the shorter side decides (a portrait window is laid out on its width).
 float theme_scale(float width, float height);
-// The "UI size" setting (ui.scale in config.ini, launcher.ui_scale in launcher.ini), a percentage of theme_scale: a
+// The "Menu size" setting (ui.scale in config.ini, launcher.ui_scale in launcher.ini), a percentage of theme_scale: a
 // big screen shows more at once instead of the same layout magnified. The factor for a value (1 for an unknown one),
 // and the choices as (value, shown text).
 float theme_user_scale(const std::string& percent);
