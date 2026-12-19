@@ -1125,6 +1125,7 @@ void page_online() {
                                                                    : "online.error.other"));
         }
         row("online.auto_open", "online.auto_open.desc", [&](float w) { toggle("online.auto_open", false, w); });
+        row("online.show_dodo", "online.show_dodo.desc", [&](float w) { toggle("online.show_dodo", false, w); });
         const std::string sdesc = status_text();
         row("online.server", sdesc.c_str(), [&](float w) {
             if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"), ImVec2(w, 0)))
