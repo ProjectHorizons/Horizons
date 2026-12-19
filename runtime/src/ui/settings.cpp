@@ -10,6 +10,10 @@
 #include "../online_diag.h"
 #include "../save_unlink.h"
 #include "ui/settings.h"
+#include "ui/settings_catalog.h"
+#if !defined(__ANDROID__) && !NX_IOS
+#include "../../../launcher/ini.h"  // the launcher's settings file (launcher_rows)
+#endif
 
 #if !defined(__ANDROID__)
 #include <SDL3/SDL.h>
@@ -280,20 +284,16 @@ void apply_live(const std::string& key, const std::string& value) {
     if (needs_restart(key) && changed_since_start(key)) g_restart_note = true;
 }
 
+// config_get as the catalogue reads a setting (settings_catalog.h).
+std::string get_setting(const std::string& key, const std::string& fallback) { return config_get(key, fallback); }
+
 void store(const std::string& key, const std::string& value) {
     if (config_get(key) == value) return;
-    // Leaving real-time sync: start custom time at the computer's clock, not the last offset.
-    if (key == "game.time_travel_enabled" && value == "0") set_config("game.time_travel_offset", "0");
-    set_config(key, value);
-    if (key == "video.preset") {  // a preset writes its settings
-        for (auto& [k, v] : config_preset(value))
-            if (config_get(k) != v) set_config(k, v), apply_live(k, v);
-    } else {  // a setting changed by hand away from the preset's value: the preset becomes "custom"
-        for (auto& [k, v] : config_preset(config_get("video.preset", "custom")))
-            if (k == key && v != value) set_config("video.preset", "custom");
-    }
+    const std::vector<SettingChange> changes = setting_changes(key, value, get_setting);
+    for (const SettingChange& c : changes) set_config(c.key, c.value);
     save_settings();
-    apply_live(key, value);
+    for (const SettingChange& c : changes)
+        if (c.live) apply_live(c.key, c.value);
 }
 
 // A setting row as the catalogue's: the name at the left, the control at the right (under the name when narrow),
@@ -379,8 +379,6 @@ void row(const char* label, const char* desc, const std::function<void(float wid
     ImGui::PopID();
 }
 
-using Choices = std::vector<std::pair<std::string, std::string>>;  // value, shown text (already translated)
-
 // A combo whose choice is not one key's value: `pick` stores what it means (the anti-aliasing choice writes several).
 // `restart_key`: the key whose restart tag the row shows.
 void choice(const std::string& restart_key, const std::string& cur, const Choices& choices, float width,
@@ -393,17 +391,7 @@ int value_text(ImVec2 p, float width, float h, const std::string& text, ImU32 co
 }
 
 // `text` as a row's value: ending in "…" when wider than `room`, cut between whole UTF-8 characters.
-std::string fit_value(std::string text, float room) {
-    ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
-    const float fs = f->FontSize * 0.94f;
-    if (room <= 0 || f->CalcTextSizeA(fs, FLT_MAX, 0, text.c_str()).x <= room) return text;
-    while (!text.empty() && f->CalcTextSizeA(fs, FLT_MAX, 0, (text + "…").c_str()).x > room) {
-        text.pop_back();
-        while (!text.empty() && (uint8_t(text.back()) & 0xC0) == 0x80) text.pop_back();
-        if (!text.empty() && uint8_t(text.back()) >= 0xC0) text.pop_back();
-    }
-    return text + "…";
-}
+std::string fit_value(std::string text, float room) { return hz_fit_value(std::move(text), room, g_fonts); }
 
 // A choice: its value, < and > step through the choices (also left / right while focused), a click or A on the
 // value opens the whole list under it.
@@ -418,7 +406,7 @@ void combo_control(const std::string& cur, const Choices& choices, float width,
             break;
         }
     }
-    // The console's choice keeps its tag (console()) in the list only: on the row it pushed the value past its room.
+    // The console's choice keeps its tag (console_text()) in the list only: on the row it pushed the value past its room.
     const std::string tag = std::string(" · ") + tr("common.console_tag");
     if (shown.size() > tag.size() && shown.compare(shown.size() - tag.size(), tag.size(), tag) == 0)
         shown.resize(shown.size() - tag.size());
@@ -538,6 +526,37 @@ bool button(const char* text, float width = 0) {
     bool res = theme_button(text, ImVec2(width, 0));
     page_nav_item();
     return res;
+}
+
+bool g_show_advanced = false;  // the Video page's Advanced switch: this session only
+
+// A page of the catalogue (settings_catalog.h) as rows; its Special rows drawn by `special`.
+void draw_settings(SettingsPage page, const std::function<void(const Setting&)>& special) {
+    for (const Setting& s : settings_page(page)) {
+        if (s.shown && !s.shown(get_setting)) continue;
+        const char* desc = s.desc_of ? s.desc_of(get_setting) : s.desc;
+        switch (s.kind) {
+            case SettingKind::Section: section(s.key); break;
+            case SettingKind::Choice:
+                row(s.label, desc, [&](float w) { combo(s.key, s.fallback, s.choices(get_setting), w); });
+                break;
+            case SettingKind::Toggle: {
+                // video.show_fps left out of config.ini: NX_SHOW_FPS's (config_show_fps)
+                const bool fallback = std::strcmp(s.key, "video.show_fps") == 0 ? config_show_fps() : *s.fallback == '1';
+                row(s.label, desc, [&](float w) { toggle(s.key, fallback, w); });
+                break;
+            }
+            case SettingKind::Slider:
+                row(s.label, desc, [&](float w) { slider(s.key, s.lo, s.hi, std::atoi(s.fallback), s.fmt, w); });
+                break;
+            case SettingKind::Volume: row(s.label, desc, [&](float w) { volume_slider(s.mute_key, s.key, w); }); break;
+            case SettingKind::Advanced:
+                row(s.label, desc, [&](float w) { draw_toggle_pill(g_show_advanced, w); });
+                if (!g_show_advanced) return;
+                break;
+            case SettingKind::Special: special(s); break;
+        }
+    }
 }
 
 #if defined(__ANDROID__)
@@ -672,69 +691,90 @@ void store_custom_game_time(int year, int month, int day, int hour, int minute) 
     game_clock_set_offset(int64_t(std::mktime(&tm)) - game_clock_real_unix_seconds());
 }
 
-void page_game() {
-    Choices langs = {{"auto", tr("game.language.system")},
-                     {"en-US", "English (US)"},     {"en-GB", "English (UK)"},  {"es", "Español (España)"},
-                     {"es-419", "Español (Latinoamérica)"}, {"fr", "Français"},   {"fr-CA", "Français (Canada)"},
-                     {"de", "Deutsch"},             {"it", "Italiano"},         {"nl", "Nederlands"},
-                     {"ru", "Русский"},             {"ja", "日本語"},            {"ko", "한국어"},
-                     {"zh-CN", "简体中文"},          {"zh-TW", "繁體中文"},       {"pt-BR", "Português (Brasil)"}};
-    row("game.language", "game.language.desc", [&](float w) { combo("game.language", "auto", langs, w); });
-    if (config_get("game.language") == "pt-BR") {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kHzSubtext), "%s",
-                           tr(ptbr_installed() ? "game.language.ptbr_note" : "game.language.ptbr_missing"));
-        ImGui::PopTextWrapPos();
-        ImGui::Dummy(ImVec2(0, 6 * g_scale));
-    }
-    Choices ui_langs = {{"auto", tr("common.auto")}};
-    for (const UiLanguage& l : ui_languages()) ui_langs.push_back({l.code, l.native_name});
-    row("ui.language", "ui.language.desc", [&](float w) { combo("ui.language", "auto", ui_langs, w); });
-    row("video.show_fps", nullptr, [&](float w) { toggle("video.show_fps", config_show_fps(), w); });
-
-    section("game.section.time");
-    row("game.time_travel.sync", "game.time_travel.sync.desc", [&](float w) { toggle("game.time_travel_enabled", true, w); });
-    if (!config_get_bool("game.time_travel_enabled", true)) {
-        static int s_year = 2020, s_month = 1, s_day = 1, s_hour = 0, s_minute = 0;
-        static uint64_t s_time_fields_gen = 0;
-        const uint64_t gen = config_generation();
-        if (s_time_fields_gen != gen) {
-            const std::tm tm = local_tm_from_unix(game_clock_unix_seconds());
-            s_year = tm.tm_year + 1900;
-            s_month = tm.tm_mon + 1;
-            s_day = tm.tm_mday;
-            s_hour = tm.tm_hour;
-            s_minute = tm.tm_min;
-            s_time_fields_gen = gen;
+#if !defined(__ANDROID__) && !NX_IOS
+// The launcher's own settings, in its launcher.ini (launcher/files.cpp launcher_ini_path), and its shader build before
+// play (config.ini): as the launcher's Game tab shows them. Read again each time they come into view.
+void launcher_rows() {
+    static launcher::Ini li;
+    static int drawn = -2;  // the frame they were last drawn
+    const int frame = ImGui::GetFrameCount();
+    const bool reload = frame != drawn + 1;
+    drawn = frame;
+    if (reload) {
+        std::string path;
+        if (const char* e = std::getenv("NX_LAUNCHER_INI"); e && *e) {
+            path = e;
+        } else if (char* pref = SDL_GetPrefPath("", "ProjectHorizons")) {
+            path = std::string(pref) + "launcher.ini";
+            SDL_free(pref);
         }
-        const float gap = 8.0f * g_scale;
-        row("game.time_travel.date", nullptr, [&](float w) {
-            const float part = (w - gap * 2.0f) / 3.0f;
-            bool changed = int_choice("day", s_day, 1, days_in_month(s_year, s_month), "%02d", part);
-            ImGui::SameLine(0, gap);
-            changed |= int_choice("month", s_month, 1, 12, "%02d", part);
-            ImGui::SameLine(0, gap);
-            changed |= int_choice("year", s_year, 2000, 2060, "%d", part);
-            if (changed) {
-                s_day = std::min(s_day, days_in_month(s_year, s_month));  // 31 March -> February: its last day
-                store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
+        li.load(path);
+    }
+    row("launcher.settings.precompile", "launcher.settings.precompile.desc",
+        [&](float w) { toggle("video.precompile_shaders", true, w); });
+    auto own = [&](const char* label, const char* desc, const char* key, bool fallback) {
+        row(label, desc, [&](float w) {
+            bool on = li.get(key, fallback ? "1" : "0") == "1";
+            if (draw_toggle_pill(on, w)) {
+                li.set(key, on ? "1" : "0");
+                if (!li.save()) toast(tr("settings.save_failed"));
             }
         });
-        row("game.time_travel.time", nullptr, [&](float w) {
-            const float part = (w - gap) / 2.0f;
-            bool changed = int_choice("hour", s_hour, 0, 23, "%02d", part);
-            ImGui::SameLine(0, gap);
-            changed |= int_choice("minute", s_minute, 0, 59, "%02d", part);
-            if (changed) store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
-        });
-        row("game.clock_speed", "game.clock_speed.desc", [&](float w) {
-            combo("game.clock_speed", "1",
-                  {{"0", tr("game.clock_speed.stopped")}, {"1", tr("game.clock_speed.real")},
-                   {"2", "2×"}, {"4", "4×"}, {"12", trf("game.clock_speed.day", "2 h")},
-                   {"24", trf("game.clock_speed.day", "1 h")}, {"60", "60×"}},
-                  w);
-        });
-        {
+    };
+    const char* e = std::getenv("RECOMPLAUNCHER");  // its updates are RecompLauncher's (desktop.cpp updated_elsewhere)
+    if (!e || std::string(e) != "1") own("launcher.update.check", nullptr, "launcher.update_check", true);
+    own("launcher.quick_play", "launcher.quick_play.desc", "launcher.quick_play", false);
+    own("launcher.fullscreen", nullptr, "launcher.fullscreen", false);
+}
+#endif
+
+void page_game() {
+    static int s_year = 2020, s_month = 1, s_day = 1, s_hour = 0, s_minute = 0;
+    static uint64_t s_time_fields_gen = 0;
+    const float gap = 8.0f * g_scale;
+    draw_settings(SettingsPage::Game, [&](const Setting& s) {
+        const std::string name = s.key;
+#if !defined(__ANDROID__) && !NX_IOS
+        if (name == "launcher") return launcher_rows();
+#endif
+        if (name == "ptbr_note") {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kHzSubtext), "%s",
+                               tr(ptbr_installed() ? "game.language.ptbr_note" : "game.language.ptbr_missing"));
+            ImGui::PopTextWrapPos();
+            ImGui::Dummy(ImVec2(0, 6 * g_scale));
+        } else if (name == "time_date") {
+            const uint64_t gen = config_generation();
+            if (s_time_fields_gen != gen) {
+                const std::tm tm = local_tm_from_unix(game_clock_unix_seconds());
+                s_year = tm.tm_year + 1900;
+                s_month = tm.tm_mon + 1;
+                s_day = tm.tm_mday;
+                s_hour = tm.tm_hour;
+                s_minute = tm.tm_min;
+                s_time_fields_gen = gen;
+            }
+            row(s.label, nullptr, [&](float w) {
+                const float part = (w - gap * 2.0f) / 3.0f;
+                bool changed = int_choice("day", s_day, 1, days_in_month(s_year, s_month), "%02d", part);
+                ImGui::SameLine(0, gap);
+                changed |= int_choice("month", s_month, 1, 12, "%02d", part);
+                ImGui::SameLine(0, gap);
+                changed |= int_choice("year", s_year, 2000, 2060, "%d", part);
+                if (changed) {
+                    s_day = std::min(s_day, days_in_month(s_year, s_month));  // 31 March -> February: its last day
+                    store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
+                }
+            });
+        } else if (name == "time_time") {
+            row(s.label, nullptr, [&](float w) {
+                const float part = (w - gap) / 2.0f;
+                bool changed = int_choice("hour", s_hour, 0, 23, "%02d", part);
+                ImGui::SameLine(0, gap);
+                changed |= int_choice("minute", s_minute, 0, 59, "%02d", part);
+                if (changed) store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
+            });
+        } else if (name == "time_now") {
             const std::tm now_tm = local_tm_from_unix(game_clock_unix_seconds());
             char when[64];
             std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d", now_tm.tm_year + 1900, now_tm.tm_mon + 1,
@@ -745,21 +785,7 @@ void page_game() {
             ImGui::PopTextWrapPos();
             ImGui::Dummy(ImVec2(0, 6 * g_scale));
         }
-    }
-}
-
-bool lsfg_available() {
-    // lsfg-vk installs an implicit Vulkan layer manifest.
-    std::error_code ec;
-    std::string home = std::getenv("HOME") ? std::getenv("HOME") : "";
-    for (const std::string& d : {std::string("/usr/share/vulkan/implicit_layer.d"),
-                                 std::string("/etc/vulkan/implicit_layer.d"),
-                                 home + "/.local/share/vulkan/implicit_layer.d"}) {
-        if (!fs::is_directory(d, ec)) continue;
-        for (auto& e : fs::directory_iterator(d, ec))
-            if (e.path().filename().string().find("lsfg") != std::string::npos) return true;
-    }
-    return false;
+    });
 }
 
 // A heading over a group of rows: the title's face in the tabs' blue, dashes under it.
@@ -786,9 +812,6 @@ bool fold_section(const char* name) {
     page_nav_item();
     return o;
 }
-
-// The choice that matches the console, tagged as such ("1080p (TV mode) · console original").
-std::string console(const char* key) { return std::string(tr(key)) + " · " + tr("common.console_tag"); }
 
 // ---- Rustendo: server status and the Friends view of the Online page ------------------------------------------
 
@@ -854,32 +877,7 @@ std::string status_text() {
     return rustendo_status_text(g_status.result);
 }
 
-// Friend actions (send a request, accept, decline) run on a worker thread too; their outcome shows on the Friends view.
-struct FriendAction {
-    std::mutex mu;
-    std::atomic<bool> busy{false};
-    std::string message;
-} g_friend_action;
-
-void friend_action(std::function<bool(std::string&)> fn, const char* done_key) {
-    if (g_friend_action.busy.exchange(true)) return;
-    std::thread([fn = std::move(fn), done_key] {
-        std::string message;
-        const bool ok = fn(message);
-        std::lock_guard lk(g_friend_action.mu);
-        g_friend_action.message = ok && message.empty() ? tr(done_key) : message;
-        g_friend_action.busy = false;
-    }).detach();
-}
-
 bool g_friends_view = false;  // the Online page shows the Friends view instead of its rows
-
-std::string friend_state(const nxo::Friend& f) {
-    if (f.status == 0) return tr("online.friends.offline");
-    if (!f.app_id.empty() && std::strtoull(f.app_id.c_str(), nullptr, 16) == nxo::kAcnhTitleId)
-        return tr(f.status == 2 ? "online.friends.acnh_online" : "online.friends.acnh");
-    return tr(f.app_id.empty() ? "online.friends.online" : "online.friends.other_game");
-}
 
 // A line of the Friends view: the name and its state on the left, `buttons` (may be none) on the right.
 void friend_line(const nxo::Friend& f, const std::string& state, const std::vector<std::pair<const char*, std::function<void()>>>& buttons) {
@@ -897,7 +895,7 @@ void friend_line(const nxo::Friend& f, const std::string& state, const std::vect
     float x = avail - float(buttons.size()) * (bw + gap) + gap;
     for (const auto& [label, act] : buttons) {
         ImGui::SameLine(x);
-        if (theme_button(tr(label), ImVec2(bw, 0)) && !g_friend_action.busy) act();
+        if (theme_button(tr(label), ImVec2(bw, 0)) && !friend_action_busy()) act();
         page_nav_item();
         x += bw + gap;
     }
@@ -911,11 +909,7 @@ void page_friends() {
         page_nav_item();
     });
     const nxo::Account acc = nxo::account();
-    std::string add_desc;
-    {
-        std::lock_guard lk(g_friend_action.mu);
-        add_desc = g_friend_action.busy ? tr("online.friends.sending") : g_friend_action.message;
-    }
+    std::string add_desc = friend_action_note();
     if (add_desc.empty()) add_desc = trf("online.friends.add.desc", acc.friend_code.empty() ? "-" : acc.friend_code);
     row("online.friends.add", add_desc.c_str(), [&](float w) {
         static char code[40] = {};
@@ -927,7 +921,7 @@ void page_friends() {
         page_nav_item();
         // under the code, in the value's column (the next line would start at the page's left edge)
         ImGui::SetCursorScreenPos(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + ImGui::GetStyle().ItemSpacing.y));
-        if (theme_button(tr("online.friends.send"), ImVec2(w, 0)) && code[0] && !g_friend_action.busy) {
+        if (theme_button(tr("online.friends.send"), ImVec2(w, 0)) && code[0] && !friend_action_busy()) {
             const std::string c = code;
             friend_action([c](std::string& m) { return nxo::send_friend_request(c, m); }, "online.friends.sent");
             code[0] = 0;
@@ -1055,8 +1049,7 @@ void rustendo_server_rows() {
     });
 }
 
-// Network mode: Local Only (no online server) or Rustendo (account, friends, server status).
-// Local Play peer visits (docs/LOCAL_PLAY.md) follow their own switch in all of them.
+// Network mode (settings_catalog.cpp online_page); the Friends view and the fix-link page in its place while open.
 void page_online() {
     const std::string mode = config_get("online.mode", "rustendo");
     const bool rustendo = mode != "local";  // a former "nextendo" too (rustendo_client.cpp mode())
@@ -1066,550 +1059,321 @@ void page_online() {
 #if !defined(__ANDROID__)
     if (g_fix_link_view) return page_fix_link();
 #endif
-    section("tab.online");
-    row("online.mode", tr("online.mode.desc"), [&](float w) {
-        [[maybe_unused]] const float x = ImGui::GetCursorPosX();  // the control column, on the right
-        const Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
-        g_row_key = "online.mode";  // as combo(), showing a former "nextendo" as Rustendo
-        combo_control(rustendo ? "rustendo" : "local", modes, w, [](const std::string& v) { store("online.mode", v); });
+    draw_settings(SettingsPage::Online, [&](const Setting& s) {
+        const std::string name = s.key;
+        if (name == "mode") {
+            row(s.label, s.desc, [&](float w) {
+                [[maybe_unused]] const float x = ImGui::GetCursorPosX();  // the control column, on the right
+                const Choices modes = {{"rustendo", tr("online.mode.rustendo")}, {"local", tr("online.mode.local")}};
+                g_row_key = "online.mode";  // as combo(), showing a former "nextendo" as Rustendo
+                combo_control(rustendo ? "rustendo" : "local", modes, w, [](const std::string& v) { store("online.mode", v); });
 #if !defined(__ANDROID__)
-        // A save linked on another network (Rustendo, Pretendo, a console) refuses to load here: the red button,
-        // under the dropdown in any mode, opens the page that explains the fix and runs it (save_unlink.h).
-        ImGui::SetCursorPosX(x);
-        if (red_button(tr("online.fix_link"), w)) g_fix_link_view = true;
-        page_nav_item();
+                // A save linked on another network (Rustendo, Pretendo, a console) refuses to load here: the red button,
+                // under the dropdown in any mode, opens the page that explains the fix and runs it (save_unlink.h).
+                ImGui::SetCursorPosX(x);
+                if (red_button(tr("online.fix_link"), w)) g_fix_link_view = true;
+                page_nav_item();
 #endif
-    });
-    row("online.show_ping", tr("online.show_ping.desc"), [&](float w) { toggle("online.show_ping", false, w); });
-    if (rustendo) {
-        section("online.section.rustendo");
-        if (!nxo::version_ok_for_online()) {
-            ImGui::TextWrapped("%s", tr("online.rustendo.need_303"));
-        } else if (acc.signed_in) {
-            std::string desc = trf("online.rustendo.signed_in", acc.username);
-            if (!acc.friend_code.empty()) desc += "\n" + trf("online.rustendo.friend_code", acc.friend_code);
-            // the game's only sign is a generic error
-            desc += std::string("\n") + tr("online.rustendo.requirements");
-            if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();  // e.g. a refused game token
-            if (!::nx::rustendo::cloud_error().empty()) desc += "\n" + ::nx::rustendo::cloud_error();
-            row("online.rustendo.account", desc.c_str(), [&](float w) {
-                if (theme_button(tr("online.rustendo.sign_out"), ImVec2(w, 0))) nxo::sign_out();
-                page_nav_item();
             });
-            const nxo::FriendLists lists = nxo::friend_lists_cached();
-            int online = 0;
-            for (const auto& f : lists.friends) online += f.status != 0;
-            std::string fdesc = trf("online.friends.desc", std::to_string(online));
-            if (!lists.incoming.empty()) fdesc += "\n" + trf("online.friends.desc.requests", std::to_string(lists.incoming.size()));
-            row("online.friends", fdesc.c_str(), [&](float w) {
-                if (theme_button(tr("online.friends.open"), ImVec2(w, 0))) g_friends_view = true;
-                page_nav_item();
-            });
-        } else {
-            std::string desc = tr("online.rustendo.requirements");
-            if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();
-            row("online.rustendo.account", desc.c_str(), [&](float w) {
-                const bool busy = nxo::sign_in_busy();
-                if (theme_button(tr(busy ? "online.rustendo.signing_in" : "online.rustendo.sign_in"), ImVec2(w, 0)) &&
-                    !busy)
-                    nxo::sign_in_start();
-                page_nav_item();
-            });
-            rustendo_server_rows();
-        }
-        if (const std::string code = online_last_error(); !code.empty()) {
-            const OnlineProblem p = online_problem(code);
-            ImGui::TextWrapped("%s", trf("online.error.last", code).c_str());
-            ImGui::TextWrapped("%s", tr(p == OnlineProblem::Login  ? "online.error.login.rustendo"
-                                        : p == OnlineProblem::Peer ? "online.error.peer"
-                                                                   : "online.error.other"));
-        }
-        row("online.auto_open", "online.auto_open.desc", [&](float w) { toggle("online.auto_open", false, w); });
-        const std::string sdesc = status_text();
-        row("online.server", sdesc.c_str(), [&](float w) {
-            if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"), ImVec2(w, 0)))
-                status_check_start();
-            page_nav_item();
-        });
-    }
-    section("online.section.local");
-    const bool busy = ldn_enabled();  // held until the session ends (hle_ldn.cpp): no switch to touch
-    row("online.enabled", tr(busy ? "online.enabled.busy" : "online.enabled.desc"), [&](float w) {
-        if (busy) ImGui::TextDisabled("%s", tr("common.on"));
-        else toggle("online.enabled", false, w);
-    });
-    if (config_get("online.enabled", "0") != "1") return;
-    static bool checked = false;
-    static std::string address;
-    if (!checked) {  // once per session, as soon as it is on
-        checked = true;
-        address = ip_text(local_address());
-        address_check_start(config_get("online.join"));
-    }
-    const LinkStatus s = link_status();
-    {
-        static bool shown = false;
-        row("online.address", tr("online.address.desc"), [&](float w) {
-            ImGui::TextUnformatted(shown ? address.c_str() : "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2");
-            const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
-            if (theme_button(tr(shown ? "online.hide" : "online.show"), ImVec2(half, 0))) shown = !shown;
-            page_nav_item();
-            ImGui::SameLine();
-            if (theme_button(tr("online.copy"), ImVec2(half, 0))) {
-                ImGui::SetClipboardText(address.c_str());
-                toast(tr("online.copied"));
+        } else if (name == "rustendo") {
+            if (!nxo::version_ok_for_online()) {
+                ImGui::TextWrapped("%s", tr("online.rustendo.need_303"));
+            } else if (acc.signed_in) {
+                std::string desc = trf("online.rustendo.signed_in", acc.username);
+                if (!acc.friend_code.empty()) desc += "\n" + trf("online.rustendo.friend_code", acc.friend_code);
+                // the game's only sign is a generic error
+                desc += std::string("\n") + tr("online.rustendo.requirements");
+                if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();  // e.g. a refused game token
+                if (!::nx::rustendo::cloud_error().empty()) desc += "\n" + ::nx::rustendo::cloud_error();
+                row("online.rustendo.account", desc.c_str(), [&](float w) {
+                    if (theme_button(tr("online.rustendo.sign_out"), ImVec2(w, 0))) nxo::sign_out();
+                    page_nav_item();
+                });
+                const nxo::FriendLists lists = nxo::friend_lists_cached();
+                int online = 0;
+                for (const auto& f : lists.friends) online += f.status != 0;
+                std::string fdesc = trf("online.friends.desc", std::to_string(online));
+                if (!lists.incoming.empty()) fdesc += "\n" + trf("online.friends.desc.requests", std::to_string(lists.incoming.size()));
+                row("online.friends", fdesc.c_str(), [&](float w) {
+                    if (theme_button(tr("online.friends.open"), ImVec2(w, 0))) g_friends_view = true;
+                    page_nav_item();
+                });
+            } else {
+                std::string desc = tr("online.rustendo.requirements");
+                if (!nxo::last_error().empty()) desc += "\n" + nxo::last_error();
+                row("online.rustendo.account", desc.c_str(), [&](float w) {
+                    const bool busy = nxo::sign_in_busy();
+                    if (theme_button(tr(busy ? "online.rustendo.signing_in" : "online.rustendo.sign_in"), ImVec2(w, 0)) &&
+                        !busy)
+                        nxo::sign_in_start();
+                    page_nav_item();
+                });
+                rustendo_server_rows();
             }
-            page_nav_item();
-        });
-    }
-    const AddressResult a = address_check_result();
-    std::string join_text = tr("online.join.desc");
-    switch (a.check) {
-    case AddressCheck::Running: join_text = tr("online.join.running"); break;
-    case AddressCheck::Bad: join_text = tr("online.join.bad"); break;
-    case AddressCheck::NoAnswer: join_text = tr("online.join.no_answer"); break;
-    case AddressCheck::Found: join_text = trf("online.join.found", a.island); break;
-    case AddressCheck::Idle: break;
-    }
-    row("online.join", join_text.c_str(), [&](float w) {
-        static char join[128] = {};
-        static bool loaded = false;
-        if (!loaded) {
-            loaded = true;
-            std::snprintf(join, sizeof join, "%s", config_get("online.join").c_str());
-        }
-        ImGui::SetNextItemWidth(w);
-        ImGuiContext& ctx = *ImGui::GetCurrentContext();
-        if (ctx.NavActivateId == ImGui::GetID("##online_join") && ctx.NavInputSource == ImGuiInputSource_Gamepad)
-            ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
-        if (ImGui::InputText("##online_join", join, sizeof join)) store("online.join", join);
-        page_nav_item();
-        if (ImGui::IsItemDeactivatedAfterEdit()) address_check_start(join);
-        if (join[0]) {
-            if (theme_button(tr("online.join.test"), ImVec2(w, 0))) address_check_start(join);
-            page_nav_item();
+            if (const std::string code = online_last_error(); !code.empty()) {
+                const OnlineProblem p = online_problem(code);
+                ImGui::TextWrapped("%s", trf("online.error.last", code).c_str());
+                ImGui::TextWrapped("%s", tr(p == OnlineProblem::Login  ? "online.error.login.rustendo"
+                                            : p == OnlineProblem::Peer ? "online.error.peer"
+                                                                       : "online.error.other"));
+            }
+        } else if (name == "server_status") {
+            const std::string sdesc = status_text();
+            row(s.label, sdesc.c_str(), [&](float w) {
+                if (theme_button(tr(g_status.running ? "online.server.checking_button" : "online.server.check"), ImVec2(w, 0)))
+                    status_check_start();
+                page_nav_item();
+            });
+        } else if (name == "local_enabled") {
+            const bool busy = ldn_enabled();  // held until the session ends (hle_ldn.cpp): no switch to touch
+            row(s.label, busy ? "online.enabled.busy" : s.desc, [&](float w) {
+                if (busy) ImGui::TextDisabled("%s", tr("common.on"));
+                else toggle("online.enabled", false, w);
+            });
+        } else if (name == "local") {
+            static bool checked = false;
+            static std::string address;
+            if (!checked) {  // once per session, as soon as it is on
+                checked = true;
+                address = ip_text(local_address());
+                address_check_start(config_get("online.join"));
+            }
+            const LinkStatus s = link_status();
+            {
+                static bool shown = false;
+                row("online.address", tr("online.address.desc"), [&](float w) {
+                    ImGui::TextUnformatted(shown ? address.c_str() : "\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2\xe2\x80\xa2");
+                    const float half = (w - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+                    if (theme_button(tr(shown ? "online.hide" : "online.show"), ImVec2(half, 0))) shown = !shown;
+                    page_nav_item();
+                    ImGui::SameLine();
+                    if (theme_button(tr("online.copy"), ImVec2(half, 0))) {
+                        ImGui::SetClipboardText(address.c_str());
+                        toast(tr("online.copied"));
+                    }
+                    page_nav_item();
+                });
+            }
+            const AddressResult a = address_check_result();
+            std::string join_text = tr("online.join.desc");
+            switch (a.check) {
+            case AddressCheck::Running: join_text = tr("online.join.running"); break;
+            case AddressCheck::Bad: join_text = tr("online.join.bad"); break;
+            case AddressCheck::NoAnswer: join_text = tr("online.join.no_answer"); break;
+            case AddressCheck::Found: join_text = trf("online.join.found", a.island); break;
+            case AddressCheck::Idle: break;
+            }
+            row("online.join", join_text.c_str(), [&](float w) {
+                static char join[128] = {};
+                static bool loaded = false;
+                if (!loaded) {
+                    loaded = true;
+                    std::snprintf(join, sizeof join, "%s", config_get("online.join").c_str());
+                }
+                ImGui::SetNextItemWidth(w);
+                ImGuiContext& ctx = *ImGui::GetCurrentContext();
+                if (ctx.NavActivateId == ImGui::GetID("##online_join") && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+                    ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+                if (ImGui::InputText("##online_join", join, sizeof join)) store("online.join", join);
+                page_nav_item();
+                if (ImGui::IsItemDeactivatedAfterEdit()) address_check_start(join);
+                if (join[0]) {
+                    if (theme_button(tr("online.join.test"), ImVec2(w, 0))) address_check_start(join);
+                    page_nav_item();
+                }
+            });
+            if (s.players > 0) ImGui::TextUnformatted(trf("online.players", std::to_string(s.players)).c_str());
         }
     });
-    if (s.players > 0) ImGui::TextUnformatted(trf("online.players", std::to_string(s.players)).c_str());
 }
 
 void page_video() {
-    // Essential settings stay visible. The Advanced toggle (session-only) reveals fine-tuning rows below.
-    section("video.section.screen");
-#if !defined(__ANDROID__)  // a phone's game is always the whole screen
-    row("video.display", nullptr, [&](float w) {
-        combo("video.fullscreen", "0", {{"0", tr("video.display.windowed")}, {"1", tr("video.display.fullscreen")}}, w);
-    });
-    if (config_get("video.fullscreen", "0") != "1")
-        row("video.window_size", nullptr, [&](float w) {
-            combo("video.window", "auto",
-                  {{"auto", tr("common.auto")}, {"1280x720", "1280 × 720"}, {"1600x900", "1600 × 900"},
-                   {"1920x1080", "1920 × 1080"}, {"2560x1440", "2560 × 1440"}, {"3840x2160", "3840 × 2160"}},
-                  w);
-        });
+    draw_settings(SettingsPage::Video, [](const Setting& s) {
+        const std::string name = s.key;
+        if (name == "picture_now") {
+            {   // What the two above give now: the 3D picture's rows and shape.
+                const float s = nvn::uw_resolution(), k = nvn::uw_factor();
+                const int rows = int(std::lround(s * (config_is_handheld() ? 720.0f : 1080.0f) * std::max(1.0f, 1.0f / k)));
+                char now[160];
+                std::snprintf(now, sizeof now, tr("video.picture.now"), int(std::lround(rows * 16.0f / 9.0f * k)), rows,
+                              double(16.0f / 9.0f * k));
+                // And the size it is shown at: the screen's rows that hold the picture's shape (bars elsewhere).
+                uint32_t sw = 0, sh = 0;
+                plat::screen_size(sw, sh);
+                char shown[200] = {};
+                if (sw && sh) {
+                    const double aspect = 16.0 / 9.0 * k;
+                    const int out_h = int(std::min(double(sh), double(sw) / aspect) + 0.5), out_w = int(out_h * aspect + 0.5);
+                    if (std::abs(out_h - rows) <= 2)
+                        std::snprintf(shown, sizeof shown, tr("video.picture.screen_size"), out_w, out_h);
+                    else if (out_h < rows)
+                        std::snprintf(shown, sizeof shown, tr("video.picture.downscaled"), out_w, out_h);
+                    else {
+                        const bool fsr = config_get("video.upscaler", plat::kDefaultUpscaler) == "fsr";
+                        std::snprintf(shown, sizeof shown, tr("video.picture.upscaled"), out_w, out_h,
+                                      tr(fsr ? "video.upscaler.fsr" : "video.upscaler.linear"));
+                    }
+                }
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35f, 0.55f, 0.35f, 1));
+                ImGui::TextWrapped("%s", now);
+                if (shown[0]) ImGui::TextWrapped("%s", shown);
+                ImGui::PopStyleColor();
+                ImGui::Dummy(ImVec2(0, 4 * g_scale));
+            }
+        } else if (name == "aa") {
+            const std::string method = aa_method(get_setting);
+#if defined(_WIN32)
+            const bool nvidia = nvn::gpu_is_nvidia();
+#else
+            const bool nvidia = false;
 #endif
-    row("video.vsync", "video.vsync.desc", [&](float w) { toggle("video.vsync", true, w); });
-
-    section("video.section.picture");
-    // The screen's own first: the picture drawn at the window's rows and in its shape.
-    Choices resolutions = {{"window", tr("video.resolution.window")}, {"native", console("video.resolution.native")}};
+            row(s.label, s.desc, [&](float w) {
+                // DLSS and FSR are read live; the restart note follows FXAA's and SMAA's video.antialiasing
+                choice("video.antialiasing", method, aa_methods(method, nvidia), w, [](const std::string& m) {
+                    for (const auto& [k, v] : aa_changes(m, get_setting)) store(k, v);
+                });
+            });
+        }
 #if defined(__ANDROID__)
-    resolutions.insert(resolutions.begin(), {"auto", tr("video.resolution.auto")});
-#endif
-    // Below 540 for weak phones and integrated GPUs: blurrier, but the 3D scene's cost falls with the rows.
-    for (const char* r : {"360", "432", "480", "540", "720", "900", "1080", "1440"})
-        resolutions.push_back({r, std::string(r) + "p"});
-    resolutions.push_back({"2160", "2160p (4K)"});
-    row("video.resolution", "video.resolution.desc", [&](float w) {
-        combo("video.resolution", plat::kDefaultResolution, resolutions, w);
-    });
-    row("video.aspect", "video.aspect.desc", [&](float w) {
-        combo("video.aspect", plat::kDefaultAspect,
-              {{"auto", tr("video.aspect.screen")}, {"16:9", console("video.aspect.original")}, {"16:10", "16:10"},
-               {"4:3", "4:3"}, {"21:9", "21:9"}, {"32:9", "32:9"}, {"20:9", trf("video.aspect.phone", "20:9")},
-               {"19.5:9", trf("video.aspect.phone", "19.5:9")}},
-              w);
-    });
-    {   // What the two above give now: the 3D picture's rows and shape.
-        const float s = nvn::uw_resolution(), k = nvn::uw_factor();
-        const int rows = int(std::lround(s * (config_is_handheld() ? 720.0f : 1080.0f) * std::max(1.0f, 1.0f / k)));
-        char now[160];
-        std::snprintf(now, sizeof now, tr("video.picture.now"), int(std::lround(rows * 16.0f / 9.0f * k)), rows,
-                      double(16.0f / 9.0f * k));
-        // And the size it is shown at: the screen's rows that hold the picture's shape (bars elsewhere).
-        uint32_t sw = 0, sh = 0;
-        plat::screen_size(sw, sh);
-        char shown[200] = {};
-        if (sw && sh) {
-            const double aspect = 16.0 / 9.0 * k;
-            const int out_h = int(std::min(double(sh), double(sw) / aspect) + 0.5), out_w = int(out_h * aspect + 0.5);
-            if (std::abs(out_h - rows) <= 2)
-                std::snprintf(shown, sizeof shown, tr("video.picture.screen_size"), out_w, out_h);
-            else if (out_h < rows)
-                std::snprintf(shown, sizeof shown, tr("video.picture.downscaled"), out_w, out_h);
-            else {
-                const bool fsr = config_get("video.upscaler", plat::kDefaultUpscaler) == "fsr";
-                std::snprintf(shown, sizeof shown, tr("video.picture.upscaled"), out_w, out_h,
-                              tr(fsr ? "video.upscaler.fsr" : "video.upscaler.linear"));
+        else if (name == "gpu_driver_import") {
+            // A custom driver without moving files by hand: picked here, copied into drivers/ and chosen.
+            static uint32_t s_driver_pick = 0;  // the request (plat::pick_result)
+            row("video.gpu_driver.import", "video.gpu_driver.import.desc", [&](float w) {
+                ImGui::BeginDisabled(s_driver_pick != 0);
+                if (theme_button(tr("video.gpu_driver.import.button"), ImVec2(w, 0))) s_driver_pick = plat::import_gpu_driver();
+                ImGui::EndDisabled();
+                page_nav_item();
+            });
+            if (std::string answer; s_driver_pick && plat::pick_result(s_driver_pick, answer)) {
+                s_driver_pick = 0;
+                if (answer.rfind("ok:", 0) == 0) {
+                    store("video.gpu_driver", "custom");  // saved by store()
+                    toast(trf("video.gpu_driver.import.ok", answer.substr(3)));
+                } else if (answer.rfind("error:", 0) == 0) {
+                    toast(trf("video.gpu_driver.import.failed", answer.substr(6)));
+                }
             }
         }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.35f, 0.55f, 0.35f, 1));
-        ImGui::TextWrapped("%s", now);
-        if (shown[0]) ImGui::TextWrapped("%s", shown);
-        ImGui::PopStyleColor();
-        ImGui::Dummy(ImVec2(0, 4 * g_scale));
-    }
-    row("video.mode", nullptr, [&](float w) {
-        combo("video.mode", "docked", {{"docked", console("video.render.docked")}, {"handheld", tr("video.render.handheld")}}, w);
-    });
-
-    section("video.section.performance");
-    row("video.preset", "video.preset.desc", [&](float w) {
-        combo("video.preset", "custom",
-              {{"custom", tr("video.preset.custom")}, {"quality", tr("video.preset.quality")},
-               {"balanced", tr("video.preset.balanced")}, {"low", tr("video.preset.low")}},
-              w);
-    });
-    row("video.framerate", "video.framerate.desc", [&](float w) {
-        // No choice yet: 30, as config.cpp applies.
-        combo("video.frame_rate", "30",
-              {{"30", console("video.framerate.30")}, {"60", tr("video.framerate.60")}}, w);
-    });
-    // Anti-aliasing method stays essential; its quality knobs live under Advanced.
-    const std::string temporal = config_get("video.temporal", "off"), aa = config_get("video.antialiasing", "off");
-#if defined(_WIN32)
-    const bool nvidia = nvn::gpu_is_nvidia();
-    const std::string method = temporal != "off" ? temporal : aa == "fxaa" || aa == "smaa" ? aa : "off";
-#else
-    const bool nvidia = false;
-    const std::string method = aa == "fxaa" || aa == "smaa" ? aa : "off";
 #endif
-    row("video.aa", "video.aa.desc", [&](float w) {
-        Choices methods;
-#if defined(_WIN32)
-        if (nvidia || method == "dlaa") methods.push_back({"dlaa", tr("video.aa.dlss")});
-        methods.push_back({"fsr", tr("video.aa.fsr")});
-#endif
-        methods.push_back({"smaa", tr("video.aa.smaa")});
-        methods.push_back({"fxaa", tr("video.aa.fxaa")});
-        methods.push_back({"off", console("video.aa.off")});
-        // DLSS and FSR are read live; the restart note follows FXAA's and SMAA's video.antialiasing
-        choice("video.antialiasing", method, methods, w, [&](const std::string& m) {
-            const bool temporal_m = m == "dlaa" || m == "fsr";
-            store("video.temporal", temporal_m ? m : "off");
-            if (m == "fxaa" || m == "smaa") store("video.antialiasing", m);
-            else if (aa == "fxaa" || aa == "smaa") store("video.antialiasing", "off");  // supersampling kept otherwise
-            if (!temporal_m && config_get("video.frame_gen", "off") == "fsr") store("video.frame_gen", "off");
-        });
     });
-    // Built-in (nvn_framegen.cpp) always; lsfg-vk when it is installed (or already chosen).
-    bool lsfg = lsfg_available();
-    const char* fg_default = "off";  // nvn_framegen.cpp
-    std::string fg = config_get("video.frame_gen", fg_default);
-    Choices fg_choices = {{"off", console("video.framegen.off")}, {"builtin", tr("video.framegen.builtin")}};
-    if (lsfg || fg == "lsfg") fg_choices.push_back({"lsfg", tr("video.framegen.lsfg")});
-#if defined(_WIN32)
-    // AMD FSR 3 (nvn_temporal.cpp): needs DLSS or FSR anti-aliasing (their depth and motion vectors).
-    const bool temporal_on = config_get("video.temporal", "off") != "off";
-    if (temporal_on || fg == "fsr") fg_choices.push_back({"fsr", tr("video.framegen.fsr")});
-    const bool fsr3 = true;
-#else
-    const bool temporal_on = false, fsr3 = false;  // builtin.only offers FSR 3: not here
-#endif
-    const char* fg_desc = fg == "lsfg"  ? (lsfg ? "video.framegen.desc" : "video.framegen.missing")
-                          : fg == "fsr" ? (temporal_on ? "video.framegen.fsr.desc" : "video.framegen.fsr.needs")
-                                        : temporal_on || !fsr3 ? "video.framegen.builtin.desc" : "video.framegen.builtin.only";
-    row("video.framegen", fg_desc, [&](float w) { combo("video.frame_gen", fg_default, fg_choices, w); });
-
-    section("video.section.advanced");
-    static bool show_advanced = false;
-    row("video.advanced", "video.advanced.desc", [&](float w) { draw_toggle_pill(show_advanced, w); });
-    if (!show_advanced) return;
-
-    // Upscaling quality, supersampling, HDR, filtering, legacy FSR 1, GPU / shaders — tweak only if needed.
-    section("video.section.aa");
-    if (method != "fxaa" && method != "smaa")
-        row("video.supersample", "video.supersample.desc", [&](float w) {
-            combo("video.antialiasing", "off",
-                  {{"off", tr("video.supersample.native")}, {"ssaa15", tr("video.supersample.15")}, {"ssaa2", tr("video.supersample.2")}}, w);
-        });
-    if (method == "dlaa" || method == "fsr") {
-        row("video.upscale", "video.upscale.desc", [&](float w) {
-            combo("video.upscale", "native",
-                  {{"native", tr(method == "dlaa" ? "video.upscale.dlaa" : "video.upscale.native")},
-                   {"quality", tr("video.upscale.quality")}, {"balanced", tr("video.upscale.balanced")},
-                   {"performance", tr("video.upscale.performance")}, {"ultra", tr("video.upscale.ultra")}},
-                  w);
-        });
-        if (method == "dlaa")  // nvn_temporal_dlss.cpp
-            row("video.dlss_model", "video.dlss_model.desc", [&](float w) {
-                combo("video.dlss_model", "4.5", {{"4.5", tr("video.dlss_model.45")}, {"4", tr("video.dlss_model.4")}}, w);
-            });
-        if (method == "fsr")
-            row("video.fsr_version", nullptr, [&](float w) {
-                combo("video.fsr_version", "auto", {{"auto", tr("video.fsr_version.auto")}, {"3", tr("video.fsr_version.3")}}, w);
-            });
-        // FSR's own RCAS, or ours after DLSS (nvn_temporal.cpp)
-        row("video.sharpness", nullptr, [&](float w) { slider("video.temporal_sharpness_pct", 0, 100, 60, "%d%%", w); });
-    }
-    row("video.hdr", "video.hdr.desc", [&](float w) {
-        combo("video.hdr", "off", {{"off", tr("video.hdr.off")}, {"scrgb", "scRGB"}, {"hdr10", "HDR10"}}, w);
-    });
-    if (config_get("video.hdr", "off") != "off") {  // read live by the present pass (nvn_present.cpp)
-        row("video.hdr_tonemap", "video.hdr_tonemap.desc", [&](float w) {
-            combo("video.hdr_tonemap", "hdr", {{"hdr", tr("video.hdr_tonemap.hdr")}, {"renodrt", tr("video.hdr_tonemap.renodrt")}, {"vanilla", tr("video.hdr_tonemap.vanilla")}}, w);
-        });
-        row("video.hdr_peak", "video.hdr_peak.desc", [&](float w) { slider("video.hdr_peak_nits", 400, 4000, 1000, "%d nits", w); });
-        row("video.hdr_game", "video.hdr_game.desc", [&](float w) { slider("video.hdr_game_nits", 80, 500, 203, "%d nits", w); });
-        row("video.hdr_ui", "video.hdr_ui.desc", [&](float w) { slider("video.hdr_ui_nits", 80, 500, 203, "%d nits", w); });
-        row("video.hdr_gamma", "video.hdr_gamma.desc", [&](float w) {
-            combo("video.hdr_gamma", "2.2", {{"2.2", "2.2"}, {"srgb", "sRGB"}}, w);
-        });
-    }
-    row("video.aniso", "video.aniso.desc", [&](float w) {
-        combo("video.anisotropy", "game",
-              {{"game", console("video.aniso.game")}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}}, w);
-    });
-    // Read live: low draws the shadow maps at half size (nvn_ultrawide.cpp), off skips them (nvn_draw.cpp).
-    row("video.shadows", "video.shadows.desc", [&](float w) {
-        combo("video.shadows", "on",
-              {{"on", console("common.on")}, {"low", tr("video.shadows.low")}, {"off", tr("common.off")}}, w);
-    });
-
-    // FSR 1: a spatial upscale of the finished picture to a window larger than it (what DLSS and FSR do better).
-    section("video.section.legacy");
-    row("video.upscaler", "video.upscaler.desc", [&](float w) {
-        combo("video.upscaler", plat::kDefaultUpscaler, {{"linear", tr("video.upscaler.linear")}, {"fsr", tr("video.upscaler.fsr")}}, w);
-    });
-    if (config_get("video.upscaler", plat::kDefaultUpscaler) == "fsr")
-        row("video.fsr1_sharpness", nullptr, [&](float w) { slider("video.fsr_sharpness_pct", 0, 100, 80, "%d%%", w); });
-
-#if !defined(__ANDROID__)  // one GPU in a phone
-    row("video.gpu", nullptr, [&](float w) {
-        combo("video.gpu", "auto",
-              {{"auto", tr("common.auto")}, {"discrete", tr("video.gpu.discrete")}, {"integrated", tr("video.gpu.integrated")}}, w);
-    });
-#endif
-    row("video.shaders", "video.shaders.desc", [&](float w) { toggle("video.shader_prepare", true, w); });
-#if defined(__ANDROID__)
-    row("video.async_shaders", "video.async_shaders.desc", [&](float w) { toggle("video.async_shaders", true, w); });
-#else
-    row("video.async_shaders", "video.async_shaders.desc", [&](float w) { toggle("video.async_shaders", false, w); });
-#endif
-#if defined(__ANDROID__)
-    // Read live (thermal.cpp): no restart.
-    row("video.thermal", "video.thermal.desc", [&](float w) {
-        combo("video.thermal", "balanced",
-              {{"performance", tr("video.thermal.performance")}, {"balanced", tr("video.thermal.balanced")},
-               {"cool", tr("video.thermal.cool")}},
-              w);
-    });
-    row("video.root_clocks", "video.root_clocks.desc", [&](float w) { toggle("video.root_clocks", false, w); });
-    // Read when Vulkan is loaded (platform_android.cpp load_vulkan): a restart.
-    row("video.gpu_driver", "video.gpu_driver.desc", [&](float w) {
-        combo("video.gpu_driver", "auto",
-              {{"auto", tr("common.auto")}, {"turnip", tr("video.gpu_driver.turnip")},
-               {"system", tr("video.gpu_driver.system")}, {"custom", tr("video.gpu_driver.custom")}},
-              w);
-    });
-    // A custom driver without moving files by hand: picked here, copied into drivers/ and chosen.
-    static uint32_t s_driver_pick = 0;  // the request (plat::pick_result)
-    row("video.gpu_driver.import", "video.gpu_driver.import.desc", [&](float w) {
-        ImGui::BeginDisabled(s_driver_pick != 0);
-        if (theme_button(tr("video.gpu_driver.import.button"), ImVec2(w, 0))) s_driver_pick = plat::import_gpu_driver();
-        ImGui::EndDisabled();
-        page_nav_item();
-    });
-    if (std::string answer; s_driver_pick && plat::pick_result(s_driver_pick, answer)) {
-        s_driver_pick = 0;
-        if (answer.rfind("ok:", 0) == 0) {
-            store("video.gpu_driver", "custom");  // saved by store()
-            toast(trf("video.gpu_driver.import.ok", answer.substr(3)));
-        } else if (answer.rfind("error:", 0) == 0) {
-            toast(trf("video.gpu_driver.import.failed", answer.substr(6)));
-        }
-    }
-#endif
 }
 
 void page_audio() {
-    row("audio.volume", nullptr, [&](float w) { volume_slider("audio.mute", "audio.volume", w); });
-    row("audio.music", nullptr, [&](float w) { volume_slider("audio.mute_music", "audio.music_volume", w); });
-    row("audio.effects", nullptr, [&](float w) { volume_slider("audio.mute_effects", "audio.effects_volume", w); });
-    row("audio.dialog", "audio.dialog.desc",
-        [&](float w) { volume_slider("audio.mute_dialog", "audio.dialog_volume", w); });
-    row("audio.reverb", "audio.reverb.desc", [&](float w) { toggle("audio.reverb", true, w); });
-#if !defined(__ANDROID__)
-    row("audio.surround", "audio.surround.desc", [&](float w) { toggle("audio.surround", false, w); });
-#endif
-    row("audio.background", nullptr, [&](float w) { toggle("audio.mute_background", false, w); });
+    draw_settings(SettingsPage::Audio, [](const Setting&) {});
 }
 
-// Keyboard bindings: the action, its config key and its default key (SDL scancode name).
-struct Binding {
-    const char* action;  // i18n key
-    const char* key;     // input.key.<key>
-    const char* def;
-};
-const Binding kBindings[] = {
-    {"action.move", "move_up", "W"},      {"action.move", "move_down", "S"},   {"action.move", "move_left", "A"},
-    {"action.move", "move_right", "D"},   {"action.camera", "cam_up", "I"},    {"action.camera", "cam_down", "K"},
-    {"action.camera", "cam_left", "J"},   {"action.camera", "cam_right", "L"}, {"action.a", "a", "Space"},
-    {"action.b", "b", "Left Shift"},      {"action.x", "x", "X"},              {"action.y", "y", "F"},
-    {"action.l", "l", "Q"},               {"action.r", "r", "E"},              {"action.zl", "zl", "Z"},
-    {"action.zr", "zr", "C"},             {"action.plus", "plus", "Return"},   {"action.minus", "minus", "Escape"},
-    {"action.dpad", "dpad_up", "Up"},     {"action.dpad", "dpad_down", "Down"}, {"action.dpad", "dpad_left", "Left"},
-    {"action.dpad", "dpad_right", "Right"},
-    {"action.screenshot", "screenshot", "F12"},  // not a game button: ui.cpp (an HDR PNG with HDR on, nvn_screenshot.cpp)
-};
+using Binding = KeyBinding;
+constexpr const auto& kBindings = kKeyBindings;
 int g_capturing = -1;
 bool g_capturing_alt = false;  // the capture is for the action's second key (input.key2.<key>)
-constexpr int kAltKeys = 22;   // the game buttons: the screenshot key has one only
-
-// The direction a binding's key points, in quarter turns clockwise from up (kIconArrow's); -1 for none.
-int arrow_turns(const char* key) {
-    if (std::strstr(key, "_up")) return 0;
-    if (std::strstr(key, "_right")) return 1;
-    if (std::strstr(key, "_down")) return 2;
-    if (std::strstr(key, "_left")) return 3;
-    return -1;
-}
+constexpr int kAltKeys = kAltKeyBindings;
 
 void page_controls() {
-    std::string name = plat::controller_name();
-    row("controls.device", nullptr, [&](float w) {
-        // A value: right-aligned on the row, with all the room the row's name leaves (nothing else is in it), "…" if
-        // longer still.
-        ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float left = ImGui::GetCurrentWindow()->ContentRegionRect.Min.x +
-                           f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, tr("controls.device")).x + 24.0f * g_scale;
-        const float room = std::max(w, p.x + w - left - 22.0f * g_scale);  // hz_value keeps a chevron's room beside it
-        const std::string full = name.empty() ? tr("controls.none") : name;
-        const std::string shown = fit_value(full, room);
-        const float h = ImGui::GetFrameHeight();
-        value_text(ImVec2(p.x + w - room, p.y), room, h, shown, kHzText, false);
-        ImGui::Dummy(ImVec2(w, h));
-        if (shown != full && ImGui::IsItemHovered()) page_tooltip(full.c_str());
-    });
-    row("controls.layout", nullptr, [&](float w) {
-        combo("input.layout", "console",
-              {{"console", tr("controls.layout.console")}, {"xbox", tr("controls.layout.xbox")}}, w);
-    });
-    row("controls.glyphs", nullptr, [&](float w) {
-        combo("controls.glyphs", "auto",
-              {{"auto", tr("controls.glyphs.auto")}, {"switch", tr("controls.glyphs.switch")},
-               {"xbox", tr("controls.glyphs.xbox")}, {"playstation", tr("controls.glyphs.playstation")},
-               {"playstation5", tr("controls.glyphs.playstation5")},
-#if !defined(__ANDROID__)
-               {"keyboard", tr("controls.glyphs.keyboard")},
-#endif
-              },
-              w);
-    });
-    row("controls.rumble", nullptr, [&](float w) { toggle("input.rumble", true, w); });
-#if !defined(__ANDROID__)
-    row("controls.background", "controls.background.desc", [&](float w) { toggle("input.background", false, w); });
-    row("controls.hide_mouse", "controls.hide_mouse.desc", [&](float w) { toggle("input.hide_mouse", true, w); });
-#endif
-    row("controls.deadzone", nullptr, [&](float w) { slider("input.deadzone", 5, 50, 24, "%d%%", w); });
-    for (const char* stick : {"invert_l", "invert_r"})  // hle_hid.cpp: invert_sticks
-        row((std::string("controls.") + stick).c_str(), nullptr, [&](float w) {
-            combo(std::string("input.") + stick, "none",
-                  {{"none", tr("controls.invert.none")}, {"x", tr("controls.invert.x")},
-                   {"y", tr("controls.invert.y")}, {"xy", tr("controls.invert.xy")}},
-                  w);
-        });
-#if defined(__ANDROID__)
-    // A controller whose X and Y arrive swapped (platform_android_input.cpp: swap_xy).
-    row("controls.swap_xy", "controls.swap_xy.desc", [&](float w) { toggle("input.swap_xy", false, w); });
-    // Phones: the on-screen controls instead of keyboard keys.
-    row("controls.touch", "controls.touch.desc", [&](float w) { toggle("input.touch_controls", true, w); });
-    row("controls.touch_opacity", nullptr, [&](float w) { slider("input.touch_opacity", 10, 100, 60, "%d%%", w); });
-    row("controls.touch_size", nullptr, [&](float w) { slider("input.touch_size", 50, 150, 100, "%d%%", w); });
-    row("controls.touch_run", "controls.touch_run.desc", [&](float w) { toggle("input.touch_run", true, w); });
-    row("controls.touch_stick_hide", "controls.touch_stick_hide.desc",
-        [&](float w) { toggle("input.touch_stick_hide", false, w); });
-    if (plat::touch_group(0)) {
-        row("controls.touch_rstick", "controls.touch_rstick.desc", [&](float w) {
-            const ImVec2 d = ImGui::GetIO().DisplaySize;
-            toggle("input.touch_rstick", plat::touch_right_stick_default(d.y > 0 ? d.x / d.y : 16.0f / 9.0f), w);
-        });
-        row("controls.touch_screen", "controls.touch_screen.desc", [&](float w) { toggle("input.touch_screen", true, w); });
-        if (plat::touch_screen_enabled())
-            row("controls.touch_stick_small", "controls.touch_stick_small.desc",
-                [&](float w) { toggle("input.touch_stick_small", false, w); });
-        row("controls.touch_layout", "controls.touch_layout.desc", [&](float w) {
-            if (button(tr(g_touch_edit ? "controls.touch_layout.done" : "controls.touch_layout.edit"), w))
-                g_touch_edit = !g_touch_edit;
-        });
-        if (g_touch_edit) touch_layout_editor();
-    }
-#else
-    section("controls.keyboard");
-    // A capture in progress: the next key pressed (ui.cpp) becomes the binding; Escape cancels.
-    if (g_capturing >= 0) {
-        int sc = ui_take_captured_key();
-        const std::string prefix = g_capturing_alt ? "input.key2." : "input.key.";
-        if (sc == SDL_SCANCODE_ESCAPE) {
-            g_capturing = -1;
-        } else if (sc == SDL_SCANCODE_BACKSPACE && g_capturing_alt) {  // no second key
-            store(prefix + kBindings[g_capturing].key, "");
-            g_capturing = -1;
-        } else if (sc > 0) {
-            store(prefix + kBindings[g_capturing].key, SDL_GetScancodeName(SDL_Scancode(sc)));
-            g_capturing = -1;
-        }
-    }
-    ImGui::TextDisabled("%s", tr("controls.alt_key.desc"));
-    if (ImGui::BeginTable("keys", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        for (int k = 0; k < int(sizeof(kBindings) / sizeof(kBindings[0])); k++) {
-            const Binding& b = kBindings[k];
-            ImGui::PushID(k);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();  // centred on the key buttons beside it
-            ImGui::TextUnformatted(tr(b.action));
-            const float text_top = ImGui::GetItemRectMin().y;  // under the frame padding, not the row's top
-            if (const int turns = arrow_turns(b.key); turns >= 0) {
-                // A space after the name; as tall as the text's capitals and centred on them (Nunito: 0.517 and 0.483
-                // of the line from its top). The picture is 222 x 174 of its 256 px (turned, 174 x 222).
-                const float fs = ImGui::GetFontSize(), square = fs * 0.517f * 256.0f / 222.0f;
-                const float w = square * (turns % 2 ? 222.0f : 174.0f) / 256.0f;
-                ImGui::SameLine(0, ImGui::CalcTextSize(" ").x);
+    draw_settings(SettingsPage::Controls, [](const Setting& s) {
+        const std::string what = s.key;
+        if (what == "controller") {
+            std::string name = plat::controller_name();
+            row(s.label, nullptr, [&](float w) {
+                // A value: right-aligned on the row, with all the room the row's name leaves (nothing else is in it), "…" if
+                // longer still.
+                ImFont* f = g_fonts.large ? g_fonts.large : ImGui::GetFont();
                 const ImVec2 p = ImGui::GetCursorScreenPos();
-                ImGui::Dummy(ImVec2(w, fs));
-                hz_icon(ImGui::GetWindowDrawList(), kIconArrow, ImVec2(p.x + w * 0.5f, text_top + fs * 0.483f), square,
-                        ImGui::GetColorU32(ImGuiCol_Text), turns);
-            }
-            for (int alt = 0; alt < 2; alt++) {
-                ImGui::TableNextColumn();
-                if (alt && k >= kAltKeys) continue;
-                ImGui::PushID(alt);
-                std::string cur = alt ? config_get(std::string("input.key2.") + b.key, "")
-                                      : config_get(std::string("input.key.") + b.key, b.def);
-                cur = cur.empty() ? "-" : ui_key_label(cur);  // the key as the keyboard's layout names it
-                const bool capturing = g_capturing == k && g_capturing_alt == bool(alt);
-                std::string text = capturing ? std::string(tr(alt ? "controls.press_key_alt" : "controls.press_key")) : cur;
-                if (theme_button(text.c_str(), ImVec2(-1, 0))) {
-                    g_capturing = k;
-                    g_capturing_alt = alt;
-                    ui_begin_key_capture();
-                }
-                page_nav_item();
-                ImGui::PopID();
-            }
-            ImGui::PopID();
+                const float left = ImGui::GetCurrentWindow()->ContentRegionRect.Min.x +
+                                   f->CalcTextSizeA(f->FontSize, FLT_MAX, 0, tr("controls.device")).x + 24.0f * g_scale;
+                const float room = std::max(w, p.x + w - left - 22.0f * g_scale);  // hz_value keeps a chevron's room beside it
+                const std::string full = name.empty() ? tr("controls.none") : name;
+                const std::string shown = fit_value(full, room);
+                const float h = ImGui::GetFrameHeight();
+                value_text(ImVec2(p.x + w - room, p.y), room, h, shown, kHzText, false);
+                ImGui::Dummy(ImVec2(w, h));
+                if (shown != full && ImGui::IsItemHovered()) page_tooltip(full.c_str());
+            });
         }
-        ImGui::EndTable();
-    }
-    if (button(tr("controls.reset_keys"))) {
-        for (const Binding& b : kBindings) set_config(std::string("input.key.") + b.key, b.def);
-        for (int k = 0; k < kAltKeys; k++) set_config(std::string("input.key2.") + kBindings[k].key, "");
-        save_settings();
-        toast(tr("common.saved"));
-    }
+#if defined(__ANDROID__)
+        else if (what == "touch_layout") {
+            if (plat::touch_group(0)) {
+                row("controls.touch_rstick", "controls.touch_rstick.desc", [&](float w) {
+                    const ImVec2 d = ImGui::GetIO().DisplaySize;
+                    toggle("input.touch_rstick", plat::touch_right_stick_default(d.y > 0 ? d.x / d.y : 16.0f / 9.0f), w);
+                });
+                row("controls.touch_screen", "controls.touch_screen.desc", [&](float w) { toggle("input.touch_screen", true, w); });
+                if (plat::touch_screen_enabled())
+                    row("controls.touch_stick_small", "controls.touch_stick_small.desc",
+                        [&](float w) { toggle("input.touch_stick_small", false, w); });
+                row("controls.touch_layout", "controls.touch_layout.desc", [&](float w) {
+                    if (button(tr(g_touch_edit ? "controls.touch_layout.done" : "controls.touch_layout.edit"), w))
+                        g_touch_edit = !g_touch_edit;
+                });
+                if (g_touch_edit) touch_layout_editor();
+            }
+        }
+#else
+        else if (what == "keys") {
+            // A capture in progress: the next key pressed (ui.cpp) becomes the binding; Escape cancels.
+            if (g_capturing >= 0) {
+                int sc = ui_take_captured_key();
+                const std::string prefix = g_capturing_alt ? "input.key2." : "input.key.";
+                if (sc == SDL_SCANCODE_ESCAPE) {
+                    g_capturing = -1;
+                } else if (sc == SDL_SCANCODE_BACKSPACE && g_capturing_alt) {  // no second key
+                    store(prefix + kBindings[g_capturing].key, "");
+                    g_capturing = -1;
+                } else if (sc > 0) {
+                    store(prefix + kBindings[g_capturing].key, SDL_GetScancodeName(SDL_Scancode(sc)));
+                    g_capturing = -1;
+                }
+            }
+            ImGui::TextDisabled("%s", tr("controls.alt_key.desc"));
+            if (ImGui::BeginTable("keys", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                for (int k = 0; k < int(sizeof(kBindings) / sizeof(kBindings[0])); k++) {
+                    const Binding& b = kBindings[k];
+                    ImGui::PushID(k);
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::AlignTextToFramePadding();  // centred on the key buttons beside it
+                    ImGui::TextUnformatted(tr(b.action));
+                    const float text_top = ImGui::GetItemRectMin().y;  // under the frame padding, not the row's top
+                    if (const int turns = key_binding_turns(b.key); turns >= 0) {
+                        // A space after the name; as tall as the text's capitals and centred on them (Nunito: 0.517 and 0.483
+                        // of the line from its top). The picture is 222 x 174 of its 256 px (turned, 174 x 222).
+                        const float fs = ImGui::GetFontSize(), square = fs * 0.517f * 256.0f / 222.0f;
+                        const float w = square * (turns % 2 ? 222.0f : 174.0f) / 256.0f;
+                        ImGui::SameLine(0, ImGui::CalcTextSize(" ").x);
+                        const ImVec2 p = ImGui::GetCursorScreenPos();
+                        ImGui::Dummy(ImVec2(w, fs));
+                        hz_icon(ImGui::GetWindowDrawList(), kIconArrow, ImVec2(p.x + w * 0.5f, text_top + fs * 0.483f), square,
+                                ImGui::GetColorU32(ImGuiCol_Text), turns);
+                    }
+                    for (int alt = 0; alt < 2; alt++) {
+                        ImGui::TableNextColumn();
+                        if (alt && k >= kAltKeys) continue;
+                        ImGui::PushID(alt);
+                        std::string cur = alt ? config_get(std::string("input.key2.") + b.key, "")
+                                              : config_get(std::string("input.key.") + b.key, b.def);
+                        cur = cur.empty() ? "-" : ui_key_label(cur);  // the key as the keyboard's layout names it
+                        const bool capturing = g_capturing == k && g_capturing_alt == bool(alt);
+                        std::string text = capturing ? std::string(tr(alt ? "controls.press_key_alt" : "controls.press_key")) : cur;
+                        if (theme_button(text.c_str(), ImVec2(-1, 0))) {
+                            g_capturing = k;
+                            g_capturing_alt = alt;
+                            ui_begin_key_capture();
+                        }
+                        page_nav_item();
+                        ImGui::PopID();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+            if (button(tr("controls.reset_keys"))) {
+                for (const Binding& b : kBindings) set_config(std::string("input.key.") + b.key, b.def);
+                for (int k = 0; k < kAltKeys; k++) set_config(std::string("input.key2.") + kBindings[k].key, "");
+                save_settings();
+                toast(tr("common.saved"));
+            }
+        }
 #endif
+    });
 }
 
 // Saves: what is there, backups, import/export (saves.h). Folder answers come from the platform's picker.
@@ -1899,21 +1663,6 @@ void report_section() {
 
 // The project's Discord server (also launcher/pages.cpp)
 const char* const kDiscordUrl = "https://discord.gg/BfkxwynZBM";
-
-// The end of the Online page. Rich Presence talks to the Discord desktop app (discord_presence.cpp): phones have none.
-void presence_section() {
-#if !defined(__ANDROID__)
-    if (g_friends_view || g_fix_link_view) return;  // page_online showed a view of its own
-    section("tab.discord");
-    row("discord.presence", "discord.presence.desc", [&](float w) { toggle("discord.enabled", true, w); });
-    row("discord.join", "discord.join.desc", [&](float w) {
-        combo("discord.join", "private",
-              {{"private", tr("discord.join.private")}, {"invite", tr("discord.join.invite")},
-               {"public", tr("discord.join.public")}},
-              w);
-    });
-#endif
-}
 
 void page_about() {
     // The emblem, the name in the title font and the tagline under it.
@@ -2227,7 +1976,6 @@ bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
                 break;
             case kPageOnline:
                 page_online();
-                presence_section();
                 break;
             case kPageMods: page_mods(); break;
             default:

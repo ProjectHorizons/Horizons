@@ -23,6 +23,7 @@
 #include <tuple>
 #include <vector>
 
+#include "config.h"
 #include "nvn_frame_cap.h"
 #include "nvn_shaders.h"
 #include "nvn_slow_presents.h"
@@ -251,6 +252,11 @@ bool open_gpu() {
     p_vkGetPhysicalDeviceMemoryProperties(g_physical, &g_memory);
     g_integrated = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     g_nvidia = props.vendorID == 0x10de;
+    // For the launcher, which has no GPU device of its own: it offers DLSS when the game last ran on NVIDIA's.
+    if (const char* vendor = g_nvidia ? "nvidia" : "other"; config_get("video.gpu_vendor") != vendor) {
+        config_set("video.gpu_vendor", vendor);
+        config_save();
+    }
     // An integrated GPU shares the package's power budget with the CPU: ask the desktop for its performance profile
     // (NX_POWER_PROFILE=1: also with a discrete GPU; 0: never). frame_stats.cpp.
     if (g_integrated || (std::getenv("NX_POWER_PROFILE") && std::getenv("NX_POWER_PROFILE")[0] == '1'))

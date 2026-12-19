@@ -9,6 +9,7 @@
 namespace nx {
 
 struct OnlineHost {
+    bool session = false;   // in an online session at all: hosting, visiting, or on the way in or out
     bool hosting = false;   // the player's gate is open, by Dodo Code
     bool visiting = false;  // the player is on someone else's island
     int gate = 0, members = 0, max = 0;

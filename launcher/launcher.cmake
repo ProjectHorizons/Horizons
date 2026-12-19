@@ -24,8 +24,10 @@ add_executable(projecthorizons_launcher WIN32
     runtime/src/rustendo.cpp
     runtime/src/rustendo_http.cpp
     launcher/save_log_stub.cpp
+    runtime/src/bug_report.cpp  # Report a problem (Credits), of the game's runs from here
     runtime/src/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
+    runtime/src/ui/settings_catalog.cpp
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.rc>
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.manifest>
     ${NX_LAUNCHER_IMGUI}/imgui.cpp ${NX_LAUNCHER_IMGUI}/imgui_draw.cpp ${NX_LAUNCHER_IMGUI}/imgui_tables.cpp
@@ -76,7 +78,7 @@ endif()
 # NX_LAUNCHER_SOURCE_DIR: where tools/setup_acnh.py is when the launcher runs from its build folder.
 target_compile_definitions(projecthorizons_launcher PRIVATE NX_HAVE_SDL3 NX_LAUNCHER_UI NX_LAUNCHER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # Only on the files that show it, so a new commit recompiles those alone (CI's compiler cache, build.yml).
-set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/prepare_job.cpp APPEND PROPERTY
+set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/prepare_job.cpp runtime/src/bug_report.cpp APPEND PROPERTY
              COMPILE_DEFINITIONS NX_VERSION_STRING="${NX_LAUNCHER_DESCRIBE}")
 if(WIN32)
     # SDL3.dll next to the launcher, so it starts from a double click (as the game, CMakeLists.txt).

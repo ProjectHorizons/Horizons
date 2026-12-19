@@ -316,10 +316,12 @@ std::vector<ProfileInfo> list_profiles(const std::string& data_root) {
     std::vector<ProfileInfo> out;
     std::vector<std::string> ids;
     profile_ids(data_root, ids);
+    const std::string active = read_active_id(data_root);
     for (const std::string& id : ids) {
         ProfileInfo p;
         p.id = id;
-        fs::path save = copy_of(data_root, id);
+        // The island in play is device_save itself: its profile's copy is only as new as the last switch away from it
+        const fs::path save = id == active ? device_dir(data_root) : copy_of(data_root, id);
         p.has_save = flat_save(save, nullptr);
         if (p.has_save) {
             p.island_name = island_display_name(save);

@@ -1333,6 +1333,18 @@ void hz_dashes(ImDrawList* dl, ImVec2 p, float w, float scale) {
         dl->AddRectFilled(ImVec2(x, p.y - th * 0.5f), ImVec2(x + dash, p.y + th * 0.5f), kHzDash, th * 0.5f);
 }
 
+std::string hz_fit_value(std::string text, float room, const ThemeFonts& fonts) {
+    ImFont* f = fonts.large ? fonts.large : ImGui::GetFont();
+    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale * 0.94f;  // hz_value's
+    if (room <= 0 || f->CalcTextSizeA(fs, FLT_MAX, 0, text.c_str()).x <= room) return text;
+    while (!text.empty() && f->CalcTextSizeA(fs, FLT_MAX, 0, (text + "…").c_str()).x > room) {
+        text.pop_back();
+        while (!text.empty() && (uint8_t(text.back()) & 0xC0) == 0x80) text.pop_back();
+        if (!text.empty() && uint8_t(text.back()) >= 0xC0) text.pop_back();
+    }
+    return text + "…";
+}
+
 int hz_value(ImVec2 p, float width, float h, const char* text, ImU32 col, bool arrows, float scale, const ThemeFonts& fonts,
              float* used) {
     ImDrawList* dl = ImGui::GetWindowDrawList();

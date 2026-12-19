@@ -1007,9 +1007,13 @@ endif()
 # The settings screen (runtime/src/ui): Dear ImGui (NX_IMGUI_DIR, above). Without it the screen is a stub;
 # config.ini still works.
 if(EXISTS "${NX_IMGUI_DIR}/imgui.cpp")
-    target_sources(acnh PRIVATE runtime/src/ui/ui.cpp runtime/src/ui/settings.cpp runtime/src/ui/amiibo_importer.cpp
+    target_sources(acnh PRIVATE runtime/src/ui/ui.cpp runtime/src/ui/settings.cpp runtime/src/ui/settings_catalog.cpp
+        runtime/src/ui/amiibo_importer.cpp
         runtime/src/ui/i18n.cpp runtime/src/ui/theme.cpp runtime/src/ui/ui_cjk_font.cpp ${NX_IMGUI_DIR}/imgui.cpp ${NX_IMGUI_DIR}/imgui_draw.cpp ${NX_IMGUI_DIR}/imgui_tables.cpp
         ${NX_IMGUI_DIR}/imgui_widgets.cpp ${NX_IMGUI_DIR}/backends/imgui_impl_vulkan.cpp)
+    if(NOT ANDROID AND NOT NX_IOS_BUILD)  # F1's Launcher rows edit the launcher's own settings file (launcher.ini)
+        target_sources(acnh PRIVATE launcher/ini.cpp)
+    endif()
     target_include_directories(acnh PRIVATE ${NX_IMGUI_DIR})
     target_compile_definitions(acnh PRIVATE IMGUI_IMPL_VULKAN_NO_PROTOTYPES $<$<NOT:$<BOOL:${ANDROID}>>:NX_HAVE_SDL3>)
     # The screen's fonts (assets/fonts), compiled in as byte arrays, as the launcher's (launcher/launcher.cmake): Fredoka
