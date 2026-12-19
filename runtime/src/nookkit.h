@@ -73,14 +73,19 @@ struct BcsvCell {
     std::string bytes;   // Text, Bytes
 };
 
+struct BcsvRow {
+    std::vector<BcsvCell> cells;
+    size_t at = SIZE_MAX;  // the table's row it patches ("#row"); SIZE_MAX: the row with its key
+};
+
 struct BcsvSource {
     std::string name;  // the JSON file
-    std::vector<std::vector<BcsvCell>> rows;
+    std::vector<BcsvRow> rows;
 };
 
 // Every loaded patch by table ("ItemParam" for Bcsv/ItemParam.bcsv), in load order: a row patched twice keeps the
 // later one. A row replaces the table's row with the same key (the first of the known key columns the table has) and
-// is added after the others otherwise.
+// is added after the others otherwise; a row with "#row" patches the table's row at that index.
 struct BcsvPatches {
     std::map<std::string, std::vector<BcsvSource>> files;
     bool add(const std::string& source, const std::string& json, std::string* error);
@@ -95,17 +100,33 @@ using BymlNode = byml::Node;  // byml.h
 
 struct PackFile {
     std::string source;
-    BymlNode root;  // the whole file
+    BymlNode root;       // the whole file ("data"), or the values a "merge" sets
+    bool merge = false;
 };
 
-// Every loaded patch by archive ("StaticParam") then file in it ("Param/NpcHouse/wol13.byml"); later ones win.
+// Every loaded patch by archive ("StaticParam") then file in it ("Param/NpcHouse/wol13.byml"), in load order: a
+// whole file drops the patches before it, a merge sets its values in what they give (or the archive's own file).
 struct PackPatches {
-    std::map<std::string, std::map<std::string, PackFile>> archives;
+    std::map<std::string, std::map<std::string, std::vector<PackFile>>> archives;
     bool add(const std::string& source, const std::string& json, std::string* error);
     // The .pack (a SARC) with its patched files replaced, each written in the original's byte order and version;
     // empty when none applies. A patched file the archive does not have is logged (JSON only replaces files).
     std::string apply(const std::string& archive, const std::string& sarc, int* files) const;
 };
+
+// ---- a mod's whole files as patches (nookkit_test --from-mod: tmouh's SpeedFix, mods/speedfix60) -------------------
+
+// The NookKit/Pack JSON (an array of patches) of the BYML files of `mod`, a whole Pack/<archive>.pack, that differ
+// from the game's `game`: a merge of the values that differ, or the whole file where a merge cannot say it (a key the
+// mod removed; *whole counts those). Empty with the reason in `error` when an archive or one of the files cannot be read.
+std::string pack_patches_json(const std::string& archive, const std::string& game, const std::string& mod, int* files,
+                              int* whole, std::string* error);
+
+// The NookKit/Bcsv JSON of the cells of `mod`, a whole Bcsv/<file>.bcsv, that differ from the game's `game`, each row
+// with its key, or its "#row" where the key changed or an earlier row has it; empty with the reason in `error` when
+// the tables differ in columns or rows.
+std::string bcsv_patch_json(const std::string& file, const std::string& game, const std::string& mod, int* rows,
+                            std::string* error);
 
 
 // ---- shared -------------------------------------------------------------------------------------------------------

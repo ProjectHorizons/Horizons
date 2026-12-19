@@ -4,9 +4,10 @@
 #
 # The rescaling is tmouh's "ACNH 60 FPS + SpeedFix" (https://github.com/tmouh/acnh-60fps, CC BY-NC 4.0): code and
 # data words for main 3.0.3, values in romfs/Pack/StaticParam.pack and three villager tables, each measured against
-# the 30 FPS game. It is not part of this repository: this script downloads it (a pinned commit)
-# into private/, builds the parameter file from your own dump, and recompiles main with the patch as a second body
-# of every function it changes (recomp --variant): one build plays at 30 or at 60, picked in the settings.
+# the 30 FPS game. Its parameter values ship as NookKit patches (assets/mods/speedfix60, docs/NATIVE60.md), which this
+# script installs; its code is not part of this repository: this script downloads it (a pinned commit) into private/
+# and recompiles main with the patch as a second body of every function it changes (recomp --variant): one build
+# plays at 30 or at 60, picked in the settings.
 #
 # usage: tools/setup_60fps.sh            (needs the game set up by tools/setup_acnh.py first)
 cd "$(dirname "$0")/.." || exit 1
@@ -35,12 +36,9 @@ git -C "$SRC" fetch -q origin "$COMMIT" 2>/dev/null || true
 git -C "$SRC" checkout -q "$COMMIT"
 EXEFS="$SRC/ryujinx/mods/contents/01006F8002326000/ACNH 60 FPS + SpeedFix"
 
-say "parameter files (from your dump) -> $MOD/romfs"
+say "parameter patches -> $MOD"
 rm -rf "$MOD"
-mkdir -p "$MOD/romfs/Pack" "$MOD/romfs/Bcsv"
-"$PY" -I "$SRC/tools/apply_ips.py" "$SRC/pack/StaticParam.pack.ips" "$G/extract/romfs/Pack/StaticParam.pack" \
-  "$MOD/romfs/Pack/StaticParam.pack"
-cp "$EXEFS"/romfs/Bcsv/*.bcsv "$MOD/romfs/Bcsv/"
+cp -R assets/mods/speedfix60 "$MOD"
 cp "$EXEFS/exefs/$PCH" "$G/speedfix_main.pchtxt"
 
 say "recompile main with the 60 FPS variant, then build"
