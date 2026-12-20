@@ -151,13 +151,22 @@ VkInstance vk_instance();
 constexpr uint32_t kMotionPushSize = 72;
 struct ShaderInfo;
 bool temporal_object_motion_on();
+// A draw's push constants (MotionPush), made apart from recording them: draw merging records a run's once.
+struct MotionPushBytes {
+    alignas(8) uint8_t b[kMotionPushSize];
+};
 // `ident`: where the draw's vertex uniform blocks are in guest memory (its transform's among them): what tells one
-// copy of a rigid mesh from another, frame to frame.
-void temporal_motion_draw(VkCommandBuffer cb, VkPipelineLayout layout, const ShaderInfo* vs, bool skinned, bool indexed,
-                          const int32_t* counts, uint64_t index_address, const uint8_t* indices, VkIndexType index_type,
-                          uint64_t ident);
-void temporal_motion_none(VkCommandBuffer cb, VkPipelineLayout layout);  // a draw without: its push constants zero
-void temporal_reactive_draw(VkCommandBuffer cb, VkPipelineLayout layout, bool added);  // a translucent effect's draw
+// copy of a rigid mesh from another, frame to frame. Takes the draw's history slots: once a draw.
+void temporal_motion_draw(MotionPushBytes& out, const ShaderInfo* vs, bool skinned, bool indexed, const int32_t* counts,
+                          uint64_t index_address, const uint8_t* indices, VkIndexType index_type, uint64_t ident);
+void temporal_motion_none(MotionPushBytes& out);  // a draw without: its push constants zero
+void temporal_reactive_draw(MotionPushBytes& out, bool added);  // a translucent effect's draw
+void temporal_motion_record(VkCommandBuffer cb, VkPipelineLayout layout, const MotionPushBytes& p);
+// Draw merging: instance k of a run drawn as one instanced draw reads and writes the history k ranges on from the
+// run's first draw (nvn_spirv_motion.cpp: slot = offset + instance * range). `out`: that instance's push constants;
+// follows: whether `next`, a draw's own, is exactly that (its slots taken right after the run's, last frame's too).
+void temporal_motion_instance(const MotionPushBytes& first, uint32_t k, MotionPushBytes& out);
+bool temporal_motion_follows(const MotionPushBytes& first, const MotionPushBytes& next, uint32_t k);
 // nvn_temporal.cpp: AMD FSR 3 frame generation (video.frame_gen = fsr, with temporal AA). Its swapchain stands in for
 // ours: nvn_vk.cpp makes, acquires from and presents through these when it is on (ffx_fg_on).
 bool ffx_fg_wanted();

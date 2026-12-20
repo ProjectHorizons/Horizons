@@ -1054,24 +1054,42 @@ struct IndexRange {
 };
 std::unordered_map<uint64_t, IndexRange> g_index_ranges;
 
-void temporal_motion_none(VkCommandBuffer cb, VkPipelineLayout layout) {
+void temporal_motion_none(MotionPushBytes& out) {
     MotionPush mp{};
     mp.bias = draw_mip_bias();
-    p_vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof mp, &mp);
+    std::memcpy(out.b, &mp, sizeof mp);
+}
+
+void temporal_motion_record(VkCommandBuffer cb, VkPipelineLayout layout, const MotionPushBytes& p) {
+    p_vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof p.b, p.b);
+}
+
+void temporal_motion_instance(const MotionPushBytes& first, uint32_t k, MotionPushBytes& out) {
+    MotionPush mp;
+    std::memcpy(&mp, first.b, sizeof mp);
+    if (mp.write_off) mp.write_off += k * mp.range;
+    if (mp.read_off) mp.read_off += k * mp.range;
+    std::memcpy(out.b, &mp, sizeof mp);
+}
+
+bool temporal_motion_follows(const MotionPushBytes& first, const MotionPushBytes& next, uint32_t k) {
+    MotionPushBytes want;
+    temporal_motion_instance(first, k, want);
+    return std::memcmp(want.b, next.b, sizeof want.b) == 0;
 }
 
 // nvn_draw.cpp: a translucent draw into the scene (blended, depth-tested, not written: particles, fire, sparkles,
 // splashes): its fragments mark how much they cover each pixel (nvn_spirv_motion.cpp), which temporal AA takes as
 // its reactive mask (FSR) / current-colour bias (DLSS): the history is trusted less there, so a moving effect does
 // not smear. `added`: an additive blend, whose cover is its brightness (its alpha means nothing).
-void temporal_reactive_draw(VkCommandBuffer cb, VkPipelineLayout layout, bool added) {
+void temporal_reactive_draw(MotionPushBytes& out, bool added) {
     MotionPush mp;
     mp.bias = draw_mip_bias();
     const VkExtent2D pe = pass_extent();
     if (om.pixels && om.reactive && pe.width == g_scene_w.load(std::memory_order_relaxed) &&
         pe.height == g_scene_h.load(std::memory_order_relaxed))
         mp.pixels = om.pixels_addr, mp.flags = added ? 4u : 2u, mp.width = pe.width, mp.reactive = om.reactive;
-    p_vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof mp, &mp);
+    std::memcpy(out.b, &mp, sizeof mp);
 }
 
 // Draws that are not skinned keep their history when they are this small (an object: a bug, a fish, a tool, hair; not
@@ -1088,14 +1106,13 @@ struct {
     uint64_t draws = 0, matched = 0;
 } g_rigid;
 
-void temporal_motion_draw(VkCommandBuffer cb, VkPipelineLayout layout, const ShaderInfo* vs, bool skinned, bool indexed,
-                          const int32_t* counts, uint64_t index_address, const uint8_t* indices, VkIndexType index_type,
-                          uint64_t ident) {
+void temporal_motion_draw(MotionPushBytes& out, const ShaderInfo* vs, bool skinned, bool indexed, const int32_t* counts,
+                          uint64_t index_address, const uint8_t* indices, VkIndexType index_type, uint64_t ident) {
     MotionPush mp;
     mp.bias = draw_mip_bias();
     // Every pipeline reads these (nvn_spirv_motion.cpp): zeros, never last draw's, when there is nothing to keep.
     if ((!om.history && !motion_buffers(g_scene_w.load(), g_scene_h.load())) || !om.history || !om.pixels)
-        return temporal_motion_none(cb, layout);
+        return temporal_motion_none(out);
     mp.history = om.history_addr, mp.pixels = om.pixels_addr;
     if (om.frame != g_replay_presents) {  // a new frame: this one's history goes to the other half
         static uint64_t next_log = 0;
@@ -1182,7 +1199,7 @@ void temporal_motion_draw(VkCommandBuffer cb, VkPipelineLayout layout, const Sha
         }
     }
 push:
-    p_vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof mp, &mp);
+    std::memcpy(out.b, &mp, sizeof mp);
 }
 
 // nvn_vk.cpp, once the device is made: FSR's or DLSS's start (DLSS's ~2 s) while the game boots, not on the title
@@ -1975,10 +1992,13 @@ void ffx_fg_prepare(const TemporalInputs& in, const TemporalFrame& fr, uint32_t 
 
 #else
 
-void temporal_motion_draw(VkCommandBuffer, VkPipelineLayout, const ShaderInfo*, bool, bool, const int32_t*, uint64_t,
-                          const uint8_t*, VkIndexType, uint64_t) {}
-void temporal_motion_none(VkCommandBuffer, VkPipelineLayout) {}
-void temporal_reactive_draw(VkCommandBuffer, VkPipelineLayout, bool) {}
+void temporal_motion_draw(MotionPushBytes&, const ShaderInfo*, bool, bool, const int32_t*, uint64_t, const uint8_t*,
+                          VkIndexType, uint64_t) {}
+void temporal_motion_none(MotionPushBytes&) {}
+void temporal_reactive_draw(MotionPushBytes&, bool) {}
+void temporal_motion_record(VkCommandBuffer, VkPipelineLayout, const MotionPushBytes&) {}
+void temporal_motion_instance(const MotionPushBytes& first, uint32_t, MotionPushBytes& out) { out = first; }
+bool temporal_motion_follows(const MotionPushBytes&, const MotionPushBytes&, uint32_t) { return true; }
 void temporal_allow(std::shared_ptr<const TemporalFrame>) {}
 void temporal_note_depth(GpuImage*) {}
 bool temporal_depth_draw(const GpuImage*, bool, bool) { return false; }
