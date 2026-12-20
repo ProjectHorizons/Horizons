@@ -517,11 +517,11 @@ uint64_t motion_ident(uint64_t index_address = 0) {
 
 // A draw that is not the scene's geometry: a translucent effect (blended into the colour, depth-tested, not written)
 // marks temporal AA's reactive mask; anything else (a full-screen pass) nothing.
-void motion_other(VkCommandBuffer cb, const Targets& t) {
+void motion_other(MotionPushBytes& out, const Targets& t) {
     const State& s = *g_state;
     if (t.depth && s.depth.depth_test && !s.depth.depth_write && t.color_count && s.color.blend_enable[0])
-        return temporal_reactive_draw(cb, *g_draw_layout, s.blend[0].dst_rgb == 2 /* ONE: added */);
-    temporal_motion_none(cb, *g_draw_layout);
+        return temporal_reactive_draw(out, s.blend[0].dst_rgb == 2 /* ONE: added */);
+    temporal_motion_none(out);
 }
 
 bool motion_draw(const ShaderInfo* vs) {
@@ -530,6 +530,28 @@ bool motion_draw(const ShaderInfo* vs) {
         if (in.location < (*g_state).attribs.size() && in.location < 16 && vertex_int_kind((*g_state).attribs[in.location].format))
             return true;
     return false;
+}
+
+// The draw's object motion push constants, made once a draw (draw() counts them in g_draw_serial): making them takes
+// its history slots and counts its uniform blocks (motion_ident), and draw merging needs them before draw_issue.
+PerThread<uint64_t> g_draw_serial;
+struct DrawMotion {
+    uint64_t serial = ~0ull;
+    MotionPushBytes p;
+};
+PerThread<DrawMotion> g_draw_motion;
+
+const MotionPushBytes& draw_motion(const Targets& t, bool indexed, const Cmd& c, const uint8_t* indices,
+                                   VkIndexType index_type, const ShaderInfo* vs) {
+    DrawMotion& d = *g_draw_motion;
+    if (d.serial == *g_draw_serial) return d.p;
+    d.serial = *g_draw_serial;
+    if (!motion_geometry(t)) motion_other(d.p, t);
+    else if (indexed)  // its history slots and the frame's jitter (nvn_temporal.cpp)
+        temporal_motion_draw(d.p, vs, motion_draw(vs), true, c.i, c.a[0], indices, index_type,
+                             motion_ident(motion_draw(vs) ? 0 : c.a[0]));
+    else temporal_motion_draw(d.p, vs, motion_draw(vs), false, c.i, 0, nullptr, index_type, motion_ident());
+    return d.p;
 }
 
 void draw_issue(VkCommandBuffer cb, const Targets& t, bool indexed, const Cmd& c, const DrawInputs& in,
@@ -561,18 +583,14 @@ void draw_issue(VkCommandBuffer cb, const Targets& t, bool indexed, const Cmd& c
             (*g_bound).has_index = true, (*g_bound).index = in.index, (*g_bound).index_type = in.index_type, (*g_state_set)++;
         }
         bool q = zero_draws_on() && zero_draws_begin(cb, vs->hash + " " + (fs ? fs->hash : std::string("-")));
-        if (emit && temporal_object_motion_active() && !motion_geometry(t)) motion_other(cb, t);
-        else if (emit && temporal_object_motion_active())  // its history slots and the frame's jitter (nvn_temporal.cpp)
-            temporal_motion_draw(cb, *g_draw_layout, vs, motion_draw(vs), true, c.i, c.a[0], in.index.ptr, in.index_type,
-                                 motion_ident(motion_draw(vs) ? 0 : c.a[0]));
+        if (emit && temporal_object_motion_active())
+            temporal_motion_record(cb, *g_draw_layout, draw_motion(t, true, c, in.index.ptr, in.index_type, vs));
         if (emit) p_vkCmdDrawIndexed(cb, count, uint32_t(std::max(1, c.i[3])), 0, c.i[1], uint32_t(c.i[2]));
         if (q) zero_draws_end(cb);
     } else {
         bool q = zero_draws_on() && zero_draws_begin(cb, vs->hash + " " + (fs ? fs->hash : std::string("-")));
-        if (emit && temporal_object_motion_active() && !motion_geometry(t)) motion_other(cb, t);
-        else if (emit && temporal_object_motion_active())
-            temporal_motion_draw(cb, *g_draw_layout, vs, motion_draw(vs), false, c.i, 0, nullptr, in.index_type,
-                                 motion_ident());
+        if (emit && temporal_object_motion_active())
+            temporal_motion_record(cb, *g_draw_layout, draw_motion(t, false, c, nullptr, in.index_type, vs));
         if (emit) p_vkCmdDraw(cb, uint32_t(c.i[1]), uint32_t(std::max(1, c.i[3])), uint32_t(c.i[0]), uint32_t(c.i[2]));
         if (q) zero_draws_end(cb);
     }
@@ -625,7 +643,10 @@ PerThread<uint64_t> g_fast_hits, g_fast_misses;
 // Instances are drawn in order, as the draws were. Guest memory stays as it was through the run: no upload was
 // invalidated (an inline uniform update) since its first draw.
 // NX_DRAW_MERGE=0: off (on by default on Android, Linux and Windows).
-// Not while temporal AA keeps object motion: that is pushed per draw.
+// With temporal AA's object motion, instance k reads and writes the history k ranges on from the run's first draw: a
+// draw continues the run only where its own slots are those (temporal_motion_follows). Each draw takes the slots right
+// after the last's, so this frame's always are; last frame's are where last frame's runs were alike, from the second
+// frame of a run that holds.
 constexpr uint32_t kMergeMax = 256;  // instances a run
 struct Merge {
     bool on = false;
@@ -656,10 +677,12 @@ struct Merge {
     Range uniforms[2][18], storage[2][16], vertex_buffers[16];  // stages 0 and 1 (nvn_sets.cpp's api_stage)
     int32_t viewport[4] = {}, scissor[4] = {};
     bool has_viewport = false, has_scissor = false;
+    bool motion = false;  // temporal AA's object motion: the run's first draw's push constants
+    MotionPushBytes mp;
 };
 PerThread<Merge> g_merge;
 PerThread<uint64_t> g_merge_runs, g_merge_draws, g_merge_fallbacks, g_merge_quick;
-PerThread<uint64_t[20]> g_merge_why;  // NX_MERGE_WHY: why fast draws did not extend a run
+PerThread<uint64_t[21]> g_merge_why;  // NX_MERGE_WHY: why fast draws did not extend a run
 
 bool merge_on() {
     static const bool on = [] {
@@ -669,7 +692,7 @@ bool merge_on() {
 #endif
         return e && e[0] == '1' && !parallel_replay_on();
     }();
-    return on && !temporal_object_motion_active();
+    return on;
 }
 
 void merge_emit(const Merge& m, uint32_t instances) {
@@ -682,9 +705,10 @@ void merge_flush() {
     Merge& m = *g_merge;
     if (!m.on) return;
     m.on = false;
+    const ProgramLayout& layout = *m.prep->layout;
+    if (m.motion) temporal_motion_record(m.cb, layout.layout, m.mp);
     if (m.n == 1) return merge_emit(m, 1);
     (*g_merge_runs)++, (*g_merge_draws) += m.n;
-    const ProgramLayout& layout = *m.prep->layout;
     BufferWrite w[64];
     std::memcpy(w, m.writes, m.nwrites * sizeof(BufferWrite));
     uint32_t offsets[64];
@@ -724,6 +748,11 @@ void merge_flush() {
         for (uint32_t k = 0; k < m.n; k++) {
             for (uint32_t j = 0; j < m.nb; j++) offsets[m.slot[j]] = base[j] + k * m.range[j];
             p_vkCmdBindDescriptorSets(m.cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout.layout, 0, 1, &s0, m.sets.noff, offsets);
+            if (m.motion && k) {  // drawn as instance 0: its own slots
+                MotionPushBytes mp;
+                temporal_motion_instance(m.mp, k, mp);
+                temporal_motion_record(m.cb, layout.layout, mp);
+            }
             merge_emit(m, 1);
         }
     }
@@ -753,7 +782,7 @@ bool merge_source(Merge& m, uint32_t j, const Range& r) {
 
 // Whether this fast draw continues the run with only the run's blocks rebound since its last draw: everything else it
 // would build is what that draw built (same bindings, and no upload invalidated since: the same copies).
-bool merge_continues(VkCommandBuffer cb, const Prepared& prep, bool indexed, const Cmd& c) {
+bool merge_continues(VkCommandBuffer cb, const Targets& t, const Prepared& prep, bool indexed, const Cmd& c) {
     Merge& m = *g_merge;
     if (!m.on || m.n < 2 || m.n >= kMergeMax || m.cb != cb || m.prep != &prep || (*g_bound).pipeline != m.pipeline ||
         (*g_bound_gen) != m.bound_gen || m.indexed != indexed || c.i[0] != m.i[0] || c.i[1] != m.i[1] || c.i[2] != 0 ||
@@ -774,13 +803,15 @@ bool merge_continues(VkCommandBuffer cb, const Prepared& prep, bool indexed, con
     for (uint32_t j = 0; j < m.nb; j++)
         if (!merge_source(m, j, s.uniforms[0][m.bank[j]])) return false;
     if (m.epoch != *g_upload_epoch) return false;  // a late write-back
+    if (m.motion && !temporal_motion_follows(m.mp, draw_motion(t, indexed, c, m.in.index.ptr, m.in.index_type, prep.vs), m.n))
+        return false;
     m.n++;
     return true;
 }
 
 // Whether this fast draw only continues the held-back run (`rs`, `vp`, `sc`: what it would bind and set).
-bool merge_extends(VkCommandBuffer cb, const Prepared& prep, bool indexed, const Cmd& c, const DrawInputs& in,
-                   const ResolvedSets& rs, const VkViewport& vp, const VkRect2D& sc) {
+bool merge_extends(VkCommandBuffer cb, const Targets& t, const Prepared& prep, bool indexed, const Cmd& c,
+                   const DrawInputs& in, const ResolvedSets& rs, const VkViewport& vp, const VkRect2D& sc) {
     Merge& m = *g_merge;
     auto why = [](int k) { (*g_merge_why)[k]++; return false; };
     if (!m.on || m.cb != cb || m.prep != &prep || m.pipeline != prep.pipeline || (*g_bound).pipeline != m.pipeline ||
@@ -871,6 +902,8 @@ bool merge_extends(VkCommandBuffer cb, const Prepared& prep, bool indexed, const
     for (uint32_t j = 0; j < m.nb; j++)
         if (!merge_source(m, j, s.uniforms[0][m.bank[j]])) return why(15);
     if (m.epoch != *g_upload_epoch) return why(0);
+    if (m.motion && !temporal_motion_follows(m.mp, draw_motion(t, indexed, c, in.index.ptr, in.index_type, prep.vs), m.n))
+        return why(20);  // its motion history is not the run's next
     m.n++;
     return true;
 }
@@ -1000,7 +1033,7 @@ GpuImage* depth_copy(VkCommandBuffer cb, GpuImage& depth) {
 }
 
 bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, const Cmd& c) {
-    (*g_stats).total++;
+    (*g_stats).total++, (*g_draw_serial)++;
     if ((*g_state).rasterizer_discard || !(*g_state).render_enable) return false;  // nothing reaches the targets
     if (shadows_quality() == Shadows::Off && shadow_target(t)) {
         (*g_stats).shadows_skipped++;
@@ -1010,7 +1043,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     if (prep.valid && prep.gen == *g_state_gen && prep.cb == cb && prep.mode == mode && *g_rendering &&
         targets_same(prep.t, t) && fast_draw_on() && prepared_holds(prep)) {
         (*g_fast_hits)++;
-        if (merge_on() && merge_continues(cb, prep, indexed, c)) {
+        if (merge_on() && merge_continues(cb, t, prep, indexed, c)) {
             (*g_merge_quick)++, (*g_stats).done++;
             return true;
         }
@@ -1041,7 +1074,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
             VkViewport vp;
             VkRect2D sc;
             draw_viewport(prep.ui_x, vp, sc);
-            if (merge_extends(cb, prep, indexed, c, in, rs, vp, sc)) {
+            if (merge_extends(cb, t, prep, indexed, c, in, rs, vp, sc)) {
                 merge_snapshot(*g_merge, c);
                 (*g_stats).done++;
                 return true;
@@ -1064,6 +1097,8 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
             m.in = in, m.sets = rs, m.n = 1;
             m.nwrites = sets_set0_writes(m.writes, 64);
             m.nb = 0;
+            m.motion = temporal_object_motion_active();
+            if (m.motion) m.mp = draw_motion(t, indexed, c, in.index.ptr, in.index_type, prep.vs);
             merge_snapshot(m, c);
             draw_viewport(prep.ui_x, m.vp, m.sc);
             if (!m.nwrites) merge_flush();
@@ -1606,7 +1641,7 @@ void draw_log_stats() {
     *g_merge_runs = *g_merge_draws = *g_merge_fallbacks = *g_merge_quick = 0;
     if (std::getenv("NX_MERGE_WHY")) {
         std::string w;
-        for (int k = 0; k < 20; k++) w += " " + std::to_string((*g_merge_why)[k]), (*g_merge_why)[k] = 0;
+        for (int k = 0; k < 21; k++) w += " " + std::to_string((*g_merge_why)[k]), (*g_merge_why)[k] = 0;
         log("nvn: draw merging refused by reason:%s", w.c_str());
     }
     if ((*g_vertex_barriers)) log("nvn passes: %llu vertex-read barriers (G4)", (unsigned long long)(*g_vertex_barriers));
