@@ -122,6 +122,17 @@ int main() {
         RoomReader lr(lying, sizeof lying);
         CHECK(lr.str().empty() && !lr.ok);
 
+        // A RoomInformation as Room::RoomImpl::BroadcastRoomInformation writes it, with one member.
+        RoomWriter info;
+        info.str("Island").str("desc").u32(16).u16(24872).str("ACNH").str("host").u32(1);
+        info.str("Member").ip(0xC0A80102).str("game").u64(1).str("2.0.6").str("").str("").str("");
+        RoomReader ir(info.b.data(), info.b.size());
+        std::string name;
+        std::vector<uint32_t> members;
+        CHECK(room_read_information(ir, name, members) && name == "Island" && members == std::vector<uint32_t>{0xC0A80102});
+        RoomReader cut(info.b.data(), info.b.size() - 1);  // the last string short by a byte
+        CHECK(!room_read_information(cut, name, members));
+
         CHECK(room_nickname_valid("ACTI Eddy24") && room_nickname_valid("a_b-"));
         CHECK(!room_nickname_valid("abc") && !room_nickname_valid("twenty-one characters") && !room_nickname_valid("é abc"));
     }

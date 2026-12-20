@@ -192,6 +192,7 @@ void Initialize(CPU& c) {
     // An Eden room, when one is set: joined now unless already (the Online page's Join), so that this console has its
     // room address before it hosts or searches; the room stays joined after the session. Failing that, wireless is
     // off, as without the setting, and the Online page says why.
+    if (!room_wanted()) room_leave();  // the room's address cleared since it was joined
     if (room_wanted() && !room_connect()) {
         ui::ui_open_online();
         return void(c.x[0] = kLdnDeviceDisabled);

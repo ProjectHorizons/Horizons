@@ -51,6 +51,7 @@ std::thread g_thread;
 std::atomic<bool> g_stop{false}, g_session{false}, g_joining_async{false};
 std::mutex g_connect_mu;  // one join or leave at a time: the game's, or the Online page's button
 std::atomic<uint32_t> g_own_ip{0};
+RoomLogin g_login;  // the settings of the room joined (g_connect_mu)
 
 // The link over the room (g_link).
 std::mutex g_link;
@@ -98,6 +99,13 @@ bool worth_logging(uint32_t ip, uint8_t kind) {
     if (seen.size() >= 256) return false;
     seen.push_back({key, 1});
     return true;
+}
+
+// The room relays a packet as its member wrote it, sender's address included (Room::RoomImpl::HandleLdnPacket,
+// HandleProxyPacket): one from an address no member has is forged.
+bool from_member(uint32_t ip) {
+    std::lock_guard lk(g_mu);
+    return std::find(g_members.begin(), g_members.end(), ip) != g_members.end();
 }
 
 // ---- LDN packets, on the service thread
@@ -194,6 +202,11 @@ void on_ldn(RoomReader& r) {
     r.u8();  // broadcast
     std::vector<uint8_t> data = r.bytes();
     if (!r.ok) return;
+    if (!from_member(from)) {
+        if (worth_logging(from, 0xFF)) log("room: LDN packet %u from %s, not a member: dropped", unsigned(type),
+                                           ip_text(from).c_str());
+        return;
+    }
     switch (type) {
     case kRoomScan: on_scan(from); break;
     case kRoomScanResp:
@@ -233,6 +246,10 @@ void on_proxy(RoomReader& r) {
     r.u8();  // broadcast: every socket at the port takes it, as from the local network
     const std::vector<uint8_t> packed = r.bytes();
     if (!r.ok || protocol != kRoomProtocolUdp) return;
+    if (!from_member(src_ip)) {
+        if (worth_logging(src_ip, 0xFE)) log("room: datagram from %s, not a member: dropped", ip_text(src_ip).c_str());
+        return;
+    }
     {
         // Not a node yet: the game has no socket for this network, and Connect holds hle_ldn.cpp's lock, which
         // vsock_room_receive takes.
@@ -248,21 +265,8 @@ void on_proxy(RoomReader& r) {
 
 void on_information(RoomReader& r) {
     RoomStatus s;
-    s.name = r.str();
-    r.str();  // description
-    r.u32();  // member slots
-    r.u16();  // port
-    r.str();  // preferred game
-    r.str();  // host's username
-    const uint32_t n = r.u32();
     std::vector<uint32_t> members;
-    for (uint32_t i = 0; i < n && r.ok && i < 256; i++) {
-        r.str();  // nickname
-        members.push_back(r.ip());
-        r.str(), r.u64(), r.str();  // the game's name, id and version
-        r.str(), r.str(), r.str();  // web services username, display name, avatar
-    }
-    if (!r.ok) return;
+    if (!room_read_information(r, s.name, members)) return;
     {
         std::lock_guard lk(g_mu);
         g_status.name = s.name;
@@ -392,23 +396,25 @@ RoomStatus room_status() {
 
 bool room_connect() {
     std::lock_guard connecting(g_connect_mu);
-    {
-        std::lock_guard lk(g_mu);
-        if (g_session && g_status.state == RoomState::Joined) return true;
-    }
-    leave_locked();  // a connection that ended: a new one
     RoomLogin login{config_get("online.room"), config_get("online.room_name"), config_get("online.room_password")};
     login.port = std::atoi(config_get("online.room_port", std::to_string(kRoomDefaultPort)).c_str());
+    {
+        std::lock_guard lk(g_mu);
+        if (g_session && g_status.state == RoomState::Joined && login == g_login) return true;
+    }
+    leave_locked();  // a connection that ended, or other settings: a new one
     {
         std::lock_guard lk(g_mu);
         g_status = {};
         g_status.state = RoomState::Joining;
     }
     RoomStatus s;
-    room_handshake(login, s, g_host, g_server);
+    std::vector<uint32_t> members;
+    room_handshake(login, s, members, g_host, g_server);
     {
         std::lock_guard lk(g_mu);
         g_status = s;
+        g_members = members;
     }
     if (s.state != RoomState::Joined) {
         log("room: could not join %s port %d as \"%s\": %s", login.address.c_str(), login.port, login.nickname.c_str(),
@@ -417,6 +423,7 @@ bool room_connect() {
     }
     log("room: joined \"%s\" (%d members) as %s", s.name.c_str(), s.members, ip_text(s.own_ip).c_str());
     g_own_ip = s.own_ip;
+    g_login = login;
     {
         std::lock_guard lk(g_link);
         reset_link();
@@ -440,6 +447,10 @@ void room_join_start() {
 void room_leave() {
     std::lock_guard connecting(g_connect_mu);
     leave_locked();
+}
+
+void room_leave_start() {
+    if (g_session) std::thread(room_leave).detach();
 }
 
 void room_link_host_start() {

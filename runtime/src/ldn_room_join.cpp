@@ -49,8 +49,10 @@ int g_test_generation = 0;
 
 }  // namespace
 
-void room_handshake(const RoomLogin& login, RoomStatus& out, ENetHost*& host, ENetPeer*& server) {
+void room_handshake(const RoomLogin& login, RoomStatus& out, std::vector<uint32_t>& members, ENetHost*& host,
+                    ENetPeer*& server) {
     out = {};
+    members.clear();
     out.state = RoomState::Failed;
     host = nullptr, server = nullptr;
     if (!room_nickname_valid(login.nickname)) return void(out.error = "online.room.error.name_invalid");
@@ -84,9 +86,8 @@ void room_handshake(const RoomLogin& login, RoomStatus& out, ENetHost*& host, EN
         RoomReader in(ev.packet->data, ev.packet->dataLength);
         const uint8_t type = in.u8();
         if (type == kRoomInformation) {  // comes before the join's answer
-            out.name = in.str();
-            in.str(), in.u32(), in.u16(), in.str(), in.str();  // description, slots, port, preferred game, host
-            out.members = int(in.u32());
+            room_read_information(in, out.name, members);
+            out.members = int(members.size());
         } else if (type == kRoomJoinSuccess || type == kRoomJoinSuccessAsMod) {
             out.own_ip = in.ip();
             if (in.ok) {
@@ -115,9 +116,10 @@ void room_test_start(const std::string& address, int port, const std::string& ni
     }
     std::thread([=] {
         RoomStatus s;
+        std::vector<uint32_t> members;
         ENetHost* host;
         ENetPeer* server;
-        room_handshake({address, nickname, password, port}, s, host, server);
+        room_handshake({address, nickname, password, port}, s, members, host, server);
         if (server) {  // in: out again at once
             enet_peer_disconnect(server, 0);
             ENetEvent ev;

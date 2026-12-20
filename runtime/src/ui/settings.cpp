@@ -1147,7 +1147,12 @@ void page_online() {
             ImGuiContext& ctx = *ImGui::GetCurrentContext();
             if (ctx.NavActivateId == ImGui::GetID(id.c_str()) && ctx.NavInputSource == ImGuiInputSource_Gamepad)
                 ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
-            if (ImGui::InputText(id.c_str(), buf, sizeof buf, flags)) store(key, it->second = buf);
+            if (ImGui::InputText(id.c_str(), buf, sizeof buf, flags)) {
+                store(key, it->second = buf);
+                // Out of the room joined with the old settings (Join again for the new ones); during a session, the
+                // next one's start rejoins or leaves (room_connect, hle_ldn.cpp).
+                if (!ldn_enabled()) room_leave_start();
+            }
             page_nav_item();
         });
     };

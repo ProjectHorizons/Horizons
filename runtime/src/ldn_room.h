@@ -17,6 +17,7 @@ bool room_wanted();
 bool room_connect();
 void room_join_start();  // room_connect on a thread of its own (the Online page's button): room_status shows how it goes
 void room_leave();
+void room_leave_start();  // room_leave on a thread of its own, when in a room (F1's room settings changed)
 bool room_session();   // joined (even if the room has gone since, until room_leave or the next room_connect)
 uint32_t room_own_ip();  // this member's room address (host byte order), 0 when not in a room
 
@@ -152,6 +153,26 @@ struct RoomReader {
         return std::string(v.begin(), v.end());
     }
 };
+
+// A RoomInformation after its type (Room::RoomImpl::BroadcastRoomInformation): the room's name and its members' room
+// addresses. Whether it read whole.
+inline bool room_read_information(RoomReader& r, std::string& name, std::vector<uint32_t>& members) {
+    name = r.str();
+    r.str();  // description
+    r.u32();  // member slots
+    r.u16();  // port
+    r.str();  // preferred game
+    r.str();  // host's username
+    const uint32_t n = r.u32();
+    members.clear();
+    for (uint32_t i = 0; i < n && r.ok && i < 256; i++) {
+        r.str();  // nickname
+        members.push_back(r.ip());
+        r.str(), r.u64(), r.str();  // the game's name, id and version
+        r.str(), r.str(), r.str();  // web services username, display name, avatar
+    }
+    return r.ok;
+}
 
 // A member's nickname as the room takes it: 4 to 20 of letters, digits, space, '.', '_', '-' (Room::IsValidNickname).
 inline bool room_nickname_valid(const std::string& s) {
