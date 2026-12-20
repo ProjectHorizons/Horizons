@@ -30,7 +30,6 @@ constexpr uint64_t kSpawnActor = 0x6402e0;   // u32 ActorMgr::spawn(manager, par
 constexpr uint32_t kFlowLauncher = 0x37;     // the system flow launcher's actor profile
 constexpr uint64_t kFixedSafeString128 = 0x47fc708;  // sead::FixedSafeString<128>'s vtable
 constexpr uint64_t kKeyboardMgr = 0x5639190;  // SoftwareKeyboardMgr*
-constexpr uint64_t kNet = 0x527d558;          // NetSingleton*
 constexpr uint64_t kEnv = 0x4ca7238;          // Env*
 constexpr uint64_t kGateOpen = 0x4ac1240;     // a pointer to the gate's flags: +8 bit 0 set once OpenVillageGate ran
 // The Dodo Code of the session hosted or searched: 'XXXXX' until the gate opens (main+1c4c290), then the server's code
@@ -85,8 +84,8 @@ bool set_search_text(const std::u16string& code) {
 
 OnlineHost read_host() {
     OnlineHost h;
-    const auto* net = global<acnh::NetSingleton>(kNet);
-    if (!net || !net->manager || !net->session || (net->online & ~1u) != 2) return h;
+    const auto* net = global<acnh::NetSingleton>(acnh::NetSingleton::kInstance);
+    if (!net || !net->manager || !net->session || !net->connected()) return h;
     h.session = true;
     const auto* gate = global<uint8_t>(kGateOpen);
     h.visiting = net->manager->phase == 0x10;
