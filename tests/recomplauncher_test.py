@@ -107,6 +107,10 @@ for s in m["settings"]:
     keys = {k for c in s["choices"] for k in c["set"]}
     check(len(keys) == 1, f"setting {s['id']}: one key")
     key = keys.pop()
+    if key == "launcher/quick_play":  # the launcher's, read from the game folder's config.ini (pages_init)
+        check('g_game_ini.get("launcher.quick_play", "0") == "1"' in pages and s["defaults"] == {key: "0"}
+              and sorted(c["set"][key] for c in s["choices"]) == ["0", "1"], "quick play: off by default, on or off")
+        continue
     dotted = key.replace("/", ".")
     values = [c["set"][key] for c in s["choices"]]
     # RecompLauncher shows the first choice when a setting says no default
