@@ -116,6 +116,17 @@ int main(int argc, char** argv) {
         const auto list = sp::list_profiles(w.r);
         CHECK(list.size() == 1 && list[0].has_save && !list[0].last_modified.empty() && what(w.copy("default")).empty());
     }
+    g_case = "a half-written island in play is listed from its copy";
+    if (mine()) {
+        World w;
+        save(w.live, "A", 1);
+        CHECK(w.ensure() && w.active() == "default");
+        save(w.copy("default"), "A", 1);                // the copy a switch left
+        fs::remove(w.live / "landname.dat");            // the game in the middle of writing it
+        const auto list = sp::list_profiles(w.r);
+        CHECK(list.size() == 1 && list[0].has_save && !list[0].island_name.empty() &&
+              list[0].island_name == st::island_display_name(w.copy("default")));
+    }
     g_case = "no save at all";
     if (mine()) {
         World w;
