@@ -26,13 +26,32 @@ changed while the game runs: it is read when you next talk to Orville, and held 
   computer's address on the local network, which a virtual LAN may not reach). Nothing else to set: the host answers each search with
   its address towards the one asking (the virtual LAN's, not the home network's), and keeps the address the first
   visitor connected to. A host that has a friend's address set too starts with its address towards it, so the game
-  has the virtual LAN's address from the start. Over the internet without a virtual LAN: not possible, as with ldn_mitm.
+  has the virtual LAN's address from the start. Over the internet without a virtual LAN: through an Eden room (below).
 
 UDP and TCP port 11452 and the game's UDP port must be allowed by the firewall (Windows asks the first time, for one kind
 of network: a virtual LAN's adapter may be a Public network, `Get-NetConnectionProfile` in PowerShell, which then needs
 Project Horizons (`acnh.exe`) allowed on public networks too, in Windows Security > Firewall > Allow an app). Only
 private, link-local, CGNAT (Tailscale) and loopback addresses get an answer to a search, and the game's sockets only take
 datagrams from the nodes of the network it is in, so an open port on a public network does not let strangers in.
+
+## Through an Eden room
+
+An Eden (or yuzu) multiplayer room relays local play over the internet, between Project Horizons and Eden players
+alike, as Eden's Direct Connect does, in either network mode and whether or not local play over the network is on.
+On the Online page, section **Eden room**: the room's address, then
+its **port** (24872 unless its host chose another), your **nickname** (4 to 20 letters, digits, spaces, `.`, `_` or
+`-`, not taken in the room) and the room's **password** if it has one. The room is joined when you talk to Orville
+(the Online page then shows the room, your room address and how many are in it, or why it failed) and left when the
+local play session ends. Empty address: the local network, as above. Chat, the public room list and hosting a room
+are not supported.
+
+`ldn_room.cpp` speaks the room's protocol (Eden's `src/network/room_member.cpp`, `room.cpp` and
+`core/hle/service/ldn/lan_discovery.cpp`, reimplemented): ENet ([lsalzman/enet](https://github.com/lsalzman/enet),
+MIT) to the server, which gives each member an address (192.168.x.y) and relays packets to the member at an address,
+or to every other member for a broadcast. The LDN steps are ldn_mitm's (Scan, ScanResp, Connect, SyncNetwork) plus
+Disconnect and DestroyNetwork; the game is given its room address, and its datagrams go to the room as proxy packets
+(both ends' room address and port, the data zstd-compressed) instead of to the PC's sockets. A member that leaves the
+room leaves the network too. Lines starting with `room:` in the log show the steps.
 
 ## How it works
 
@@ -46,6 +65,7 @@ come compressed (a zero byte, then how many more zeros). This side sends them un
 | `hle_vsock.cpp` | `nn::socket` on that network: each game socket is a real UDP socket at its port; a broadcast (255.255.255.255, or the network's from any address and mask the game was given) goes to each node by unicast |
 | `ldn_link.cpp` | UDP 11452 (Scan to the broadcast and the given addresses, ScanResp), the host's TCP 11452, a station's connection |
 | `ldn_lan.cpp` | This computer's address, and the test of a friend's address. Also used by the launcher |
+| `ldn_room.cpp` | The same link and the game's datagrams through an Eden room, while one is set |
 | `ldn_net.h` | Sockets and the protocol's packets |
 
 Variables: `NX_LDN=1` forces it on, `NX_LDN_JOIN=host[:port],...` (addresses to scan besides the broadcast),

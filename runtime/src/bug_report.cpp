@@ -61,11 +61,30 @@ std::string scrub(std::string text) {
     return text;
 }
 
-bool copy_scrubbed(const std::string& from, const fs::path& to) {
+// config.ini without the Eden room's settings (online.room, its port, nickname and password): a report is posted
+// publicly, and they let anyone into the room.
+std::string without_room(const std::string& ini) {
+    std::istringstream in(ini);
+    std::string out, line, section;
+    while (std::getline(in, line)) {
+        const size_t a = line.find_first_not_of(" \t"), eq = line.find('=');
+        if (a != std::string::npos && line[a] == '[') section = line.substr(a + 1, line.find(']', a) - a - 1);
+        if (a != std::string::npos && eq != std::string::npos && eq > a) {
+            std::string key = line.substr(a, line.find_last_not_of(" \t", eq - 1) + 1 - a);
+            if (!section.empty()) key = section + "." + key;
+            if (key == "online.room" || key.rfind("online.room_", 0) == 0) continue;
+        }
+        out += line + "\n";
+    }
+    return out;
+}
+
+bool copy_scrubbed(const std::string& from, const fs::path& to, bool ini = false) {
     std::error_code ec;
     if (!fs::exists(fs::u8path(from), ec)) return false;
     std::ofstream out(to, std::ios::binary);
-    out << scrub(read_file(from));
+    const std::string text = read_file(from);
+    out << scrub(ini ? without_room(text) : text);
     return bool(out);
 }
 
@@ -156,7 +175,7 @@ std::string write_bug_report(std::string& error) {
     if (ec) return error = ec.message(), "";
     copy_scrubbed(log, dir / "nx.log");
     copy_scrubbed(log + ".prev", dir / "nx-previous.log");
-    copy_scrubbed(plat::data_root() + "/config.ini", dir / "config.ini");
+    copy_scrubbed(plat::data_root() + "/config.ini", dir / "config.ini", true);
     {
         std::ofstream f(dir / "system.txt");
         f << system_lines();

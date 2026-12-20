@@ -20,6 +20,7 @@
 #include "brand.h"
 #include "launcher.h"
 #include "ldn_lan.h"
+#include "ldn_room.h"
 #include "rustendo.h"
 #include "prepare_job.h"
 #include "archive.h"
@@ -36,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <set>
 
@@ -4030,6 +4032,51 @@ void page_online() {
     if (on_off_row(tr("online.show_ping"), tr("online.show_ping.desc"), &ping))
         save_game_ini("online.show_ping", ping ? "1" : "0");
     if (mode != "local") online_server_rows();
+    // An Eden room (Direct Connect), whatever the network mode and the local play switch: its address, then its port,
+    // this player's nickname and its password.
+    section_line(tr("online.section.room"));
+    const auto text_line = [](const char* key, const char* desc, ImGuiInputTextFlags flags, const char* fallback = "") {
+        static std::map<std::string, std::string> loaded;  // each field's text, from the file once
+        const auto it = loaded.try_emplace(key, g_game_ini.get(key, fallback)).first;
+        setting_line(tr(key), desc, [&](float w, float, bool) {
+            char buf[128];
+            std::snprintf(buf, sizeof buf, "%s", it->second.c_str());
+            const std::string id = std::string("##") + key;
+            ImGui::SetNextItemWidth(w);
+            ImGuiContext& ctx = *ImGui::GetCurrentContext();
+            if (ctx.NavActivateId == ImGui::GetID(id.c_str()) && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+                ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+            if (ImGui::InputText(id.c_str(), buf, sizeof buf, flags)) save_game_ini(key, it->second = buf);
+            nav_item();
+            return ImGui::IsItemFocused();
+        });
+    };
+    text_line("online.room", tr("online.room.desc"), 0);
+    if (!g_game_ini.get("online.room").empty()) {
+        text_line("online.room_port", tr("online.room_port.desc"), ImGuiInputTextFlags_CharsDecimal,
+                  std::to_string(nx::kRoomDefaultPort).c_str());
+        const std::string name = g_game_ini.get("online.room_name");
+        const bool ok = name.empty() || nx::room_nickname_valid(name);
+        text_line("online.room_name", tr(ok ? "online.room_name.desc" : "online.room.error.name_invalid"), 0);
+        text_line("online.room_password", tr("online.room_password.desc"), ImGuiInputTextFlags_Password);
+        // The launcher holds no connection for the game (it joins when started, or from F1's Join): Test joins and
+        // leaves at once, to check the settings.
+        const nx::RoomStatus test = nx::room_test_result();
+        std::string arg;
+        const std::string text = test.state == nx::RoomState::Off ? std::string(tr("online.room.test.desc"))
+                               : test.state == nx::RoomState::Joined
+                                   ? trf("online.room.test.ok", (nx::room_status_key(test, arg), arg))
+                                   : trf(nx::room_status_key(test, arg), arg);
+        setting_line(tr("online.room.test"), text.c_str(), [&](float w, float, bool) {
+            const bool busy = test.state == nx::RoomState::Joining;
+            if (button(tr(busy ? "online.room.joining" : "online.room.test.button"), kMint, !busy, w)) {
+                const std::string port = g_game_ini.get("online.room_port", std::to_string(nx::kRoomDefaultPort));
+                nx::room_test_start(g_game_ini.get("online.room"), std::atoi(port.c_str()),
+                                    g_game_ini.get("online.room_name"), g_game_ini.get("online.room_password"));
+            }
+            return nav_focused();
+        });
+    }
     section_line(tr("online.section.local"));
     bool on = g_game_ini.get("online.enabled", "0") == "1";
     if (on_off_row(tr("online.enabled"), tr("online.enabled.desc"), &on)) save_game_ini("online.enabled", on ? "1" : "0");
