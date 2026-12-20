@@ -200,7 +200,8 @@ ImFont* g_body = nullptr;
 nx::ui::ThemeFonts g_fonts;  // pages_draw's
 bool g_portrait = false;
 bool g_exit = false;
-// Quick play (launcher.quick_play): the game started at once, once the update check has answered (pages_draw).
+// Quick play (launcher.quick_play in the game folder's config.ini, which RecompLauncher sets too): the game started
+// at once, once the update check has answered (pages_draw).
 bool g_quick_play = false;
 
 struct Item {
@@ -420,6 +421,9 @@ void refresh_save_profiles() {
 }
 
 void load_game_ini() { g_game_ini.load(g_build.data + "/config.ini"); }
+
+// On by default under RecompLauncher, which starts the launcher only to play (recomplauncher.json).
+bool quick_play_on() { return g_game_ini.get("launcher.quick_play", updated_elsewhere() ? "1" : "0") == "1"; }
 
 // ---- dialogs --------------------------------------------------------------------------------------------------
 
@@ -3915,10 +3919,11 @@ void page_settings() {
                 if (check) update_check_start();
             }
         }
-        bool quick = li.get("launcher.quick_play", "0") == "1";
+        // The game folder's, not launcher.ini's: RecompLauncher's settings write it (recomplauncher.json).
+        bool quick = quick_play_on();
         if (on_off_row(tr("launcher.quick_play"), tr("launcher.quick_play.desc"), &quick)) {
-            li.set("launcher.quick_play", quick ? "1" : "0");
-            if (!li.save()) toast(tr("launcher.settings.save_failed"));
+            g_game_ini.set("launcher.quick_play", quick ? "1" : "0");
+            if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
         }
         bool fullscreen = li.get("launcher.fullscreen", "0") == "1";
         bool fullscreen_changed = on_off_row(tr("launcher.fullscreen"), nullptr, &fullscreen);
@@ -4355,7 +4360,7 @@ void pages_init(SDL_Window* window, bool discord_join) {
             running.release();
             play();
         }
-    } else if (settings().get("launcher.quick_play", "0") == "1" && !std::getenv("NX_LAUNCHER_PAGE") &&
+    } else if (quick_play_on() && !std::getenv("NX_LAUNCHER_PAGE") &&
                g_page == Page::Home && !*g_build_problem && !g_build_stale && !g_rebuild_notice) {
         g_quick_play = true;  // a folder to prepare or rebuild again stays on the launcher
     }

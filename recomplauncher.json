@@ -547,6 +547,29 @@
       "defaults": {
         "video/show_fps": "0"
       }
+    },
+    {
+      "id": "quick_play",
+      "label": "Quick Play",
+      "group": "Launcher",
+      "help": "Start the game without the launcher, unless the game needs preparing again or a new version is out.",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "launcher/quick_play": "0"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "launcher/quick_play": "1"
+          }
+        }
+      ],
+      "defaults": {
+        "launcher/quick_play": "1"
+      }
     }
   ],
   "system": {
