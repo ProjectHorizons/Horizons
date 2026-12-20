@@ -1,4 +1,4 @@
-// BYML, Nintendo's binary tree format: NookKit's Pack patches write whole files (nookkit.cpp), and our online flows'
+// BYML, Nintendo's binary tree format: NookKit's Pack patches write files (nookkit.cpp), and our online flows'
 // entries are added to the game's EventFlow/Info/EventFlowInfoProduct.byml (online_flows.cpp).
 #pragma once
 

@@ -8,6 +8,16 @@ tables, each measured against the game at 30 FPS. Its patch of main is in `prepa
 (the preparation builds it in when *Native 60 FPS* is on); from a source build, `tools/setup_60fps.sh` downloads it
 into `private/` and recompiles main with it.
 
+Its RomFS files ship as NookKit patches (`assets/mods/speedfix60`, copied into every package by
+`tools/bundle_mods.sh` and into a source build by `tools/setup_60fps.sh`) holding only the values it changes: 1,437 values in 106 BYML files of
+StaticParam.pack (of 2,192), as "merge" patches, and 107 table rows, applied over whatever files the game loads.
+Layered whole, a mod listed before it with its own StaticParam.pack hid them all and the game ran its 60 updates a
+second with 30's values (walking at twice the speed). NpcInterest's rows share one key (ItemUniqueID 0xFFFE), so its
+patches name their rows by index ("#row"). "merge" and "#row" are ours, not NookKit's (runtime/src/nookkit.cpp). The
+patches are made from its files (its `pack/StaticParam.pack.ips` applied to the game's StaticParam.pack with its
+`tools/apply_ips.py`, and its `romfs/Bcsv` tables) and the game's own, and checked to give them back value for value,
+with `nookkit_test --from-mod <romfs> <SpeedFix romfs> speedfix60 <out>/speedfix60/romfs`.
+
 The recompiler builds the patch as a second body of every function it changes (`recomp --variant`): 974 functions
 get two bodies and a dispatcher (`nx_variant_on`, switched by `NX_SPEEDFIX`), and the 866 routines the patch puts in
 free space become functions of their own; the loader writes the data words into the module image when it is on. One

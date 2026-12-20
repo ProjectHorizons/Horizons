@@ -2,7 +2,7 @@
 // NookKit's Skyline plugin reads them from content:/NookKit/<kind>:
 //   Message  messages of the Message/<Archive>_<Locale>.sarc.zs archives (replaced or added)
 //   Bcsv     rows of the Bcsv/<Table>.bcsv tables (replaced or added)
-//   Pack     whole BYML files inside the Pack/<Archive>.pack archives (replaced)
+//   Pack     BYML files inside the Pack/<Archive>.pack archives (replaced whole, or values merged in)
 // NookKit's other parts (pages, key guides, sequences, lists) are an API for Rust plugins, not data.
 //
 // NookKit hooks the game's loaders (MessageFile::findText, BcsvMgr::loadResource, FileCache::insert), at addresses
@@ -26,10 +26,15 @@
 // Bcsv (nookkit-formats/src/bcsv/patch.rs): { "file": "ItemParam", "rows": [ { "UniqueID u16": 2, ... }, ... ] }. A row
 // maps column names (their CRC32 is the column's hash) or "0x%08X" hashes to a number, a string (text for a
 // "... stringN" column, hex bytes otherwise) or {"crc32": "..."} / {"mmh3": "..."}, a string's hash.
+// Ours only: "#row": N patches the table's row N (from 0) instead of the row with the patch's key, for tables whose
+// rows share a key (NpcInterest).
 //
 // Pack (nookkit-formats/src/byml/patch.rs, Heaven Tool's PackPatch):
 //   { "file": "Param/NpcHouse/wol13.byml", "archive": "StaticParam", "data": { ...the whole file as plain JSON... } }
 // An integer is an Int (an Int64 past 32 bits), a number with a point or an exponent a Float.
+// Ours only: "merge" in place of "data" sets just the values it lists in the file as it is: an object sets a Dict's
+// keys (adding the ones it lacks) and an Array's items by index ({"3": ...}); any other value replaces what is there.
+//   { "file": "Param/Actor/PlayerActor.byml", "archive": "StaticParam", "merge": { "Walk": { "Speed": 0.5 } } }
 #include "nookkit.h"
 #include "online_flows.h"
 #include "json.h"
@@ -39,8 +44,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <tuple>
@@ -707,9 +714,17 @@ bool decode_bcsv(const std::string& source, const Json& p, std::pair<std::string
     out.second.name = source;
     for (const Json& r : rows->arr) {
         if (r.kind != Json::Object) return error = f->str + ": a row isn't an object", false;
-        auto& row = out.second.rows.emplace_back();
-        for (auto& [key, v] : r.obj)
-            if (!decode_cell(key, v, row.emplace_back(), error)) return false;
+        BcsvRow& row = out.second.rows.emplace_back();
+        for (auto& [key, v] : r.obj) {
+            if (key == "#row") {
+                int64_t n;
+                if (v.kind != Json::Number || !integer_text(v.str, n) || n < 0)
+                    return error = f->str + ": \"#row\" isn't a row number", false;
+                row.at = size_t(n);
+            } else if (!decode_cell(key, v, row.cells.emplace_back(), error)) {
+                return false;
+            }
+        }
     }
     return true;
 }
@@ -718,6 +733,46 @@ struct BcsvColumn {
     uint32_t hash;
     size_t offset, size;
 };
+
+struct BcsvTable {
+    size_t rows = 0, row_size = 0, rows_at = 0;
+    std::vector<BcsvColumn> cols;
+    const BcsvColumn* column(uint32_t hash) const {
+        for (auto& c : cols)
+            if (c.hash == hash) return &c;
+        return nullptr;
+    }
+};
+
+// The layout of a table; false with the reason in `why` when it cannot be read.
+bool read_bcsv(const std::string& d, BcsvTable& t, std::string& why) {
+    if (d.size() < 12) return why = "not a table it can read", false;
+    t.rows = u32(d, 0), t.row_size = u32(d, 4);
+    size_t nfields = u16(d, 8), p = 12;
+    if (d[10]) {  // an ExtHeader before the fields
+        if (d.size() < p + 16 || d.compare(p, 4, "VSCB") != 0) return why = "not a table it can read", false;
+        p += 16;
+    }
+    t.rows_at = p + nfields * 8;
+    if (t.rows_at > d.size() || (t.rows && t.row_size > (d.size() - t.rows_at) / t.rows))
+        return why = "not a table it can read", false;
+    t.cols.clear();
+    for (size_t k = 0; k < nfields; k++) {
+        size_t off = u32(d, p + k * 8 + 4), next = k + 1 < nfields ? u32(d, p + k * 8 + 12) : t.row_size;
+        if (next < off) return why = "its columns are out of order", false;  // sizes come from the offsets, in order
+        t.cols.push_back({u32(d, p + k * 8), off, next - off});
+    }
+    return true;
+}
+
+// The column a patch row is matched by: the first of the known key columns the table has; null when none.
+const BcsvColumn* key_column(const BcsvTable& t) {
+    const BcsvColumn* key = nullptr;
+    for (const char* name : kKeyColumns)
+        if (!key) key = t.column(crc32(name));
+    if (!key) key = t.column(kUnnamedKeyColumn);
+    return key && key->size ? key : nullptr;
+}
 
 int64_t cell_integer(const BcsvCell& c) { return c.kind == BcsvCell::Signed ? int64_t(int32_t(c.value)) : int64_t(c.value); }
 
@@ -787,18 +842,44 @@ bool byml_from_json(const Json& j, BymlNode& n, std::string& error, int depth = 
     return false;
 }
 
+// A "merge" patch's values `m` set in `n` (see the top of this file); false with the path that does not fit.
+bool merge_byml(BymlNode& n, const BymlNode& m, std::string& error) {
+    if (m.kind != BymlNode::Dict || (n.kind != BymlNode::Dict && n.kind != BymlNode::Array)) {
+        n = m;
+        return true;
+    }
+    for (auto& [key, item] : m.dict) {
+        BymlNode* into;
+        if (n.kind == BymlNode::Dict) {
+            into = &n.dict[key];
+        } else {
+            char* end = nullptr;
+            unsigned long k = std::strtoul(key.c_str(), &end, 10);
+            if (key.empty() || !std::isdigit(uint8_t(key[0])) || *end || k >= n.arr.size())
+                return error = key + ": not an index of an array of " + std::to_string(n.arr.size()), false;
+            into = &n.arr[k];
+        }
+        if (!merge_byml(*into, item, error)) return error = key + "/" + error, false;
+    }
+    return true;
+}
+
 bool decode_pack(const std::string& source, const Json& p, std::tuple<std::string, std::string, PackFile>& out,
                  std::string& error) {
-    if (!only_fields(p, {"file", "archive", "data"}, error)) return false;
+    if (!only_fields(p, {"file", "archive", "data", "merge"}, error)) return false;
     const Json* f = p.get("file");
     const Json* a = p.get("archive");
     const Json* d = p.get("data");
+    const Json* m = p.get("merge");
     if (!f || f->kind != Json::String) return error = "missing \"file\"", false;
     if (!a || a->kind != Json::String) return error = f->str + ": missing \"archive\"", false;
-    if (!d) return error = f->str + ": missing \"data\"", false;
+    if (!d == !m) return error = f->str + ": needs \"data\" or \"merge\"", false;
+    if (m && m->kind != Json::Object) return error = f->str + ": \"merge\" isn't an object", false;
     std::get<0>(out) = a->str;
     std::get<1>(out) = f->str;
     std::get<2>(out).source = source;
+    std::get<2>(out).merge = m != nullptr;
+    if (!d) d = m;
     if (!byml_from_json(*d, std::get<2>(out).root, error)) return error = f->str + ": " + error, false;
     return true;
 }
@@ -1028,57 +1109,40 @@ bool BcsvPatches::add(const std::string& source, const std::string& json, std::s
 std::string BcsvPatches::apply(const std::string& file, const std::string& d, int* replaced, int* added) const {
     *replaced = *added = 0;
     auto sources = files.find(file);
-    if (sources == files.end() || d.size() < 12) return {};
-    size_t rows = u32(d, 0), row_size = u32(d, 4), nfields = u16(d, 8);
-    size_t p = 12;
-    if (d[10]) {  // an ExtHeader before the fields
-        if (d.size() < p + 16 || d.compare(p, 4, "VSCB") != 0) return {};
-        p += 16;
-    }
-    size_t rows_at = p + nfields * 8;
-    if (rows_at > d.size() || (rows && row_size > (d.size() - rows_at) / rows)) {
-        log("nookkit: bcsv %s: not a table it can read", file.c_str());
+    if (sources == files.end()) return {};
+    BcsvTable t;
+    std::string bad;
+    if (!read_bcsv(d, t, bad)) {
+        log("nookkit: bcsv %s: %s", file.c_str(), bad.c_str());
         return {};
     }
-    std::vector<BcsvColumn> cols;
-    for (size_t k = 0; k < nfields; k++) {
-        size_t off = u32(d, p + k * 8 + 4), next = k + 1 < nfields ? u32(d, p + k * 8 + 12) : row_size;
-        if (next < off) {  // sizes come from the offsets, which the files list in order
-            log("nookkit: bcsv %s: its columns are out of order", file.c_str());
-            return {};
-        }
-        cols.push_back({u32(d, p + k * 8), off, next - off});
-    }
-    auto column = [&](uint32_t hash) -> const BcsvColumn* {
-        for (auto& c : cols)
-            if (c.hash == hash) return &c;
-        return nullptr;
-    };
-    const BcsvColumn* key = nullptr;
-    for (const char* name : kKeyColumns)
-        if (!key) key = column(crc32(name));
-    if (!key) key = column(kUnnamedKeyColumn);
-    if (key && !key->size) key = nullptr;
+    const size_t rows = t.rows, row_size = t.row_size, rows_at = t.rows_at;
+    const std::vector<BcsvColumn>& cols = t.cols;
+    const BcsvColumn* key = key_column(t);
 
     // The sources whose every cell fits the table, then the row each of their rows goes to.
     std::vector<std::pair<const std::vector<BcsvCell>*, size_t>> patched;
     std::string added_keys;
     for (const BcsvSource& src : sources->second) {
         std::string why;
-        for (auto& row : src.rows)
-            for (auto& c : row)
+        for (const BcsvRow& row : src.rows) {
+            if (row.at != SIZE_MAX && row.at >= rows)
+                why = "row " + std::to_string(row.at) + " is past the table's " + std::to_string(rows);
+            for (auto& c : row.cells)
                 if (why.empty()) {
-                    const BcsvColumn* col = column(c.hash);
+                    const BcsvColumn* col = t.column(c.hash);
                     why = col ? cell_fits(c, col->size) : c.key + ": the table has no such column";
                 }
+        }
         if (!why.empty()) {
             log("nookkit: bcsv patch %s on %s skipped: %s", src.name.c_str(), file.c_str(), why.c_str());
             continue;
         }
-        for (auto& row : src.rows) {
-            size_t target = SIZE_MAX;
+        for (const BcsvRow& src_row : src.rows) {
+            const std::vector<BcsvCell>& row = src_row.cells;
+            size_t target = src_row.at;
             std::string probe(key ? key->size : 0, '\0');
-            if (key) {
+            if (key && target == SIZE_MAX) {
                 const BcsvCell* kc = nullptr;
                 for (auto& c : row)
                     if (c.hash == key->hash) kc = &c;  // the last one, as written
@@ -1110,7 +1174,7 @@ std::string BcsvPatches::apply(const std::string& file, const std::string& d, in
         for (size_t r = rows; r < total; r++) put32(out, rows_at + r * row_size, uint32_t(rows_at + r * row_size));
     for (auto& [row, target] : patched)
         for (auto& c : *row)
-            if (const BcsvColumn* col = column(c.hash))
+            if (const BcsvColumn* col = t.column(c.hash))
                 write_cell(c, out.data() + rows_at + target * row_size + col->offset, col->size);
     return out;
 }
@@ -1121,10 +1185,14 @@ bool PackPatches::add(const std::string& source, const std::string& json, std::s
         return false;
     for (auto& [archive, file, pf] : decoded) {
         auto& slot = archives[archive][file];
-        if (!slot.source.empty() && slot.source != source)
-            log("nookkit: pack patch %s replaces %s/%s from %s", source.c_str(), archive.c_str(), file.c_str(),
-                slot.source.c_str());
-        slot = std::move(pf);
+        if (!pf.merge) {
+            for (auto& before : slot)
+                if (before.source != source)
+                    log("nookkit: pack patch %s replaces %s/%s from %s", source.c_str(), archive.c_str(), file.c_str(),
+                        before.source.c_str());
+            slot.clear();
+        }
+        slot.push_back(std::move(pf));
     }
     return true;
 }
@@ -1140,11 +1208,11 @@ std::string PackPatches::apply(const std::string& archive, const std::string& sa
         return {};
     }
     std::map<std::string, std::string> repl;
-    for (auto& [name, pf] : patches->second) {
+    for (auto& [name, list] : patches->second) {
         auto f = std::find_if(files.begin(), files.end(), [&](const SarcFile& s) { return s.name == name; });
         if (f == files.end()) {
-            log("nookkit: pack patch %s on %s/%s: not in the archive, add a new file as a loose file", pf.source.c_str(),
-                archive.c_str(), name.c_str());
+            log("nookkit: pack patch %s on %s/%s: not in the archive, add a new file as a loose file",
+                list[0].source.c_str(), archive.c_str(), name.c_str());
             continue;
         }
         // The original's byte order and version.
@@ -1157,9 +1225,27 @@ std::string PackPatches::apply(const std::string& archive, const std::string& sa
         } else {
             version = 0, big = false;
         }
-        std::string bytes = version >= 1 && version <= 4 ? byml::write(pf.root, big, version) : std::string();
+        BymlNode root;
+        std::string why;
+        bool changed = false;
+        if (list[0].merge && !byml::parse(std::string_view(sarc).substr(f->start, f->end - f->start), root, &why)) {
+            log("nookkit: pack patch %s on %s/%s: the file it merges into: %s", list[0].source.c_str(), archive.c_str(),
+                name.c_str(), why.c_str());
+            continue;
+        }
+        for (const PackFile& pf : list) {
+            if (!pf.merge) {
+                root = pf.root, changed = true;
+                continue;
+            }
+            BymlNode merged = root;
+            if (merge_byml(merged, pf.root, why)) root = std::move(merged), changed = true;
+            else log("nookkit: pack patch %s on %s/%s skipped: %s", pf.source.c_str(), archive.c_str(), name.c_str(), why.c_str());
+        }
+        if (!changed) continue;
+        std::string bytes = version >= 1 && version <= 4 ? byml::write(root, big, version) : std::string();
         if (bytes.empty()) {
-            log("nookkit: pack patch %s on %s/%s: %s", pf.source.c_str(), archive.c_str(), name.c_str(),
+            log("nookkit: pack patch %s on %s/%s: %s", list[0].source.c_str(), archive.c_str(), name.c_str(),
                 version >= 1 && version <= 4 ? "can't be written as BYML" : "the game's file isn't BYML");
             continue;
         }
@@ -1167,6 +1253,183 @@ std::string PackPatches::apply(const std::string& archive, const std::string& sa
         ++*count;
     }
     return repl.empty() ? std::string() : sarc_replace(sarc, files, data_off, repl);
+}
+
+namespace {
+
+void put_json_string(std::string& out, std::string_view s) {
+    out += '"';
+    for (unsigned char ch : s) {
+        if (ch == '"' || ch == '\\') {
+            out += '\\', out += char(ch);
+        } else if (ch < 0x20) {
+            char b[8];
+            std::snprintf(b, sizeof b, "\\u%04x", ch);
+            out += b;
+        } else {
+            out += char(ch);
+        }
+    }
+    out += '"';
+}
+
+// `n` as JSON that byml_from_json reads back to the same node; false for what it cannot hold (a NaN, an infinity).
+bool put_byml_json(std::string& out, const BymlNode& n) {
+    switch (n.kind) {
+        case BymlNode::Null: out += "null"; return true;
+        case BymlNode::Bool: out += n.num ? "true" : "false"; return true;
+        case BymlNode::String: put_json_string(out, n.str); return true;
+        case BymlNode::Int:
+        case BymlNode::Int64:  // read back as an Int when it fits 32 bits, as the parser never makes one
+            out += std::to_string(n.num);
+            return n.kind == BymlNode::Int || n.num < INT32_MIN || n.num > INT32_MAX;
+        case BymlNode::Float: {
+            if (!std::isfinite(n.f)) return false;
+            char b[32];
+            for (int digits = 6; digits <= 9; digits++) {  // the shortest text the reader turns back into this float
+                std::snprintf(b, sizeof b, "%.*g", digits, double(n.f));
+                if (float(std::strtod(b, nullptr)) == n.f) break;
+            }
+            out += b;
+            if (!is_float_text(b)) out += ".0";
+            return true;
+        }
+        case BymlNode::Array: {
+            out += '[';
+            for (size_t i = 0; i < n.arr.size(); i++) {
+                if (i) out += ", ";
+                if (!put_byml_json(out, n.arr[i])) return false;
+            }
+            out += ']';
+            return true;
+        }
+        case BymlNode::Dict: {
+            out += '{';
+            bool first = true;
+            for (auto& [key, item] : n.dict) {
+                out += first ? "" : ", ";
+                first = false;
+                put_json_string(out, key);
+                out += ": ";
+                if (!put_byml_json(out, item)) return false;
+            }
+            out += '}';
+            return true;
+        }
+    }
+    return false;
+}
+
+bool same_byml(const BymlNode& a, const BymlNode& b) {
+    if (a.kind != b.kind || a.num != b.num || a.str != b.str || std::memcmp(&a.f, &b.f, 4) != 0 ||
+        a.arr.size() != b.arr.size() || a.dict.size() != b.dict.size())
+        return false;
+    for (size_t i = 0; i < a.arr.size(); i++)
+        if (!same_byml(a.arr[i], b.arr[i])) return false;
+    for (auto ia = a.dict.begin(), ib = b.dict.begin(); ia != a.dict.end(); ++ia, ++ib)
+        if (ia->first != ib->first || !same_byml(ia->second, ib->second)) return false;
+    return true;
+}
+
+// The "merge" value that turns `game` into `mod` (merge_byml); false where a merge cannot say it: a key `mod` lacks,
+// or an Array that became a Dict (read as indices).
+bool diff_byml(const BymlNode& game, const BymlNode& mod, BymlNode& out) {
+    if (game.kind == BymlNode::Array && mod.kind == BymlNode::Dict) return false;
+    const bool items = game.kind == BymlNode::Array && mod.kind == BymlNode::Array && game.arr.size() == mod.arr.size();
+    if (!items && !(game.kind == BymlNode::Dict && mod.kind == BymlNode::Dict)) {
+        out = mod;
+        return true;
+    }
+    out = BymlNode{};
+    out.kind = BymlNode::Dict;
+    if (items) {
+        for (size_t i = 0; i < mod.arr.size(); i++)
+            if (!same_byml(game.arr[i], mod.arr[i]) && !diff_byml(game.arr[i], mod.arr[i], out.dict[std::to_string(i)]))
+                return false;
+        return true;
+    }
+    for (auto& [key, item] : game.dict)
+        if (!mod.dict.count(key)) return false;
+    for (auto& [key, item] : mod.dict) {
+        auto it = game.dict.find(key);
+        if (it == game.dict.end()) out.dict[key] = item;
+        else if (!same_byml(it->second, item) && !diff_byml(it->second, item, out.dict[key])) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+std::string pack_patches_json(const std::string& archive, const std::string& game, const std::string& mod, int* files,
+                              int* whole, std::string* error) {
+    *files = *whole = 0;
+    std::vector<SarcFile> game_files, mod_files;
+    size_t data_off = 0;
+    if (!sarc_files(game, game_files, data_off) || !sarc_files(mod, mod_files, data_off))
+        return *error = "not archives it can read", std::string();
+    std::map<std::string_view, std::string_view> own;
+    for (auto& f : game_files) own[f.name] = std::string_view(game).substr(f.start, f.end - f.start);
+    std::string out = "[";
+    for (auto& f : mod_files) {
+        const std::string_view data = std::string_view(mod).substr(f.start, f.end - f.start);
+        auto it = own.find(f.name);
+        if (it == own.end()) return *error = f.name + ": not in the game's archive", std::string();
+        if (it->second == data) continue;
+        BymlNode root, own_root, merge;
+        std::string why;
+        if (!byml::parse(data, root, &why) || !byml::parse(it->second, own_root, &why))
+            return *error = f.name + ": " + why, std::string();
+        const bool merged = diff_byml(own_root, root, merge) && merge.kind == BymlNode::Dict;  // "merge" is an object
+        *whole += !merged;
+        out += *files ? ",\n{ \"file\": " : "\n{ \"file\": ";
+        put_json_string(out, f.name);
+        out += ", \"archive\": ";
+        put_json_string(out, archive);
+        out += merged ? ", \"merge\": " : ", \"data\": ";
+        if (!put_byml_json(out, merged ? merge : root)) return *error = f.name + ": a value JSON can't hold", std::string();
+        out += " }";
+        ++*files;
+    }
+    return out + "\n]\n";
+}
+
+std::string bcsv_patch_json(const std::string& file, const std::string& game, const std::string& mod, int* rows,
+                            std::string* error) {
+    *rows = 0;
+    BcsvTable t;
+    if (!read_bcsv(game, t, *error)) return {};
+    if (mod.size() != game.size() || mod.compare(0, t.rows_at, game, 0, t.rows_at) != 0)
+        return *error = "its columns or rows differ from the game's", std::string();
+    const BcsvColumn* key = key_column(t);
+    auto cell = [&](std::string& out, const BcsvColumn& c, size_t at) {
+        char b[24];
+        std::snprintf(b, sizeof b, "\"0x%08X\": \"", c.hash);
+        out += b;
+        for (size_t k = 0; k < c.size; k++) std::snprintf(b, sizeof b, "%02x", uint8_t(mod[at + c.offset + k])), out += b;
+        out += '"';
+    };
+    std::string out = "{ \"file\": ";
+    put_json_string(out, file);
+    out += ", \"rows\": [";
+    for (size_t r = 0; r < t.rows; r++) {
+        const size_t at = t.rows_at + r * t.row_size;
+        if (mod.compare(at, t.row_size, game, at, t.row_size) == 0) continue;
+        // By key where the key stays and no earlier row has it (a patch row goes to the first row with its key).
+        bool keyed = key && mod.compare(at + key->offset, key->size, game, at + key->offset, key->size) == 0;
+        for (size_t q = 0; q < r && keyed; q++)
+            keyed = game.compare(t.rows_at + q * t.row_size + key->offset, key->size, game, at + key->offset, key->size) != 0;
+        out += *rows ? ",\n  { " : "\n  { ";
+        if (keyed) cell(out, *key, at);
+        else out += "\"#row\": " + std::to_string(r);
+        for (auto& c : t.cols)
+            if (!(keyed && &c == key) && mod.compare(at + c.offset, c.size, game, at + c.offset, c.size) != 0) {
+                out += ", ";
+                cell(out, c, at);
+            }
+        out += " }";
+        ++*rows;
+    }
+    return out + "\n] }\n";
 }
 
 }  // namespace nookkit
