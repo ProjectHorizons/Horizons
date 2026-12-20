@@ -145,10 +145,13 @@ bool crypt(const Bytes& header, Bytes& data) {
 }
 
 bool read_file(const fs::path& p, Bytes& out) {
-    std::ifstream f(p, std::ios::binary);
+    std::ifstream f(p, std::ios::binary | std::ios::ate);
     if (!f) return false;
-    out.assign(std::istreambuf_iterator<char>(f), {});
-    return true;
+    const std::streamoff size = f.tellg();
+    if (size < 0) return false;
+    out.resize(size_t(size));
+    f.seekg(0);
+    return bool(f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size())));
 }
 
 bool write_file(const fs::path& p, const Bytes& data) {
