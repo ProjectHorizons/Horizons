@@ -1032,6 +1032,21 @@ std::shared_ptr<const DeferredValues> g_deferred;  // the submit being replayed 
 }
 const DeferredValues* current_deferred() { return g_deferred.get(); }
 
+void gpu_open_ahead() {
+#ifdef _WIN32  // measured there (0.9 s of the first frame); zero copy (nvn_zero_copy.cpp) asks for the device elsewhere
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            plat::set_thread_name("nvn open");
+            std::lock_guard lk(g_gpu);
+            if (!init()) return;
+            if (!plat::headless() && make_swapchain()) ui::ui_prepare(g_sc_format, g_sc_extent);
+            pipeline_cache();
+        }).detach();
+    });
+#endif
+}
+
 void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_ptr<const DeferredValues> deferred) {
     g_deferred = std::move(deferred);
     std::lock_guard lk(g_gpu);

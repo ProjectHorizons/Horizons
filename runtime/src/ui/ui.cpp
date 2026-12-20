@@ -367,6 +367,16 @@ void build_fonts(float scale) {
     }
 }
 
+// The fonts and the style for a picture that size and the Menu size setting, built again when they changed. The scale.
+float fit_fonts(float w, float h) {
+    const float scale = theme_scale(w, h) * theme_user_scale(config_get("ui.scale", "100"));
+    if (std::fabs(scale - g_font_scale) > 0.04f || g_font_lang != ui_language()) {
+        build_fonts(scale);
+        theme_apply_style(scale);
+    }
+    return scale;
+}
+
 void ensure_context() {
     if (ImGui::GetCurrentContext()) return;
     {
@@ -704,11 +714,7 @@ static ImDrawData* build_frame(float up_w, float up_h, int quarter, bool show_fp
     if ((!visible && !hint && !show_fps && !show_ping && dodo.empty() && !g_hdr_panel && !notice && !mods) || up_w < 1 || up_h < 1) return nullptr;
     if (!init()) return nullptr;
     ImGuiIO& io = ImGui::GetIO();
-    float scale = theme_scale(up_w, up_h) * theme_user_scale(config_get("ui.scale", "100"));
-    if (std::fabs(scale - g_font_scale) > 0.04f || g_font_lang != ui_language()) {
-        build_fonts(scale);
-        theme_apply_style(scale);
-    }
+    const float scale = fit_fonts(up_w, up_h);
     io.DisplaySize = ImVec2(up_w, up_h);
     static auto last = clock::now();
     auto now = clock::now();
@@ -757,6 +763,10 @@ static ImDrawData* build_frame(float up_w, float up_h, int quarter, bool show_fp
     if (!dd || dd->CmdListsCount == 0) return nullptr;
     if (quarter) rotate_draw_data(dd, quarter, up_w, up_h);
     return dd;
+}
+
+void ui_prepare(VkFormat format, VkExtent2D extent) {
+    if (extent.width && extent.height && init_imgui(format)) fit_fonts(float(extent.width), float(extent.height));
 }
 
 void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D extent) {

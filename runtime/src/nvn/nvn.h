@@ -473,6 +473,7 @@ using DeferredValues = std::unordered_map<uint64_t, std::vector<uint64_t>>;
 DeferredValues deferred_snapshot(const std::vector<std::shared_ptr<CmdList>>& lists);
 void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_ptr<const DeferredValues> deferred = {});
 const DeferredValues* current_deferred();  // the submit being replayed
+void gpu_open_ahead();  // opens the GPU on a thread of its own; the first submit or present waits for it, or does it
 // nvn_worker.cpp: the replay thread. worker_run queues a job (runs it at once when the thread is off) and returns its
 // serial (0: done); worker_wait waits for a serial; worker_finish for everything queued so far.
 uint64_t worker_run(std::function<void()> job);

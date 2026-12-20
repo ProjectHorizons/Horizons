@@ -301,6 +301,7 @@ void WindowInitialize(CPU& c) {  // NVNboolean (NVNwindow*, const NVNwindowBuild
     const Texture* first = n > 0 ? get<Texture>(w.textures[0]) : nullptr;
     log("nvn: window %llx: %d textures (%d active, format %#x flags %#x), present interval %d", (unsigned long long)guest,
         n, w.active, first ? first->format : 0, first ? first->flags : 0, w.interval);
+    gpu_open_ahead();
     c.x[0] = 1;
 }
 
