@@ -37,7 +37,8 @@ uint64_t g_sampling = 0;
 
 // Scripted input for automated runs: NX_INPUT="3300:A,3900:A,4200:Down,4300:LUp,4400:T640x360" holds the button (A B X Y
 // L R ZL ZR Plus Minus Up Down Left Right; or tilts the left stick: LUp, LDown, LLeft, LRight; or touches the screen at
-// x, y) for 8 frames from the given frame. M<x>x<y> moves the mouse there (button up) on that frame.
+// x, y) for 8 frames from the given frame. M<x>x<y> moves the mouse there (button up) on that frame; W<notches> turns
+// its wheel (W1 up, W-1 down).
 struct Scripted {
     uint64_t frame;
     uint64_t buttons;
@@ -46,6 +47,7 @@ struct Scripted {
     bool touch = false;      // T<x>x<y>: a touch at that point of the 1280x720 screen
     bool move = false;       // M<x>x<y>: the mouse moves to that point
     int32_t tx = 0, ty = 0;
+    float wheel = 0;         // W<notches>: the mouse's wheel, up positive
 };
 
 std::vector<Scripted> parse_script(const std::string& s, uint64_t base) {
@@ -70,6 +72,7 @@ std::vector<Scripted> parse_script(const std::string& s, uint64_t base) {
             if (b == "RDown") sc.ry = -kStickMax;
             if (b.size() > 1 && b[0] == 'T' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.touch = true;
             if (b.size() > 1 && b[0] == 'M' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.move = true;
+            if (b.size() > 1 && b[0] == 'W') sc.wheel = std::strtof(b.c_str() + 1, nullptr);
             v.push_back(sc);
         }
         if (comma == std::string::npos) break;
@@ -442,6 +445,9 @@ struct Hover {
     uint64_t moves = 0;
 };
 Hover g_hover;
+float g_wheel = 0;  // its wheel's notches since the last mouse_take_wheel, up positive
+uint64_t g_wheel_frame = 0;  // when it last turned
+constexpr uint64_t kWheelFrames = 6;  // notches no list took by then are dropped: the next one to open stays still
 FingerQueue g_fingers{plat::monotonic_ns};  // Android's touches (plat::finger_down ...), in order
 
 Touch current_touch() {
@@ -606,6 +612,23 @@ bool mouse_take_hover(uint32_t& x, uint32_t& y) {
     taken = g_hover.moves;
     x = g_hover.x, y = g_hover.y;
     return true;
+}
+
+// The notches the mouse's wheel turned since the last call, up positive, less than one from a trackpad; false for none.
+bool mouse_take_wheel(float& notches) {
+    static uint64_t scripted_until = 0;
+    notches = 0;
+    {
+        std::lock_guard lk(g_script_lock);
+        for (const auto& s : script())
+            if (s.wheel != 0 && s.frame <= g_frame && s.frame >= scripted_until && s.frame + kWheelFrames >= g_frame)
+                notches += s.wheel;
+        scripted_until = g_frame + 1;
+    }
+    std::lock_guard lk(g_touch_lock);
+    if (g_wheel_frame + kWheelFrames >= g_frame) notches += g_wheel;
+    g_wheel = 0;
+    return notches != 0;
 }
 
 bool touch_take_tap(uint32_t& x, uint32_t& y, uint64_t& frame) {
@@ -826,9 +849,16 @@ void set_mouse_touch(bool down, float u, float v, bool hovers) {
         g_mouse.down = false;
         // A move of a couple of pixels or more: a resting mouse, or one outside the picture, hovers nothing. Without
         // `hovers` (the settings screen has the mouse) it is followed but not counted, so the game's cursor stays.
-        int dx = px - g_hover.x, dy = py - g_hover.y;
-        if (inside && dx * dx + dy * dy >= 4) g_hover = {px, py, g_hover.moves + (hovers ? 1 : 0)};
+        static int32_t at_x = 0, at_y = 0;  // not g_hover's: a scripted move stays while the real mouse rests
+        int dx = px - at_x, dy = py - at_y;
+        if (inside && dx * dx + dy * dy >= 4) g_hover = {at_x = px, at_y = py, g_hover.moves + (hovers ? 1 : 0)};
     }
+}
+
+void mouse_wheel(float notches) {
+    std::lock_guard lk(g_touch_lock);
+    if (g_wheel_frame + kWheelFrames < g_frame) g_wheel = 0;
+    g_wheel += notches, g_wheel_frame = g_frame;
 }
 
 bool finger_down(float u, float v) {

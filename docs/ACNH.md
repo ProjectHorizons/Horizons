@@ -119,6 +119,11 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
     editor's page, moves the pen to the mouse as the touch reader would and sets the flag holding A
     sets while a press that began on the canvas lasts, from its second frame on. The tool decides
     whether its pen moves (its vtable slot 12).
+  - The lists that scroll (`game::UISys::ScrollBtnListCtrl`: recipes, shopping, storage, Critterpedia, ...): the wheel
+    scrolls the one under the mouse, a row a notch. The same hook, on the list's up handler (on only while the page
+    takes input), writes the request the list's own keys write (`acnh/wheel.h`) and its update (main+375fd8c) runs it,
+    with the game's animation, scroll bar and sound; the cursor keeps its place on the screen. Other pages that turn
+    (the phone's, the reactions) and the category tabs do not follow the wheel.
   - Decorating the house (`acnh/edit_mouse.cpp`), as the Switch 2 Edition does it with a Joy-Con 2 as a mouse: the
     floor, wall and ceiling cursor goes where the pointer is, and the left button is held as A (pick up, drag, put
     down). The Switch 2's cursor move casts a ray from the pointer through the main 3D layer's camera to the floor (y 0)
