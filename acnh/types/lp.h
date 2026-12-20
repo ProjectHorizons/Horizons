@@ -156,8 +156,7 @@ static_assert(sizeof(KeyHandler) == 0xc8);
 
 // A player's buttons this update, as the handlers get them: one that takes a button hides it from those after it
 struct PlayerInput {
-    uint32_t held_keys;
-    uint8_t _pad_4[0x38];
+    uint8_t _pad_0[0x3c];
     uint32_t consumed_keys;
     uint8_t _pad_40[0x8];
 };

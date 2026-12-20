@@ -60,7 +60,6 @@ static ScrollBtnListCtrl list(int first, int focused, int col) {
     ScrollBtnListCtrl l{};
     l.state = ScrollBtnListCtrl::kPlay;
     l.line_size = 4;
-    l.visible_lines = 5;
     l.item_count = 38;
     l.max_first_line = 5;
     l.scroll_direction = ScrollBtnListCtrl::kStill;

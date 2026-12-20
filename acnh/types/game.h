@@ -159,14 +159,15 @@ struct ViewPage {
 static_assert(offsetof(ViewPage, delegates_per_event) == 0x468);
 static_assert(offsetof(ViewPage, delegates) == 0x470);
 
-// game::UISys::ScrollBtnListCtrl, the list of every page that scrolls; game::UI::AppScrollBtnListCtrl adds to it. Its
-// rows are lines: columns in a list that scrolls sideways
+// An item of a ScrollBtnListCtrl
 struct Button {
     uint8_t _unk_0[0x218];
     Lp::UI::FocusNode* focus_node;
 };
 static_assert(offsetof(Button, focus_node) == 0x218);
 
+// game::UISys::ScrollBtnListCtrl, the list of every page that scrolls; game::UI::AppScrollBtnListCtrl adds to it. Its
+// rows are lines: columns in a list that scrolls sideways
 struct ScrollBtnListCtrl {
     enum : int32_t { kPlay = 2 };  // state: shown and taking input
     enum : int32_t { kMoveLine = 2, kMovePage = 3 };  // move_kind
@@ -182,8 +183,7 @@ struct ScrollBtnListCtrl {
     int32_t state;
     uint8_t _unk_29c[0x4c];
     int32_t line_size;  // items in a line
-    int32_t visible_lines;
-    uint8_t _unk_2f0[0x1c];
+    uint8_t _unk_2ec[0x20];
     int32_t vertical;  // 0: it scrolls sideways
     uint8_t _unk_310[0xbc];
     int32_t item_count;
@@ -206,8 +206,7 @@ struct ScrollBtnListCtrl {
     uint8_t _unk_42c[0x4];
     int32_t first_line;
     int32_t max_first_line;
-    int32_t first_button_line;  // the lines of buttons above the view
-    uint8_t _unk_43c[0x4];
+    uint8_t _unk_438[0x8];
     int32_t focused_line;
     int32_t focused_column;
     uint8_t _unk_448[0x38];

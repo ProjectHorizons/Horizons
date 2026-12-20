@@ -35,10 +35,11 @@ struct Wheel {
     }
 };
 
-// Asks the list for a row up (-1) or down (1), the cursor keeping its place on the screen, as the list's own key
-// handlers ask (main+3762978, main+3762ab4): its update (main+375fd8c) runs the request and clears it. False at an end.
-// A page move (3) with `move_alternate` goes to the item `move_by` and scrolls as many rows as the cursor then moves; one
-// that comes while the list scrolls the same way adds to it. Looping lists take no page moves, only the cursor's (2).
+// Asks the list for a row up (-1) or down (1), the cursor keeping its place on the screen. False at an end. The request
+// goes in the fields the list's own key handlers write (main+3762978, main+3762ab4); its update (main+375fd8c) runs it
+// and clears them. A page move with `move_alternate` goes to the item `move_by` and scrolls as many rows as the cursor
+// then moves, adding to a scroll the same way; the keys never ask for it, but the update has it. Looping lists take no
+// page moves, only the cursor's, as main+2b24d7c asks.
 inline bool request_row(acnh::ScrollBtnListCtrl& l, int dir) {
     using List = acnh::ScrollBtnListCtrl;
     if (l.state != List::kPlay || l.move_kind) return false;
