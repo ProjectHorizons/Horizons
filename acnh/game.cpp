@@ -31,6 +31,7 @@ void text_entry_install(uint64_t main);        // text_entry.cpp
 void fast_load_install(uint64_t main);         // fast_load.cpp
 void structure_area_install(uint64_t main);    // structure_area.cpp
 void load_trace_install(uint64_t main);        // load_trace.cpp
+void sdk_crypto_install();                     // runtime/src/sdk_crypto.cpp
 namespace nvn {
 void uw_install(uint64_t main);  // nvn_ultrawide.cpp
 }
@@ -152,6 +153,7 @@ void game::after_init() {
     if (b) switch_player_install(main_base());
     if (b) fast_load_install(main_base());
     else log("acnh: main is not 3.0.3's: loads keep 30 frames a second");
+    sdk_crypto_install();
     if (b) structure_area_install(main_base());
     if (b) load_trace_install(main_base());
     if (b) text_entry_install(main_base());

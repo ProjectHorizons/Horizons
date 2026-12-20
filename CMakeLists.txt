@@ -222,6 +222,22 @@ if(WIN32)  # threading_alt.h, which <mbedtls/threading.h> includes with MBEDTLS_
     endforeach()
 endif()
 
+# __builtin_cpu_supports (nx/cpu.h, the AES-NI path) needs compiler-rt's builtins, which clang-cl does not link by
+# itself: lib/clang/<version>/lib/windows next to the compiler.
+function(nx_link_clang_builtins target)
+    if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        return()
+    endif()
+    get_filename_component(llvm_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    file(GLOB rt "${llvm_dir}/../lib/clang/*/lib/windows/clang_rt.builtins-x86_64.lib")
+    if(rt)
+        list(GET rt 0 rt)
+        target_link_libraries(${target} PRIVATE "${rt}")
+    else()
+        message(WARNING "clang_rt.builtins-x86_64.lib not found next to ${CMAKE_CXX_COMPILER}: the link will miss __cpu_model")
+    endif()
+endfunction()
+
 if(NX_TESTS AND NOT ANDROID)
     enable_testing()
     add_executable(gpu_pick_test tests/gpu_pick_test.cpp runtime/src/nvn/nvn_gpu_pick.cpp)
@@ -231,6 +247,10 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(pacing_test tests/pacing_test.cpp)
     target_include_directories(pacing_test PRIVATE runtime/src runtime/src/nvn)
     add_test(NAME pacing COMMAND pacing_test)
+    add_executable(aes_blocks_test tests/aes_blocks_test.cpp)
+    target_include_directories(aes_blocks_test PRIVATE runtime/src runtime/include)
+    nx_link_clang_builtins(aes_blocks_test)
+    add_test(NAME aes_blocks COMMAND aes_blocks_test)
     add_executable(memory_test tests/memory_test.cpp runtime/src/memory.cpp)
     target_include_directories(memory_test PRIVATE runtime/src runtime/include)
     add_test(NAME memory COMMAND memory_test)
@@ -631,6 +651,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/main.cpp
     runtime/src/sampler.cpp
     runtime/src/detours.cpp
+    runtime/src/sdk_crypto.cpp
     runtime/src/loader.cpp
     runtime/src/bug_report.cpp
     runtime/src/memory.cpp
@@ -998,17 +1019,8 @@ else()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # No fused multiply-add the guest code did not ask for (its float results must match).
         target_compile_options(acnh PRIVATE /clang:-ffp-contract=off)
-        # __builtin_cpu_supports (nx/cpu.h, the AES-NI path) needs compiler-rt's builtins, which clang-cl does not
-        # link by itself: lib/clang/<version>/lib/windows next to the compiler.
-        get_filename_component(NX_LLVM_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
-        file(GLOB NX_CLANG_RT "${NX_LLVM_DIR}/../lib/clang/*/lib/windows/clang_rt.builtins-x86_64.lib")
-        if(NX_CLANG_RT)
-            list(GET NX_CLANG_RT 0 NX_CLANG_RT)
-            target_link_libraries(acnh PRIVATE "${NX_CLANG_RT}")
-        else()
-            message(WARNING "clang_rt.builtins-x86_64.lib not found next to ${CMAKE_CXX_COMPILER}: the link will miss __cpu_model")
-        endif()
     endif()
+    nx_link_clang_builtins(acnh)
     # The runtime uses the portable C library (getenv, fopen, ...) on every host: no "_s" variants.
     target_compile_definitions(acnh PRIVATE _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING)
     if(MSVC)
