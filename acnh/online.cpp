@@ -30,9 +30,7 @@ constexpr uint64_t kSpawnActor = 0x6402e0;   // u32 ActorMgr::spawn(manager, par
 constexpr uint32_t kFlowLauncher = 0x37;     // the system flow launcher's actor profile
 constexpr uint64_t kFixedSafeString128 = 0x47fc708;  // sead::FixedSafeString<128>'s vtable
 constexpr uint64_t kKeyboardMgr = 0x5639190;  // SoftwareKeyboardMgr*
-constexpr uint64_t kNet = 0x527d558;          // NetSingleton*
 constexpr uint64_t kEnv = 0x4ca7238;          // Env*
-constexpr uint64_t kGrowUpHold = 0x59ed670;  // GrowUpHold*: the selector's first check (growup_selector)
 constexpr uint64_t kGateOpen = 0x4ac1240;     // a pointer to the gate's flags: +8 bit 0 set once OpenVillageGate ran
 // The Dodo Code of the session hosted or searched: 'XXXXX' until the gate opens (main+1c4c290), then the server's code
 // (main+1c54ad0); a search copies the code searched in (main+1c4c4e0). The message tag that shows it reads it here
@@ -86,8 +84,8 @@ bool set_search_text(const std::u16string& code) {
 
 OnlineHost read_host() {
     OnlineHost h;
-    const auto* net = global<acnh::NetSingleton>(kNet);
-    if (!net || !net->manager || !net->session || (net->online & ~1u) != 2) return h;
+    const auto* net = net_singleton(main_base());
+    if (!net || !net->manager || !net->session || !net->connected()) return h;
     h.session = true;
     const auto* gate = global<uint8_t>(kGateOpen);
     h.visiting = net->manager->phase == 0x10;
@@ -173,20 +171,14 @@ void frame(CPU& c) {
     auto_open(c, h);
 }
 
-// The selector (main+61b680) first launches nothing when the name at +0x338 (through [main+59ed668]'s vtable +0x18)
-// hashes to 0x758f7eaf and byte +0x782 of the object at +0x330 is set. Only the byte is read here: while it is set
-// the selector is left to itself, and a join waits for the island.
-struct GrowUpHold {
-    uint8_t unknown[0x330];
-    const uint8_t* state;
-};
-static_assert(offsetof(GrowUpHold, state) == 0x330);
-
 // Continue on the title with a join waiting: our JoinFromTitle in place of System_GrowUp/Continue, so the player's own
 // island never loads first. The other entries the selector picks are left to it, in its order.
+// The selector (main+61b680) first launches nothing when the name at the scene manager's +0x338 (through
+// [main+59ed668]'s vtable +0x18) hashes to 0x758f7eaf and byte +0x782 of its current scene is set. Only the byte is
+// read here: while it is set the selector is left to itself, and a join waits for the island.
 void growup_selector(CPU& c, uint64_t address, Fn original, int) {
-    const auto* hold = global<GrowUpHold>(kGrowUpHold);
-    if ((hold && hold->state && hold->state[0x782]) || !online_flows_served())
+    const auto* mgr = scene_mgr(main_base());
+    if ((mgr && mgr->current && mgr->current[0x782]) || !online_flows_served())
         return call_past_detour(c, address, original);
     const auto* locks = global<uint8_t>(kControlLocks);
     const uint32_t stage = *as<uint32_t>(main_base() + kStageHash);
