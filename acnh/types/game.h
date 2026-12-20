@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "lp.h"
 #include "nn.h"
 #include "sead.h"
 
@@ -157,6 +158,79 @@ struct ViewPage {
 };
 static_assert(offsetof(ViewPage, delegates_per_event) == 0x468);
 static_assert(offsetof(ViewPage, delegates) == 0x470);
+
+// game::UISys::ScrollBtnListCtrl, the list of every page that scrolls; game::UI::AppScrollBtnListCtrl adds to it. Its
+// rows are lines: columns in a list that scrolls sideways
+struct Button {
+    uint8_t _unk_0[0x218];
+    Lp::UI::FocusNode* focus_node;
+};
+static_assert(offsetof(Button, focus_node) == 0x218);
+
+struct ScrollBtnListCtrl {
+    enum : int32_t { kPlay = 2 };  // state: shown and taking input
+    enum : int32_t { kMoveLine = 2, kMovePage = 3 };  // move_kind
+    enum : int32_t { kStill = 2 };  // scroll_direction
+    enum : uint8_t { kLoops = 2 };  // flags
+
+    const uint64_t* vtable;
+    uint8_t _unk_8[0x200];
+    int32_t button_count;
+    uint8_t _unk_20c[0x4];
+    Button** buttons;
+    uint8_t _unk_218[0x80];
+    int32_t state;
+    uint8_t _unk_29c[0x4c];
+    int32_t line_size;  // items in a line
+    int32_t visible_lines;
+    uint8_t _unk_2f0[0x1c];
+    int32_t vertical;  // 0: it scrolls sideways
+    uint8_t _unk_310[0xbc];
+    int32_t item_count;
+    uint8_t _unk_3d0[0x18];
+    uint8_t flags;
+    uint8_t _unk_3e9[0x3];
+
+    // What to do at its next update (main+375fd8c), then cleared
+    int32_t move_kind;
+    int32_t move_direction;  // 0 up, 1 down
+    int32_t move_by;  // lines; of a page move with move_alternate, the item the cursor goes to
+    bool move_alternate;
+
+    uint8_t _unk_3f9[0x1f];
+    int32_t scroll_direction;
+    uint8_t _unk_41c[0x4];
+    int32_t scroll_to;  // the first line once it is there
+    float scroll_at;  // lines done, of scroll_by
+    float scroll_by;
+    uint8_t _unk_42c[0x4];
+    int32_t first_line;
+    int32_t max_first_line;
+    int32_t first_button_line;  // the lines of buttons above the view
+    uint8_t _unk_43c[0x4];
+    int32_t focused_line;
+    int32_t focused_column;
+    uint8_t _unk_448[0x38];
+    struct {
+        Lp::UI::KeyHandler* handler;
+        void* listener;
+    } keys[6];  // up, down, left, right, the page's two
+};
+static_assert(offsetof(ScrollBtnListCtrl, button_count) == 0x208);
+static_assert(offsetof(ScrollBtnListCtrl, buttons) == 0x210);
+static_assert(offsetof(ScrollBtnListCtrl, state) == 0x298);
+static_assert(offsetof(ScrollBtnListCtrl, line_size) == 0x2e8);
+static_assert(offsetof(ScrollBtnListCtrl, vertical) == 0x30c);
+static_assert(offsetof(ScrollBtnListCtrl, item_count) == 0x3cc);
+static_assert(offsetof(ScrollBtnListCtrl, flags) == 0x3e8);
+static_assert(offsetof(ScrollBtnListCtrl, move_kind) == 0x3ec);
+static_assert(offsetof(ScrollBtnListCtrl, move_alternate) == 0x3f8);
+static_assert(offsetof(ScrollBtnListCtrl, scroll_direction) == 0x418);
+static_assert(offsetof(ScrollBtnListCtrl, scroll_to) == 0x420);
+static_assert(offsetof(ScrollBtnListCtrl, scroll_by) == 0x428);
+static_assert(offsetof(ScrollBtnListCtrl, first_line) == 0x430);
+static_assert(offsetof(ScrollBtnListCtrl, focused_line) == 0x440);
+static_assert(offsetof(ScrollBtnListCtrl, keys) == 0x480);
 
 // The physics singleton (game.cpp)
 struct Phive {
