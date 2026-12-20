@@ -1021,7 +1021,7 @@ std::pair<uint32_t, uint32_t> counts(const std::string& g) {
 }  // namespace
 
 struct IconLayout {
-    std::string sarc_zs;
+    std::string sarc;  // the game's archive, decompressed
     uint32_t key = 0;
     Ttf ext, label;
     size_t game_size = 0;            // the game's own ParkExt (TrueType bytes)
@@ -1034,12 +1034,13 @@ std::shared_ptr<const IconLayout> icon_layout(const std::string& sarc_zs, std::s
         if (error) *error = e;
         return std::shared_ptr<const IconLayout>();
     };
+    std::string sarc = nookkit::unpack_archive(sarc_zs);
     std::string label_name;
-    for (const std::string& n : nookkit::archive_files(sarc_zs))
+    for (const std::string& n : nookkit::archive_files(sarc))
         if (n.size() >= std::string(kLabelFontSuffix).size() &&
             n.compare(n.size() - std::string(kLabelFontSuffix).size(), std::string::npos, kLabelFontSuffix) == 0)
             label_name = n;
-    std::string ext_b = nookkit::archive_file(sarc_zs, kExtFont), label_b = nookkit::archive_file(sarc_zs, label_name);
+    std::string ext_b = nookkit::archive_file(sarc, kExtFont), label_b = nookkit::archive_file(sarc, label_name);
     if (ext_b.empty() || label_b.empty()) return fail("the archive has no ParkExt.bfttf or *P_Seurat-B.bfttf");
     auto l = std::make_shared<IconLayout>();
     std::string ext_ttf, label_ttf;
@@ -1047,7 +1048,7 @@ std::shared_ptr<const IconLayout> icon_layout(const std::string& sarc_zs, std::s
     if (!bfttf_decode(ext_b, ext_ttf, l->key) || !bfttf_decode(label_b, label_ttf, label_key) ||
         !l->ext.parse(ext_ttf) || !l->label.parse(label_ttf))
         return fail("its fonts are not TrueType fonts with glyf outlines");
-    l->sarc_zs = sarc_zs;
+    l->sarc = std::move(sarc);
     l->game_size = ext_ttf.size();
     l->labels = std::make_unique<Labels>(l->label);
     const Ttf& ext = l->ext;
@@ -1154,7 +1155,7 @@ std::string icon_base(const IconLayout& l, std::string* error) {
 }
 
 std::string icon_archive(const IconLayout& l, const std::string& ttf) {
-    return ttf.empty() ? std::string() : nookkit::replace_in_archive(l.sarc_zs, kExtFont, bfttf_encode(ttf, l.key));
+    return ttf.empty() ? std::string() : nookkit::replace_in_archive(l.sarc, kExtFont, bfttf_encode(ttf, l.key));
 }
 
 }  // namespace nx
