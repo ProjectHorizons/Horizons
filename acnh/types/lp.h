@@ -154,6 +154,22 @@ static_assert(offsetof(KeyHandler, enabled) == 0xbc);
 static_assert(offsetof(KeyHandler, anim_tag) == 0xc0);
 static_assert(sizeof(KeyHandler) == 0xc8);
 
+// A player's buttons this update, as the handlers get them: one that takes a button hides it from those after it
+struct PlayerInput {
+    uint8_t _pad_0[0x3c];
+    uint32_t consumed_keys;
+    uint8_t _pad_40[0x8];
+};
+static_assert(offsetof(PlayerInput, consumed_keys) == 0x3c);
+static_assert(sizeof(PlayerInput) == 0x48);
+
+struct InputState {
+    uint8_t _pad_0[0x8];
+    uint32_t player_count;
+    PlayerInput* players;
+};
+static_assert(offsetof(InputState, players) == 0x10);
+
 struct FocusEvent {
     FocusNode* node;
     uint64_t player;

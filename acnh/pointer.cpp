@@ -7,6 +7,7 @@
 //    the mouse moving over one moves the cursor there.
 //  - the message window: a click while it waits for the next page presses A.
 //  - the design editor's canvas: the pen follows the mouse and draws while its button is down.
+//  - the lists that scroll: the wheel scrolls the one under the mouse, by the list's own scroll request.
 // docs/ACNH.md ("Touch / mouse") has the overview.
 #include <algorithm>
 #include <atomic>
@@ -17,15 +18,19 @@
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
+#include "wheel.h"
 
 namespace nx {
 
 bool touch_held(int32_t& x, int32_t& y);  // hle_hid.cpp
+bool mouse_point(int32_t& x, int32_t& y, uint64_t& moves, bool& down);
+bool mouse_take_wheel(float& notches);
 
 using acnh::CanvasCursor;
 using acnh::DesignEdit;
 using acnh::GuiTouchManager;
 using acnh::MyDesignEditCanvasCtrl;
+using acnh::ScrollBtnListCtrl;
 using acnh::TouchNode;
 using acnh::TouchSlot;
 using acnh::ViewPage;
@@ -33,8 +38,10 @@ using Lp::UI::FocusCursor;
 using Lp::UI::FocusEvent;
 using Lp::UI::FocusNavigator;
 using Lp::UI::FocusNode;
+using Lp::UI::InputState;
 using Lp::UI::KeyHandler;
 using Lp::UI::PaneGroup;
+using Lp::UI::PlayerInput;
 using nn::ui2d::Pane;
 
 namespace {
@@ -404,6 +411,67 @@ void canvas_input(CPU& c, const KeyHandler* h, uint64_t f) {
     if (!held) g_press = Press::None;
 }
 
+// ---- lists ------------------------------------------------------------------------------------------------------
+
+// The delegate of a ScrollBtnListCtrl's direction handlers on a key's repeat (main+): its vtable and what it calls
+constexpr uint64_t kListDelegate = 0x4a5f760, kListMoveKey = 0x3762978;
+// main+3765950 (list, direction, whether it can move): the list's scroll sound. Its update plays it for a line move
+// (main+3760814), not for a page move of one row.
+constexpr uint64_t kPlayScrollEvent = 0x3765950;
+
+wheel::Wheel g_wheel;
+
+// Whether the mouse is in the list's columns (its rows, if it scrolls sideways), above and below its items too: the
+// items slide, not every list (the recipes') has a ScissorPane to tell its view by, and this still tells lists side by
+// side apart.
+bool mouse_on_list(const ScrollBtnListCtrl* l) {
+    int32_t x, y;
+    uint64_t moves;
+    bool down;
+    if (!mouse_point(x, y, moves, down)) return false;
+
+    const int across = l->vertical ? 0 : 1;
+    float lo = INFINITY, hi = -INFINITY;
+    for (int k = 0; k < std::min(l->line_size, l->button_count); k++) {
+        if (!l->buttons[k]) continue;
+
+        const FocusNode* t = l->buttons[k]->focus_node;
+        lo = std::min(lo, t->centre[across] - t->size[across] * 0.5f);
+        hi = std::max(hi, t->centre[across] + t->size[across] * 0.5f);
+    }
+
+    const float at = across ? (360.0f - float(y)) / kLayoutToScreen : (float(x) - 640.0f) / kLayoutToScreen;
+    const bool on = at >= lo - kNear / kLayoutToScreen && at <= hi + kNear / kLayoutToScreen;
+    if (tracing())
+        log("acnh: wheel at %d x %d, %s list %llx, %.0f to %.0f across, row %d of %d, cursor %d: %s", x, y,
+            l->vertical ? "vertical" : "sideways", (unsigned long long)l, lo, hi, l->first_line, l->max_first_line,
+            l->focused_line, on ? "on it" : "beside it");
+    return on;
+}
+
+// A list's handler of the up key, on and not blocked, while nothing before it took the key: the list takes input.
+void list_input(CPU& c, const KeyHandler* h, uint64_t f) {
+    const sead::Delegate& repeat = h->event_delegates[3];
+    if (uint64_t(repeat.vtable) != kModuleBase + kListDelegate || repeat.method != kModuleBase + kListMoveKey) return;
+
+    auto* l = static_cast<ScrollBtnListCtrl*>(repeat.object);
+    if (!l || l->keys[0].handler != h) return;
+
+    float notches;
+    if (mouse_take_wheel(notches)) g_wheel.add(notches, f);
+    const int dir = g_wheel.step(f);
+    if (!dir) return;
+
+    auto* in = as<InputState>(c.x[1]);
+    const PlayerInput& player = in->players[h->player < in->player_count ? h->player : 0];
+    if (player.consumed_keys >> int(h->key) & 1) return;
+
+    if (!mouse_on_list(l) || !wheel::request_row(*l, dir)) return;
+
+    g_wheel.taken(f);
+    if (l->move_kind == ScrollBtnListCtrl::kMovePage) guest(c, kPlayScrollEvent, uint64_t(l), dir > 0, 1);
+}
+
 // ---- messages ---------------------------------------------------------------------------------------------------
 
 // The layout framework's button handlers (main+3c4b880 runs them after the page's focus manager, main+3c4b20c each,
@@ -418,6 +486,7 @@ void button_input(CPU& c) {
     if (!h || (c.x[3] & 1) || !h->enabled) return;
 
     canvas_input(c, h, g_frame.load());
+    list_input(c, h, g_frame.load());
 
     auto* owner = static_cast<const uint64_t*>(h->event_delegates[0].object);  // its vtable first
     if (tracing() && owner && *owner) {  // which classes own the buttons that are on (porting the turner)
