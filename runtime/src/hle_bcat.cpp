@@ -2,7 +2,7 @@
 //
 // The delivery cache is a folder on this computer: <data root>/bcat/<title id>/<directory>/<file>, with index.txt
 // listing each file's size and digest. Playing on Rustendo, the folder is synced from the server's /api/bcat once per
-// boot (the first MountDeliveryCacheStorage starts it and waits for it, at most kSyncWaitSeconds), so the game
+// boot (from the start of it: the first MountDeliveryCacheStorage waits for it, at most kSyncWaitSeconds), so the game
 // gets the events the server delivers today; offline, it keeps the last synced files, as a console keeps its cache.
 // Not on Rustendo, or never synced, the cache is empty, like a console that has never been online. Needed by ACNH: a
 // Mount that only reports success makes the SDK's shim abort, finding nothing mounted.
@@ -165,26 +165,8 @@ std::string name_at(uint64_t addr) {
 void ok(CPU& c) { c.x[0] = 0; }
 void no_internet(CPU& c) { c.x[0] = kNoInternet; }
 
-// The sync runs once per boot, on its own thread.
-void start_sync() {
-    static std::once_flag once;
-    std::call_once(once, [] {
-        std::thread([] {
-            sync();
-            load_cache();
-        }).detach();
-    });
-}
-
-// Result nn::bcat::Initialize()
-void Initialize(CPU& c) {
-    start_sync();
-    c.x[0] = 0;
-}
-
-// Result MountDeliveryCacheStorage(): waits for the sync (ACNH mounts without calling Initialize first).
+// Result MountDeliveryCacheStorage(): waits for the sync.
 void Mount(CPU& c) {
-    start_sync();
     wait_synced();
     c.x[0] = 0;
 }
@@ -281,7 +263,7 @@ void FileDestroy(CPU& c) {
 
 }  // namespace
 
-NX_HLE("_ZN2nn4bcat10InitializeEv", Initialize);
+NX_HLE("_ZN2nn4bcat10InitializeEv", ok);
 NX_HLE("_ZN2nn4bcat25MountDeliveryCacheStorageEv", Mount);
 NX_HLE("_ZN2nn4bcat27UnmountDeliveryCacheStorageEv", ok);
 NX_HLE("_ZN2nn4bcat24RequestSyncDeliveryCacheEPNS0_21DeliveryCacheProgressE", no_internet);
@@ -292,5 +274,13 @@ NX_HLE("_ZN2nn4bcat17DeliveryCacheFile4OpenERKNS0_13DirectoryNameERKNS0_8FileNam
 NX_HLE("_ZN2nn4bcat17DeliveryCacheFile4ReadEPmlPvm", FileRead);
 NX_HLE("_ZN2nn4bcat17DeliveryCacheFile9GetDigestEv", GetDigest);
 NX_HLE("_ZN2nn4bcat17DeliveryCacheFileD1Ev", FileDestroy);
+
+// main.cpp, once, before the game runs: its own start-up time is the sync's
+void bcat_start() {
+    std::thread([] {
+        sync();
+        load_cache();
+    }).detach();
+}
 
 }  // namespace nx
