@@ -5,6 +5,7 @@
 #pragma once
 
 #include <functional>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -81,7 +82,8 @@ inline constexpr KeyBinding kKeyBindings[] = {
     {"action.dpad", "dpad_right", "Right"},
     {"action.screenshot", "screenshot", "F12"},  // not a game button: ui.cpp (an HDR PNG with HDR on, nvn_screenshot.cpp)
 };
-constexpr int kAltKeyBindings = 22;  // the game buttons have a second key (input.key2.<key>): the screenshot key not
+// The game buttons have a second key (input.key2.<key>): all but the screenshot key, which comes last.
+constexpr int kAltKeyBindings = int(std::size(kKeyBindings)) - 1;
 // The direction a binding's key points, in quarter turns clockwise from up (kIconArrow's); -1 for none.
 int key_binding_turns(const char* key);
 
