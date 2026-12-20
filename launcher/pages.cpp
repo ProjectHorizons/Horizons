@@ -3867,7 +3867,7 @@ void language_row() {
     choice_row(tr("ui.language"), nullptr, settings().get("launcher.language", "auto"), langs, set_language);
 }
 
-// The size of this page and the Online page (pages_user_scale); main.cpp reads it every frame.
+// The size of every page (pages_user_scale); main.cpp reads it every frame.
 void ui_scale_row() {
     choice_row(tr("ui.scale"), tr("ui.scale.desc"), settings().get("launcher.ui_scale", "100"),
                nx::ui::theme_user_scales(), [](const std::string& v) {
@@ -4413,11 +4413,7 @@ void pages_close_requested() {
         shader_build_cancel(), g_exit = true;  // the builder has saved what it compiled each minute
 }
 
-float pages_user_scale() {
-    return g_page == Page::Settings || g_page == Page::Online
-               ? nx::ui::theme_user_scale(settings().get("launcher.ui_scale", "100"))
-               : 1.0f;
-}
+float pages_user_scale() { return nx::ui::theme_user_scale(settings().get("launcher.ui_scale", "100")); }
 
 bool pages_busy() {
     return g_animating || setup_state().running || prepare_running() || probe_busy() || ImGui::GetTime() < g_toast_until ||
