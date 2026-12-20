@@ -415,7 +415,8 @@ void canvas_input(CPU& c, const KeyHandler* h, uint64_t f) {
 
 // The delegate of a ScrollBtnListCtrl's direction handlers on a key's repeat (main+): its vtable and what it calls
 constexpr uint64_t kListDelegate = 0x4a5f760, kListMoveKey = 0x3762978;
-// main+3765950 (list, direction, whether it can move): the list's scroll sound, that a page move of one row goes without
+// main+3765950 (list, direction, whether it can move): the list's scroll sound. Its update plays it for a line move
+// (main+3760814), not for a page move of one row.
 constexpr uint64_t kPlayScrollEvent = 0x3765950;
 
 wheel::Wheel g_wheel;
@@ -468,7 +469,7 @@ void list_input(CPU& c, const KeyHandler* h, uint64_t f) {
     if (!mouse_on_list(l) || !wheel::request_row(*l, dir)) return;
 
     g_wheel.taken(f);
-    guest(c, kPlayScrollEvent, uint64_t(l), dir > 0, 1);
+    if (l->move_kind == ScrollBtnListCtrl::kMovePage) guest(c, kPlayScrollEvent, uint64_t(l), dir > 0, 1);
 }
 
 // ---- messages ---------------------------------------------------------------------------------------------------
