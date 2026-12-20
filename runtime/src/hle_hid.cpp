@@ -446,7 +446,7 @@ struct Hover {
 };
 Hover g_hover;
 float g_wheel = 0;  // its wheel's notches since the last mouse_take_wheel, up positive
-uint64_t g_wheel_frame = 0;  // when it last turned
+uint64_t g_wheel_frame = 0;  // when the first of them came
 constexpr uint64_t kWheelFrames = 6;  // notches no list took by then are dropped: the next one to open stays still
 FingerQueue g_fingers{plat::monotonic_ns};  // Android's touches (plat::finger_down ...), in order
 
@@ -857,8 +857,8 @@ void set_mouse_touch(bool down, float u, float v, bool hovers) {
 
 void mouse_wheel(float notches) {
     std::lock_guard lk(g_touch_lock);
-    if (g_wheel_frame + kWheelFrames < g_frame) g_wheel = 0;
-    g_wheel += notches, g_wheel_frame = g_frame;
+    if (g_wheel == 0 || g_wheel_frame + kWheelFrames < g_frame) g_wheel = 0, g_wheel_frame = g_frame;
+    g_wheel += notches;
 }
 
 bool finger_down(float u, float v) {

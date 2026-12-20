@@ -141,4 +141,5 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
     time, follow the pointer along the axis the mouse moved more, as the Switch 2's cursor move does.
   The controller's own touch pointer (its input record +0x24/+0x28) is never read, and the layout framework's
   pointer handler exists but nothing registers one. NX_TRACE_TOUCH=1 logs
-  touches, the items clicked or hovered and the ones a click missed; NX_INPUT `<frame>:M<x>x<y>` moves the mouse.
+  touches, the items clicked or hovered and the ones a click missed; NX_INPUT `<frame>:M<x>x<y>` moves the mouse,
+  `<frame>:W<notches>` turns its wheel (up positive).

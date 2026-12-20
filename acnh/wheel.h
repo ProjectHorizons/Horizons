@@ -4,27 +4,30 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 
 #include "types/game.h"
 
 namespace nx::wheel {
 
 constexpr uint64_t kWait = 6;  // frames a notch waits for a list to take it, as a click does
+constexpr float kNotch = 0.999f;  // some wheels send a notch in parts, whose sum rounds to just under 1
 
 // Notches into rows, one at a time: a list takes one request per update
 struct Wheel {
     float lines = 0;  // up is positive, as SDL has it
     uint64_t until = 0;
 
+    // Notches still waiting keep their time: a spin no list takes must not pile up for the next one.
     void add(float notches, uint64_t frame) {
         if (lines * notches < 0) lines = 0;
+        if (!step(frame)) until = frame + kWait;
         lines += notches;
-        until = frame + kWait;
     }
 
     // The row to scroll by: -1 up, 1 down, 0 none. Less than a notch (a trackpad's) waits for the rest of it.
     int step(uint64_t frame) {
-        if (std::fabs(lines) < 1) return 0;
+        if (std::fabs(lines) < kNotch) return 0;
         if (frame > until) lines = 0;
         return lines > 0 ? -1 : lines < 0 ? 1 : 0;
     }
@@ -50,14 +53,21 @@ inline bool request_row(acnh::ScrollBtnListCtrl& l, int dir) {
         l.move_by = dir;
     } else {
         int top = l.first_line, cursor = l.focused_line;
+        bool turns = false;  // back from a scroll the other way: the update counts the cursor from the row now on top
         if (l.scroll_direction != List::kStill && std::fabs(l.scroll_by - l.scroll_at) > 1e-4f) {
-            if (l.scroll_direction == direction) top = l.scroll_to;
-            else cursor = top + std::abs(l.scroll_to - cursor);
+            turns = l.scroll_direction != direction;
+            if (turns) cursor = top + std::abs(l.scroll_to - cursor);
+            else top = l.scroll_to;
         }
         if (dir > 0 ? top >= l.max_first_line : top <= 0) return false;
 
+        // The mouse also puts the cursor on the rows half shown beside the view (main+375f740). On the list's first or
+        // last one it has no row to go to, and the list would not scroll: it is said to come from the row before.
+        const int to = std::clamp(cursor + dir, 0, (l.item_count - 1) / l.line_size);
+        if (to != cursor + dir) l.focused_line = turns ? l.scroll_to + (to - dir - top) : to - dir;
+
         l.move_kind = List::kMovePage;
-        l.move_by = std::clamp((cursor + dir) * l.line_size + l.focused_column, 0, std::max(l.item_count - 1, 0));
+        l.move_by = std::min(to * l.line_size + l.focused_column, l.item_count - 1);
     }
 
     l.move_direction = direction;

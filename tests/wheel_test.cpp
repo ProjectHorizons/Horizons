@@ -1,6 +1,7 @@
 // The mouse wheel on the game's lists (acnh/wheel.h): notches into rows, and the request a list gets for one row.
 // Exit 0 when all pass.
 #include <cstdio>
+#include <cstdlib>
 
 #include "wheel.h"
 
@@ -48,6 +49,29 @@ static void notches() {
     check(w.step(500 + kWait + 1) == 0, t, "a notch no list took is dropped");
     check(w.step(500) == 0, t, "for good");
 
+    Wheel beside;
+    for (int k = 0; k < 60; k++) {  // a spin beside the list, a notch each 5 frames, that then moves onto it
+        beside.add(-1, 5 * k);
+        beside.step(5 * k);
+    }
+    int rows = 0;
+    for (; beside.step(296); rows++) beside.taken(296);
+    check(rows <= 2, t, "a spin no list took does not pile up");
+
+    Wheel popup;
+    popup.add(-5, 10);
+    popup.taken(10);
+    popup.add(-1, 900);  // the list was behind a popup, its handler not run
+    rows = 0;
+    for (; popup.step(900); rows++) popup.taken(900);
+    check(rows == 1, t, "what a popup cut short does not come with a later notch");
+
+    for (int parts : {3, 7, 12, 40, 60, 120}) {
+        Wheel fine;
+        for (int k = 0; k < parts; k++) fine.add(-1.0f / float(parts), 10);
+        check(fine.step(10) == 1, t, "a notch sent in parts is a notch");
+    }
+
     w.add(-30, 600);
     for (int k = 0; k < 30; k++) {
         check(w.step(600 + k) == 1, t, "a long spin outlasts the wait while rows are taken");
@@ -62,6 +86,7 @@ static ScrollBtnListCtrl list(int first, int focused, int col) {
     l.line_size = 4;
     l.item_count = 38;
     l.max_first_line = 5;
+    l.flags = uint8_t(~ScrollBtnListCtrl::kLoops);
     l.scroll_direction = ScrollBtnListCtrl::kStill;
     l.first_line = first;
     l.focused_line = focused;
@@ -90,6 +115,15 @@ static void requests() {
     l = list(4, 8, 3);
     check(request_row(l, 1) && is(l, 3, 1, 37), t, "a column the last row lacks becomes the last item");
 
+    // The row half shown under the view (top + 5) and the one above it take the cursor too, from the mouse
+    l = list(4, 9, 1);
+    check(request_row(l, 1) && is(l, 3, 1, 9 * 4 + 1) && l.focused_line == 8, t,
+          "down with the cursor on the last row: the view moves, the cursor stays on it");
+    l = list(1, 0, 3);
+    check(request_row(l, -1) && is(l, 3, 0, 3) && l.focused_line == 1, t, "up with it on the first: the same");
+    l = list(2, 7, 1);
+    check(request_row(l, 1) && is(l, 3, 1, 8 * 4 + 1) && l.focused_line == 7, t, "elsewhere it keeps its place");
+
     l = list(2, 4, 0);
     l.state = 3;
     check(!request_row(l, 1), t, "a paused list takes nothing");
@@ -111,6 +145,15 @@ static void requests_while_scrolling() {
     check(!request_row(a, 1), t, "which is the end already");
     a = l;
     check(request_row(a, -1) && is(a, 3, 0, 3 * 4), t, "the other way: from the row now on top");
+
+    a = l;
+    a.focused_line = 9;
+    check(request_row(a, 1) && is(a, 3, 1, 9 * 4) && a.focused_line == 8, t, "the cursor on the last row already");
+    a = l;
+    a.scroll_direction = 0;  // up from row 4 to 2, the cursor to land on row 7
+    a.first_line = 4, a.scroll_to = 2, a.focused_line = 7;
+    check(request_row(a, 1) && is(a, 3, 1, 9 * 4) && a.first_line + std::abs(a.scroll_to - a.focused_line) == 8, t,
+          "and turning back there");
 
     a = l;
     a.scroll_at = 2;
