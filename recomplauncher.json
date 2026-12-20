@@ -568,7 +568,7 @@
         }
       ],
       "defaults": {
-        "launcher/quick_play": "0"
+        "launcher/quick_play": "1"
       }
     }
   ],

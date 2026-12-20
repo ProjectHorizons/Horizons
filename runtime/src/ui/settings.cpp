@@ -692,7 +692,11 @@ void page_game() {
     row("ui.language", "ui.language.desc", [&](float w) { combo("ui.language", "auto", ui_langs, w); });
     row("video.show_fps", nullptr, [&](float w) { toggle("video.show_fps", config_show_fps(), w); });
 #if !defined(__ANDROID__) && !NX_IOS  // read by the desktop launcher (launcher/pages.cpp), as its own settings write it
-    row("launcher.quick_play", "launcher.quick_play.desc", [&](float w) { toggle("launcher.quick_play", false, w); });
+    // On by default when RecompLauncher started the launcher, which passes its environment on (quick_play_on).
+    const char* recomp = std::getenv("RECOMPLAUNCHER");
+    const bool quick_default = recomp && std::strcmp(recomp, "1") == 0;
+    row("launcher.quick_play", "launcher.quick_play.desc",
+        [&](float w) { toggle("launcher.quick_play", quick_default, w); });
 #endif
 
     section("game.section.time");
