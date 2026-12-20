@@ -426,6 +426,21 @@ float theme_scale(float width, float height) {
     return std::clamp(std::min(width / 1280.0f, height / 720.0f), 0.6f, 4.0f);
 }
 
+namespace {
+constexpr int kUserScales[] = {50, 60, 70, 80, 90, 100, 110, 125, 150};
+}
+
+float theme_user_scale(const std::string& percent) {
+    const int p = std::atoi(percent.c_str());
+    return std::find(std::begin(kUserScales), std::end(kUserScales), p) != std::end(kUserScales) ? p / 100.0f : 1.0f;
+}
+
+std::vector<std::pair<std::string, std::string>> theme_user_scales() {
+    std::vector<std::pair<std::string, std::string>> c;
+    for (int p : kUserScales) c.push_back({std::to_string(p), std::to_string(p) + " %"});
+    return c;
+}
+
 ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
@@ -446,29 +461,35 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     rb.AddRanges(more);
     rb.BuildRanges(&ranges);
     static ImVector<ImWchar> cjk_ranges;
-    cjk_ranges.clear();
-    ImFontGlyphRangesBuilder cb;
-    if (cjk) {
-        // ChineseFull is every ideograph and GetGlyphRangesKorean is every Hangul syllable. Either one, from a
-        // complete system face, makes an atlas a phone will not build. The menu's own characters are added from its
-        // strings below; simplified common and the Japanese list are small enough to fit.
+    // `whole`: the language's full list too, not only the characters of the menu's own strings.
+    auto build_cjk_ranges = [&](bool whole) {
+        cjk_ranges.clear();
+        ImFontGlyphRangesBuilder cb;
+        if (cjk) {
+            // ChineseFull is every ideograph and GetGlyphRangesKorean is every Hangul syllable. Either one, from a
+            // complete system face, makes an atlas a phone will not build. The menu's own characters are added from
+            // its strings below; simplified common and the Japanese list are small enough to fit.
+            if (whole) {
 #if defined(__ANDROID__)
-        if (lang == "ja") cb.AddRanges(io.Fonts->GetGlyphRangesJapanese());
-        else if (lang != "ko") cb.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+                if (lang == "ja") cb.AddRanges(io.Fonts->GetGlyphRangesJapanese());
+                else if (lang != "ko") cb.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
 #else
-        cb.AddRanges(lang == "ja" ? io.Fonts->GetGlyphRangesJapanese()
-                     : lang == "ko" ? io.Fonts->GetGlyphRangesKorean()
-                     : lang == "zh-TW" ? io.Fonts->GetGlyphRangesChineseFull()
-                                       : io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+                cb.AddRanges(lang == "ja" ? io.Fonts->GetGlyphRangesJapanese()
+                             : lang == "ko" ? io.Fonts->GetGlyphRangesKorean()
+                             : lang == "zh-TW" ? io.Fonts->GetGlyphRangesChineseFull()
+                                               : io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
 #endif
-        struct Visit {
-            static void fn(const char* s, void* p) { static_cast<ImFontGlyphRangesBuilder*>(p)->AddText(s); }
-        };
-        ui_visit_texts(lang.c_str(), Visit::fn, &cb);
-    }
-    for (const UiLanguage& l : ui_languages()) cb.AddText(l.native_name);
-    cb.AddText("简体中文繁體中文日本語한국어");  // the game's language list (settings.cpp)
-    cb.BuildRanges(&cjk_ranges);
+            }
+            struct Visit {
+                static void fn(const char* s, void* p) { static_cast<ImFontGlyphRangesBuilder*>(p)->AddText(s); }
+            };
+            ui_visit_texts(lang.c_str(), Visit::fn, &cb);
+        }
+        for (const UiLanguage& l : ui_languages()) cb.AddText(l.native_name);
+        cb.AddText("简体中文繁體中文日本語한국어");  // the game's language list (settings.cpp)
+        cb.BuildRanges(&cjk_ranges);
+    };
+    build_cjk_ranges(true);
     auto add = [&](float px, const Embedded& own) -> ImFont* {
         ImFontConfig cfg;
         cfg.OversampleH = 2;
@@ -591,6 +612,19 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         fonts.title = io.Fonts->AddFontDefault(&t);
         fonts.large = fonts.body, fonts.wordmark = nullptr;
         add_icon_rects(scale);
+        io.Fonts->Build();
+    }
+    // An atlas taller than a texture can be draws every glyph as a solid block: zh-TW's full list at Menu size 150 %
+    // packed 4096x32768 against 16384, D3D11's limit (the SDL renderer's on Windows). Then the menu's own characters.
+    if (cjk && io.Fonts->TexHeight > 16384) {
+        THEME_LOG("ui: the %s font atlas is %dx%d: the menu's own characters only", lang.c_str(), io.Fonts->TexWidth,
+                  io.Fonts->TexHeight);
+        io.Fonts->Clear();
+        build_cjk_ranges(false);
+        fonts.body = add(std::round(20.0f * scale), g_embedded_body);
+        fonts.title = add(std::round(30.0f * scale), g_embedded_title);
+        fonts.icons = add_icons();
+        add_horizons(fonts);
         io.Fonts->Build();
     }
     fill_icon_rects();

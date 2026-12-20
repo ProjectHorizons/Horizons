@@ -690,6 +690,7 @@ void page_game() {
     Choices ui_langs = {{"auto", tr("common.auto")}};
     for (const UiLanguage& l : ui_languages()) ui_langs.push_back({l.code, l.native_name});
     row("ui.language", "ui.language.desc", [&](float w) { combo("ui.language", "auto", ui_langs, w); });
+    row("ui.scale", "ui.scale.desc", [&](float w) { combo("ui.scale", "100", theme_user_scales(), w); });
     row("video.show_fps", nullptr, [&](float w) { toggle("video.show_fps", config_show_fps(), w); });
 #if !defined(__ANDROID__) && !NX_IOS  // read by the desktop launcher (launcher/pages.cpp), as its own settings write it
     // On by default when RecompLauncher started the launcher, which passes its environment on (quick_play_on).

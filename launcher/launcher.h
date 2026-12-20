@@ -42,6 +42,7 @@ void pages_drop(const std::string& path, float x, float y);  // a file dropped o
 void pages_drag(bool over, float x, float y);                // files dragged over the window (or no longer)
 void pages_close_requested();                                // the window's close button (asks first while it builds)
 bool pages_busy();                                           // something animates: draw at full rate
+float pages_user_scale();  // launcher.ui_scale's factor, on every page: a tab switch rebuilds no fonts
 
 // ---- a "section.key = value" file grouped under [section] headers, as config.cpp writes config.ini ----------
 
