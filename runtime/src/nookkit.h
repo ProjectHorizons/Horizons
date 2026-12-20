@@ -55,6 +55,8 @@ std::string patch_archive(const std::string& sarc_zs, const std::string& locale,
                           const std::map<std::string, const FilePatch*>& files, int* messages, size_t* old_size,
                           size_t* new_size);
 
+// A .sarc.zs decompressed (empty when it cannot be). The three below take either.
+std::string unpack_archive(const std::string& sarc_zs);
 // The msbt files (names as the SARC has them) of a Message archive.
 std::vector<std::string> archive_files(const std::string& sarc_zs);
 

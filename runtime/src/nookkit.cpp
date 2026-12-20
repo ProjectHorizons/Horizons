@@ -467,6 +467,8 @@ bool unzstd(const std::string& in, std::string& out) {
     ZSTD_initDStream(z);
     ZSTD_inBuffer src{in.data(), in.size(), 0};
     std::string chunk(ZSTD_DStreamOutSize(), '\0');
+    const unsigned long long size = ZSTD_getFrameContentSize(in.data(), in.size());  // or an error: past the limit
+    if (size <= 256u << 20) out.reserve(out.size() + size_t(size));
     size_t r = 1;
     while (src.pos < src.size && r) {
         ZSTD_outBuffer dst{chunk.data(), chunk.size(), 0};
@@ -853,26 +855,38 @@ size_t Patches::count() const {
     return n;
 }
 
+std::string unpack_archive(const std::string& sarc_zs) {
+    if (sarc_zs.compare(0, 4, "SARC") == 0) return sarc_zs;
+    std::string raw;
+    return unzstd(sarc_zs, raw) ? raw : std::string();
+}
+
+namespace {
+bool open_archive(const std::string& sarc_zs, std::string& raw, std::vector<SarcFile>& files, size_t& data_off) {
+    raw = unpack_archive(sarc_zs);
+    return sarc_files(raw, files, data_off);
+}
+}  // namespace
+
 std::vector<std::string> archive_files(const std::string& sarc_zs) {
     std::string raw;
     std::vector<SarcFile> files;
     size_t data_off = 0;
     std::vector<std::string> names;
-    if (unzstd(sarc_zs, raw) && sarc_files(raw, files, data_off))
+    if (open_archive(sarc_zs, raw, files, data_off))
         for (auto& f : files) names.push_back(f.name);
     return names;
 }
 
 std::string archive_file(const std::string& sarc_zs, const std::string& name) {
-    std::string raw;
-    return unzstd(sarc_zs, raw) ? sarc_file(raw, name) : std::string();
+    return sarc_file(unpack_archive(sarc_zs), name);
 }
 
 std::string replace_in_archive(const std::string& sarc_zs, const std::string& name, const std::string& data) {
     std::string raw;
     std::vector<SarcFile> files;
     size_t data_off = 0;
-    if (!unzstd(sarc_zs, raw) || !sarc_files(raw, files, data_off)) return {};
+    if (!open_archive(sarc_zs, raw, files, data_off)) return {};
     return zstd(sarc_replace(raw, files, data_off, {{name, data}}));
 }
 
@@ -883,7 +897,7 @@ std::string patch_archive(const std::string& sarc_zs, const std::string& locale,
     std::string raw;
     std::vector<SarcFile> files;
     size_t data_off = 0;
-    if (!unzstd(sarc_zs, raw) || !sarc_files(raw, files, data_off)) return {};
+    if (!open_archive(sarc_zs, raw, files, data_off)) return {};
     std::map<std::string, std::string> repl;
     for (auto& f : files) {
         if (f.name.size() < 5 || f.name.compare(f.name.size() - 5, 5, ".msbt") != 0) continue;
@@ -981,7 +995,7 @@ int roundtrip_failures(const std::string& sarc_zs) {
     std::string raw;
     std::vector<SarcFile> files;
     size_t data_off = 0;
-    if (!unzstd(sarc_zs, raw) || !sarc_files(raw, files, data_off)) return -1;
+    if (!open_archive(sarc_zs, raw, files, data_off)) return -1;
     int bad = 0;
     for (auto& f : files) {
         Msbt m;
@@ -995,7 +1009,7 @@ std::u16string message_text(const std::string& sarc_zs, const std::string& file,
     std::string raw;
     std::vector<SarcFile> files;
     size_t data_off = 0;
-    if (!unzstd(sarc_zs, raw) || !sarc_files(raw, files, data_off)) return {};
+    if (!open_archive(sarc_zs, raw, files, data_off)) return {};
     for (auto& f : files) {
         Msbt m;
         if (f.name != file + ".msbt" || !m.parse(raw.substr(f.start, f.end - f.start))) continue;

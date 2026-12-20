@@ -17,6 +17,7 @@
 
 #include <nx/runtime.h>
 
+#include "glyphs.h"
 #include "platform.h"
 
 namespace nx {
@@ -553,6 +554,7 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
             put_env("NX_MODS", kept);
         }
     }
+    icons_prepare();  // from the mods' files too, so once NX_MODS is final; the game opens its fonts soon after
     if (const char* r = std::getenv("NX_VARIANT_RANGE")) {
         unsigned long long lo = 0, hi = 0;
         if (std::sscanf(r, "%llx-%llx", &lo, &hi) == 2) nx_variant_lo = lo, nx_variant_hi = hi;
