@@ -5,6 +5,7 @@
 // when the screen is narrow or portrait), each setting a row with its name and a short explanation on the left and
 // the control on the right (under them when narrow). Sizes are in design pixels times `scale` (ui.cpp).
 #include "../hle_ldn.h"
+#include "../ldn_room.h"
 #include "../online_join.h"
 #include "../rustendo.h"
 #include "../online_diag.h"
@@ -723,7 +724,10 @@ void launcher_rows() {
     };
     const char* e = std::getenv("RECOMPLAUNCHER");  // its updates are RecompLauncher's (desktop.cpp updated_elsewhere)
     if (!e || std::string(e) != "1") own("launcher.update.check", nullptr, "launcher.update_check", true);
-    own("launcher.quick_play", "launcher.quick_play.desc", "launcher.quick_play", false);
+    // The game folder's (config.ini), as RecompLauncher's settings write it: on by default when RecompLauncher
+    // started the launcher, which passes its environment on (launcher/pages.cpp quick_play_on).
+    row("launcher.quick_play", "launcher.quick_play.desc",
+        [&](float w) { toggle("launcher.quick_play", e && std::string(e) == "1", w); });
     own("launcher.fullscreen", nullptr, "launcher.fullscreen", false);
 }
 #endif
@@ -737,7 +741,9 @@ void page_game() {
 #if !defined(__ANDROID__) && !NX_IOS
         if (name == "launcher") return launcher_rows();
 #endif
-        if (name == "ptbr_note") {
+        if (name == "ui_scale") {
+            row(s.label, s.desc, [&](float w) { combo("ui.scale", "100", theme_user_scales(), w); });
+        } else if (name == "ptbr_note") {
             ImGui::PushTextWrapPos(0);
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(kHzSubtext), "%s",
                                tr(ptbr_installed() ? "game.language.ptbr_note" : "game.language.ptbr_missing"));
@@ -1116,6 +1122,55 @@ void page_online() {
                 ImGui::TextWrapped("%s", tr(p == OnlineProblem::Login  ? "online.error.login.rustendo"
                                             : p == OnlineProblem::Peer ? "online.error.peer"
                                                                        : "online.error.other"));
+            }
+        } else if (name == "room") {
+            const auto text_row = [&](const char* key, const char* desc, ImGuiInputTextFlags flags,
+                                      const char* fallback = "") {
+                row(key, desc, [&](float w) {
+                    static std::map<std::string, std::string> loaded;  // each field's text, from the setting once
+                    const auto it = loaded.try_emplace(key, config_get(key, fallback)).first;
+                    char buf[128];
+                    std::snprintf(buf, sizeof buf, "%s", it->second.c_str());
+                    const std::string id = std::string("##") + key;
+                    ImGui::SetNextItemWidth(w);
+                    ImGuiContext& ctx = *ImGui::GetCurrentContext();
+                    if (ctx.NavActivateId == ImGui::GetID(id.c_str()) && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+                        ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+                    if (ImGui::InputText(id.c_str(), buf, sizeof buf, flags)) {
+                        store(key, it->second = buf);
+                        // Out of the room joined with the old settings (Join again for the new ones); during a
+                        // session, the next one's start rejoins or leaves (room_connect, hle_ldn.cpp).
+                        if (!ldn_enabled()) room_leave_start();
+                    }
+                    page_nav_item();
+                });
+            };
+            text_row("online.room", tr("online.room.desc"), 0);
+            if (!config_get("online.room").empty()) {
+                text_row("online.room_port", tr("online.room_port.desc"), ImGuiInputTextFlags_CharsDecimal,
+                         std::to_string(kRoomDefaultPort).c_str());
+                text_row("online.room_name", tr("online.room_name.desc"), 0);
+                text_row("online.room_password", tr("online.room_password.desc"), ImGuiInputTextFlags_Password);
+                // Whether this game is in the room, and the button to join or leave it. Both wait for the end of a
+                // local play session: its link and sockets stay on the network it started on (ldn_link.cpp,
+                // hle_vsock.cpp).
+                const RoomStatus room = room_status();
+                std::string arg;
+                const std::string status = trf(room_status_key(room, arg), arg);
+                row("online.room.status", status.c_str(), [&](float w) {
+                    if (room.state == RoomState::Joining) {
+                        ImGui::TextDisabled("%s", tr("online.room.joining"));
+                    } else if (room.state == RoomState::Joined) {
+                        if (ldn_enabled()) ImGui::TextDisabled("%s", tr("online.room.in_use"));
+                        else if (theme_button(tr("online.room.leave"), ImVec2(w, 0))) room_leave();
+                        page_nav_item();
+                    } else if (ldn_enabled()) {
+                        ImGui::TextDisabled("%s", tr("online.room.in_use"));
+                    } else {
+                        if (theme_button(tr("online.room.join"), ImVec2(w, 0))) room_join_start();
+                        page_nav_item();
+                    }
+                });
             }
         } else if (name == "server_status") {
             const std::string sdesc = status_text();

@@ -76,6 +76,7 @@ std::vector<Setting> game_page() {
                    for (const UiLanguage& l : ui_languages()) c.push_back({l.code, l.native_name});
                    return c;
                }),
+        special("ui_scale", "ui.scale", "ui.scale.desc"),  // F1's in config.ini, the launcher's in launcher.ini
         toggle("video.show_fps", "video.show_fps", nullptr, false),
         section("game.section.time"),
         toggle("game.time_travel_enabled", "game.time_travel.sync", "game.time_travel.sync.desc", true),
@@ -344,7 +345,11 @@ std::vector<Setting> online_page() {
         when(section("online.section.rustendo"), rustendo),
         when(special("rustendo"), rustendo),  // the account, friends, a custom server, the last error
         when(toggle("online.auto_open", "online.auto_open", "online.auto_open.desc", false), rustendo),
+        when(toggle("online.show_dodo", "online.show_dodo", "online.show_dodo.desc", false), rustendo),
         when(special("server_status", "online.server"), rustendo),
+        // An Eden room, whatever the network mode and the local play switch: F1 joins it, the launcher tests it.
+        section("online.section.room"),
+        special("room"),
         section("online.section.local"),
         special("local_enabled", "online.enabled", "online.enabled.desc"),  // held on while a session runs
         when(special("local"), [](Get get) { return get("online.enabled", "0") == "1"; }),  // address, join, players

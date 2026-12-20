@@ -24,13 +24,15 @@ Projects used or learned from:
 - [MHGURecomp](https://github.com/morerokk/MHGURecomp) by morerokk (MIT): the design of local play between PCs.
 - [ldn_mitm](https://github.com/spacemeowx2/ldn_mitm) by spacemeowx2 (GPLv2): the LAN protocol local play speaks
   (reimplemented, no code taken).
+- [Eden](https://git.eden-emu.dev/eden-emu/eden) (GPLv3, from yuzu and Citra, GPLv2): the multiplayer room protocol
+  local play speaks to join an Eden room (reimplemented, no code taken).
 - [RenoDX](https://github.com/clshortfuse/renodx) by Carlos Lopez Jr. (MIT): HDR output and tonemapping
   (`tools/shaders/hdr`, compiled with `tools/gen_spirv_inc.py`).
 - [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) by tmouh (CC BY-NC 4.0): the 60 FPS game-speed
   rescaling; its patch of main 3.0.3 is in `prepare/recomp/acnh/`, unchanged.
 - [NookKit](https://github.com/acnhmodding/nookkit) by acnhmodding: the JSON patch mod format.
-- [SDL3](https://github.com/libsdl-org/SDL), [Capstone](https://www.capstone-engine.org/), zstd, libvpx, libvorbis,
-  AMD FidelityFX FSR 1.
+- [SDL3](https://github.com/libsdl-org/SDL), [Capstone](https://www.capstone-engine.org/), zstd,
+  [ENet](https://github.com/lsalzman/enet), libvpx, libvorbis, AMD FidelityFX FSR 1.
 - The menus' fonts and icons: [Fredoka](https://github.com/hafontia/Fredoka-One) and
   [Nunito](https://github.com/googlefonts/nunito) (SIL OFL 1.1), [Lucide](https://lucide.dev) (ISC) through
   [IconFontCppHeaders](https://github.com/juliettef/IconFontCppHeaders) (zlib). See [docs/UI_DESIGN.md](UI_DESIGN.md).

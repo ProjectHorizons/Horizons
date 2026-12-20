@@ -22,7 +22,7 @@
 // region and a guard (macOS 27; fixed mappings there fail) and puts malloc's zones at random addresses in
 // 0x70_0000_0000..0x80_0000_0000, so the whole guest layout moves up by 0xC0_0000_0000 there: modules at
 // 0x100_0000_0000, nothing else above 2^39. Generated code adds each module's offset to this.
-//
+// ios-only { iOS's alone: not part of the other platforms' game library ABI (NX_GAME_ABI, CMakeLists.txt)
 // iOS (NX_IOS): an app signed with a free Apple ID gets only a few GB of address space, at addresses the system
 // picks, so the guest lives in one block placed at startup (nx::guest_reserve, memory.cpp) and NX_BASE is that
 // block's address, read from the player at run time. The game library is built with -DNX_IOS=1: it may be compiled
@@ -40,12 +40,13 @@
 #endif
 #if NX_IOS
 extern "C" uint64_t nx_guest_base;  // set once, before the game library is loaded; never changes after
-#endif
-
 #ifndef NX_BASE
-#if NX_IOS
 #define NX_BASE nx_guest_base
-#elif defined(__APPLE__)
+#endif
+#endif
+// ios-only }
+#ifndef NX_BASE
+#if defined(__APPLE__)
 #define NX_BASE 0x0000010000000000ull
 #else
 #define NX_BASE 0x0000004000000000ull

@@ -67,7 +67,7 @@ find_package(Threads REQUIRED)
 add_library(nx_gamelib STATIC "${NX_PREPARE_DIR}/gamelib/gamelib.cpp")
 target_include_directories(nx_gamelib PUBLIC "${NX_PREPARE_DIR}/gamelib" PRIVATE "${NX_GL_INC}"
                            "${NX_PREPARE_ROOT}/runtime/src")  # x86_level.h
-target_compile_definitions(nx_gamelib PRIVATE GL_GAME_ABI="${NX_GAME_ABI}")
+target_compile_definitions(nx_gamelib PRIVATE GL_GAME_ABI="${NX_GAME_ABI}" GL_GAME_ABI_IOS="${NX_GAME_ABI_IOS}")
 target_compile_features(nx_gamelib PUBLIC cxx_std_20)
 target_link_libraries(nx_gamelib PUBLIC Threads::Threads)
 set_target_properties(nx_gamelib PROPERTIES POSITION_INDEPENDENT_CODE ON)

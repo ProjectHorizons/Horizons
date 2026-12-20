@@ -184,6 +184,7 @@ void rumble(float low_freq, float high_freq, uint32_t duration_ms, int player = 
 void set_mouse_touch(bool down, float u, float v, bool hovers);
 // Its right button, down over the picture: only decorating mode reads it (acnh/edit_mouse.cpp, as R)
 void set_mouse_right(bool down, float u, float v);
+void mouse_wheel(float notches);  // its wheel turned, up positive: the list under it scrolls (acnh/pointer.cpp)
 // A finger on it (Android), one at a time; it hovers nothing. Touches reach the game in order, also several between two
 // of its samples (finger_queue.h): each its start, the last of its moves each frame, and its end. Not all do: one that
 // ended over half a second before the game could see it does not, all but one that ended in a stall do not, nor do
@@ -275,8 +276,8 @@ inline bool live_files() {
     }();
     return on;
 }
-// Debugging files polled while the game runs (trace_cmds, trace_draws, skip_fs, uw_nosqueeze, uw_trace, uw_cams,
-// uw_probe, uw_cover): some are checked every few thousand draws, hundreds of file opens a second. Only with NX_DEBUG_FILES=1.
+// Debugging files polled while the game runs (trace_cmds, trace_draws, skip_fs, uw_nosqueeze, uw_trace): some are
+// checked every few thousand draws, hundreds of file opens a second. Only with NX_DEBUG_FILES=1.
 inline bool debug_files() {
     static const bool on = std::getenv("NX_DEBUG_FILES") && std::getenv("NX_DEBUG_FILES")[0] == '1';
     return on;

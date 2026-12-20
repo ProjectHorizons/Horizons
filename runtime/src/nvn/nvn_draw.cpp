@@ -431,18 +431,18 @@ void draw_viewport(float ui_x, VkViewport& vp, VkRect2D& sc) {
             // A squeezed UI draw's scissor (a clipped list, the birthday wheel) follows its geometry: along the squeezed
             // axis the guest's span is taken about the middle of the target, at the resolution part of the scale.
             // A side at the guest's edge (the game clamps its scissors to 1920) goes to the target's: the HUD moved to
-            // the screen edges (nvn_ultrawide.cpp) draws past the 16:9 picture.
+            // the screen edges (nvn_ultrawide.cpp) draws past the 16:9 picture. A side beyond it (a clip moved with
+            // its group, scissor_draw) is where it says.
             auto squeezed = [](int32_t& p, int32_t& n, uint32_t extent, float f, float s) {
-                const double guest = double(extent) / f;
-                double p0 = p <= 0 ? 0.0 : (double(p) - guest * 0.5) * s + extent * 0.5;
-                double p1 = double(p) + n >= guest - 1.0 ? double(extent)
-                                                         : (double(p) + n - guest * 0.5) * s + extent * 0.5;
+                const double guest = double(extent) / f, end = double(p) + n;
+                double p0 = p == 0 ? 0.0 : (double(p) - guest * 0.5) * s + extent * 0.5;
+                double p1 = end >= guest - 1.0 && end <= guest ? double(extent) : (end - guest * 0.5) * s + extent * 0.5;
                 p0 = std::clamp(p0, 0.0, double(extent)), p1 = std::clamp(p1, 0.0, double(extent));
-                p = int32_t(std::lround(p0)), n = int32_t(std::lround(p1 - p0));
+                p = int32_t(std::lround(p0)), n = int32_t(std::lround(std::max(0.0, p1 - p0)));
             };
-            if (ui_x > 0) squeezed(x, w, (*g_pass_extent).width, (*g_uw).sx, (*g_uw).s());
+            if (ui_x > 0) x = (*g_state).scissor[0], squeezed(x, w, (*g_pass_extent).width, (*g_uw).sx, (*g_uw).s());
             else uw_span(x, w, (*g_pass_extent).width, (*g_uw).sx);
-            if (ui_x < 0) squeezed(y, h, (*g_pass_extent).height, (*g_uw).sy, (*g_uw).s());
+            if (ui_x < 0) y = (*g_state).scissor[1], squeezed(y, h, (*g_pass_extent).height, (*g_uw).sy, (*g_uw).s());
             else uw_span(y, h, (*g_pass_extent).height, (*g_uw).sy);
             sc.offset.x = x, sc.extent.width = uint32_t(w), sc.offset.y = y, sc.extent.height = uint32_t(h);
         }

@@ -568,6 +568,9 @@ static int first_good_revision(const std::string& target) {
 
 static bool x86_target(const Target& t) { return std::string(t.triple).rfind("x86_64", 0) == 0; }
 
+// iOS's player hashes its headers' "ios-only" lines too (the top CMakeLists.txt): its ABI is another.
+static const char* target_abi(const Target& t) { return std::string(t.name) == "ios-arm64" ? GL_GAME_ABI_IOS : GL_GAME_ABI; }
+
 int default_x86_level() {
     const int host = nx::x86::host();
     return host == nx::x86::kNotX86 || host >= nx::x86::kV3 ? nx::x86::kV3 : nx::x86::kV2;
@@ -593,7 +596,7 @@ bool library_current(const std::string& out, const std::string& target, const st
     // built against other runtime headers: this Project Horizons' player would refuse it (game_folder.cpp)
     std::string built_abi;
     std::ifstream(dir / "abi.txt") >> built_abi;
-    if (built_abi != GL_GAME_ABI) return false;
+    if (built_abi != target_abi(*t)) return false;
     return build_id.empty() || library_build_id(out, target) == build_id;
 }
 
@@ -638,7 +641,7 @@ bool install_library(const std::string& out, const std::string& target, const st
     }
     fs::remove(aside, e2);
     // build.txt: main's build id, a re-import of another update builds the library again
-    return write_text(dir / "abi.txt", std::string(GL_GAME_ABI) + "\n", error) &&
+    return write_text(dir / "abi.txt", std::string(target_abi(*t)) + "\n", error) &&
            write_text(dir / "rev.txt", std::to_string(kRevision) + (v2 ? " x86-64-v2\n" : "\n"), error) &&
            write_text(dir / "build.txt", build_id + "\n", error) &&
            (!x86_level || write_text(cpu, nx::x86::name(x86_level) + std::string("\n"), error));
@@ -894,7 +897,7 @@ int build(const Options& o, std::string& error) {
 
     // game_abi.cpp: the ABI string and the longjmp the player throws through
     std::vector<std::string> a = base;
-    a.insert(a.end(), {"-O2", std::string("-DNX_GAME_ABI=\"") + GL_GAME_ABI + "\"", "-c", u8s(work / "runtime" / "game_abi.cpp"), "-o",
+    a.insert(a.end(), {"-O2", std::string("-DNX_GAME_ABI=\"") + target_abi(*t) + "\"", "-c", u8s(work / "runtime" / "game_abi.cpp"), "-o",
                        u8s(work / "game_abi.o")});
     if (step(a, u8s(work / "abi.log")) != 0) return error = failed("game_abi.cpp: " + slurp_tail(u8s(work / "abi.log"), 2000)), 1;
 

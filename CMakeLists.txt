@@ -7,26 +7,50 @@ if(WIN32)
     enable_language(RC)  # assets/projecthorizons.rc: the executables' icon
     # clang-cl + Ninja uses cmake_llvm_rc (preprocess via clang-cl, then rc.exe). That path breaks here
     # ("Empty resource compilation command", literal -I SOURCE_DIR). Compile .rc with rc.exe instead.
-    function(nx_add_windows_rc target rc_relpath)
+    function(nx_add_windows_rc target rc_path)  # rc_path: absolute, or under the source folder
         if(NOT WIN32)
             return()
         endif()
-        set(_rc "${CMAKE_SOURCE_DIR}/${rc_relpath}")
+        cmake_path(ABSOLUTE_PATH rc_path BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE _rc)
+        cmake_path(GET _rc FILENAME _rc_name)
         if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             set(_rc_dir "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/${target}.dir/assets")
-            set(_rc_res "${_rc_dir}/projecthorizons.rc.res")
+            set(_rc_res "${_rc_dir}/${_rc_name}.res")
             file(MAKE_DIRECTORY "${_rc_dir}")
             add_custom_command(
                 OUTPUT "${_rc_res}"
                 COMMAND "${CMAKE_RC_COMPILER}" /nologo /fo "${_rc_res}" "${_rc}"
                 WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/assets"
                 DEPENDS "${_rc}" "${CMAKE_SOURCE_DIR}/assets/projecthorizons.ico"
-                COMMENT "Building RC object projecthorizons.rc.res"
+                COMMENT "Building RC object ${_rc_name}.res"
                 VERBATIM)
+            # EXTERNAL_OBJECT: otherwise CMake builds the .res but leaves it off the link (acnh.exe had no icon).
+            set_source_files_properties("${_rc_res}" PROPERTIES EXTERNAL_OBJECT TRUE)
             target_sources(${target} PRIVATE "${_rc_res}")
         else()
             target_sources(${target} PRIVATE "${_rc}")
         endif()
+    endfunction()
+    # Version information (Explorer's Details tab), assets/version.rc.in with NX_GIT_DESCRIBE. v1.1.0's executables had
+    # none when Bitdefender's cloud scan flagged its acnh_prepare.exe and zip (Gen:Suspicious.Cloud).
+    function(nx_add_version_info target description)
+        get_target_property(NX_RC_NAME ${target} OUTPUT_NAME)
+        if(NOT NX_RC_NAME)
+            set(NX_RC_NAME ${target})
+        endif()
+        set(NX_RC_DESCRIPTION "${description}")
+        set(NX_RC_VERSION "${NX_GIT_DESCRIBE}")
+        set(NX_RC_VERSION_NUM 0,0,0,0)  # a build from no release tag
+        if(NX_GIT_DESCRIBE MATCHES "^v?([0-9]+)\\.([0-9]+)(\\.([0-9]+))?")
+            set(patch "${CMAKE_MATCH_4}")
+            if(patch STREQUAL "")
+                set(patch 0)
+            endif()
+            set(NX_RC_VERSION_NUM "${CMAKE_MATCH_1},${CMAKE_MATCH_2},${patch},0")
+        endif()
+        set(rc "${CMAKE_BINARY_DIR}/version_rc/${target}/version.rc")
+        configure_file("${CMAKE_SOURCE_DIR}/assets/version.rc.in" "${rc}" @ONLY)
+        nx_add_windows_rc(${target} "${rc}")
     endfunction()
 endif()
 
@@ -165,6 +189,15 @@ FetchContent_Declare(zstd
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(zstd)
 
+# ENet (MIT): local play through an Eden multiplayer room speaks the room's ENet protocol (runtime/src/ldn_room.cpp).
+# The version Eden builds with, fetched as a release archive on the first configure, static.
+FetchContent_Declare(enet
+    URL https://github.com/lsalzman/enet/archive/refs/tags/v1.3.18.tar.gz
+    URL_HASH SHA256=28603c895f9ed24a846478180ee72c7376b39b4bb1287b73877e5eae7d96b0dd
+    EXCLUDE_FROM_ALL)
+FetchContent_MakeAvailable(enet)
+target_include_directories(enet INTERFACE "${enet_SOURCE_DIR}/include")  # its own are set for its folder only
+
 # Mbed TLS (Apache-2.0): the game's nn::ssl connections (NEX, the island services) and the AES of NSP and XCI files
 # (prepare/io/package.cpp, the launcher's too).
 # Fetched as a release archive on the first configure.
@@ -210,6 +243,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(edit_mouse_test tests/edit_mouse_test.cpp)
     target_include_directories(edit_mouse_test PRIVATE acnh runtime/include)
     add_test(NAME edit_mouse COMMAND edit_mouse_test)
+    add_executable(wheel_test tests/wheel_test.cpp)
+    target_include_directories(wheel_test PRIVATE acnh runtime/include)
+    add_test(NAME wheel COMMAND wheel_test)
     add_executable(pad_choice_test tests/pad_choice_test.cpp)
     target_include_directories(pad_choice_test PRIVATE runtime/src)
     add_test(NAME pad_choice COMMAND pad_choice_test)
@@ -224,6 +260,22 @@ if(NX_TESTS AND NOT ANDROID)
         target_link_libraries(rustendo_test PRIVATE Threads::Threads)
     endif()
     add_test(NAME rustendo COMMAND rustendo_test)
+    if(MSVC)
+        set(nx_pp "/EP /std:c++20")  # one string: a list would reach cmake as separate arguments
+        set(nx_pp_inc /I)
+    else()
+        set(nx_pp "-E -P -std=c++20")
+        set(nx_pp_inc -I)
+    endif()
+    set(nx_abi_test -DSRC=${CMAKE_SOURCE_DIR} -DWORK=${CMAKE_BINARY_DIR}/abi_text_test -DCXX=${CMAKE_CXX_COMPILER}
+        "-DPP=${nx_pp}" -DINC=${nx_pp_inc})
+    add_test(NAME abi_text COMMAND ${CMAKE_COMMAND} ${nx_abi_test} -P ${CMAKE_SOURCE_DIR}/tests/abi_text_test.cmake)
+    # the marks' mistakes, each of which must stop the build: an end mark missing, one alone, one inside a line
+    foreach(c unbalanced stray_end mid_line)
+        add_test(NAME abi_text_${c} COMMAND ${CMAKE_COMMAND} ${nx_abi_test} -DCASE=${c}
+                 -P ${CMAKE_SOURCE_DIR}/tests/abi_text_test.cmake)
+        set_tests_properties(abi_text_${c} PROPERTIES PASS_REGULAR_EXPRESSION "nx ABI headers: ")
+    endforeach()
     add_executable(nex_watch_test tests/nex_watch_test.cpp runtime/src/nex_watch.cpp)
     target_include_directories(nex_watch_test PRIVATE runtime/src)
     add_test(NAME nex_watch COMMAND nex_watch_test)
@@ -469,15 +521,23 @@ endfunction()
 # What the player and libacnh_game must agree on (the CPU context, the module tables, the runtime's calls): a game
 # library built from other headers is refused at start, asking for the game folder to be prepared again. Computed
 # before the game's targets and the preparation (prepare/prepare.cmake), which compiles the game folder's libraries
-# with it.
+# with it. The lines from "// ios-only {" to "// ios-only }" (code under NX_IOS alone) are part of iOS's ABI only
+# (NX_GAME_ABI_IOS): changing them does not ask the other platforms' players to prepare their game folders again.
 set(NX_ABI_TEXT "")
 foreach(h cpu.h module.h runtime.h)
     file(READ "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}" t)
     string(APPEND NX_ABI_TEXT "${t}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}")
 endforeach()
+string(SHA1 NX_GAME_ABI_IOS "${NX_ABI_TEXT}")
+string(SUBSTRING "${NX_GAME_ABI_IOS}" 0 12 NX_GAME_ABI_IOS)
+include(runtime/abi_text.cmake)
+nx_abi_text_without_ios("${NX_ABI_TEXT}" NX_ABI_TEXT)
 string(SHA1 NX_GAME_ABI "${NX_ABI_TEXT}")
 string(SUBSTRING "${NX_GAME_ABI}" 0 12 NX_GAME_ABI)
+if(NX_IOS_BUILD)
+    set(NX_GAME_ABI "${NX_GAME_ABI_IOS}")
+endif()
 
 # The launcher (launcher/): the program a player opens first. It has no game code, so it builds from a plain
 # checkout (cmake --build <dir> --target projecthorizons_launcher) and leaves the game's targets as they are.
@@ -598,6 +658,8 @@ set(NX_RUNTIME_SOURCES
     runtime/src/hle_vsock.cpp
     runtime/src/ldn_link.cpp
     runtime/src/ldn_lan.cpp
+    runtime/src/ldn_room.cpp
+    runtime/src/ldn_room_join.cpp
     runtime/src/rustendo_client.cpp
     runtime/src/rustendo.cpp
     runtime/src/rustendo_http.cpp
@@ -1013,7 +1075,7 @@ target_link_libraries(acnh PRIVATE mbedtls mbedx509 mbedcrypto)
 target_sources(acnh PRIVATE runtime/src/nookkit.cpp runtime/src/byml.cpp runtime/src/online_flows.cpp
     runtime/src/online_join.cpp runtime/src/discord_join.cpp)
 target_include_directories(acnh PRIVATE "${NX_GEN_INC}")  # online_flow.inc
-target_link_libraries(acnh PRIVATE libzstd_static)
+target_link_libraries(acnh PRIVATE libzstd_static enet)
 if(WIN32)
     set(ZLIB_USE_STATIC_LIBS ON)  # vcpkg's static zlib (tools/setup_acnh.py): zs.lib
 endif()
@@ -1038,6 +1100,16 @@ endif()
 set_property(SOURCE runtime/src/config.cpp runtime/src/bug_report.cpp runtime/src/ui/settings.cpp
              runtime/src/platform_sdl.cpp runtime/src/platform_linux.cpp runtime/src/platform_mac.cpp APPEND PROPERTY
              COMPILE_DEFINITIONS $<$<STREQUAL:$<TARGET_PROPERTY:NAME>,acnh>:NX_VERSION_STRING="${NX_GIT_DESCRIBE}">)
+
+if(WIN32)
+    nx_add_version_info(acnh "Project Horizons")
+    if(TARGET projecthorizons_launcher)
+        nx_add_version_info(projecthorizons_launcher "Project Horizons Launcher")
+    endif()
+    if(TARGET acnh_prepare)
+        nx_add_version_info(acnh_prepare "Project Horizons game folder preparation")
+    endif()
+endif()
 
 if("subsdk0" IN_LIST NX_MODULES AND NOT NX_GAME_FROM_FOLDER)
     target_compile_definitions(acnh PRIVATE NX_HAS_SUBSDK0)

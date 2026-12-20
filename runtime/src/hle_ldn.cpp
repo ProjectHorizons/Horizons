@@ -24,6 +24,7 @@
 #include "hle_hostnet.h"
 #include "hle_ldn.h"
 #include "kernel.h"
+#include "ldn_room.h"
 #include "rustendo.h"
 #include "ui/ui.h"
 
@@ -185,6 +186,14 @@ void disabled(CPU& c) {
 
 void Initialize(CPU& c) {
     if (!wanted()) {  // the game only says nothing and goes back to Orville: show where the setting is
+        ui::ui_open_online();
+        return void(c.x[0] = kLdnDeviceDisabled);
+    }
+    // An Eden room, when one is set: joined now unless already (the Online page's Join), so that this console has its
+    // room address before it hosts or searches; the room stays joined after the session. Failing that, wireless is
+    // off, as without the setting, and the Online page says why.
+    if (!room_wanted()) room_leave();  // the room's address cleared since it was joined
+    if (room_wanted() && !room_connect()) {
         ui::ui_open_online();
         return void(c.x[0] = kLdnDeviceDisabled);
     }

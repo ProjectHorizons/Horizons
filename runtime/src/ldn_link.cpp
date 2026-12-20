@@ -23,6 +23,7 @@
 #include "config.h"
 #include "hle_ldn.h"
 #include "ldn_net.h"
+#include "ldn_room.h"
 
 namespace nx {
 
@@ -303,12 +304,18 @@ void station_reader() {
 
 LinkStatus link_status() {
     LinkStatus s;
+    if (room_session()) {
+        s.hosting = room_link_hosting();
+        s.players = room_link_players();
+        return s;
+    }
     s.hosting = g_listening;
     for (int i = 1; i < kMaxNodes; i++) s.players += g_peers[i].alive ? 1 : 0;
     return s;
 }
 
 void link_push_info() {
+    if (room_session()) return room_link_push_info();
     ldn::NetworkInfo info;
     if (!ldn_link_info(&info)) return;
     for (int i = 1; i < kMaxNodes; i++)
@@ -316,6 +323,7 @@ void link_push_info() {
 }
 
 void link_host_start() {
+    if (room_session()) return room_link_host_start();
     net_init();
     g_stopping = false;
     const sockaddr_in a = ipv4(lan_bind_ip(), kLanPort);
@@ -339,6 +347,7 @@ void link_host_start() {
 }
 
 void link_stop() {
+    if (room_session()) return room_link_stop();
     g_stopping = true;
     g_listening = false;
     udp_close();
@@ -356,6 +365,7 @@ void link_stop() {
 }
 
 int link_scan(ldn::NetworkInfo* out, int max, const uint8_t* filter) {
+    if (room_session()) return room_link_scan(out, max, filter);
     if (!udp_open()) return 0;
     {
         std::lock_guard lk(g_found_lock);
@@ -426,6 +436,7 @@ int link_scan(ldn::NetworkInfo* out, int max, const uint8_t* filter) {
 }
 
 int link_join(const uint8_t* bssid, ldn::NodeInfo* node, ldn::NetworkInfo* info) {
+    if (room_session()) return room_link_join(bssid, node, info);
     Found f;
     {
         std::lock_guard lk(g_found_lock);
@@ -486,6 +497,7 @@ int link_join(const uint8_t* bssid, ldn::NodeInfo* node, ldn::NetworkInfo* info)
 }
 
 uint32_t link_host_address() {
+    if (room_session()) return room_own_ip();
     const uint32_t def = local_address();
     if (lan_bind_ip()) return def;
     std::string bad;

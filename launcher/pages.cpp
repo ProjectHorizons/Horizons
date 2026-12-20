@@ -22,6 +22,7 @@
 #include "ui/settings_catalog.h"
 #include "launcher.h"
 #include "ldn_lan.h"
+#include "ldn_room.h"
 #include "rustendo.h"
 #include "prepare_job.h"
 #include "archive.h"
@@ -40,6 +41,7 @@
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <set>
 
@@ -209,7 +211,8 @@ ImFont* g_body = nullptr;
 nx::ui::ThemeFonts g_fonts;  // pages_draw's
 bool g_portrait = false;
 bool g_exit = false;
-// Quick play (launcher.quick_play): the game started at once, once the update check has answered (pages_draw).
+// Quick play (launcher.quick_play in the game folder's config.ini, which RecompLauncher sets too): the game started
+// at once, once the update check has answered (pages_draw).
 bool g_quick_play = false;
 
 struct Item {
@@ -446,6 +449,9 @@ void load_game_ini() {
     }
     if (!std::getenv("NX_LAUNCHER_LANG")) nx::ui::ui_set_language(menu_language());
 }
+
+// On by default under RecompLauncher, which starts the launcher only to play (recomplauncher.json).
+bool quick_play_on() { return g_game_ini.get("launcher.quick_play", updated_elsewhere() ? "1" : "0") == "1"; }
 
 // ---- dialogs --------------------------------------------------------------------------------------------------
 
@@ -4024,6 +4030,15 @@ void language_row() {
     choice_row(tr("ui.language"), nullptr, menu_language(), langs, set_language);
 }
 
+// The size of every page (pages_user_scale); main.cpp reads it every frame.
+void ui_scale_row() {
+    choice_row(tr("ui.scale"), tr("ui.scale.desc"), settings().get("launcher.ui_scale", "100"),
+               nx::ui::theme_user_scales(), [](const std::string& v) {
+                   settings().set("launcher.ui_scale", v);
+                   settings().save();
+               });
+}
+
 
 // An int setting on a slider, as F1's: saved when a drag or a step ends. Returns whether it has the focus.
 bool slider_value(const std::string& key, int lo, int hi, const char* fallback, const char* fmt, float w, float h) {
@@ -4170,10 +4185,11 @@ void launcher_rows() {
                 if (check) update_check_start();
             }
         }
-        bool quick = li.get("launcher.quick_play", "0") == "1";
+        // The game folder's, not launcher.ini's: RecompLauncher's settings write it (recomplauncher.json).
+        bool quick = quick_play_on();
         if (on_off_row(tr("launcher.quick_play"), tr("launcher.quick_play.desc"), &quick)) {
-            li.set("launcher.quick_play", quick ? "1" : "0");
-            if (!li.save()) toast(tr("launcher.settings.save_failed"));
+            g_game_ini.set("launcher.quick_play", quick ? "1" : "0");
+            if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
         }
         bool fullscreen = li.get("launcher.fullscreen", "0") == "1";
         bool fullscreen_changed = on_off_row(tr("launcher.fullscreen"), nullptr, &fullscreen);
@@ -4199,7 +4215,9 @@ void page_game() {
         const std::string name = s.key;
         const float gap = S(8);
         if (name == "launcher") return launcher_rows();
-        if (name == "ptbr_note") {
+        if (name == "ui_scale") {
+            ui_scale_row();
+        } else if (name == "ptbr_note") {
             // The translation in the game folder, or in the package's mods/, which the game copies there as it starts
             // (mod_fetch.cpp); the language turns it on (config.cpp).
             const char* base = SDL_GetBasePath();
@@ -4505,6 +4523,49 @@ void page_online() {
             choice_row(tr(s.label), tr(s.desc), mode, modes, [](const std::string& v) { store_setting("online.mode", v); });
         } else if (name == "rustendo") {
             online_server_rows();
+        } else if (name == "room") {
+            const auto text_line = [](const char* key, const char* desc, ImGuiInputTextFlags flags,
+                                      const char* fallback = "") {
+                static std::map<std::string, std::string> loaded;  // each field's text, from the file once
+                const auto it = loaded.try_emplace(key, g_game_ini.get(key, fallback)).first;
+                setting_line(tr(key), desc, [&](float w, float, bool) {
+                    char buf[128];
+                    std::snprintf(buf, sizeof buf, "%s", it->second.c_str());
+                    const std::string id = std::string("##") + key;
+                    ImGui::SetNextItemWidth(w);
+                    ImGuiContext& ctx = *ImGui::GetCurrentContext();
+                    if (ctx.NavActivateId == ImGui::GetID(id.c_str()) && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+                        ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+                    if (ImGui::InputText(id.c_str(), buf, sizeof buf, flags)) save_game_ini(key, it->second = buf);
+                    nav_item();
+                    return ImGui::IsItemFocused();
+                });
+            };
+            text_line("online.room", tr("online.room.desc"), 0);
+            if (g_game_ini.get("online.room").empty()) return;
+            text_line("online.room_port", tr("online.room_port.desc"), ImGuiInputTextFlags_CharsDecimal,
+                      std::to_string(nx::kRoomDefaultPort).c_str());
+            const std::string room_name = g_game_ini.get("online.room_name");
+            const bool ok = room_name.empty() || nx::room_nickname_valid(room_name);
+            text_line("online.room_name", tr(ok ? "online.room_name.desc" : "online.room.error.name_invalid"), 0);
+            text_line("online.room_password", tr("online.room_password.desc"), ImGuiInputTextFlags_Password);
+            // The launcher holds no connection for the game (it joins when started, or from F1's Join): Test joins and
+            // leaves at once, to check the settings.
+            const nx::RoomStatus test = nx::room_test_result();
+            std::string arg;
+            const std::string text = test.state == nx::RoomState::Off ? std::string(tr("online.room.test.desc"))
+                                   : test.state == nx::RoomState::Joined
+                                       ? trf("online.room.test.ok", (nx::room_status_key(test, arg), arg))
+                                       : trf(nx::room_status_key(test, arg), arg);
+            setting_line(tr("online.room.test"), text.c_str(), [&](float w, float, bool) {
+                const bool busy = test.state == nx::RoomState::Joining;
+                if (button(tr(busy ? "online.room.joining" : "online.room.test.button"), kMint, !busy, w)) {
+                    const std::string port = g_game_ini.get("online.room_port", std::to_string(nx::kRoomDefaultPort));
+                    nx::room_test_start(g_game_ini.get("online.room"), std::atoi(port.c_str()),
+                                        g_game_ini.get("online.room_name"), g_game_ini.get("online.room_password"));
+                }
+                return nav_focused();
+            });
         } else if (name == "local_enabled") {
             bool on = g_game_ini.get("online.enabled", "0") == "1";
             if (on_off_row(tr(s.label), tr(s.desc), &on)) store_setting("online.enabled", on ? "1" : "0");
@@ -4885,7 +4946,7 @@ void pages_init(SDL_Window* window, bool discord_join) {
             running.release();
             play();
         }
-    } else if (settings().get("launcher.quick_play", "0") == "1" && !std::getenv("NX_LAUNCHER_PAGE") &&
+    } else if (quick_play_on() && !std::getenv("NX_LAUNCHER_PAGE") &&
                g_page == Page::Home && !*g_build_problem && !g_build_stale && !g_rebuild_notice) {
         g_quick_play = true;  // a folder to prepare or rebuild again stays on the launcher
     }
@@ -4936,6 +4997,8 @@ void pages_close_requested() {
     else
         shader_build_cancel(), g_exit = true;  // the builder has saved what it compiled each minute
 }
+
+float pages_user_scale() { return nx::ui::theme_user_scale(settings().get("launcher.ui_scale", "100")); }
 
 bool pages_busy() {
     return g_animating || setup_state().running || prepare_running() || probe_busy() || ImGui::GetTime() < g_toast_until ||

@@ -6,6 +6,8 @@
 // The sockets listen on every interface, so a datagram is only taken from a node of the network (ldn_peer_ips): Pia
 // is not meant to face strangers, and on a public network anyone could otherwise send it packets.
 // Outside a local play session every call fails, as on a console with no network (hle_net.cpp).
+// In an Eden room session (ldn_room.cpp) no socket of the PC's is opened: datagrams go through the room, to the room
+// address of a node (a broadcast once, which the room hands to every other member), and come back from it.
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -25,6 +27,7 @@
 #include "hle_ldn.h"
 #include "kernel.h"
 #include "ldn_net.h"
+#include "ldn_room.h"
 #include "online_diag.h"
 
 namespace nx {
@@ -54,7 +57,7 @@ struct Sock {
     uint32_t rcv_timeout_ms = 0;
     std::deque<Datagram> queue;
     sock_t real = kBadSock;  // the PC's socket, from the first Bind, Connect or send
-    uint32_t gen = 0;        // which real socket its reader thread serves
+    uint32_t gen = 0;        // which real socket its reader thread serves; set once opened, also in a room session
 };
 
 std::mutex g_mu;
@@ -173,7 +176,14 @@ void reader(int fd, uint32_t gen, sock_t r) {
 
 // The real socket behind a game socket, at its port (0: one the system picks): 0, or the Switch's errno.
 int open_real(int fd, Sock& s) {  // g_mu held
-    if (s.real != kBadSock) return 0;
+    if (s.gen) return 0;
+    if (room_session()) {  // no socket here: a port of its own among the game's (the room's members have no others)
+        for (uint16_t p = 49152; !s.port && p; p++)
+            if (std::none_of(g_socks, g_socks + kMaxSocks, [&](const Sock& o) { return o.used && o.gen && o.port == p; }))
+                s.port = p;
+        s.gen = ++g_gen;
+        return 0;
+    }
     net_init();
     const sock_t r = socket(AF_INET, SOCK_DGRAM, 0);
     if (r == kBadSock) return kENETDOWN;
@@ -248,7 +258,7 @@ void Bind_(CPU& c) {
     std::lock_guard lk(g_mu);
     Sock* s = get(int(c.x[0]));
     if (!s) return ret(c, fail(kEBADF));
-    if (s->real != kBadSock) return ret(c, fail(kEINVAL));
+    if (s->gen) return ret(c, fail(kEINVAL));
     s->ip = ip;
     s->port = port;
     if (const int e = open_real(int(c.x[0]), *s)) return ret(c, fail(e));
@@ -311,7 +321,11 @@ int do_send(int fd, const void* buf, uint64_t len, uint64_t to, uint64_t tolen) 
             if (seen(all && np ? peers[i] : ip).sent++ < kLogFirst) log_it = true;
     }
     std::string sent;
-    for (int i = 0; i < n; i++) {
+    if (room_session() && n) {  // one packet: the room hands a broadcast to every other member
+        room_send_udp(ldn_own_ip(), from_port, all ? ip : to_ips[0], port, all, buf, size_t(len));
+        for (int i = 0; log_it && i < n; i++) sent += (sent.empty() ? "" : ", ") + ip_text(to_ips[i]) + " (room)";
+    }
+    for (int i = 0; i < n && !room_session(); i++) {
         const sockaddr_in a = ipv4(to_ips[i], port);
         const int r = int(sendto(real, static_cast<const char*>(buf), int(len), 0, reinterpret_cast<const sockaddr*>(&a),
                                  sizeof a));
@@ -520,6 +534,28 @@ void SetLastError_(CPU& c) {
 }
 
 }  // namespace
+
+void vsock_room_receive(uint32_t ip, uint16_t port, uint16_t dst_port, const uint8_t* data, size_t n) {
+    uint32_t peers[8];
+    const int np = ldn_peer_ips(peers);  // outside g_mu, as do_send asks
+    std::lock_guard lk(g_mu);
+    const bool foreign = std::find(peers, peers + np, ip) == peers + np;
+    const char* drop = foreign ? "dropped: not a node of the network" : "dropped: no socket at that port";
+    if (!foreign)
+        for (Sock& s : g_socks) {
+            if (!s.used || !s.gen || s.port != dst_port || (s.rport && (s.rip != ip || s.rport != port))) continue;
+            if (s.queue.size() >= kMaxQueued) {
+                drop = "dropped: the game's queue is full";
+                continue;
+            }
+            s.queue.push_back({ip, port, std::vector<uint8_t>(data, data + n)});
+            drop = nullptr;
+        }
+    if (foreign ? g_foreign_logged++ < kLogFirst : seen(ip).got++ < kLogFirst)
+        log("vsock: %zu bytes from %s to port %u through the room: %s", n,
+            (foreign ? masked_address(ip) : at(ip, port)).c_str(), unsigned(dst_port), drop ? drop : "queued");
+    g_cv.notify_all();
+}
 
 void vsock_reset() {
     std::lock_guard lk(g_mu);
