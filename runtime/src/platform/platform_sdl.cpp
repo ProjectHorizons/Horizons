@@ -92,6 +92,7 @@ SDL_Window* g_window = nullptr;
 #ifdef __APPLE__
 void* g_layer = nullptr;  // CAMetalLayer*
 #endif
+std::atomic<bool> g_window_made{false};  // g_window may be read by any thread
 std::atomic<bool> g_held_back{false};  // made hidden, for picture_shown to show
 int g_held_x = 0, g_held_y = 0;        // where: a window made hidden was shown elsewhere than it was asked to be
 std::atomic<bool> g_minimized{false};
@@ -147,7 +148,7 @@ void* sdl_native_window() {
 }
 
 void* create_window() {
-    run_on_main([] {
+    if (!g_window_made) run_on_main([] {
         if (g_window) return;
         const std::string title = nx_game_window_title(nx::game::kInfo.title);
 #if NX_IOS
@@ -209,6 +210,7 @@ void* create_window() {
         SDL_GetWindowSizeInPixels(g_window, &pw, &ph);
         g_pixel_w = uint32_t(pw), g_pixel_h = uint32_t(ph);
         update_refresh_hz();
+        g_window_made = true;
     });
 #ifdef __APPLE__
     return g_layer;  // the Vulkan surface is made from the CAMetalLayer, from any thread
@@ -859,12 +861,19 @@ void window_in_background() { g_minimized = true; }
 
 [[noreturn]] static void quit(const char* why) {
     nx::log("platform: %s", why);
-    nx::olsc_backup_on_exit();
+    // Before the first frame the launcher may still be changing the saves (SaveLock), and nothing was played
+    if (nx::g_frame) nx::olsc_backup_on_exit();
     nx::game_clock_save();
     exit_process(0);
 }
 
 [[noreturn]] static void main_loop() {
+#ifndef __APPLE__  // measured on Windows
+    // Now: the game asks for it while the gamepads below keep this thread. Not for the shader cache builder, which loads
+    // Vulkan at once on its own thread: SDL's window loads it too, and of two at the same time one fails. Nor while the
+    // save is fixed (save_unlink.cpp), which closing the window would cut short.
+    if (!std::getenv("NX_BUILD_PIPELINES") && !std::getenv("NX_UNLINK_SAVE")) create_window();
+#endif
     // Gamepads once the game runs: their subsystem takes ~0.3 s to start on Windows (device enumeration), which the
     // boot then no longer waits for. On this thread, the one that samples them (sample_input).
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) nx::fatal("SDL_InitSubSystem(gamepad): %s", SDL_GetError());
