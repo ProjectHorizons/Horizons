@@ -39,6 +39,7 @@ void pages_init(SDL_Window* window, bool discord_join = false);  // discord_join
 // fonts.icons: Lucide (nullptr: the drawn ones).
 bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts);
 void pages_drop(const std::string& path, float x, float y);  // a file dropped on the window, at x, y
+void pages_key(int scancode);                                // a key pressed (SDL scancode): a binding being set takes it
 void pages_drag(bool over, float x, float y);                // files dragged over the window (or no longer)
 void pages_close_requested();                                // the window's close button (asks first while it builds)
 bool pages_busy();                                           // something animates: draw at full rate

@@ -144,6 +144,8 @@ bool hz_fold_heading(const char* id, const char* title, bool* open, ImFont* f, f
 // *used the width it takes from the right edge, the left chevron's room included shown or not.
 int hz_value(ImVec2 p, float width, float h, const char* text, ImU32 col, bool arrows, float scale, const ThemeFonts& fonts,
              float* used = nullptr);
+// `text` as hz_value shows it in `room`: ending in "…" when wider, cut between whole UTF-8 characters.
+std::string hz_fit_value(std::string text, float room, const ThemeFonts& fonts);
 // A value's list as the game's choice balloon: a yellow balloon, the choices in the rows' type 54.7 px apart, a yellow
 // mark under the one hovered or focused (the current one when it opens); no cursor. Draws popup `id` when open, its
 // top right corner at `anchor`. Returns the choice picked, else -1. `inside`: called in the popup after the choices

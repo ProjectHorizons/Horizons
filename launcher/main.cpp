@@ -113,6 +113,7 @@ int main(int argc, char** argv) {
                 ImGui_ImplSDL3_ProcessEvent(&e);
                 if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) pages_close_requested();
                 if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) pages_drop(e.drop.data, e.drop.x, e.drop.y);
+                if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) pages_key(int(e.key.scancode));
                 if (e.type == SDL_EVENT_DROP_BEGIN || e.type == SDL_EVENT_DROP_POSITION) pages_drag(true, e.drop.x, e.drop.y);
                 if (e.type == SDL_EVENT_DROP_COMPLETE || e.type == SDL_EVENT_MOUSE_MOTION) pages_drag(false, 0, 0);
             } while (SDL_PollEvent(&e));
