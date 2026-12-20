@@ -348,6 +348,35 @@ void WindowSetPresentInterval(CPU& c) {
     }
 }
 
+// ---- loads
+
+std::atomic<uint64_t> g_covered_to{0};  // the frame the game's last word on it (screen_covered) holds to
+std::atomic<float> g_covered_step{1};
+// NX_FAST_LOADS=0: loads keep the game's pace (a script numbered in frames). Else frames a second.
+uint64_t unpaced_period_ns() {
+    static const uint64_t ns = [] {
+        const char* e = std::getenv("NX_FAST_LOADS");
+        const int hz = e ? std::atoi(e) : 240;
+        return hz > 0 ? 1'000'000'000ull / uint64_t(hz) : 0;
+    }();
+    return ns;
+}
+}  // namespace
+
+// From the game's thread each frame (acnh/fast_load.cpp): whether a loading screen covers the whole picture.
+void screen_covered(bool covered) { g_covered_to = covered ? g_frame + 2 : 0; }
+
+bool frames_unpaced() {
+    // A minimized window is never shown its first picture
+    const bool before_picture = !picture_shown() && !plat::window_minimized();
+    return unpaced_period_ns() && (g_frame < g_covered_to || before_picture);
+}
+
+// How much of a frame at the game's pace the last one took: 1, less while frames are unpaced.
+float covered_step() { return g_covered_step.load(std::memory_order_relaxed); }
+
+namespace {
+
 // (NVNqueue*, NVNwindow*, int textureIndex)
 // Frame pacing: a present returns no earlier than the window's present interval (in 60 Hz vsyncs) after the previous
 // one. On the Switch the texture-available sync of the next acquire does this; ours is signaled at once, so without
@@ -356,16 +385,31 @@ void WindowSetPresentInterval(CPU& c) {
 // the game's own interval after it (scripted test runs: the logic steps per frame, so the intro of a new save plays
 // twice as fast and what follows is measured at the game's pace; unpaced, loads that follow the clock would take
 // thousands of frames and a frame-numbered input script would lose its place).
-void pace_present(int interval) {
+void pace_present(int interval, bool unpaced) {
     static const bool off = std::getenv("NX_NO_FRAME_LIMIT") != nullptr;
     static const uint64_t fast_until = std::getenv("NX_FAST_UNTIL") ? std::strtoull(std::getenv("NX_FAST_UNTIL"), nullptr, 10) : 0;
     static uint64_t next = 0;
     if (off || interval <= 0) return;
     if (g_frame < fast_until) interval = 1;
+    static uint64_t last_ns = 0;
+    const uint64_t asked = uint64_t(interval) * tick_period_ns();
+    if (unpaced) {
+        const uint64_t now = plat::monotonic_ns(), at = last_ns + unpaced_period_ns();
+        if (at > now) plat::sleep_ns(at - now);
+        const uint64_t end = std::max(now, at);
+        // Before the first picture there is no icon to keep the speed of, only a wipe over black to get over with
+        g_covered_step = picture_shown() ? std::min(1.0f, float(double(end - last_ns) / double(asked))) : 1.0f;
+        last_ns = end;
+        return;
+    }
+    g_covered_step = 1;
+    struct Last {  // whichever way this returns
+        ~Last() { last_ns = plat::monotonic_ns(); }
+    } last;
     set_present_interval(interval);  // also when paced by vsync: vblank_hold (hle_vi.cpp) holds each image this long
     uint64_t now = plat::monotonic_ns();
     if (present_vsync_paced()) {
-        const uint64_t at = vsync_frame_cap(now, uint64_t(interval) * tick_period_ns());
+        const uint64_t at = vsync_frame_cap(now, asked);
         if (at > now) plat::sleep_ns(at - now);
         return;
     }
@@ -374,8 +418,7 @@ void pace_present(int interval) {
     at2 += interval >= 2;
     if (++presents % 600 == 0)
         log("nvn: %llu of the last 600 presents at interval >= 2", (unsigned long long)at2), at2 = 0, log_wait_sites();
-    uint64_t period = uint64_t(interval) * tick_period_ns();
-    next = (next > now || now - next < period ? next : now) + period;
+    next = (next > now || now - next < asked ? next : now) + asked;
 }
 
 void QueuePresentTexture(CPU& c) {
@@ -409,15 +452,18 @@ void QueuePresentTexture(CPU& c) {
         uint64_t q0 = plat::monotonic_ns();
         worker_wait(queued[next_slot]);
         t_queue = plat::monotonic_ns() - q0;
+        const bool unpaced = frames_unpaced();
         if (int(c.x[2]) >= 0 && size_t(c.x[2]) < w->textures.size()) {
             uint64_t texture = w->textures[size_t(c.x[2])];
             std::array<int32_t, 4> crop{w->crop[0], w->crop[1], w->crop[2], w->crop[3]};
             const int interval = w->interval;
-            queued[next_slot] = worker_run([texture, crop, interval] { gpu_present(texture, crop.data(), interval); });
+            queued[next_slot] = worker_run([texture, crop, interval, unpaced] {
+                gpu_present(texture, crop.data(), interval, unpaced);
+            });
             next_slot ^= 1;
         }
         uint64_t p0 = plat::monotonic_ns();
-        pace_present(w->interval);
+        pace_present(w->interval, unpaced);
         t_paced = plat::monotonic_ns() - p0;
     }
     // NX_FRAME_PROFILE=1: every frame of the presenting thread that took over 36 ms, taken apart: the game's work

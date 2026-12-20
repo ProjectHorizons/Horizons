@@ -11,6 +11,10 @@
 
 namespace nx {
 
+namespace nvn {
+float covered_step();  // nvn_queue.cpp
+}
+
 bool native60() {
     static const bool on = [] {
         const char* e = std::getenv("NX_NATIVE60");
@@ -50,6 +54,11 @@ void half_step(CPU& c) {
 // game's animators are its own classes: nn::ui2d::Animator::UpdateFrame (main+2613b4) and AnimatorEx (main+2742dc)
 // never run in the intro, and AnimTransformBasic's UpdateFrame is empty.
 constexpr char kLayout[] = "layout step";
+// While loads run unpaced (fast_load.cpp) the loading screen's icon keeps its speed.
+void layout_step(CPU& c) {
+    half_step<kLayout>(c);
+    c.v[0].f32[0] *= nvn::covered_step();
+}
 // The model animation update (main+38b2b10, x0 the animation group, x1 the model, s0 the step): each slot's frame
 // control gets step = slot speed (x0+0x30) * s0 and advances by it (fmul s8, s1, s0 at main+38b2b44). Called each
 // frame by the model calc (main+38d6dc0) with the scene's step (scene+0x55bc, 1), and with 0 right after a change.
@@ -74,7 +83,7 @@ constexpr char kCharAnim[] = "character anim step";
 }  // namespace
 
 NX_HOOK(0x3dc32a8, half_step<kCharAnim>);
-NX_HOOK(0x3a1d624, half_step<kLayout>);
+NX_HOOK(0x3a1d624, layout_step);
 NX_HOOK(0x38b2b44, half_step<kModelAnim>);
 NX_HOOK(0x3a09414, half_step<kVfx>);
 NX_HOOK(0x3e01f18, half_step<kPhysics>);

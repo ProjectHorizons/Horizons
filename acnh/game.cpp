@@ -28,6 +28,7 @@ void online_install(uint64_t main);            // online.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
 void switch_player_install(uint64_t main);     // switch_player.cpp
 void text_entry_install(uint64_t main);        // text_entry.cpp
+void fast_load_install(uint64_t main);         // fast_load.cpp
 namespace nvn {
 void uw_install(uint64_t main);  // nvn_ultrawide.cpp
 }
@@ -147,6 +148,8 @@ void game::after_init() {
     if (b) audio_mute_install(main_base());
     else log("acnh: main is not 3.0.3's: muting music, effects or dialog is off");
     if (b) switch_player_install(main_base());
+    if (b) fast_load_install(main_base());
+    else log("acnh: main is not 3.0.3's: loads keep 30 frames a second");
     if (b) text_entry_install(main_base());
     else log("acnh: main is not 3.0.3's: keys that type wait before they press a button");
     if (b) nvn::uw_install(main_base());
