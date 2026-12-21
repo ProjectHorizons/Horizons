@@ -72,12 +72,16 @@ struct Args {
 uint64_t g_main;
 uint64_t g_try_wait, g_signal;  // nn::os::TryWaitLightEvent, SignalLightEvent
 
-bool scene_change_free(CPU& c) {
-    auto* mgr = *as<SceneMgr*>(g_main + kSceneMgr);
+}  // namespace
+
+bool scene_change_free(CPU& c, uint64_t main) {  // game_call.h
+    auto* mgr = *as<SceneMgr*>(main + kSceneMgr);
     if (!mgr || !mgr->state) return false;
     const uint32_t state = uint32_t(guest_call(c, *as<uint64_t>(*mgr->state + 0x10), {uint64_t(mgr->state)}));
     return state == 0 || state == 3;
 }
+
+namespace {
 
 void switch_user(CPU& c, AccountUsers* users, const std::string& stage) {
     UserInfo u;
@@ -118,7 +122,7 @@ void frame(CPU& c) {
     auto* users = *as<AccountUsers*>(g_main + kAccountUsers);
     auto* save = *as<SaveProc*>(g_main + kSaveProc);
     // A scene change under way (a door, the airport) would drop the boot scene's: the switch waits for its end
-    if (!users || !save || !save->idle || !scene_change_free(c)) return;
+    if (!users || !save || !save->idle || !scene_change_free(c, g_main)) return;
     // The boot scene reads the save the worker may be writing: the switch waits for a save under way, and holds off
     // the next one as a save request would, until the user has changed
     const uint64_t idle = uint64_t(&save->idle->event);

@@ -1,4 +1,4 @@
-// Calling into the game from a frame callback (mods.h add_frame_callback): online.cpp, switch_player.cpp
+// Calling into the game from a frame callback (mods.h add_frame_callback): online.cpp, switch_player.cpp, model_reload.cpp
 #pragma once
 
 #include <cstdint>
@@ -31,5 +31,8 @@ inline std::string stage_name(uint64_t main) {
     const char* name = as<sead::SafeString>(main + 0x54cdaf8)->string_top;
     return name ? name : "";
 }
+
+// Whether no scene change is under way: a door, the airport (switch_player.cpp)
+bool scene_change_free(CPU& c, uint64_t main);
 
 }  // namespace nx

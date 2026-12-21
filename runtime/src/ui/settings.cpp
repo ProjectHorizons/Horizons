@@ -44,6 +44,7 @@
 #include "touch_layout.h"
 #include "game_clock.h"
 #include "mods.h"
+#include "nookkit.h"
 #include "platform.h"
 #include "saves.h"
 #include "users.h"
@@ -86,7 +87,7 @@ const Page kPages[kPageCount] = {{"tab.game", kIconLeaf},         {"tab.video", 
 std::vector<int> visible_pages() {
     std::vector<int> v;
     for (int k = 0; k < kPageCount; k++)
-        if (k != kPageMods || mods_loaded()) v.push_back(k);
+        if (k != kPageMods || mods_loaded() || !romfs_mod_roots().empty()) v.push_back(k);
     return v;
 }
 
@@ -1948,7 +1949,8 @@ void page_about() {
     report_section();
 }
 
-// The settings of the running Luau mods (modkit's game.settings): they apply as they change
+// The settings of the running Luau mods (modkit's game.settings): they apply as they change.
+// Mods without Luau have the switch that loads their models again.
 void page_mods() {
     const size_t count = mods_setting_count();
     std::string mod;

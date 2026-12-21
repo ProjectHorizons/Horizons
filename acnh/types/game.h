@@ -407,4 +407,179 @@ struct Env {
 };
 static_assert(offsetof(Env, hemisphere) == 0x65204);
 
+// An actor's part that is where it stands
+struct ActorBody {
+    uint8_t _unk_0[0x278];
+    float position[3];
+    uint8_t _unk_284[0x28];
+    uint32_t angle;  // about y, a whole turn is 2^32
+};
+static_assert(offsetof(ActorBody, position) == 0x278 && offsetof(ActorBody, angle) == 0x2ac);
+
+struct ActorStateMachine {
+    uint8_t _unk_0[0x280];
+    int32_t state;
+};
+static_assert(offsetof(ActorStateMachine, state) == 0x280);
+
+// What an actor is made with; each keeps its own
+struct ActorSpawn {
+    uint32_t parent;
+    uint32_t profile;
+    float position[3];
+    uint8_t _unk_14[4];
+    uint32_t angle;
+    uint8_t _unk_1c[0x14];
+    sead::FixedSafeString<char, 128> name;
+    uint8_t _unk_c8[0x10];
+};
+static_assert(offsetof(ActorSpawn, position) == 0x8 && offsetof(ActorSpawn, angle) == 0x18);
+static_assert(offsetof(ActorSpawn, name) == 0x30 && sizeof(ActorSpawn) == 0xd8);
+
+struct Actor {
+    static constexpr uint8_t kDead = 2;  // flags: deleted, not out of the table yet
+    const uint64_t* vtable;
+    uint8_t _unk_8[0x58];
+    void* look;
+    ActorBody* body;
+    ActorStateMachine* states;
+    uint8_t _unk_78[0x30];
+    sead::OffsetList children;
+    uint8_t _unk_c0[0x90];
+    int32_t load_state;  // 1: its models are in
+    uint8_t _unk_154[4];
+    ActorSpawn spawn;
+    uint32_t handle;
+    uint8_t _unk_234[0x14];
+    uint8_t flags;
+    uint8_t _unk_249[0x2f];
+};
+static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68 && offsetof(Actor, states) == 0x70);
+static_assert(offsetof(Actor, children) == 0xa8 && offsetof(Actor, load_state) == 0x150 && offsetof(Actor, spawn) == 0x158);
+static_assert(offsetof(Actor, handle) == 0x230 && offsetof(Actor, flags) == 0x248 && sizeof(Actor) == 0x278);
+
+struct ActorTable {
+    uint32_t capacity;
+    Actor** actors;  // null where there is none
+    uint8_t _unk_10[8];
+    Actor** end;
+};
+static_assert(offsetof(ActorTable, actors) == 0x8 && offsetof(ActorTable, end) == 0x18);
+
+// [main+4b93e08]
+struct ActorMgr {
+    uint8_t _unk_0[0x1c0];
+    ActorTable* actors;
+};
+static_assert(offsetof(ActorMgr, actors) == 0x1c0);
+
+// [main+4bce818]
+struct ModelMgr {
+    uint8_t _unk_0[0x10];
+    void** pools;  // each a ResourceMgr; the third has the menus'
+};
+static_assert(offsetof(ModelMgr, pools) == 0x10);
+
+struct SaveItem {
+    uint16_t id;
+    uint8_t system_param;
+    uint8_t additional_param;
+    uint32_t free_param;
+    bool operator==(const SaveItem&) const = default;
+};
+static_assert(sizeof(SaveItem) == 0x8);
+
+struct FtrActor {
+    Actor base;
+    uint8_t _unk_278[0x10];
+    SaveItem item;
+    uint8_t _unk_290[0x38];
+    int32_t cell_x, cell_z;  // of its layer
+    uint32_t layer;
+};
+static_assert(offsetof(FtrActor, item) == 0x288 && offsetof(FtrActor, cell_x) == 0x2c8);
+static_assert(offsetof(FtrActor, layer) == 0x2d0);
+
+// The part of FtrActorMgr that makes furniture, one class indoors and one outdoors. The last two are the outdoor one's:
+// both set, it makes what its cells have and has no actor (main+13a3d60)
+struct FtrActorMgrMode {
+    const uint64_t* vtable;
+    uint8_t _unk_8[0x278];
+    bool rescan_asked;
+    bool rescan_seen;
+};
+static_assert(offsetof(FtrActorMgrMode, rescan_asked) == 0x280);
+
+struct FieldItemGrid {
+    const uint64_t* vtable;  // [3] width(), [4] height(), [5] offset(x, z), from `save`
+    uint64_t save;
+};
+
+struct FieldItemLayer {
+    uint8_t _unk_0[0x10];
+    int32_t origin_x, origin_z;
+    uint8_t _unk_18[0x10];
+    const uint64_t* cells;  // an object's vtable: [0] gives the FieldItemGrid
+};
+static_assert(offsetof(FieldItemLayer, origin_x) == 0x10 && offsetof(FieldItemLayer, cells) == 0x28);
+
+struct FieldItems {
+    uint8_t _unk_0[0xc8];
+    struct {
+        uint64_t _unk_0;
+        FieldItemLayer* layer;
+    } layers[8];
+};
+static_assert(offsetof(FieldItems, layers) == 0xc8);
+
+// [main+509d040]
+struct FieldItemMgr {
+    uint8_t _unk_0[0x1f8];
+    FieldItems* field;  // the island's or the room's
+};
+static_assert(offsetof(FieldItemMgr, field) == 0x1f8);
+
+struct NpcActor {
+    Actor base;
+    uint8_t _unk_278[0x288];
+    int32_t kind;  // 0: a resident
+    uint8_t _unk_504[4];
+    int32_t cast;  // its NpcCast
+};
+static_assert(offsetof(NpcActor, kind) == 0x500 && offsetof(NpcActor, cast) == 0x508);
+
+// [main+4bfae30]
+struct Ground {
+    uint8_t _unk_0[0x90];
+    void* map;  // the island's heights (main+862700), in its rooms too
+};
+static_assert(offsetof(Ground, map) == 0x90);
+
+// main+52fe348, ten of them: where each resident is to be (main+1f467b0)
+struct NpcCast {
+    static constexpr int32_t kOut = 0, kAbsent = 1;  // state: has an actor; the manager makes it one
+    uint8_t _unk_0[0xae8];
+    int32_t state;
+    uint8_t _unk_aec[0xb4];
+};
+static_assert(offsetof(NpcCast, state) == 0xae8 && sizeof(NpcCast) == 0xba0);
+
+// A piece of clothing of a villager's or a player's look, which loads the next one while the last still shows
+struct ClothesSlot {
+    struct Worn {
+        SaveItem item;
+        uint8_t _unk_8[0xc];
+        uint32_t part;  // its actor, by handle
+        uint8_t _unk_18[0x8];
+    };
+    uint8_t _unk_0[0x10];
+    uint32_t at;  // bit 0: which of `worn` shows
+    Worn worn[2];
+    uint8_t _unk_54[0x80];
+    SaveItem wanted;
+    const Worn& now() const { return worn[at & 1]; }
+};
+static_assert(offsetof(ClothesSlot, worn) == 0x14 && sizeof(ClothesSlot::Worn) == 0x20);
+static_assert(offsetof(ClothesSlot, wanted) == 0xd4);
+
 }  // namespace acnh
