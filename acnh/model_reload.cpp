@@ -9,7 +9,6 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
-#include <mutex>
 #include <set>
 #include <string>
 #include <vector>
@@ -36,14 +35,14 @@ using namespace model_reload;
 using acnh::Actor;
 
 // Globals (main+)
-constexpr uint64_t kNet = 0x527d558;          // NetSingleton*
+constexpr uint64_t kNet = 0x527d558;  // NetSingleton*
 constexpr uint64_t kActorMgr = 0x4b93e08;
 constexpr uint64_t kModelMgr = 0x4bce818;
 constexpr uint64_t kFieldItemMgr = 0x509d040;
-constexpr uint64_t kNpcCasts = 0x52fe348;      // acnh::NpcCast[10], a resident each
-constexpr uint64_t kGround = 0x4bfae30;       // acnh::Ground*
-constexpr uint64_t kField = 0x4b487d4;        // int16_t, -1: none; which of kFields the game is in
-constexpr uint64_t kFields = 0x54c11c8;       // {uint32_t flags; ...} of 8 bytes, 256
+constexpr uint64_t kNpcCasts = 0x52fe348;  // acnh::NpcCast[10], a resident each
+constexpr uint64_t kGround = 0x4bfae30;    // acnh::Ground*
+constexpr uint64_t kField = 0x4b487d4;     // int16_t, -1: none; which of kFields the game is in
+constexpr uint64_t kFields = 0x54c11c8;    // {uint32_t flags; ...} of 8 bytes, 256
 
 // Vtables (main+)
 constexpr uint64_t kPlayerActor = 0x497f520, kNpcActor = 0x495d200, kNpcActorMgr = 0x496e868;
@@ -52,12 +51,12 @@ constexpr uint64_t kFtrModeIndoor = 0x48a5bb0, kFtrModeOutdoor = 0x48a5ce0;
 constexpr uint64_t kVillagerLook = 0x496e1f0, kPlayerLook = 0x497fa68;
 
 // Functions (main+)
-constexpr uint64_t kClearCaches = 0x71c284;      // (ModelPool*)
+constexpr uint64_t kClearCaches = 0x71c284;       // (ResourceMgr*)
 constexpr uint64_t kDeleteFurniture = 0x13719b0;  // (FtrActor*, uint8_t* flags): 1 the actor, 2 its item, 8 not those on it
 constexpr uint64_t kMakeFurniture = 0x1398b60;    // (FtrActorMgrModeIndoor*): of every item in the room's cells
-constexpr uint64_t kDeleteActor = 0x5fb3d0;      // (Actor*)
-constexpr uint64_t kSpawnNpc = 0x1f30e80;        // (NpcActorMgr*, ActorSpawn*) -> handle; copies it
-constexpr uint64_t kGroundHeight = 0x862700;     // float(map, float at[3], uint32_t* kind, 0, uint8_t* found)
+constexpr uint64_t kDeleteActor = 0x5fb3d0;       // (Actor*)
+constexpr uint64_t kSpawnNpc = 0x1f30e80;         // (NpcActorMgr*, ActorSpawn*) -> handle; copies it
+constexpr uint64_t kGroundHeight = 0x862700;      // float(map, float at[3], uint32_t* kind, 0, uint8_t* found)
 
 // The states of a player that does nothing models matter to: standing, walking, sitting, decorating. In others a talk
 // waits for a villager (deleted, it never ends) or a page holds furniture's actors (the game crashes without them)
@@ -119,21 +118,15 @@ std::vector<std::string> g_loading;  // names being shown
 std::vector<uint32_t> g_leaving;     // handles of the actors that let go
 std::vector<Garment> g_garments;
 std::vector<Villager> g_villagers;
+std::string g_stage;       // where they were
 uint32_t g_furniture_mgr;  // handle, 0: no furniture is to be made
-
-template <typename F>
-void each_actor(F f) {
-    const auto* mgr = *as<acnh::ActorMgr*>(g_main + kActorMgr);
-    if (!mgr || !mgr->actors) return;
-    for (Actor** at = mgr->actors->actors; at != mgr->actors->end; at++)
-        if (*at && !((*at)->flags & Actor::kDead)) f(**at);
-}
 
 template <typename T = Actor, typename F>
 void each(uint64_t vtable, F f) {
-    each_actor([&](Actor& a) {
-        if (uint64_t(a.vtable) == g_main + vtable) f(reinterpret_cast<T&>(a));
-    });
+    const auto* mgr = *as<acnh::ActorMgr*>(g_main + kActorMgr);
+    if (!mgr || !mgr->actors) return;
+    for (Actor** at = mgr->actors->actors; at != mgr->actors->end; at++)
+        if (*at && !((*at)->flags & Actor::kDead) && uint64_t((*at)->vtable) == g_main + vtable) f(reinterpret_cast<T&>(**at));
 }
 
 // Dead ones too: they hold their models until they are out of the table
@@ -144,10 +137,10 @@ Actor* actor_of(uint32_t handle) {
     return nullptr;
 }
 
-uint32_t handle_of(uint64_t vtable) {
-    uint32_t handle = 0;
-    each(vtable, [&](Actor& a) { handle = a.handle; });
-    return handle;
+Actor* find(uint64_t vtable) {
+    Actor* found = nullptr;
+    each(vtable, [&](Actor& a) { found = &a; });
+    return found;
 }
 
 bool can_refresh(CPU& c) {
@@ -157,8 +150,8 @@ bool can_refresh(CPU& c) {
 
     int players = 0, busy = 0;
     each(kPlayerActor, [&](Actor& a) {
-        const int32_t state = a.states->state;
         players++;
+        const int32_t state = a.load_state == 1 ? a.states->state : -1;
         busy += state != kStateWait && state != kStateMove && state != kStateSitting && state != kStateDecorating;
     });
     // Not with an item picked up: it is out of the cells, and its actor is all there is of it
@@ -194,8 +187,9 @@ void delete_furniture(CPU& c) {
             all - pieces.size(), all);
         return;
     }
-    g_furniture_mgr = handle_of(kFtrActorMgr);
-    if (!g_furniture_mgr) return;
+    const Actor* mgr = find(kFtrActorMgr);
+    if (!mgr) return;
+    g_furniture_mgr = mgr->handle;
 
     g_args->furniture_flags = 1 | 8;
     for (acnh::FtrActor* a : pieces) {
@@ -240,7 +234,8 @@ void delete_villagers(CPU& c) {
     each<acnh::NpcActor>(kNpcActor, [&](acnh::NpcActor& a) {
         if (a.kind == 0 && a.cast >= 0 && a.cast < 10 && a.base.load_state == 1) residents.push_back(&a);
     });
-    const bool room = stage_name(g_main) != "MainField";
+    g_stage = stage_name(g_main);
+    const bool room = g_stage != "MainField";
     for (acnh::NpcActor* a : residents) {
         Villager v{a->base.spawn, a->cast, false};
         const float (&at)[3] = a->base.body->position;
@@ -261,15 +256,19 @@ void delete_villagers(CPU& c) {
 }
 
 void make_villagers(CPU& c) {
-    const uint32_t mgr = handle_of(kNpcActorMgr);
-    for (Villager& v : g_villagers) {
-        if (v.placed_by_game || !mgr) {
+    Actor* mgr = find(kNpcActorMgr);
+    const bool same_stage = stage_name(g_main) == g_stage;  // the player may have gone through a door meanwhile
+    for (const Villager& v : g_villagers) {
+        bool there = false;
+        each<acnh::NpcActor>(kNpcActor, [&](acnh::NpcActor& a) { there |= a.kind == 0 && a.cast == v.cast; });
+        if (there) continue;
+        if (v.placed_by_game || !mgr || !same_stage) {
             cast_of(v.cast).state = acnh::NpcCast::kAbsent;
             continue;
         }
         g_args->spawn = v.spawn;
         g_args->spawn.name.string_top = g_args->spawn.name.buffer;
-        guest_call(c, g_main + kSpawnNpc, {uint64_t(actor_of(mgr)), uint64_t(&g_args->spawn)});
+        guest_call(c, g_main + kSpawnNpc, {uint64_t(mgr), uint64_t(&g_args->spawn)});
     }
 }
 
@@ -373,8 +372,8 @@ void report() {
     for (const std::string& name : g_loading) (resource_loaded_since(name) ? shown : later).push_back(name);
     if (later.size() && std::chrono::steady_clock::now() - g_since < std::chrono::seconds(2)) return;
 
-    for (const std::string& name : g_loading)
-        log("model_reload: %s %s", name.c_str(), resource_loaded_since(name) ? "loaded again" : "not in use, or still held");
+    for (const std::string& name : shown) log("model_reload: %s loaded again", name.c_str());
+    for (const std::string& name : later) log("model_reload: %s not in use, or still held", name.c_str());
     std::string text = shown.empty() ? "" : title(shown) + " loaded again";
     if (later.size()) text += (text.empty() ? "" : "\n") + title(later) + ": the next time the game loads it";
     ui::ui_notice(text);
@@ -383,10 +382,8 @@ void report() {
 
 void frame(CPU& c) {
     if (g_step == Step::Idle) {
-        const bool none = g_waiting.empty();
         for (std::string& name : take_changed_models()) g_waiting.insert(std::move(name));
         if (g_waiting.empty()) return;
-        if (none) go(Step::Idle);
         if (can_refresh(c)) return begin(c);
         if (g_frames++ == 60) ui::ui_notice("The changed models show once you stand or walk around, offline", 5);
         return;
