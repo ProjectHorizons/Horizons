@@ -47,12 +47,6 @@ Look look() {
     return v;
 }
 
-std::string problem_of(const fs::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    const std::string all{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    return nookkit::model_problem(all);
-}
-
 }  // namespace
 
 void model_files_watch() {
@@ -66,9 +60,19 @@ void model_files_watch() {
 
     const std::vector<std::string> names = files->settled(now.files);
     if (names.empty()) return;
+    bool locked = false;
     for (const std::string& name : names) {
-        const auto path = now.paths.find(name);  // none: taken away, the game's own shows
-        const std::string problem = path == now.paths.end() ? "" : problem_of(path->second);
+        std::string problem;
+        if (const auto path = now.paths.find(name); path != now.paths.end()) {  // else taken away: the game's own shows
+            std::ifstream file(path->second, std::ios::binary);
+            if (!file) {  // a program still has it: looked at again next time
+                files->told[name].clear();
+                locked = true;
+                continue;
+            }
+            const std::string all{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+            problem = nookkit::model_problem(all);
+        }
         if (problem.empty()) {
             broken.erase(name);
             ready.insert(name);
@@ -78,7 +82,7 @@ void model_files_watch() {
         log("mods: %s changed and is %s: the models stay as they are", name.c_str(), problem.c_str());
         ui::ui_notice(name.substr(6, name.rfind('.') - 6) + " is " + problem, 5);
     }
-    if (!broken.empty() || ready.empty()) return;
+    if (locked || !broken.empty()) return;
 
     rescan_mod_files();
     std::lock_guard lk(g_lock);

@@ -68,6 +68,12 @@ static void files() {
     CHECK(!nookkit::model_problem(packed(std::string(200, 'x'))).empty());
     CHECK(!nookkit::model_problem(packed(good.substr(0, good.size() - 0x10))).empty());
 
+    // A tool may leave room after the model
+    std::string padded = good + std::string(0x40, '\0');
+    put(padded, 0x8, uint32_t(padded.size()));
+    put(padded, 0x20 + 0xC, 0x80 + 0x40);
+    CHECK(nookkit::model_problem(packed(padded)).empty());
+
     // The archive is whole and the model in it is not
     std::string bad = good;
     put(bad, 0x40 + 0x1C, 0x1000);
@@ -87,6 +93,8 @@ static void changes() {
     CHECK(f.settled({{"a", "3"}, {"b", "1"}}).empty());  // once
     CHECK(f.settled({{"a", "3"}, {"c", "1"}}).empty());
     CHECK((f.settled({{"a", "3"}, {"c", "1"}}) == Names{"c", "b"}));  // added, taken away
+    f.told["a"].clear();  // it could not be read
+    CHECK((f.settled({{"a", "3"}, {"c", "1"}}) == Names{"a"}));
 }
 
 static void holders() {
