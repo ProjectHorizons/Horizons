@@ -1036,7 +1036,7 @@ target_sources(acnh PRIVATE runtime/src/saves.cpp)
 if(NOT TARGET modkit)
     add_subdirectory(modkit)
 endif()
-target_sources(acnh PRIVATE runtime/src/mods.cpp)
+target_sources(acnh PRIVATE runtime/src/mods.cpp runtime/src/model_files.cpp)
 target_link_libraries(acnh PRIVATE modkit)
 modkit_embed(acnh modkit_libs.h "struct=${CMAKE_SOURCE_DIR}/modkit/lib/struct.luau"
     "acnh=${CMAKE_SOURCE_DIR}/modkit/acnh/acnh.luau"
