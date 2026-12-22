@@ -230,31 +230,26 @@ static_assert(offsetof(PlayReportMgr, thread) == 0x8);
 static_assert(offsetof(PlayReportMgr, wait_from) == 0x18);
 static_assert(offsetof(PlayReportMgr, flags) == 0xb0);
 
-// What ActorMgr's spawn (main+6402e0: manager, params, 0, 1) takes to start a system flow, the launcher actor; it
-// copies them. Filled as the GrowUp selector (main+61b680) fills them for System_GrowUp/<entry>.
-struct SystemFlowLauncherParams {
-    uint8_t _unk_0[4];
-    uint32_t profile;  // 0x37, the system flow launcher
-    uint8_t _unk_8[0xc];
-    float _unk_14;     // 1.0
-    uint8_t _unk_18[4];
+// What ActorMgr's spawn (main+6402e0: manager, this, 0, 1) makes an actor with; it copies it, and each actor keeps its own
+struct ActorSpawn {
+    uint32_t parent;
+    uint32_t profile;  // 0x37, the system flow launcher; filled for it as the GrowUp selector (main+61b680) does
+    float position[3];
+    float scale;
+    uint32_t angle;
     // The launcher's first state. 1: start the flow, or cCheck first when flags bit 0 is set
     uint32_t mode;
-    // Bit 0 with mode 1: cCheck waits for the player and holds them with a PlayerControlLockMgr lock, and
+    // The launcher's bit 0 with mode 1: cCheck waits for the player and holds them with a PlayerControlLockMgr lock, and
     // cWaitEndFlow lets go
     uint32_t flags;
     uint8_t _unk_24[0xc];
-    sead::FixedSafeString<char, 128> flow;  // "<file>/<entry>"
-    uint32_t _unk_c8;  // 7
+    sead::FixedSafeString<char, 128> name;  // the launcher's: "<file>/<entry>"
+    uint32_t _unk_c8;                       // the launcher's: 7
     uint8_t _unk_cc[0xc];
 };
-static_assert(offsetof(SystemFlowLauncherParams, profile) == 0x4);
-static_assert(offsetof(SystemFlowLauncherParams, _unk_14) == 0x14);
-static_assert(offsetof(SystemFlowLauncherParams, mode) == 0x1c);
-static_assert(offsetof(SystemFlowLauncherParams, flags) == 0x20);
-static_assert(offsetof(SystemFlowLauncherParams, flow) == 0x30);
-static_assert(offsetof(SystemFlowLauncherParams, _unk_c8) == 0xc8);
-static_assert(sizeof(SystemFlowLauncherParams) == 0xd8);
+static_assert(offsetof(ActorSpawn, position) == 0x8 && offsetof(ActorSpawn, scale) == 0x14);
+static_assert(offsetof(ActorSpawn, angle) == 0x18 && offsetof(ActorSpawn, mode) == 0x1c);
+static_assert(offsetof(ActorSpawn, name) == 0x30 && offsetof(ActorSpawn, _unk_c8) == 0xc8 && sizeof(ActorSpawn) == 0xd8);
 
 // The software keyboard's results, [main+5639190]->data
 struct SoftwareKeyboardData {
@@ -422,20 +417,6 @@ struct ActorStateMachine {
 };
 static_assert(offsetof(ActorStateMachine, state) == 0x280);
 
-// What an actor is made with; each keeps its own
-struct ActorSpawn {
-    uint32_t parent;
-    uint32_t profile;
-    float position[3];
-    uint8_t _unk_14[4];
-    uint32_t angle;
-    uint8_t _unk_1c[0x14];
-    sead::FixedSafeString<char, 128> name;
-    uint8_t _unk_c8[0x10];
-};
-static_assert(offsetof(ActorSpawn, position) == 0x8 && offsetof(ActorSpawn, angle) == 0x18);
-static_assert(offsetof(ActorSpawn, name) == 0x30 && sizeof(ActorSpawn) == 0xd8);
-
 struct Actor {
     static constexpr uint8_t kDead = 2;  // flags: deleted, not out of the table yet
     const uint64_t* vtable;
@@ -514,6 +495,7 @@ struct FieldItemGrid {
     const uint64_t* vtable;  // [3] width(), [4] height(), [5] offset(x, z), from `save`
     uint64_t save;
 };
+static_assert(offsetof(FieldItemGrid, save) == 0x8);
 
 struct FieldItemLayer {
     uint8_t _unk_0[0x10];
