@@ -68,6 +68,7 @@ constexpr uint16_t kNoItem = 0xfffe;
 constexpr uint16_t kUndershirt = 0x8fe, kUnderpants = 0x8ff;  // what a player without clothes wears (main+223a1e8, 223a308)
 constexpr int kSettleFrames = 5;   // from the last actor gone to the models let go (clothes: 2 are enough, 1 is not)
 constexpr int kLeaveFrames = 120;  // an actor that is still there after these is not waited for
+constexpr int kHeldFrames = 60;    // between two looks at whether models in use were let go
 constexpr int kUndressings = 3;    // then who the game dresses again keeps the old ones
 
 struct Setter {
@@ -125,6 +126,8 @@ int g_undressings;
 std::chrono::steady_clock::time_point g_since;
 std::set<std::string> g_waiting;     // names that changed
 std::vector<std::string> g_loading;  // names being shown
+std::set<std::string> g_held;        // names that were not loaded: something uses the old one, or nothing any
+int g_held_frames;
 std::vector<uint32_t> g_leaving;     // handles of the actors that let go
 std::vector<Garment> g_garments;
 std::vector<Villager> g_villagers;
@@ -392,7 +395,10 @@ void begin(CPU& c) {
     g_furniture_mgr = 0;
 
     uint32_t kinds = 0;
-    for (const std::string& name : g_loading) kinds |= holders_of(name);
+    for (const std::string& name : g_loading) {
+        kinds |= holders_of(name);
+        g_held.erase(name);
+    }
     forget_resource_sizes();
     if (kinds & kClothes) undress(c, kinds);
     if (kinds & kVillagers) delete_villagers(c);
@@ -406,6 +412,21 @@ void clear_caches(CPU& c) {
     for (int k = 0; k < 3; k++) guest_call(c, g_main + kClearCaches, {uint64_t(mgr->pools[k])});
 }
 
+// The game keeps a model it no longer uses, so the next one would be the old file's: the caches are cleared until it
+// has loaded the new one. All frames while a door changes the scene, as the player's is only free for a few.
+void clear_held(CPU& c) {
+    std::vector<std::string> shown;
+    std::erase_if(g_held, [&](const std::string& name) {
+        const bool loaded = resource_loaded_since(name);
+        if (loaded) shown.push_back(name);
+        return loaded;
+    });
+    for (const std::string& name : shown) log("model_reload: %s loaded again", name.c_str());
+    if (!shown.empty()) ui::ui_notice(title(shown) + " loaded again");
+    if (g_held.empty() || !model_files_whole()) return;
+    if (++g_held_frames % kHeldFrames == 0 || actors().empty()) clear_caches(c);
+}
+
 void report() {
     std::vector<std::string> shown, later;
     for (const std::string& name : g_loading) (resource_loaded_since(name) ? shown : later).push_back(name);
@@ -413,14 +434,16 @@ void report() {
 
     for (const std::string& name : shown) log("model_reload: %s loaded again", name.c_str());
     for (const std::string& name : later) log("model_reload: %s not in use, or still held", name.c_str());
+    g_held.insert(later.begin(), later.end());
     std::string text = shown.empty() ? "" : title(shown) + " loaded again";
-    if (later.size()) text += (text.empty() ? "" : "\n") + title(later) + ": the next time the game loads " + (later.size() > 1 ? "them" : "it");
+    if (later.size()) text += (text.empty() ? "" : "\n") + title(later) + ": after a door, or when the game loads " + (later.size() > 1 ? "them" : "it") + " next";
     ui::ui_notice(text);
     go(Step::Idle);
 }
 
 void frame(CPU& c) {
     if (g_step == Step::Idle) {
+        clear_held(c);
         const std::vector<std::string> changed = take_changed_models();
         if (!changed.empty()) forget_resource_sizes();  // the game may load the new files before the models are shown
         g_waiting.insert(changed.begin(), changed.end());
