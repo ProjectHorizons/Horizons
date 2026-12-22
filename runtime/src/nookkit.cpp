@@ -982,7 +982,7 @@ std::string model_problem(const std::string& file) {
     if (!unzstd(file, d)) return "not a whole .zs file";
     std::vector<SarcFile> members;
     size_t data_off = 0;
-    if (!sarc_files(d, members, data_off) || u32(d, 8) > d.size()) return "not a whole SARC archive";
+    if (!sarc_files(d, members, data_off)) return "not a whole SARC archive";
     for (const SarcFile& m : members) {
         const size_t length = m.end - m.start;
         if (d.compare(m.start, std::min<size_t>(length, 8), "FRES    ") != 0) continue;

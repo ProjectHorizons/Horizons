@@ -243,8 +243,13 @@ void rescan_mod_files() {  // model_files.h
         std::unordered_set<std::string>& set = v.emplace_back();
         std::error_code ec;
         for (fs::recursive_directory_iterator it(root, fs::directory_options::follow_directory_symlink, ec), end;
-             !ec && it != end; it.increment(ec))
-            if (it->is_regular_file(ec)) set.insert(layered_key(utf8(it->path().lexically_relative(root))));
+             !ec && it != end; it.increment(ec)) {
+            std::error_code gone;
+            if (it->is_regular_file(gone)) set.insert(layered_key(utf8(it->path().lexically_relative(root))));
+        }
+        // A folder went away meanwhile and the rest was not looked at: what was there before stays
+        std::shared_lock lk(g_layered_lock);
+        if (ec && v.size() <= g_layered.size()) set.insert(g_layered[v.size() - 1].begin(), g_layered[v.size() - 1].end());
     }
     std::lock_guard lk(g_layered_lock);
     g_layered = std::move(v);

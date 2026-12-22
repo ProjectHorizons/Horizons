@@ -336,8 +336,8 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(discord_url_test tests/discord_url_test.cpp)
     target_include_directories(discord_url_test PRIVATE launcher)
     add_test(NAME discord_url COMMAND discord_url_test)
-    add_executable(model_reload_test tests/model_reload_test.cpp runtime/src/nookkit.cpp runtime/src/online_flows.cpp
-        runtime/src/byml.cpp)
+    add_executable(model_reload_test tests/model_reload_test.cpp runtime/src/model_files.cpp runtime/src/nookkit.cpp
+        runtime/src/online_flows.cpp runtime/src/byml.cpp)
     target_include_directories(model_reload_test PRIVATE acnh runtime/src runtime/include "${NX_GEN_INC}")
     target_link_libraries(model_reload_test PRIVATE libzstd_static)
     add_test(NAME model_reload COMMAND model_reload_test)

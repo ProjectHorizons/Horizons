@@ -1,5 +1,6 @@
 #include "model_files.h"
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -10,9 +11,12 @@
 #include <nx/runtime.h>
 
 #include "nookkit.h"
-#include "ui/ui.h"
 
 namespace nx {
+
+namespace ui {
+void ui_notice(const std::string& text, float seconds);  // ui.h, which needs Vulkan's headers: a test has this file
+}
 
 namespace {
 
@@ -20,6 +24,7 @@ namespace fs = std::filesystem;
 
 std::mutex g_lock;
 std::set<std::string> g_changed;
+std::atomic<bool> g_whole = true;
 
 struct Look {
     ModelFiles::Files files;
@@ -34,7 +39,7 @@ Look look() {
         for (fs::directory_iterator it(fs::u8path(root) / "Model", ec), end; !ec && it != end; it.increment(ec)) {
             const auto file = it->path().filename().u8string();
             std::string name(file.begin(), file.end());
-            if (!name.ends_with(".Nin_NX_NVN.zs")) continue;  // all the game's are
+            if (!name.ends_with(".Nin_NX_NVN.zs") || name[0] == '.') continue;  // all the game's are; "._X": macOS's
 
             name = "Model/" + name.substr(0, name.size() - 3);
             std::error_code gone;
@@ -51,15 +56,16 @@ Look look() {
 
 void model_files_watch() {
     static std::optional<ModelFiles> files;
-    static std::set<std::string> ready, broken;
+    static std::set<std::string> ready;
+    static std::map<std::string, std::string> broken;  // and why
     Look now = look();
     if (!files) {
         files = ModelFiles{now.files, now.files};
         return;
     }
 
+    const bool writing = now.files != files->last;
     const std::vector<std::string> names = files->settled(now.files);
-    if (names.empty()) return;
     bool locked = false;
     for (const std::string& name : names) {
         std::string problem;
@@ -78,17 +84,22 @@ void model_files_watch() {
             ready.insert(name);
             continue;
         }
-        broken.insert(name);
+        broken[name] = problem;
         log("mods: %s changed and is %s: the models stay as they are", name.c_str(), problem.c_str());
-        ui::ui_notice(name.substr(6, name.rfind('.') - 6) + " is " + problem, 5);
     }
-    if (locked || !broken.empty()) return;
+    g_whole = !writing && !locked && broken.empty();
+    if (names.empty()) return;
+    if (!broken.empty())
+        ui::ui_notice(model_title(broken.begin()->first) + " is " + broken.begin()->second + ": no changed model shows until it is", 5);
+    if (!g_whole) return;
 
     rescan_mod_files();
     std::lock_guard lk(g_lock);
     g_changed.merge(ready);
     ready.clear();
 }
+
+bool model_files_whole() { return g_whole; }
 
 std::vector<std::string> take_changed_models() {
     std::lock_guard lk(g_lock);

@@ -1,9 +1,12 @@
 // Models of mods that change while the game runs: when a change is told, which files the game can load, and what holds
 // each model (runtime/src/model_files.h, nookkit::model_problem, acnh/model_reload.h)
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -18,7 +21,14 @@ void log(const char*, ...) {}
 // The glue's (nookkit_install) dependencies, unused here
 std::string read_game_file(const std::string&) { return {}; }
 void add_virtual_file(const std::string&, std::string) {}
-std::vector<std::string> romfs_mod_roots() { return {}; }
+static std::filesystem::path g_mod = std::filesystem::temp_directory_path() / "model_reload_test";
+std::vector<std::string> romfs_mod_roots() { return {g_mod.string()}; }
+static int g_rescans;
+void rescan_mod_files() { g_rescans++; }
+namespace ui {
+static std::string g_notice;
+void ui_notice(const std::string& text, float) { g_notice = text; }
+}  // namespace ui
 }  // namespace nx
 
 using namespace nx;
@@ -81,6 +91,9 @@ static void files() {
     bad = good;
     put(bad, 0x40 + 0x18, 0xFFFFFFF0);
     CHECK(!nookkit::model_problem(packed(bad)).empty());
+    bad = good;
+    bad.replace(0x40 + 0x60, 4, 4, '\0');  // its end was never written
+    CHECK(!nookkit::model_problem(packed(bad)).empty());
 }
 
 static void changes() {
@@ -95,6 +108,55 @@ static void changes() {
     CHECK((f.settled({{"a", "3"}, {"c", "1"}}) == Names{"c", "b"}));  // added, taken away
     f.told["a"].clear();  // it could not be read
     CHECK((f.settled({{"a", "3"}, {"c", "1"}}) == Names{"a"}));
+}
+
+// The watcher itself, on a mod's folder
+static void watched() {
+    namespace fs = std::filesystem;
+    using Names = std::vector<std::string>;
+    fs::remove_all(g_mod);
+    fs::create_directories(g_mod / "Model");
+    const std::string good = packed(archive()), bad = good.substr(0, good.size() / 2);
+    int saves = 0;
+    auto path = [](const char* name) { return g_mod / "Model" / (std::string(name) + ".Nin_NX_NVN.zs"); };
+    auto save = [&](const char* name, const std::string& file) {
+        std::ofstream(path(name), std::ios::binary) << file;
+        fs::last_write_time(path(name), fs::file_time_type::clock::now() + std::chrono::seconds(++saves));
+    };
+    auto look = [] {
+        model_files_watch();
+        CHECK(!model_files_whole() && take_changed_models().empty());  // it may be half written
+        model_files_watch();
+    };
+    model_files_watch();
+
+    save("A", good);
+    look();
+    CHECK(model_files_whole() && take_changed_models() == Names{"Model/A.Nin_NX_NVN"} && g_rescans == 1);
+
+    // One that is broken holds the good ones, also those told before it, and the screen says which with each save
+    save("B", bad);
+    look();
+    CHECK(!model_files_whole() && ui::g_notice.starts_with("B is "));
+    ui::g_notice.clear();
+    save("A", good);
+    look();
+    CHECK(!model_files_whole() && take_changed_models().empty() && ui::g_notice.starts_with("B is ") && g_rescans == 1);
+    save("B", good);
+    look();
+    CHECK(model_files_whole() && (take_changed_models() == Names{"Model/A.Nin_NX_NVN", "Model/B.Nin_NX_NVN"}));
+
+    save("B", bad);
+    look();
+    fs::remove(path("B"));
+    look();
+    CHECK(model_files_whole() && take_changed_models() == Names{"Model/B.Nin_NX_NVN"});
+
+    save("._A", bad);  // macOS's, beside a file it copied
+    model_files_watch();
+    model_files_watch();
+    CHECK(model_files_whole() && take_changed_models().empty());
+    fs::remove_all(g_mod);
 }
 
 static void holders() {
@@ -112,6 +174,7 @@ static void holders() {
 int main() {
     files();
     changes();
+    watched();
     holders();
     if (!failures) std::printf("model_reload: ok\n");
     return failures != 0;
