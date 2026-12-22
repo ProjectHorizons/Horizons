@@ -1999,7 +1999,7 @@ void page_mods() {
     ImGui::TextDisabled("%s", spent.c_str());
     section("mods.making");
     row("mods.reload", "mods.reload.desc", [&](float w) { toggle("mods.reload", false, w); });
-    if (!button(tr("common.reset"))) return;
+    if (!count || !button(tr("common.reset"))) return;
     for (size_t k = 0; k < count; k++) mods_set_setting(k, mods_setting(k).initial);
     save_settings();
 }
