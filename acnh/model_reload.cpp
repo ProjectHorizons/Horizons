@@ -10,6 +10,7 @@
 #include <cmath>
 #include <iterator>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -26,7 +27,7 @@
 
 namespace nx {
 
-void forget_resource_size(const std::string& name);  // resource_sizes.cpp
+void forget_resource_sizes();                         // resource_sizes.cpp
 bool resource_loaded_since(const std::string& name);  // resource_sizes.cpp
 
 namespace {
@@ -58,8 +59,9 @@ constexpr uint64_t kDeleteActor = 0x5fb3d0;       // (Actor*)
 constexpr uint64_t kSpawnNpc = 0x1f30e80;         // (NpcActorMgr*, ActorSpawn*) -> handle; copies it
 constexpr uint64_t kGroundHeight = 0x862700;      // float(map, float at[3], uint32_t* kind, 0, uint8_t* found)
 
-// The states of a player that does nothing models matter to: standing, walking, sitting, decorating. In others a talk
-// waits for a villager (deleted, it never ends) or a page holds furniture's actors (the game crashes without them)
+// The states (PlayerActor's in modkit's types) of a player that does nothing models matter to: standing, walking,
+// sitting, decorating. In others a talk waits for a villager (deleted, it never ends) or a page holds furniture's actors
+// (the game crashes without them)
 constexpr int32_t kStateWait = 5, kStateMove = 12, kStateSitting = 102, kStateDecorating = 97;
 
 constexpr uint16_t kNoItem = 0xfffe;
@@ -83,10 +85,18 @@ constexpr Setter kPlayerClothes[] = {{kCap, 0xbdd0, 0x224c8a4},       {kAccessor
                                      {kBottoms, 0xbdf0, 0x224de44},   {kSocks, 0xbdf8, 0x224df0c},
                                      {kShoes, 0xbe00, 0x224dfd4},     {kBag, 0xbe08, 0x224e06c}};
 
+// What a player's look keeps of the clothes under a wetsuit, a top and bottoms. Its setter for tops forgets them, and
+// the game puts them back after it (main+201b350)
+constexpr uint64_t kPlayerTops = 0x224d258, kUnderWetsuit = 0xc20c;
+struct Under {
+    acnh::SaveItem top, bottoms;
+};
+
 struct Garment {
     uint32_t actor;  // whose, by handle
     const Setter* set;
     acnh::SaveItem item;
+    Under under;  // of a player's top
 };
 
 struct Villager {
@@ -121,20 +131,28 @@ std::vector<Villager> g_villagers;
 std::string g_stage;       // where they were
 uint32_t g_furniture_mgr;  // handle, 0: no furniture is to be made
 
+// Nulls among them; none while a door changes the scene: the manager goes with it
+std::span<Actor*> actors() {
+    const auto* mgr = *as<acnh::ActorMgr*>(g_main + kActorMgr);
+    return mgr && mgr->actors ? std::span(mgr->actors->actors, mgr->actors->end) : std::span<Actor*>();
+}
+
 template <typename T = Actor, typename F>
 void each(uint64_t vtable, F f) {
-    const auto* mgr = *as<acnh::ActorMgr*>(g_main + kActorMgr);
-    if (!mgr || !mgr->actors) return;
-    for (Actor** at = mgr->actors->actors; at != mgr->actors->end; at++)
-        if (*at && !((*at)->flags & Actor::kDead) && uint64_t((*at)->vtable) == g_main + vtable) f(reinterpret_cast<T&>(**at));
+    for (Actor* a : actors())
+        if (a && !(a->flags & Actor::kDead) && uint64_t(a->vtable) == g_main + vtable) f(reinterpret_cast<T&>(*a));
 }
 
 // Dead ones too: they hold their models until they are out of the table
 Actor* actor_of(uint32_t handle) {
-    const auto* table = (*as<acnh::ActorMgr*>(g_main + kActorMgr))->actors;
-    for (Actor** at = table->actors; at != table->end; at++)
-        if (*at && (*at)->handle == handle) return *at;
+    for (Actor* a : actors())
+        if (a && a->handle == handle) return a;
     return nullptr;
+}
+
+Actor* live_actor(uint32_t handle) {
+    Actor* a = actor_of(handle);
+    return a && !(a->flags & Actor::kDead) ? a : nullptr;
 }
 
 Actor* find(uint64_t vtable) {
@@ -173,14 +191,27 @@ const acnh::SaveItem* cell_item(CPU& c, const acnh::FtrActor& a) {
     return as<acnh::SaveItem>(grid->save + guest_call(c, grid->vtable[5], {uint64_t(grid), uint32_t(x), uint32_t(z)}));
 }
 
-void delete_furniture(CPU& c) {
+std::vector<acnh::FtrActor*> pieces_in_cells(CPU& c, size_t* all = nullptr) {
     std::vector<acnh::FtrActor*> pieces;
-    size_t all = 0;
     each<acnh::FtrActor>(kFtrActor, [&](acnh::FtrActor& a) {
-        all++;
+        if (all) ++*all;
         const auto* item = cell_item(c, a);
         if (item && item->id == a.item.id) pieces.push_back(&a);
     });
+    return pieces;
+}
+
+void delete_pieces(CPU& c, const std::vector<acnh::FtrActor*>& pieces) {
+    g_args->furniture_flags = 1 | 8;
+    for (acnh::FtrActor* a : pieces) {
+        g_leaving.push_back(a->base.handle);
+        guest_call(c, g_main + kDeleteFurniture, {uint64_t(a), uint64_t(&g_args->furniture_flags)});
+    }
+}
+
+void delete_furniture(CPU& c) {
+    size_t all = 0;
+    const std::vector<acnh::FtrActor*> pieces = pieces_in_cells(c, &all);
     // One that is not what its cell has would be lost, or be there twice
     if (pieces.size() != all) {
         log("model_reload: %zu of %zu pieces of furniture are not in the field's cells: none is made again",
@@ -190,23 +221,25 @@ void delete_furniture(CPU& c) {
     const Actor* mgr = find(kFtrActorMgr);
     if (!mgr) return;
     g_furniture_mgr = mgr->handle;
-
-    g_args->furniture_flags = 1 | 8;
-    for (acnh::FtrActor* a : pieces) {
-        g_leaving.push_back(a->base.handle);
-        guest_call(c, g_main + kDeleteFurniture, {uint64_t(a), uint64_t(&g_args->furniture_flags)});
-    }
+    delete_pieces(c, pieces);
 }
 
-void make_furniture(CPU& c) {
-    auto* mgr = g_furniture_mgr ? actor_of(g_furniture_mgr) : nullptr;  // another place's: it made its own
-    if (!mgr) return;
+// False when it cannot yet: indoors the game would make a second one of each piece put down since the others were
+// deleted, so those are deleted first
+bool make_furniture(CPU& c) {
+    const Actor* mgr = g_furniture_mgr ? live_actor(g_furniture_mgr) : nullptr;  // another place's: it made its own
+    if (!mgr) return true;
     for (acnh::FtrActorMgrMode* mode : mgr->children.items<acnh::FtrActorMgrMode>()) {
-        if (uint64_t(mode->vtable) == g_main + kFtrModeIndoor)
+        if (uint64_t(mode->vtable) == g_main + kFtrModeIndoor) {
+            const std::vector<acnh::FtrActor*> pieces = pieces_in_cells(c);
+            delete_pieces(c, pieces);
+            if (!pieces.empty()) return false;
             guest_call(c, g_main + kMakeFurniture, {uint64_t(mode)});
-        else if (uint64_t(mode->vtable) == g_main + kFtrModeOutdoor)
+        } else if (uint64_t(mode->vtable) == g_main + kFtrModeOutdoor) {
             mode->rescan_asked = mode->rescan_seen = true;
+        }
     }
+    return true;
 }
 
 // Under a villager, as the game asks for one it is about to make (main+20d9480). The map is the island's alone: in a
@@ -240,8 +273,9 @@ void delete_villagers(CPU& c) {
         Villager v{a->base.spawn, a->cast, false};
         const float (&at)[3] = a->base.body->position;
         const float ground = ground_height(c, *a, room);
-        // One that sat falls through the ground where it was: the game places it as it would a new one, which in a room
-        // it does as the room is made alone, so there it is where it was made
+        // Measured: 0 where the ground is flat, up to 0.11 on a slope, 4.6 on a bench. One made up there falls through the
+        // ground: the game places it as it would a new one, which in a room it does as the room is made alone, so there
+        // it is where it was made
         if (std::fabs(at[1] - ground) < 0.5f) {
             v.spawn.position[0] = at[0], v.spawn.position[1] = ground, v.spawn.position[2] = at[2];
             v.spawn.angle = a->base.body->angle;
@@ -268,13 +302,16 @@ void make_villagers(CPU& c) {
         }
         g_args->spawn = v.spawn;
         g_args->spawn.name.string_top = g_args->spawn.name.buffer;
-        guest_call(c, g_main + kSpawnNpc, {uint64_t(mgr), uint64_t(&g_args->spawn)});
+        if (!guest_call(c, g_main + kSpawnNpc, {uint64_t(mgr), uint64_t(&g_args->spawn)}))
+            cast_of(v.cast).state = acnh::NpcCast::kAbsent;
     }
 }
 
 acnh::ClothesSlot* slot_of(const Actor& a, const Setter& set) {
     return *as<acnh::ClothesSlot*>(uint64_t(a.look) + set.slot);
 }
+
+Under& under_wetsuit(const Actor& a) { return *as<Under>(uint64_t(a.look) + kUnderWetsuit); }
 
 void wear(CPU& c, const Actor& a, const Setter& set, const acnh::SaveItem& item) {
     g_args->item = item;
@@ -288,7 +325,8 @@ bool is_bare(const acnh::ClothesSlot& slot) {
 
 Garment take_off(CPU& c, const Actor& a, const Setter& set) {
     const auto* slot = slot_of(a, set);
-    const Garment g{a.handle, &set, slot->wanted};
+    Garment g{a.handle, &set, slot->wanted, {}};
+    if (set.setter == kPlayerTops) g.under = under_wetsuit(a);
     g_leaving.push_back(slot->now().part);
     wear(c, a, set, {kNoItem});
     return g;
@@ -317,19 +355,22 @@ void undress(CPU& c, uint32_t kinds) {
 bool still_undressed(CPU& c) {
     bool off = true;
     for (Garment& g : g_garments) {
-        const Actor* a = actor_of(g.actor);
-        if (!a || a->flags & Actor::kDead) continue;
-        if (is_bare(*slot_of(*a, *g.set))) continue;
+        const Actor* a = live_actor(g.actor);
+        if (!a || is_bare(*slot_of(*a, *g.set))) continue;
         off = false;
+        const Garment first = g;
         g = take_off(c, *a, *g.set);
+        if (g.item == first.item) g.under = first.under;  // put back on, it kept those worn then: none
     }
     return off;
 }
 
 void dress(CPU& c) {
     for (const Garment& g : g_garments) {
-        const Actor* a = actor_of(g.actor);
-        if (a && !(a->flags & Actor::kDead) && is_bare(*slot_of(*a, *g.set))) wear(c, *a, *g.set, g.item);
+        const Actor* a = live_actor(g.actor);
+        if (!a || !is_bare(*slot_of(*a, *g.set))) continue;
+        wear(c, *a, *g.set, g.item);
+        if (g.set->setter == kPlayerTops) under_wetsuit(*a) = g.under;
     }
 }
 
@@ -340,8 +381,7 @@ void go(Step step) {
 }
 
 std::string title(const std::vector<std::string>& names) {
-    if (names.size() > 1) return std::to_string(names.size()) + " models";
-    return names[0].substr(6, names[0].rfind('.') - 6);  // of "Model/X.Nin_NX_NVN"
+    return names.size() > 1 ? std::to_string(names.size()) + " models" : model_title(names[0]);
 }
 
 void begin(CPU& c) {
@@ -352,10 +392,8 @@ void begin(CPU& c) {
     g_furniture_mgr = 0;
 
     uint32_t kinds = 0;
-    for (const std::string& name : g_loading) {
-        kinds |= holders_of(name);
-        forget_resource_size(name);
-    }
+    for (const std::string& name : g_loading) kinds |= holders_of(name);
+    forget_resource_sizes();
     if (kinds & kClothes) undress(c, kinds);
     if (kinds & kVillagers) delete_villagers(c);
     if (kinds & kFurniture) delete_furniture(c);
@@ -364,6 +402,7 @@ void begin(CPU& c) {
 
 void clear_caches(CPU& c) {
     const auto* mgr = *as<acnh::ModelMgr*>(g_main + kModelMgr);
+    if (!mgr) return;
     for (int k = 0; k < 3; k++) guest_call(c, g_main + kClearCaches, {uint64_t(mgr->pools[k])});
 }
 
@@ -375,15 +414,17 @@ void report() {
     for (const std::string& name : shown) log("model_reload: %s loaded again", name.c_str());
     for (const std::string& name : later) log("model_reload: %s not in use, or still held", name.c_str());
     std::string text = shown.empty() ? "" : title(shown) + " loaded again";
-    if (later.size()) text += (text.empty() ? "" : "\n") + title(later) + ": the next time the game loads it";
+    if (later.size()) text += (text.empty() ? "" : "\n") + title(later) + ": the next time the game loads " + (later.size() > 1 ? "them" : "it");
     ui::ui_notice(text);
     go(Step::Idle);
 }
 
 void frame(CPU& c) {
     if (g_step == Step::Idle) {
-        for (std::string& name : take_changed_models()) g_waiting.insert(std::move(name));
-        if (g_waiting.empty()) return;
+        const std::vector<std::string> changed = take_changed_models();
+        if (!changed.empty()) forget_resource_sizes();  // the game may load the new files before the models are shown
+        g_waiting.insert(changed.begin(), changed.end());
+        if (g_waiting.empty() || !model_files_whole()) return;
         if (can_refresh(c)) return begin(c);
         if (g_frames++ == 60) ui::ui_notice("The changed models show once you stand or walk around, offline", 5);
         return;
@@ -408,7 +449,7 @@ void frame(CPU& c) {
         clear_caches(c);
         go(Step::Cleared);
     } else if (g_step == Step::Cleared) {
-        make_furniture(c);
+        if (!make_furniture(c)) return go(Step::Leaving);
         make_villagers(c);
         dress(c);
         go(Step::Loading);

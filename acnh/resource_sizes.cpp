@@ -68,10 +68,10 @@ void lookup(CPU& c, uint64_t address, Fn original, int) {
 
 }  // namespace
 
-// For model_reload.cpp: a mod's file changed, and whether the game has loaded that resource since
-void forget_resource_size(const std::string& name) {
+// For model_reload.cpp: the mods' files changed, and whether the game has loaded a resource since
+void forget_resource_sizes() {
     std::lock_guard lk(g_sizes_lock);
-    g_sizes.erase(name);
+    g_sizes.clear();
 }
 
 bool resource_loaded_since(const std::string& name) {
