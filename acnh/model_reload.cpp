@@ -3,7 +3,7 @@
 // holds. So what holds the changed ones lets go of them, the caches are cleared, and it gets them again:
 //  - furniture: the actors are deleted, their items stay in the field's cells, and the actor manager makes them again;
 //  - clothes: taken off and put on with the look's own setters, as the game changes them;
-//  - villagers' bodies: the actors are deleted and made again where they stood.
+//  - villagers' bodies, on the island and in houses: the actors are deleted and made again where they stood.
 // Anything else shows once the game loads it again.
 #include <algorithm>
 #include <chrono>
@@ -12,6 +12,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nx/guest.h>
@@ -265,10 +266,17 @@ float ground_height(CPU& c, const acnh::NpcActor& a, bool room) {
 
 acnh::NpcCast& cast_of(int32_t cast) { return as<acnh::NpcCast>(g_main + kNpcCasts)[cast]; }
 
+// On the island ("dog17/AIC:Outdoor", main+1f467b0) or in a house (main+1f1bae0). Other places name theirs differently, and
+// may keep the handle: Photopia does, and waited forever for the villager it had made to leave
+bool is_at_home(const acnh::NpcActor& a) {
+    const std::string_view name = a.base.spawn.name.buffer;
+    return name.ends_with("/AIC:Outdoor") || name.ends_with("/AIC:Indoor");
+}
+
 void delete_villagers(CPU& c) {
     std::vector<acnh::NpcActor*> residents;
     each<acnh::NpcActor>(kNpcActor, [&](acnh::NpcActor& a) {
-        if (a.kind == 0 && a.cast >= 0 && a.cast < 10 && a.base.load_state == 1) residents.push_back(&a);
+        if (a.kind == 0 && a.cast >= 0 && a.cast < 10 && a.base.load_state == 1 && is_at_home(a)) residents.push_back(&a);
     });
     g_stage = stage_name(g_main);
     const bool room = g_stage != "MainField";
