@@ -266,8 +266,12 @@ fs::path layered_file(const std::string& relative_to_romfs) {
 
     const std::string k = layered_key(relative_to_romfs);
     std::shared_lock lk(g_layered_lock);
-    for (size_t i = 0; i < g_layered.size(); i++)
-        if (g_layered[i].count(k)) return mod_roots()[i] / fs::u8path(relative_to_romfs);
+    for (size_t i = 0; i < g_layered.size(); i++) {
+        if (!g_layered[i].count(k)) continue;
+        fs::path p = mod_roots()[i] / fs::u8path(relative_to_romfs);
+        std::error_code ec;
+        if (fs::is_regular_file(p, ec)) return p;  // else deleted since: the game would ask for it forever
+    }
     return {};
 }
 
