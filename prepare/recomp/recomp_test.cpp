@@ -48,6 +48,24 @@ std::string list(const std::vector<uint64_t>& v) {
     return "{" + s + "}";
 }
 
+// Unwind information at `at` of m's image: one function, [start, end)
+void put_fde(rc::Module& m, size_t at, uint64_t start, uint64_t end) {
+    // .eh_frame: a CIE without augmentation (absolute pointers) and the FDE
+    put32(m.image, at, 9);  // CIE: length, id 0, version 1, "", code align 4, data align -8, return register 30
+    m.image[at + 8] = 1, m.image[at + 9] = 0, m.image[at + 10] = 4, m.image[at + 11] = 0x78, m.image[at + 12] = 30;
+    put32(m.image, at + 0x20, 20);    // FDE: length, CIE pointer, start, size
+    put32(m.image, at + 0x24, 0x24);  // from this word to the CIE
+    put64(m.image, at + 0x28, start);
+    put64(m.image, at + 0x30, end - start);
+    // .eh_frame_hdr: version 1, no eh_frame pointer, a udata4 count, udata4 (initial location, FDE) pairs
+    const size_t hdr = at + 0x100;
+    m.image[hdr] = 1, m.image[hdr + 1] = 0xff, m.image[hdr + 2] = 0x03, m.image[hdr + 3] = 0x03;
+    put32(m.image, hdr + 4, 1);
+    put32(m.image, hdr + 8, uint32_t(start));
+    put32(m.image, hdr + 12, uint32_t(at + 0x20));
+    m.eh_frame_hdr[0] = hdr, m.eh_frame_hdr[1] = 0x10;
+}
+
 // The function f (0x00-0x44, one FDE) and "mid", a symbol inside it (0x0c): the functions [0x00, 0x44) and
 // [0x0c, 0x44) both hold the br at 0x28, whose table's case 0 (0x04) lies before mid. Cut to mid's bounds, that
 // case would be lost and fall to the switch's default, a call into the middle of f.
@@ -80,22 +98,32 @@ rc::Module overlapping_jump_table() {
     m.ro[0] = 0x100, m.ro[1] = 0x300;
     // the table: (case - case0) / 4
     m.image[0x100] = 0, m.image[0x101] = (0x2c - 0x04) / 4, m.image[0x102] = (0x34 - 0x04) / 4;
-    // .eh_frame: a CIE without augmentation (absolute pointers) and f's FDE
-    put32(m.image, 0x200, 9);  // CIE: length, id 0, version 1, "", code align 4, data align -8, return register 30
-    m.image[0x208] = 1, m.image[0x209] = 0, m.image[0x20a] = 4, m.image[0x20b] = 0x78, m.image[0x20c] = 30;
-    put32(m.image, 0x220, 20);    // FDE: length, CIE pointer, start, size
-    put32(m.image, 0x224, 0x24);  // 0x224 - 0x200
-    put64(m.image, 0x228, 0);
-    put64(m.image, 0x230, text_size);
-    // .eh_frame_hdr: version 1, no eh_frame pointer, a udata4 count, udata4 (initial location, FDE) pairs
-    m.image[0x300] = 1, m.image[0x301] = 0xff, m.image[0x302] = 0x03, m.image[0x303] = 0x03;
-    put32(m.image, 0x304, 1);
-    put32(m.image, 0x308, 0);
-    put32(m.image, 0x30c, 0x220);
-    m.eh_frame_hdr[0] = 0x300, m.eh_frame_hdr[1] = 0x10;
+    put_fde(m, 0x200, 0, text_size);
     m.symbols.resize(2);
     m.symbols[1].name = "mid", m.symbols[1].value = 0x0c, m.symbols[1].shndx = 1;
     return m;
+}
+
+// A br to a pointer that is not known, in a function with a pointer to its middle: an error, not a call to that middle
+void unknown_goto() {
+    rc::Module m;
+    m.name = "goto";
+    m.image.assign(0x400, 0);
+    put32(m.image, 0, 0xf9400001);  // ldr x1, [x0]
+    put32(m.image, 4, 0xd61f0020);  // br  x1
+    put32(m.image, 8, 0xd65f03c0);  // ret
+    m.text[1] = 12;
+    m.symbols.resize(1);
+    put_fde(m, 0x200, 0, 12);
+    m.relocs.push_back({0x100, rc::R_AARCH64_RELATIVE, 0, 8});
+    rc::Analysis an;
+    std::string error;
+    try {
+        rc::analyze(m, an, [](const std::string&) {});
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    check(error.find("inside its function") != std::string::npos, "an unknown computed goto stops the recompiler: " + error);
 }
 
 // keeps: x19 saved and restored; breaks: x19 written; tails: branches to breaks; wraps: saves x19 around a call to it
@@ -229,6 +257,11 @@ std::vector<Case> read_cases(const char* path) {
                 c.m.image.at(at++) = uint8_t(v);
                 if (w[0] == "half") c.m.image.at(at++) = uint8_t(v >> 8);
             }
+        } else if (w[0] == "fde") {
+            put_fde(c.m, 0x3000, hex(1), hex(2));
+        } else if (w[0] == "pointers") {
+            for (size_t k = 2; k < w.size(); k++)
+                if (hex(k)) c.m.relocs.push_back({hex(1) + 8 * (k - 2), rc::R_AARCH64_RELATIVE, 0, int64_t(hex(k))});
         } else if (w[0] == "functions") {
             c.functions = rest(1);
         } else if (w[0] == "clobbers") {
@@ -431,6 +464,7 @@ int main(int argc, char** argv) {
     for (const rc::Function& f : an.functions) case0_entry |= f.start == 0x04;
     check(case0_entry, "the target before mid is an entry (tail-called from mid's copy of the switch)");
     check(an.unresolved_br.empty(), "no unresolved br");
+    unknown_goto();
     if (failures) {
         std::printf("%d failed\n", failures);
         return 1;

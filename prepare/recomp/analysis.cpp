@@ -266,11 +266,31 @@ std::optional<int> shift_amount(const std::string& s) {
     return std::nullopt;
 }
 
+// The targets of a table of relocated pointers (`ldr x8, [xT, xI, lsl #3]; br x8`, a computed goto: Dr. Mario's
+// states), those in f: its slots up to the first that points elsewhere. An index that never occurs has an empty slot.
+std::optional<std::vector<uint64_t>> pointer_table(const Analysis& an, const Function& f, const Def& ld) {
+    if (ld.mn != "ldr" || ld.ops.size() != 2 || ld.ops[0][0] != 'x') return std::nullopt;
+    const std::string& mem = ld.ops[1];  // [xT, xI, lsl #3]
+    const size_t comma = mem.find(", ");
+    if (comma == std::string::npos || !mem.ends_with(", lsl #3]")) return std::nullopt;
+    const auto table = const_of(an, f, ld.a, regno(mem.substr(1, comma - 1)));
+    if (!table) return std::nullopt;
+    std::set<uint64_t> out;
+    auto slot = an.code_pointers.lower_bound(uint64_t(*table));
+    for (; slot != an.code_pointers.end() && slot->first < uint64_t(*table) + 256 * 8; ++slot) {  // a byte's indices
+        if (!(f.start < slot->second && slot->second < f.end)) break;
+        out.insert(slot->second);
+    }
+    if (out.empty()) return std::nullopt;
+    return std::vector<uint64_t>(out.begin(), out.end());
+}
+
 // _jump_table: the targets of a compressed clang jump table ending at br, or nothing
 std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Function& f, uint64_t br) {
     const Module& m = *an.module;
     std::string reg = regno(an.insns.op_str(br));
     auto d = find_def(an, f, br, reg);
+    if (d && d->mn == "ldr") return pointer_table(an, f, *d);
     if (!d || d->mn != "add" || d->ops.size() < 3) return std::nullopt;
     uint64_t a_add = d->a;
     const auto& ops = d->ops;
@@ -578,8 +598,10 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
         if (t0 <= a && a < text_end) entries.insert(a);
     for (const Reloc& r : m.relocs)
         if (r.type == R_AARCH64_RELATIVE && int64_t(t0) <= r.addend && r.addend < int64_t(text_end) &&
-            insns.contains(uint64_t(r.addend)))
+            insns.contains(uint64_t(r.addend))) {
             entries.insert(uint64_t(r.addend));
+            an.code_pointers[r.offset] = uint64_t(r.addend);
+        }
     insns.each([&](uint64_t a, const std::string& mn, const std::string& op) {
         if (mn == "bl") {
             entries.insert(uint64_t(*first_imm(op)));
@@ -612,6 +634,20 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     for (uint64_t a : an.unresolved_br) {
         const Function* f = an.function_at(a);
         if (f && looks_like_table(a, f->start, words, t0)) an.jump_notes[a] = "looks like a jump table, but is not resolved";
+    }
+
+    // A br that may go to the middle of its own function by a pointer: emitted as a call, it would run the rest with
+    // none of the function's registers (the emitted ones are locals)
+    std::set<uint64_t> inner;
+    for (auto& [_, t] : an.code_pointers) inner.insert(t);
+    for (auto& [_, ts] : an.jump_tables)
+        for (uint64_t t : ts) inner.erase(t);
+    for (const Function& f : an.functions) {
+        if (!f.fde) continue;
+        auto br = std::lower_bound(an.unresolved_br.begin(), an.unresolved_br.end(), f.start);
+        auto t = inner.upper_bound(f.start);
+        if (br != an.unresolved_br.end() && *br < f.end && t != inner.end() && *t < f.end)
+            throw std::runtime_error("analysis: " + hxu(*br) + " may jump to " + hxu(*t) + " inside its function, unresolved");
     }
 }
 

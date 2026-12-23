@@ -120,6 +120,7 @@ struct Analysis {
     // not known (jumptables.h). Only those in the function being emitted count; none becomes an entry.
     std::map<uint64_t, std::vector<uint64_t>> jump_windows;
     std::map<uint64_t, std::string> names;         // addr -> symbol name
+    std::map<uint64_t, uint64_t> code_pointers;    // relocated slot -> the text address it holds
     std::vector<uint64_t> unresolved_br;
     // br -> what is not known of its jump table, for the report; it may go elsewhere than its targets
     std::map<uint64_t, std::string> jump_notes;
