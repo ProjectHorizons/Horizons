@@ -32,7 +32,7 @@ constexpr uint64_t kUpdateId = kAcnhProgramId + 0x800;
 
 const char* const kRequiredModules[] = {"main", "sdk", "subsdk0"};
 // The RomFS's top-level folders the game and the project read (docs/ACNH.md's shader table, tools/setup_acnh.py,
-// tools/setup_60fps.sh, runtime/src/hle_movie.cpp, discord_presence.cpp). Names as the game opens them.
+// runtime/src/hle_movie.cpp, discord_presence.cpp). Names as the game opens them.
 const char* const kRequiredDirs[] = {"Bcsv", "Effect", "Font", "Layout", "Message", "Model", "Movie", "Pack", "Shader",
                                      "System"};
 // Files whose name the project knows, each read at boot: missing or empty, the RomFS is not whole.

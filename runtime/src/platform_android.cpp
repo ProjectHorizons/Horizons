@@ -1374,12 +1374,16 @@ std::vector<nx::plat::GamepadInfo> gamepads_connected(android_app* app) {
     return pads;
 }
 
-// A vote for 60 Hz (ANativeWindow_setFrameRate, Android 11+): the game shows 30 or 60 fps (video.frame_rate), which a
-// 120 Hz panel would otherwise get as 4 or 2 presents of each frame (nvn_vk.cpp's repeats), each a whole present pass.
+// A vote for the panel's refresh (ANativeWindow_setFrameRate, Android 11+): 60 Hz for 30 or 60 fps (video.frame_rate),
+// which a 120 Hz panel would otherwise get as 4 or 2 presents of each frame (nvn_vk.cpp's repeats), each a whole
+// present pass; 90 or 120 when asked for, or the panel stays at 60 and the game with it (vsync_display_hz).
+int g_voted_hz = 0;
+int wanted_panel_hz() { return std::max(60, nx::config_get_int("video.frame_rate", 30)); }
 void vote_frame_rate(ANativeWindow* w) {
     using SetFrameRate = int32_t (*)(ANativeWindow*, float, int8_t);
     static const auto set = reinterpret_cast<SetFrameRate>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
-    if (set && w) set(w, 60.0f, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+    g_voted_hz = wanted_panel_hz();
+    if (set && w) set(w, float(g_voted_hz), ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
 }
 
 void on_cmd(android_app* app, int32_t cmd) {
@@ -1872,6 +1876,7 @@ extern "C" void android_main(android_app* app) {
         static uint64_t next_refresh_poll = 0;
         if (uint64_t now = monotonic_ns(); now >= next_refresh_poll) {
             next_refresh_poll = now + 1'000'000'000;
+            if (g_window && wanted_panel_hz() != g_voted_hz) vote_frame_rate(g_window);
             if (const int hz = read_refresh_rate(app); hz && hz != nx::plat::g_refresh_hz.load(std::memory_order_relaxed)) {
                 nx::log("display: %d Hz", hz);
                 nx::plat::g_refresh_hz.store(hz, std::memory_order_relaxed);

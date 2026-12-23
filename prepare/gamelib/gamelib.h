@@ -66,15 +66,12 @@ struct Options {
     std::function<void(const std::string&)> log;
 };
 
-// The ABI of the runtime headers built in (the first 12 hex digits of the SHA-1 of cpu.h, module.h, runtime.h without
-// their "ios-only" lines, as the top CMakeLists.txt computes it): the player refuses a library of another ABI. An
-// ios-arm64 library has iOS's own (NX_GAME_ABI_IOS).
+// The ABI of the runtime headers built in (the first 12 hex digits of the SHA-1 of cpu.h, module.h, runtime.h, fps.h
+// and the hooks lists without their "ios-only" lines, as the top CMakeLists.txt computes it): the player refuses a
+// library of another ABI. An ios-arm64 library has iOS's own (NX_GAME_ABI_IOS).
 const char* abi();
 
-// The start of the error build() gives when the toolchain's own files are at fault (toolchain_broken): the preparation
-// then does not try main again without the 60 FPS variant (it would fail the same way, after a second full cycle).
-extern const char* const kToolchainFault;
-// In the error of a tool that a Windows policy blocked: the game files are not at fault, nor the 60 FPS variant.
+// In the error of a tool that a Windows policy blocked: the game files are not at fault.
 inline constexpr const char* kBlockedProgram = "Windows blocked this program";
 
 // Runs argv (argv[0] the program) with its output into log and env_extra ("NAME=value") added: the exit code, -1

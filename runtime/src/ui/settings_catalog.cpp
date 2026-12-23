@@ -145,7 +145,8 @@ std::vector<Setting> video_page() {
                 {"balanced", tr("video.preset.balanced")}, {"low", tr("video.preset.low")}};
     }));
     v.push_back(choice("video.frame_rate", "video.framerate", "video.framerate.desc", "30", [](Get) -> Choices {
-        return {{"30", console_text("video.framerate.30")}, {"60", tr("video.framerate.60")}};
+        return {{"30", console_text("video.framerate.30")}, {"60", tr("video.framerate.60")},
+                {"90", tr("video.framerate.90")}, {"120", tr("video.framerate.120")}};
     }));
     v.push_back(special("aa", "video.aa", "video.aa.desc"));  // one choice over two keys (aa_changes)
     // Built-in (nvn_framegen.cpp) always; lsfg-vk when it is installed (or already chosen); AMD FSR 3 (nvn_temporal.cpp)

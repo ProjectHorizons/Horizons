@@ -28,6 +28,7 @@ mk_setting mods_setting(size_t index);
 void mods_set_setting(size_t index, double value);
 
 // detours.cpp: `fn` runs instead of the game's function at `address`, `original`; false when there is none there
+// `fn` finds the arguments in the CPU, but no x19-x28 or v8-v15 of the caller's (prepare/recomp/liveness.h)
 using DetourFn = void (*)(CPU&, uint64_t address, Fn original, int slot);
 bool set_detour(uint64_t address, DetourFn fn, int slot);
 // The function itself, from its detour

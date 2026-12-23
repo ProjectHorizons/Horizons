@@ -31,6 +31,9 @@
 #include "nvn_vk.h"
 #include "ui/ui.h"
 #include "platform.h"
+#if NX_IOS
+#include "mtl/nxn_bridge.h"
+#endif
 
 #include <nx/game.h>
 
@@ -1570,20 +1573,32 @@ uint64_t g_replay_presents = 0;
 // queue holds the replay, and through the two present slots the game, to that rhythm. Paced by a timer instead
 // (pace_present), frames become ready at times that wander against the display's refresh: some shown for three
 // refreshes and the next for one, a judder at a steady 30 fps. NX_VSYNC_PACING=0: the timer.
-// Only on a display whose refresh is a whole multiple of 60 Hz (60, 120, 180, 240): on 75, 144 or 165 Hz, round(refresh
-// / 60) refreshes a frame would run the game too fast or too slow. There the timer paces the game, and FIFO still
-// shows each frame on a refresh, without tearing.
-bool refresh_is_multiple_of_60() {
-    const int hz = plat::display_refresh_hz();
-    if (hz <= 0) return true;  // unknown: as 60 Hz
-    const double r = hz / 60.0;
-    const long k = std::lround(r);
-    return k >= 1 && std::fabs(r - double(k)) <= 0.03 * double(k);
+// Only where a frame lasts a whole number of refreshes (30 or 60 fps on 60, 120 or 240 Hz, 90 fps on 90 Hz): with 60
+// fps on 75, 144 or 165 Hz, or 90 on 120, a rounded number would run the game too fast or too slow. There the timer
+// paces the game, and FIFO still shows each frame on a refresh, without tearing.
+bool present_vsync_paced(double interval) {
+    static const bool off = std::getenv("NX_VSYNC_PACING") && std::getenv("NX_VSYNC_PACING")[0] == '0';
+    const int hz = plat::display_refresh_hz();  // unknown: as 60 Hz
+    return !off && g_fifo.load() && !framegen_wanted() && !plat::headless() &&
+           whole_refreshes(interval * (hz > 0 ? hz : 60) / 60.0);
 }
 
-bool present_vsync_paced() {
-    static const bool off = std::getenv("NX_VSYNC_PACING") && std::getenv("NX_VSYNC_PACING")[0] == '0';
-    return !off && g_fifo.load() && !framegen_wanted() && !plat::headless() && refresh_is_multiple_of_60();
+int vsync_display_hz() {
+#if NX_IOS
+    if (nxn::active()) return 60;  // the Metal backend presents once per 60 Hz tick
+#endif
+    // The built-in frame generation is off above 30 fps (framegen_update): not asked here, or the two would take turns
+    if (!g_fifo.load() || plat::headless() || ffx_fg_on()) return 0;
+    return plat::display_refresh_hz();
+}
+
+bool presents_every_refresh() {
+#if NX_IOS
+    const char* e = std::getenv("DM_PRESENT_INTERVAL");  // nxn_bridge.cpp, or the player's metal/env.txt
+    return nxn::active() && e && !std::strcmp(e, "display");
+#else
+    return false;
+#endif
 }
 
 // Not before the first picture: the window may still be hidden, and a hidden one's black frames may go by faster.
@@ -1605,21 +1620,21 @@ uint64_t vsync_frame_cap(uint64_t now, uint64_t asked) {
 }
 
 // The log only (nvn_slow_presents.h). `start`: before the frame's repeats, `shortest` UINT64_MAX: none were presented.
-void slow_presents_check(uint64_t start, int interval, uint64_t shortest, int repeats) {
+void slow_presents_check(uint64_t start, double interval, uint64_t shortest, int repeats) {
     static SlowPresents slow;
     static uint64_t last = 0;
     const uint64_t took = start - last;
     last = start;
     if (repeats < 1 || shortest == UINT64_MAX) return slow.reset();
     const int hz = plat::display_refresh_hz();
-    if (slow.frame(took, uint64_t(interval) * tick_period_ns(), shortest, hz, repeats))
-        log("nvn/vk: slow presents: the game at %.0f%% of its speed (interval %d), the display reported at %d Hz, each "
+    if (slow.frame(took, uint64_t(interval * double(tick_period_ns())), shortest, hz, repeats))
+        log("nvn/vk: slow presents: the game at %.0f%% of its speed (interval %g), the display reported at %d Hz, each "
             "frame presented once and %d times more, the shortest of those %.2f ms on average (a refresh: %.2f ms; "
             "VSync, %zu images). To compare: video.vsync_pacing = 0 in config.ini", 100 * slow.speed(), interval, hz,
             repeats, slow.present_ms(), 1000.0 / hz, g_sc_images.size());
 }
 
-void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
+void gpu_present(uint64_t texture, const int32_t* crop, double interval) {
     plat::perf_hint_thread();  // the thread that presents takes part in the frame (perf_hint.cpp)
     std::unique_lock lk(g_gpu);
     framegen_update();  // the settings screen's choice, the same for all of this frame's presents (nvn_framegen.cpp)
@@ -1703,8 +1718,8 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     present_image(crop, [&](VkCommandBuffer, bool&) { return src; });
     // A display faster than the game: the frame again each refresh between two. Not with AMD frame generation, whose
     // own frame fills that refresh: a repeat would be a game frame to it, each waiting out its pacing.
-    if (present_vsync_paced() && interval > 0 && !ffx_fg_on()) {
-        const int repeats = std::max(1, int(std::lround(double(interval) * plat::display_refresh_hz() / 60.0))) - 1;
+    if (interval > 0 && present_vsync_paced(interval) && !ffx_fg_on()) {
+        const int repeats = std::max(1, int(std::lround(interval * plat::display_refresh_hz() / 60.0))) - 1;
         const uint64_t start = plat::monotonic_ns();
         uint64_t shortest = UINT64_MAX, t = start;
         for (int k = 0; k < repeats && g_swapchain && !plat::window_minimized(); k++) {

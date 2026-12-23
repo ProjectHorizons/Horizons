@@ -807,22 +807,22 @@ local function onControlEvent(page, kind, f)
     table.insert(page.callbacks[kind], f)
 end
 
--- KeyHandler's events: when it is pressed, let go, and each frame it is held. A key held is again after 12 frames, then
--- each 4, as the game's lists turn their pages with the right stick (ScrollBtnListCtrl's 0x3762ab4 and 0x3762bb4, with
+-- KeyHandler's events: when it is pressed, let go, and each update it is held. A key held is again after 12 frames of
+-- the console's 30 a second, then each 4, as the game's lists turn their pages with the right stick (ScrollBtnListCtrl's 0x3762ab4 and 0x3762bb4, with
 -- the storage's +0x3e0 and +0x3e4)
 local KEY_TRIGGER, KEY_RELEASE, KEY_HELD = 0, 1, 4
-local HELD_AFTER, HELD_EACH = 12, 4
+local HELD_AFTER, HELD_EACH = 11.5 / 30, 3.5 / 30 -- seconds, half a frame early: at 30 the twelfth frame is it
 
 local onKey = delegateClass("v(pup)", function(key, kind, event)
     if key.kind == KEY_HELD then
         if kind == KEY_RELEASE then
-            key.wait, key.again = 0, false
+            key.due, key.again = 0, false
         end
-        if kind ~= KEY_HELD or key.wait > 1 then
-            key.wait -= if kind == KEY_HELD then 1 else 0
+        local now = os.clock()
+        if kind ~= KEY_HELD or now < key.due then
             return
         end
-        key.wait, key.again = if key.again then HELD_EACH else HELD_AFTER, true
+        key.due, key.again = now + if key.again then HELD_EACH else HELD_AFTER, true
     elseif kind ~= key.kind then
         return
     end
@@ -886,7 +886,7 @@ local function addKey(page, button, hint, f, takes, kind)
         bind(handler.eventDelegates[i], onKey, handler)
     end
     local key = {
-        page = page, handler = handler, button = button, hint = hint, f = f, takes = takes, kind = kind, wait = 0,
+        page = page, handler = handler, button = button, hint = hint, f = f, takes = takes, kind = kind, due = 0,
     }
     targets[handler._address] = key
     table.insert(page.keys, key)

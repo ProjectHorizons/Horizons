@@ -141,6 +141,7 @@ inline bool stick_from_mouse(float dx, float dy) {
 
 // Turning to the next wall by pushing the mouse past the wall's end, as the Switch 2 counts it (its edit state
 // machine, editor+f30/f34): a frame pushing outward adds 1 up to 20, another takes 0.01 off, and past 10 it turns.
+// Its frames are 1/30 s; `dx`, `dy` are per 1/30 s and `part` is the update's share of it.
 // The Switch 2 keeps its pointer inside the wall on screen and counts pushes at that edge; here the pointer is free,
 // so the push is the clamp's correction (editor+ae8, clamped minus asked: below 0 past the right end, main+13cedd8)
 // with the mouse moving that way, mostly sideways.
@@ -148,13 +149,13 @@ struct EdgePush {
     float right = 0, left = 0;
 
     // Returns 1 to turn right (the editor's action 0x10), -1 left (0x11), 0 to stay.
-    int update(float correction, float dx, float dy) {
+    int update(float correction, float dx, float dy, float part = 1) {
         const bool sideways = std::fabs(dy) < 8 || std::fabs(dy) < std::fabs(dx);
         const bool push_right = correction < 0 && dx > 1 && sideways;
         const bool push_left = correction > 0 && dx < -1 && sideways;
-        auto count = [](float& n, bool push) {
-            if (push && n < 20) n += 1;
-            else if (!push && n > 0.01f) n -= 0.01f;
+        auto count = [part](float& n, bool push) {
+            if (push && n < 20) n += part;
+            else if (!push && n > 0.01f) n -= 0.01f * part;
             if (n <= 10) return false;
 
             n = 0;

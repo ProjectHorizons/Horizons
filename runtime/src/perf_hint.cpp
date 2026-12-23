@@ -199,7 +199,8 @@ void perf_hint_frame(int64_t ns) {
         return cap && std::atoi(cap) > 0 && std::atoi(cap) <= 30 ? int64_t(33'333'333) : int64_t(16'666'667);
     }();
     int64_t target = fixed;
-    if (int64_t period = frame_period_ns(); mode != 0 && period > 0) target = int64_t(double(period) * thermal_adpf_share(mode));
+    if (int64_t period = frame_period_ns(); period > 0)
+        target = mode != 0 ? int64_t(double(period) * thermal_adpf_share(mode)) : std::min(fixed, period);  // 90, 120
     std::lock_guard lk(g_lock);
     if (g_dirty && !g_tids.empty()) {  // a new thread made part of the frame: a session with all of them
         if (g_session) a.close(g_session);

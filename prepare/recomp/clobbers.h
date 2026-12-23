@@ -17,7 +17,6 @@ using Clobbers = std::unordered_map<uint64_t, uint64_t>;  // function start -> m
 // instead of x19-x29 (jumptables.cpp: all).
 uint64_t writes(uint32_t w, uint64_t gp = 0x3FF80000);
 
-// extra: masks to add to the calls' (the other body of a --variant function)
-Clobbers analyze_clobbers(const Analysis& an, const Clobbers& extra = {});
+Clobbers analyze_clobbers(const Analysis& an);
 
 }  // namespace rc

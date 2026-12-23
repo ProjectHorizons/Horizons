@@ -738,8 +738,9 @@ void thermal_pause(bool) {}
 float dynamic_render_scale() { return 1.0f; }
 void frame_period(int64_t) {}
 int64_t frame_period_ns() { return 0; }
-void frame_replay_work(int64_t) {}
-int64_t frame_replay_work_ns() { return 0; }
+static std::atomic<int64_t> g_replay{0};
+void frame_replay_work(int64_t ns) { g_replay.store(ns, std::memory_order_relaxed); }
+int64_t frame_replay_work_ns() { return g_replay.load(std::memory_order_relaxed); }
 void thermal_main_work(int64_t) {}
 void thermal_frame(uint64_t) {}
 #endif

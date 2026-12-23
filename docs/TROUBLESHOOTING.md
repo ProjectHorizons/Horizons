@@ -10,6 +10,4 @@
 - **The game is refused as not 3.0.3:** install update 3.0.3 in your emulator and extract the ExeFS and RomFS again.
 - **The build runs out of memory:** `JOBS=4 python3 tools/setup_acnh.py`.
 - **The opening movie is black:** install `libvpx` and `libvorbis` and rebuild.
-- **Everything runs twice as fast:** the folder was prepared without *Native 60 FPS*; set the frame rate to 30 or
-  prepare again.
 - **Logs:** `nx_play.log` in the data folder for the game, `logs/` for the setup stages.

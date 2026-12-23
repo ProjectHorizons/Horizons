@@ -124,16 +124,6 @@ std::string game_language(const std::string& v) {
 std::string handheld(const std::string& v) { return v == "handheld" ? "1" : "0"; }
 std::string fsr(const std::string& v) { return v == "fsr" ? "1" : "0"; }
 std::string fps_cap(const std::string& v) { return v == "30" ? "30" : ""; }
-// "60native": the game's logic steps at 60 Hz too (acnh/native60.cpp, docs/NATIVE60.md).
-// "60": tmouh's SpeedFix (tools/setup_60fps.sh) rescales the game for 60 updates a second; without it, 60 presents a
-// second would run the game twice as fast, so "60" stays at 30 until it is installed.
-bool speedfix_installed() {
-    std::error_code ec;
-    return std::filesystem::is_directory(std::filesystem::u8path(plat::data_root() + "/mods/speedfix60/romfs"), ec);
-}
-std::string speedfix(const std::string& v) { return v == "60" && speedfix_installed() ? "1" : ""; }
-std::string interval(const std::string& v) { return (v == "60" && speedfix_installed()) || v == "60native" ? "1" : ""; }
-std::string native60(const std::string& v) { return v == "60native" ? "1" : ""; }
 // lsfg-vk is a Vulkan layer of its own. "off" says so: frame generation is on by default on Android.
 std::string framegen(const std::string& v) { return v == "builtin" ? "1" : v.empty() ? "" : "0"; }
 std::string ffx_framegen(const std::string& v) { return v == "fsr" ? "1" : ""; }  // nvn_temporal.cpp
@@ -160,9 +150,6 @@ const Mapping kMappings[] = {
     {"video.anisotropy", "NX_ANISOTROPY", game_empty, true},  // 2 .. 16 (nvn_sampler.cpp)
     {"video.gpu", "NX_GPU", auto_empty, true},
     {"video.backend", "NX_GPU_BACKEND", auto_empty, true},  // metal: iOS, nxnative's NVN layer (mtl/nxn_bridge.cpp)
-    {"video.frame_rate", "NX_PRESENT_INTERVAL", interval, true},
-    {"video.frame_rate", "NX_NATIVE60", native60, true},
-    {"video.frame_rate", "NX_SPEEDFIX", speedfix, true},
     {"video.frame_cap", "NX_FPS_CAP", fps_cap, true},
     {"video.frame_gen", "NX_FRAMEGEN", framegen, true},
     {"video.frame_gen", "NX_FFX_FRAMEGEN", ffx_framegen, false},  // AMD's: read live (nvn_temporal.cpp)
@@ -272,7 +259,7 @@ void log_environment() {
 void config_apply() {
     if (!g_loaded) config_load();
     log_environment();  // before set_env_default adds the settings' own
-    mods_fetch();  // before the language and the frame rate look for them
+    mods_fetch();  // before the language looks for its
     // Game language "auto": from the system, unless a language file or NX_LANGUAGE says otherwise. Only applied:
     // the entry keeps "auto", so the choice stays automatic.
     std::string game_lang = config_get("game.language", "auto");
@@ -302,8 +289,6 @@ void config_apply() {
     for (const Mapping& m : kMappings) {
         ConfigEntry* e = find(m.key);
         std::string value = std::string(m.key) == "game.language" ? game_lang : e ? e->value : std::string();
-        // No frame rate chosen: 30. 60 (the SpeedFix) is asked for in the settings: game folders get its code from
-        // ACNHRecomp-Importer 1.0.6 on, and the loader keeps 30 when a folder's code lacks it.
         if (value.empty()) continue;
         std::string v = m.map(value);
         if (std::string(m.env) == "NX_HANDHELD") {
@@ -326,8 +311,6 @@ void config_apply() {
     if (ConfigEntry* e = find("game.mods")) mods = e->value;
     if (game_lang == "pt-BR")
         mods = mods.empty() ? "ptbr" : (mods.find("ptbr") == std::string::npos ? mods + ",ptbr" : mods);
-    if (const char* sf = std::getenv("NX_SPEEDFIX"); sf && sf[0] == '1')  // its parameter files go with its code
-        mods = mods.empty() ? "speedfix60" : mods + ",speedfix60";
     if (!mods.empty()) set_env_default("NX_MODS", mods);
     const size_t count = g_entries.size();
     lk.unlock();  // the clock reads the settings itself

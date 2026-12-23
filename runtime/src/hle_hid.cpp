@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include <nx/fps.h>
 #include <nx/guest.h>
 #include <nx/runtime.h>
 
@@ -43,7 +44,7 @@ struct Scripted {
     uint64_t frame;
     uint64_t buttons;
     int32_t lx = 0, ly = 0;  // left stick (LUp, LDown, LLeft, LRight): full tilt
-    int32_t ry = 0;          // right stick (RUp, RDown): the camera's tilt
+    int32_t rx = 0, ry = 0;  // right stick (RUp, RDown: the camera's tilt; RLeft, RRight: a room's turn)
     bool touch = false;      // T<x>x<y>: a touch at that point of the 1280x720 screen
     bool move = false;       // M<x>x<y>: the mouse moves to that point
     int32_t tx = 0, ty = 0;
@@ -70,6 +71,8 @@ std::vector<Scripted> parse_script(const std::string& s, uint64_t base) {
             if (b == "LRight") sc.lx = kStickMax;
             if (b == "RUp") sc.ry = kStickMax;
             if (b == "RDown") sc.ry = -kStickMax;
+            if (b == "RLeft") sc.rx = -kStickMax;
+            if (b == "RRight") sc.rx = kStickMax;
             if (b.size() > 1 && b[0] == 'T' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.touch = true;
             if (b.size() > 1 && b[0] == 'M' && std::sscanf(b.c_str() + 1, "%dx%d", &sc.tx, &sc.ty) == 2) sc.move = true;
             if (b.size() > 1 && b[0] == 'W') sc.wheel = std::strtof(b.c_str() + 1, nullptr);
@@ -178,10 +181,11 @@ PadState read() {
     invert_sticks(p);
     bool stick = false;  // after the pad: the script's stick wins while it holds it; LUp with LLeft is a diagonal
     for (const auto& s : script)
-        if ((s.lx || s.ly || s.ry) && g_frame >= s.frame && g_frame < s.frame + 8) {
-            if (!stick) p.lx = p.ly = p.ry = 0, stick = true;
+        if ((s.lx || s.ly || s.rx || s.ry) && g_frame >= s.frame && g_frame < s.frame + 8) {
+            if (!stick) p.lx = p.ly = p.rx = p.ry = 0, stick = true;
             if (s.lx) p.lx = s.lx;
             if (s.ly) p.ly = s.ly;
+            if (s.rx) p.rx = s.rx;
             if (s.ry) p.ry = s.ry;
         }
     stick_buttons(p);
@@ -447,7 +451,7 @@ struct Hover {
 Hover g_hover;
 float g_wheel = 0;  // its wheel's notches since the last mouse_take_wheel, up positive
 uint64_t g_wheel_frame = 0;  // when the first of them came
-constexpr uint64_t kWheelFrames = 6;  // notches no list took by then are dropped: the next one to open stays still
+uint64_t wheel_frames() { return fps::frames(6); }  // notches no list took by then are dropped: the next one to open stays still
 FingerQueue g_fingers{plat::monotonic_ns};  // Android's touches (plat::finger_down ...), in order
 
 Touch current_touch() {
@@ -621,12 +625,12 @@ bool mouse_take_wheel(float& notches) {
     {
         std::lock_guard lk(g_script_lock);
         for (const auto& s : script())
-            if (s.wheel != 0 && s.frame <= g_frame && s.frame >= scripted_until && s.frame + kWheelFrames >= g_frame)
+            if (s.wheel != 0 && s.frame <= g_frame && s.frame >= scripted_until && s.frame + wheel_frames() >= g_frame)
                 notches += s.wheel;
         scripted_until = g_frame + 1;
     }
     std::lock_guard lk(g_touch_lock);
-    if (g_wheel_frame + kWheelFrames >= g_frame) notches += g_wheel;
+    if (g_wheel_frame + wheel_frames() >= g_frame) notches += g_wheel;
     g_wheel = 0;
     return notches != 0;
 }
@@ -857,7 +861,7 @@ void set_mouse_touch(bool down, float u, float v, bool hovers) {
 
 void mouse_wheel(float notches) {
     std::lock_guard lk(g_touch_lock);
-    if (g_wheel == 0 || g_wheel_frame + kWheelFrames < g_frame) g_wheel = 0, g_wheel_frame = g_frame;
+    if (g_wheel == 0 || g_wheel_frame + wheel_frames() < g_frame) g_wheel = 0, g_wheel_frame = g_frame;
     g_wheel += notches;
 }
 

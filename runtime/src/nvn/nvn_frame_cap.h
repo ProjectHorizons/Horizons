@@ -2,16 +2,24 @@
 // here: tests/pacing_test.cpp.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 
 namespace nx::nvn {
 
+// Whether a frame that lasts this many of the display's refreshes can be shown for a whole number of them: at least
+// one, within 3%.
+inline bool whole_refreshes(double refreshes) {
+    const double n = std::round(refreshes);
+    return n >= 1 && std::fabs(refreshes - n) <= 0.03 * n;
+}
+
 // VSync alone capped the frame rate, at whatever the display really does: a FIFO queue that is not held to the refresh
 // rate reported for the window's display (another display's, none at all, a wrong rate) let the game run too fast.
 //
 // Game frames may be up to 5% faster than their present intervals ask, over 12 frames of reserve: more than vsync
-// makes them where it works (at most 3%: refresh_is_multiple_of_60) and than the queued frames after a hitch, so it
+// makes them where it works (at most 3%: whole_refreshes) and than the queued frames after a hitch, so it
 // does nothing there. If it has to hold more than nine frames in ten until that adds up (300 in a row, at the earliest),
 // vsync does not pace the game, and a timer does, at the exact rate. A game that stalls more often than that (the
 // frames that catch up are not held) may stay up to 5% too fast instead. Vsync is tried again after 1 minute, 2, 4, ...

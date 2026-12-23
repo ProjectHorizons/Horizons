@@ -117,7 +117,7 @@ env -u Platform -u PLATFORM "$PY" tools/build_shader_tool.py win-x64 "$R/tools/s
 mkdir -p "$R/tools/ios"
 cp tools/ios/add_game.py tools/ios/README.md "$R/tools/ios/"
 printf '@echo off\r\nrem Double-click: opens the launcher, which prepares the game folder (or takes one prepared before).\r\ncd /d "%%~dp0"\r\nstart "" "Project Horizons Launcher.exe"\r\n' > "$R/Start Project Horizons.bat"
-# The pt-BR translation and the SpeedFix files, which the player copies into the game folder (mod_fetch.cpp).
+# The pt-BR translation, which the player copies into the game folder (mod_fetch.cpp).
 tools/bundle_mods.sh "$R"
 cp recomplauncher.json "$R/recomplauncher.json"  # RecompLauncher sets the game up and starts it (README.md)
 tools/release_readme.sh "$R" windows "$VER" "$BUILD"

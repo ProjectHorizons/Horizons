@@ -229,11 +229,14 @@ if(NX_TESTS AND NOT ANDROID)
     target_include_directories(gpu_pick_test PRIVATE runtime/src/nvn)
     add_test(NAME gpu_pick COMMAND gpu_pick_test)
     add_executable(pacing_test tests/pacing_test.cpp)
-    target_include_directories(pacing_test PRIVATE runtime/src runtime/src/nvn)
+    target_include_directories(pacing_test PRIVATE runtime/src runtime/src/nvn acnh)
     add_test(NAME pacing COMMAND pacing_test)
     add_executable(memory_test tests/memory_test.cpp runtime/src/memory.cpp)
     target_include_directories(memory_test PRIVATE runtime/src runtime/include)
     add_test(NAME memory COMMAND memory_test)
+    add_executable(fps_test tests/fps_test.cpp)
+    target_include_directories(fps_test PRIVATE runtime/include)
+    add_test(NAME fps COMMAND fps_test)
     add_executable(pad_keys_test tests/pad_keys_test.cpp)
     target_include_directories(pad_keys_test PRIVATE runtime/src runtime/include)
     add_test(NAME pad_keys COMMAND pad_keys_test)
@@ -243,8 +246,8 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(edit_mouse_test tests/edit_mouse_test.cpp)
     target_include_directories(edit_mouse_test PRIVATE acnh runtime/include)
     add_test(NAME edit_mouse COMMAND edit_mouse_test)
-    add_executable(wheel_test tests/wheel_test.cpp)
-    target_include_directories(wheel_test PRIVATE acnh runtime/include)
+    add_executable(wheel_test tests/wheel_test.cpp runtime/src/fps.cpp)
+    target_include_directories(wheel_test PRIVATE acnh runtime/include runtime/src)
     add_test(NAME wheel COMMAND wheel_test)
     add_executable(pad_choice_test tests/pad_choice_test.cpp)
     target_include_directories(pad_choice_test PRIVATE runtime/src)
@@ -524,10 +527,19 @@ endfunction()
 # with it. The lines from "// ios-only {" to "// ios-only }" (code under NX_IOS alone) are part of iOS's ABI only
 # (NX_GAME_ABI_IOS): changing them does not ask the other platforms' players to prepare their game folders again.
 set(NX_ABI_TEXT "")
-foreach(h cpu.h module.h runtime.h)
+foreach(h cpu.h module.h runtime.h fps.h)
     file(READ "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}" t)
     string(APPEND NX_ABI_TEXT "${t}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}")
+endforeach()
+# The hooks and frame-rate rules compiled into the game's code: a library built from another list would hook or scale
+# what this player does not expect (a value moved between a rule and a hook gets scaled twice or not at all)
+file(GLOB _hook_lists "${NX_GAME_DIR}/hooks*.txt")
+list(SORT _hook_lists)
+foreach(h ${_hook_lists})
+    file(READ "${h}" t)
+    string(APPEND NX_ABI_TEXT "${t}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${h}")
 endforeach()
 string(SHA1 NX_GAME_ABI_IOS "${NX_ABI_TEXT}")
 string(SUBSTRING "${NX_GAME_ABI_IOS}" 0 12 NX_GAME_ABI_IOS)
@@ -677,6 +689,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/hle_friends.cpp
     runtime/src/hle_ngc.cpp
     runtime/src/config.cpp
+    runtime/src/fps.cpp
     runtime/src/game_clock.cpp
     runtime/src/mod_fetch.cpp
     runtime/src/discord_presence.cpp

@@ -31,7 +31,7 @@ converted again.
 | `third_party/` | Capstone, Ryubing's shader DLLs and the licences of bundled components |
 | `assets/` | Icons, fonts and platform resources |
 | `tests/` | Runtime and launcher unit tests |
-| `docs/` | Notes on the game, Android, online and local play, native 60 FPS, Metal, parallel replay, UI design |
+| `docs/` | Notes on the game, Android, online and local play, native frame rates, Metal, parallel replay, UI design |
 | `private/` | Your dump, generated code and builds (git-ignored) |
 
 ## How it works

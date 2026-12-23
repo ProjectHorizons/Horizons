@@ -2334,21 +2334,26 @@ local function change(of)
     end
 end
 
--- How far a list moves to the page turned to in a frame, in lines, of how far it is: as the game's lists turn theirs
+-- A share of what is left taken each 1/30 s, for the time that passed
+local function shareIn(share, passed)
+    return 1 - (1 - share) ^ (passed * 30)
+end
+
+-- How far a list moves to the page turned to in the time that passed, in lines, of how far it is: as the game's lists turn theirs
 -- with the right stick (0x2fbccec), by what the menus have for it (0x3763480 moves them)
-local function pageStep(far, turned)
+local function pageStep(far, turned, passed)
     local menus = types.MenuSequences.instance()
     local settings = menus and menus._address
     local kind = if settings then mem.read("u32", settings + 0x410) else nil
     if kind == 1 then -- a share of it, within a least and a most, and more on the frame it is turned
-        local step = far * mem.read("f32", settings + 0x418)
-        step = if step < mem.read("f32", settings + 0x41c) then mem.read("f32", settings + 0x41c)
-            else math.min(step, mem.read("f32", settings + 0x420))
+        local step, frames = far * shareIn(mem.read("f32", settings + 0x418), passed), passed * 30
+        step = if step < mem.read("f32", settings + 0x41c) * frames then mem.read("f32", settings + 0x41c) * frames
+            else math.min(step, mem.read("f32", settings + 0x420) * frames)
         return step + if turned then mem.read("f32", settings + 0x424) else 0
     elseif kind == 0 then -- in as many frames
-        return far / math.max(mem.read("u32", settings + 0x414), 1)
+        return far * shareIn(1 / math.max(mem.read("u32", settings + 0x414), 1), passed)
     end
-    return far * SCROLL
+    return far * shareIn(SCROLL, passed)
 end
 
 -- Moves to what has the cursor
@@ -2358,7 +2363,7 @@ local function scroll(node, passed)
     if node.pageTo then -- to the page turnPages turned to, with no cursor until it is near
         local y, pitch = plain(content.props.y, 0), node.ring.pitch
         local far = math.abs(node.pageTo - y) / pitch
-        local step = math.min(pageStep(far, node.pageTurned), far)
+        local step = math.min(pageStep(far, node.pageTurned, passed), far)
         node.pageTurned = nil
         y = if far < 0.0001 then node.pageTo else y + math.sign(node.pageTo - y) * step * pitch
         content.props.y = y
@@ -2400,7 +2405,7 @@ local function scroll(node, passed)
     end
     wanted = math.clamp(wanted, node.start, node.start + mostOf(node))
     if wanted ~= y then
-        y = if math.abs(wanted - y) < 1 then wanted else y + (wanted - y) * SCROLL
+        y = if math.abs(wanted - y) < 1 then wanted else y + (wanted - y) * shareIn(SCROLL, passed)
         content.props.y = y
         apply(content, "y", y)
         of.relinks = of.relinks or y == wanted
