@@ -280,6 +280,8 @@ RC_DEF(i_tbl) {
     std::vector<Reg> tables;
     for (const Op& o : pyslice(ops, 1, -1)) tables.push_back(regop(i, o));
     Reg idx = regop(i, ops.at(ops.size() - 1));
+    if (tables.size() == 1)
+        return cat("c.v[", dec(d.n), "] = nx::tbl1(c.v[", dec(tables[0].n), "], c.v[", dec(idx.n), "], ", dec(n), ");");
     std::vector<std::string> cps;
     for (size_t k = 0; k < tables.size(); k++)
         cps.push_back(cat("std::memcpy(t_ + ", dec(int64_t(16 * k)), ", &c.v[", dec(tables[k].n), "], 16);"));

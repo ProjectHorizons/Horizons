@@ -14,7 +14,7 @@
 namespace rc {
 
 constexpr unsigned R_AARCH64_ABS64 = 257, R_AARCH64_GLOB_DAT = 1025, R_AARCH64_JUMP_SLOT = 1026,
-                   R_AARCH64_RELATIVE = 1027;
+                   R_AARCH64_RELATIVE = 1027, R_AARCH64_TLSDESC = 1031;
 
 struct Symbol {
     std::string name;

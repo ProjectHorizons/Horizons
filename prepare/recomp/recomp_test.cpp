@@ -179,6 +179,135 @@ void clobbers() {
     check(r[r.size() - 2].find(spill + "return;") != std::string::npos, "flags before a return");
 }
 
+// What calls and returns must write of x8-x17 and the flags: only what is read on the other side
+void liveness() {
+    static const uint32_t code[] = {
+        0xeb00001f,  // 0x00 compares: cmp x0, x0       an outlined function: its caller branches on the flags
+        0xd65f03c0,  // 0x04           ret
+        0xf9400128,  // 0x08 reads9:   ldr x8, [x9]     an outlined function that takes x9
+        0xd65f03c0,  // 0x0c           ret
+        0xeb00001f,  // 0x10 plain:    cmp x0, x0       nobody reads its flags
+        0xd2800028,  // 0x14           mov x8, #1
+        0xd65f03c0,  // 0x18           ret
+        0xd2800029,  // 0x1c caller:   mov x9, #1
+        0x97fffff8,  // 0x20           bl  compares     x9 lives across it
+        0x540000a0,  // 0x24           b.eq 0x38
+        0x97fffff8,  // 0x28           bl  reads9
+        0xeb1f011f,  // 0x2c           cmp x8, xzr      reads what reads9 returned
+        0x97fffff8,  // 0x30           bl  plain
+        0xd63f0060,  // 0x34           blr x3
+        0x14000001,  // 0x38           b   passes
+        0x17fffff3,  // 0x3c passes:   b   reads9       with the x9 of its own caller
+    };
+    rc::Module m;
+    for (uint32_t w : code)
+        for (int k = 0; k < 4; k++) m.image.push_back(uint8_t(w >> (8 * k)));
+    m.text[1] = sizeof code;
+    rc::Analysis an;
+    an.module = &m;
+    static const uint64_t bounds[] = {0x00, 0x08, 0x10, 0x1c, 0x3c, 0x40};
+    for (int k = 0; k < 5; k++) an.functions.push_back({bounds[k], bounds[k + 1], true, ""});
+    const rc::Liveness live = rc::analyze_liveness(an, {}, {});
+    const uint64_t x8 = 1 << 8, x9 = 1 << 9;
+    auto is = [&](uint64_t f, uint64_t in, uint64_t out, uint64_t call, const char* what) {
+        const rc::Live& l = live.at(f);
+        check(l.in == in && l.out == out && l.call == call, std::string("live: ") + what + " " + list({l.in, l.out, l.call}));
+    };
+    is(0x00, x9, rc::NZCV | x9, 0, "compares returns its flags and lets x9 through");
+    is(0x08, x9, x8, 0, "reads9 takes x9 and returns x8");
+    is(0x10, 0, x8, 0, "nobody reads plain's flags; x8 may be where the indirect call puts its result");
+    is(0x1c, 0, 0, 0, "caller takes nothing, and nothing lives across its indirect call");
+    is(0x3c, x9, 0, 0, "passes hands x9 on");
+
+    auto line = [&](uint64_t f, const char* call) {
+        auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    c.x[8] = 1; c.x[9] = 2; nx::subs64(c, c.x[19], c.x[0]);",
+                                     "    " + std::string(call), "}"}, 0, nullptr, &live, f);
+        return r[r.size() - 2];
+    };
+    check(line(0x10, "t_00000000(c); return;") == "    { c.x[9] = x9; t_00000000(c); } return;",
+          "only x9 before a call: " + line(0x10, "t_00000000(c); return;"));
+    check(line(0x10, "nx::call(c, c.x[0]); return;").find("c.nf") == std::string::npos, "no flags before an indirect call");
+    check(line(0x10, "nx::call(c, c.x[0]); return;").find("c.x[8] = x8") != std::string::npos, "where a result goes");
+    check(line(0x10, "{ uint64_t t = c.x[8]; nx::call(c, t); }").find("c.x[8] = x8") == std::string::npos, "x8 is only the target");
+    check(line(0x10, "nx::svc(c, 1); return;").find("c.nf") != std::string::npos, "everything before a system call");
+    check(line(0x00, "return;") == "    { c.x[9] = x9; c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; return; }",
+          "the flags a caller reads before " + line(0x00, "return;"));
+}
+
+// Callee-saved registers stay in locals: the context gets one only for a callee that reads it, or a caller that finds it
+// changed
+void own_registers() {
+    static const uint32_t code[] = {
+        0xa9be4ff4,  // 0x00 keeps:   stp x20, x19, [sp, #-32]!
+        0x6d0123e9,  // 0x04          stp d9, d8, [sp, #16]
+        0xaa0003f3,  // 0x08          mov x19, x0
+        0x1e204008,  // 0x0c          fmov s8, s0
+        0x9400000c,  // 0x10          bl  reads19        needs keeps' x19
+        0xd63f0260,  // 0x14          blr x19            needs none
+        0x9400000c,  // 0x18          bl  sets20         changes keeps' x20
+        0xaa1403e0,  // 0x1c          mov x0, x20
+        0x1e204100,  // 0x20          fmov s0, s8
+        0x6d4123e9,  // 0x24          ldp d9, d8, [sp, #16]
+        0xa8c24ff4,  // 0x28          ldp x20, x19, [sp], #32
+        0xd65f03c0,  // 0x2c          ret
+        0xd503201f,  // 0x30          nop
+        0xd503201f,  // 0x34          nop
+        0xd503201f,  // 0x38          nop
+        0xd503201f,  // 0x3c          nop
+        0xf9400260,  // 0x40 reads19: ldr x0, [x19]      an outlined function
+        0xd65f03c0,  // 0x44          ret
+        0xaa0103f4,  // 0x48 sets20:  mov x20, x1        an outlined function
+        0xd65f03c0,  // 0x4c          ret
+        0xf81f0ff3,  // 0x50 passes:  str x19, [sp, #-16]!
+        0xaa0003f3,  // 0x54          mov x19, x0
+        0xf84107f3,  // 0x58          ldr x19, [sp], #16
+        0x17fffff9,  // 0x5c          b   reads19        with its caller's x19: the save was a read
+        0xaa0003f4,  // 0x60 changes: mov x20, x0        its caller finds x20 changed
+        0x17fffff7,  // 0x64          b   reads19
+    };
+    rc::Module m;
+    m.name = "t";
+    for (uint32_t w : code)
+        for (int k = 0; k < 4; k++) m.image.push_back(uint8_t(w >> (8 * k)));
+    m.text[1] = sizeof code;
+    rc::Analysis an;
+    an.module = &m;
+    static const uint64_t bounds[] = {0x00, 0x40, 0x48, 0x50, 0x60, 0x68};
+    for (int k = 0; k < 5; k++) an.functions.push_back({bounds[k], bounds[k + 1], true, ""});
+    rc::Saves saves;
+    const rc::Clobbers clob = rc::analyze_clobbers(an, &saves);
+    const rc::Liveness live = rc::analyze_liveness(an, clob, saves);
+    const uint64_t x19 = 1 << 19, x20 = 1 << 20;
+    check((live.at(0x00).in & rc::OWN) == 0, "keeps reads nothing of its caller's");
+    check((live.at(0x40).in & rc::OWN) == x19 && live.at(0x40).changed == 0, "reads19 takes x19");
+    check((live.at(0x48).in & rc::OWN) == 0 && live.at(0x48).changed == x20, "sets20 returns x20");
+    check((live.at(0x50).in & rc::OWN) == x19, "passes hands its caller's x19 on");
+
+    rc::Emitter e(an, "t");
+    e.clobbers = &clob, e.live = &live, e.saves = &saves;
+    for (const rc::Function& f : an.functions) e.index[f.start] = e.index.size();
+    std::map<uint64_t, std::string> out;
+    for (const rc::Function& f : an.functions) out[f.start] = e.function(f);
+    auto has = [&](uint64_t f, const char* what) { return out[f].find(what) != std::string::npos; };
+    auto stmt = [&](uint64_t f, const char* what) {  // the line with it
+        const size_t k = out[f].find(what);
+        const size_t b = out[f].rfind('\n', k) + 1;
+        return k == std::string::npos ? std::string() : out[f].substr(b, out[f].find('\n', k) - b);
+    };
+    check(has(0x00, "x19 = 0, x20 = 0") && has(0x00, "vr8{}"), "keeps does not load its caller's: " + stmt(0x00, "x19 ="));
+    check(has(0x00, "/* its caller's, in a local there */ // stp d9, d8"), "nor store them");
+    check(stmt(0x00, "t_00000040(c)").find("c.x[19] = x19;") != std::string::npos, "x19 for reads19");
+    check(stmt(0x00, "nx::call(c").find("c.x[19]") == std::string::npos, "nothing for an indirect call");
+    check(stmt(0x00, "t_00000048(c)").find("x20 = c.x[20];") != std::string::npos, "x20 from sets20");
+    check(stmt(0x00, "// ret").find("c.x[19]") == std::string::npos && stmt(0x00, "// ret").find("c.v[8]") == std::string::npos,
+          "nothing on return: " + stmt(0x00, "// ret"));
+    check(stmt(0x48, "// ret").find("c.x[20] = x20;") != std::string::npos, "sets20 writes x20 on return");
+    check(has(0x50, "x19 = c.x[19]") && stmt(0x50, "t_00000040(c)").find("c.x[19] = x19;") != std::string::npos,
+          "passes loads x19 and hands it on");
+    check(stmt(0x60, "t_00000040(c)").find("t_00000040(c); c.x[20] = x20;") != std::string::npos,
+          "changes writes x20 after its tail call: " + stmt(0x60, "t_00000040(c)"));
+}
+
 // The start of every function asks for a mod's hook, by its place in the module's table (runtime/src/detours.cpp;
 // tests/detours_test.cpp runs such functions)
 void mod_hooks() {
@@ -451,6 +580,8 @@ int main(int argc, char** argv) {
     fps_rules(argv[2]);
     state_anchors();
     clobbers();
+    liveness();
+    own_registers();
     mod_hooks();
     rc::Module m = overlapping_jump_table();
     rc::Analysis an;

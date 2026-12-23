@@ -2,6 +2,7 @@
 // registers live in the context (regcache.cpp moves them into locals), branches inside the function are gotos, jump
 // tables switches, calls direct when the target is known and through nx::call otherwise; an instruction the emitter
 // does not handle becomes an nx::unimpl trap and is counted.
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 
@@ -183,6 +184,17 @@ std::pair<std::string, std::string> Emitter::address(const Insn& i, const Op& me
     return {a, ""};
 }
 
+// A store of nothing but callee-saved registers' values from the entry, which nobody reads (liveness.h)
+bool Emitter::dead_save(const Function& f, const Insn& i) const {
+    if (!saves || !live || i.writeback || i.mnemonic[0] != 's') return false;
+    const auto it = saves->find(i.address);
+    const auto l = live->find(f.start);
+    if (it == saves->end() || l == live->end() || it->second & ~l->second.private_) return false;
+    size_t regs = 0;
+    for (const Op& o : i.operands) regs += o.type == ARM64_OP_REG;
+    return regs == size_t(std::popcount(it->second));
+}
+
 std::string Emitter::function(const Function& f) {
     labels.clear();
     called.clear();
@@ -207,6 +219,8 @@ std::string Emitter::function(const Function& f) {
                 stmt = rule_stmt(f, i);
             else if (rule_skip.count(a))
                 stmt = "/* in the division above */";
+            else if (dead_save(f, i))
+                stmt = "/* its caller's, in a local there */";
             else
                 stmt = insn(f, i);
             handled++;
@@ -262,7 +276,7 @@ std::string Emitter::function(const Function& f) {
     }
     out.push_back("}");
     rule_check_spans();
-    out = regcache_apply(std::move(out), 0, clobbers);
+    out = regcache_apply(std::move(out), 0, clobbers, live, f.start);
     if (!called.empty()) {
         std::vector<std::string> decls;
         for (uint64_t t : called) decls.push_back(fn(t) + "(nx::CPU&)");

@@ -111,8 +111,11 @@ RecompResult recompile(const RecompOptions& opt) {
         log("  " + std::to_string(hooks.size()) + " hooks and " + std::to_string(rules.size()) + " frame-rate rules from " +
             (opt.hooks.empty() ? std::string("the game's list") : opt.hooks));
     }
-    Clobbers clobbers = analyze_clobbers(an);
+    Saves saves;
+    Clobbers clobbers = analyze_clobbers(an, &saves);
     log("  " + std::to_string(clobbers.size()) + " functions may change callee-saved registers (" + fmt_s(since()) + "s)");
+    Liveness live = analyze_liveness(an, clobbers, saves);
+    log("  what calls and returns read is known (" + fmt_s(since()) + "s)");
     std::vector<Function> funcs = an.functions;
     if (!opt.only.empty()) {
         std::set<uint64_t> want(opt.only.begin(), opt.only.end());
@@ -181,6 +184,8 @@ RecompResult recompile(const RecompOptions& opt) {
             e.probe_fstores = opt.probe_fstores;
             e.rules = rules;
             e.clobbers = &clobbers;
+            e.live = &live;
+            e.saves = &saves;
             for (;;) {
                 if (opt.cancel && opt.cancel->load()) return;
                 size_t c = next++;

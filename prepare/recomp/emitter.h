@@ -17,6 +17,7 @@
 
 #include "analysis.h"
 #include "clobbers.h"
+#include "liveness.h"
 #include "insn.h"
 #include "pyfmt.h"
 
@@ -80,6 +81,8 @@ public:
     std::map<std::string, std::string> rule_reads;  // source register -> its wrap
     mutable std::vector<std::string> rule_uses;
     const Clobbers* clobbers = nullptr;  // analyze_clobbers(): what direct calls may change (null: not analyzed, anything)
+    const Liveness* live = nullptr;     // analyze_liveness(): what calls and returns read (null: not analyzed, all)
+    const Saves* saves = nullptr;       // analyze_clobbers()'s
     std::map<std::string, uint64_t> unhandled;
     uint64_t handled = 0;
     Disasm cs{true};
@@ -95,6 +98,7 @@ public:
     std::set<uint64_t> rule_skip;
 
     std::string function(const Function& f);
+    bool dead_save(const Function& f, const Insn& i) const;
 
     // ---- emit.py helpers ----
     Reg regop(const Insn& i, const Op& o) const {
