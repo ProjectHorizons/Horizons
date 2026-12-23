@@ -722,7 +722,7 @@ const std::vector<Target>& targets() {
         // iPhone: built as macOS, marked iOS after linking (mark_ios). NX_IOS: NX_BASE is the player's nx_guest_base
         // (nx/cpu.h). The app's signing puts it in the app's Frameworks (tools/ios/README.md). apple_a14: iPhone 12 on.
         {"ios-arm64", "aarch64-macos.11.0", "libacnh_game.dylib",
-         {"-mcpu=apple_a14", "-fPIC", "-fvisibility=hidden", "-DNX_IOS=1"},
+         {"-mcpu=apple_a14", "-Xclang", "-target-feature", "-Xclang", "-rcpc", "-fPIC", "-fvisibility=hidden", "-DNX_IOS=1"},
          {"-shared", "-nostdlib++", "-Wl,-undefined,dynamic_lookup", "-Wl,-install_name,@rpath/libacnh_game.dylib"},
          {}},
     };
