@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <vector>
@@ -156,21 +157,53 @@ void notify_all() {
     for (auto& t : woken) t->cv.notify_one();
 }
 
+// Watches for up to `ns`. False once `holds` ends.
+template <class F>
+static bool spin_while(F holds, uint64_t ns = 5'000) {
+    const uint64_t end = plat::monotonic_ns() + ns;
+    for (int k = 1; holds(); k++) {
+#if defined(__x86_64__) || defined(_M_X64)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
+#endif
+        if (k % 16 == 0 && plat::monotonic_ns() > end) return holds();
+    }
+    return false;
+}
+
 // Wait (with g_k held) until `self->wake` or timeout (ns, <0 = forever). Returns false on timeout.
-static bool block(std::unique_lock<std::recursive_mutex>& lk, KThread* self, int64_t timeout_ns) {
+// Mutex and address waits (`brief`) mostly end within 50 us: the actor threads' barriers and the locks they share. With
+// cores to spare they watch `wake` for 30 us before sleeping, which saves the waker the notify's syscall and this thread
+// about 9 us until it runs again. An update on the island at 120, by logical CPUs the game may use: 16: 5.36 -> 5.13 ms,
+// 6: 6.6 -> 6.35, 4: no change, 3: fewer frames (101 -> 80 a second). Not on phones: not measured there, and it costs
+// battery.
+static bool block(std::unique_lock<std::recursive_mutex>& lk, KThread* self, int64_t timeout_ns, bool brief) {
     if (t_wakes) t_wakes->flush();
+#if !defined(__ANDROID__) && !NX_IOS
+    static const bool cores_to_spare = std::thread::hardware_concurrency() >= 6;
+    if (brief && cores_to_spare) {
+        self->watching = true;
+        lk.unlock();
+        spin_while([&] { return !self->wake.load(std::memory_order_acquire); }, 30'000);
+        lk.lock();
+        self->watching = false;
+        if (self->wake) return true;
+    }
+#endif
     if (timeout_ns < 0) {
-        self->cv.wait(lk, [&] { return self->wake; });
+        self->cv.wait(lk, [&] { return self->wake.load(); });
         return true;
     }
     auto until = std::chrono::steady_clock::now() + std::chrono::nanoseconds(timeout_ns);
-    return self->cv.wait_until(lk, until, [&] { return self->wake; });
+    return self->cv.wait_until(lk, until, [&] { return self->wake.load(); });
 }
 
 // Wake a blocked thread (with g_k held).
 static void wake(KThread* t) {
     t->wake = true;
     t->wait_result = 0;
+    if (t->watching) return;
     if (DeferredWakes* d = t_wakes; d && deferred_wakes_on())
         if (auto sp = t->self.lock()) {
             d->threads.push_back(std::move(sp));
@@ -211,6 +244,11 @@ static void unlock_mutex(uint64_t addr) {
 // ---- svc implementations --------------------------------------------------------------------------------------
 
 static uint32_t svc_arbitrate_lock(uint32_t owner, uint64_t addr, uint32_t tag) {
+    // Most of the game's mutexes are held for well under a microsecond (the ground queries' one is taken by the three
+    // actor threads at once). Slept on at once, the unlock hands the mutex to the sleeper: it stays taken for a whole
+    // wake-up, and whoever comes meanwhile sleeps too.
+    // Measured on the island at 120 (three runs each): an update 7.1 -> 6.8 ms.
+    if (!spin_while([&] { return load32(addr) == (owner | kHandleWaitMask); })) return 0;
     std::unique_lock lk(g_k);
     KThread* self = t_self;
     if (load32(addr) != (owner | kHandleWaitMask)) return 0;
@@ -218,7 +256,7 @@ static uint32_t svc_arbitrate_lock(uint32_t owner, uint64_t addr, uint32_t tag) 
     self->wait_mutex = addr;
     self->wait_tag = tag;
     g_mutex_waiters.push_back(self);
-    block(lk, self, -1);
+    block(lk, self, -1, true);
     return self->wait_result;
 }
 
@@ -244,7 +282,7 @@ static uint32_t svc_wait_process_wide_key(uint64_t mutex, uint64_t key, uint32_t
     g_cv_waiters.push_back(self);
     store32(key, 1);
     unlock_mutex(mutex);
-    if (block(lk, self, timeout)) return self->wait_result;
+    if (block(lk, self, timeout, false)) return self->wait_result;
     // Timed out (not handed the mutex): leave the condvar, or the mutex queue a signal moved us to, and return
     // without the mutex. Like Horizon: the SDK re-locks it itself (TimedWait -> InternalCriticalSection::Enter);
     // returning with it held made that Enter wait on ourselves forever.
@@ -300,20 +338,10 @@ static uint64_t trace_addr() {
 // as Horizon's does for a word that no longer matches, and the caller tries again. Measured on the island at 120
 // (two runs each): an update 6.2 -> 5.9 ms, with less CPU time; 2 us and 20 us did less.
 static bool spin_while_holds(uint64_t addr, uint32_t type, int32_t value) {
-    auto holds = [&] {
+    return spin_while([&] {
         const int32_t v = int32_t(load32(addr));
         return type == 2 ? v == value : v < value;
-    };
-    const uint64_t end = plat::monotonic_ns() + 5'000;
-    for (int k = 1; holds(); k++) {
-#if defined(__x86_64__) || defined(_M_X64)
-        __builtin_ia32_pause();
-#elif defined(__aarch64__)
-        asm volatile("yield" ::: "memory");
-#endif
-        if (k % 16 == 0 && plat::monotonic_ns() > end) return holds();
-    }
-    return false;
+    });
 }
 
 static uint32_t svc_wait_for_address(uint64_t addr, uint32_t type, int32_t value, int64_t timeout) {
@@ -343,7 +371,7 @@ static uint32_t svc_wait_for_address(uint64_t addr, uint32_t type, int32_t value
     self->wait_addr = addr;
     self->wait_result = 0;
     g_addr_waiters.push_back(self);
-    if (!block(lk, self, timeout)) {
+    if (!block(lk, self, timeout, true)) {
         remove(g_addr_waiters, self);
         return 0xEA01;
     }
@@ -585,7 +613,12 @@ static void svc_impl(CPU& c, uint32_t imm, uint64_t pc) {
         case 0x0B: {  // SleepThread(ns)
             int64_t ns = int64_t(c.x[0]);
             if (ns > 0) {
-                plat::sleep_ns(ns);
+                // The game's polling threads (rumble every 5 ms, network, saving; ~350 sleeps/s): being up to 0.5 ms
+                // late does not matter to them, and sleep_ns would spin through it on Windows
+                if (ns >= 1'000'000)
+                    plat::sleep_coarse_ns(ns);
+                else
+                    plat::sleep_ns(ns);
                 return;
             }
             // Yield (0, -1, -2). On the Switch a thread yielding in a loop only takes time nobody else wants; here

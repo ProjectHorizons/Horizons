@@ -60,8 +60,8 @@ std::vector<Cmd> take_cmds() {
     return cmds;
 }
 
+// No lock: like NVN's, a command buffer is recorded by one thread at a time.
 struct CommandBuffer : Object {
-    plat::FastMutex lock;
     std::shared_ptr<CmdList> recording = std::make_shared<CmdList>();
     // The memory the game hands over (AddCommandMemory / AddControlMemory) and what recording "uses" of it. Engines
     // look at the used amounts right after EndRecording (a list that used nothing is dropped, never submitted) and
@@ -198,7 +198,6 @@ void CommandBufferFinalize(CPU& c) { destroy(c.x[0]); }
 
 void CommandBufferBeginRecording(CPU& c) {
     if (auto* cb = recording_cb(c.x[0])) {
-        std::lock_guard lk(cb->lock);
         cb->recording = std::make_shared<CmdList>();
         cb->recording->cmds = take_cmds();
         cb->recording->cmds.reserve(cb->last_cmds);
@@ -209,7 +208,6 @@ void CommandBufferBeginRecording(CPU& c) {
 
 void AddCommandMemory(CPU& c) {  // (cmd, const NVNmemoryPool*, ptrdiff_t offset, size_t size)
     if (auto* cb = recording_cb(c.x[0])) {
-        std::lock_guard lk(cb->lock);
         cb->command_size = c.x[3];
         cb->command_base = 0;
         cb->command_memory = command_memory_address(c.x[1], c.x[2]);
@@ -219,7 +217,6 @@ void AddCommandMemory(CPU& c) {  // (cmd, const NVNmemoryPool*, ptrdiff_t offset
 
 void AddControlMemory(CPU& c) {  // (cmd, void* memory, size_t size)
     if (auto* cb = recording_cb(c.x[0])) {
-        std::lock_guard lk(cb->lock);
         cb->control_size = c.x[2];
         cb->control_base = 0;
     }
@@ -232,7 +229,6 @@ void memory_query(CPU& c) {
         c.x[0] = 0;
         return;
     }
-    std::lock_guard lk(cb->lock);
     uint64_t size = Command ? cb->command_size : cb->control_size;
     uint64_t u = used(size, Command ? cb->command_base : cb->control_base, cb->recording->cmds.size(),
                       Command ? kCommandBytes : kControlBytes);
@@ -256,7 +252,6 @@ void CommandBufferEndRecording(CPU& c) {  // NVNcommandHandle
     uint64_t start = 0, end = 0, pool = 0;
     const uint64_t cb_guest = c.x[0];
     if (auto* cb = recording_cb(c.x[0])) {
-        std::lock_guard lk(cb->lock);
         size_t n = cb->recording->cmds.size() + 1;  // + the end of the list, so even an empty one used something
         cb->last_cmds = n - 1;
         cb->last_blob_bytes = cb->recording->blobs.bytes.size(), cb->last_blobs = cb->recording->blobs.size();
@@ -481,7 +476,6 @@ void record(uint64_t guest, Cmd cmd, const void* blob, size_t size) {
         g_no_cb++;
         return;
     }
-    std::lock_guard lk(cb->lock);
     if (blob) cmd.blob = cb->recording->blobs.add(blob, size);
     CmdList& l = *cb->recording;
     // count_dispatches' scan (nvn_frames.cpp) kept up here, one compare per command on the recording thread: the
