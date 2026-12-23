@@ -723,4 +723,13 @@ struct FtrEditCursorSound {
 static_assert(sizeof(CursorFocusSound) == 0x68 && offsetof(CursorFocusSound, restart) == 0x5e);
 static_assert(offsetof(FtrEditCursorSound, focus_count) == 0x3a8 && offsetof(FtrEditCursorSound, focus) == 0x3b0);
 
+// An actor's look: its model. Each update its pose is worked out (main+63c0b0: matrices, bones, cloth), then it is culled
+// (main+63caf0), which keeps here in which of three views it is seen.
+struct ActorLook {
+    static constexpr uint32_t kSeen = 0x200 | 0x400 | 0x800;
+    uint8_t _unk_0[0x11a0];
+    uint32_t flags;
+};
+static_assert(offsetof(ActorLook, flags) == 0x11a0);
+
 }  // namespace acnh

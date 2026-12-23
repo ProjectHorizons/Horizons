@@ -60,6 +60,8 @@ public:
             const bool trial = raised_ && now - raised_ < kTrial;
             if (++bad_ < kBad && !trial) return most_;
             bad_ = 0, most_--;
+            // an update alone (or the replay) takes longer than a frame of the next one down: no use in trying it
+            while (most_ > 1 && work * 30 * (most_ - 1) >= kSecond) most_--;
             wait_ = trial ? std::min(wait_ * 2, kLastWait) : kFirstWait;
             up_at_ = now + wait_;
             return most_;

@@ -506,6 +506,11 @@ void rate_held() {
         auto [fps, speed] = m.run(4, 3.5, 6, 60);
         EXPECT(m.k == 3 && fps > 89 && speed > 0.98);
     }
+    {  // 17 ms an update: from 120 to 60 at once, with no 3 s at 90 on the way
+        Machine m;
+        m.run(4, 0, 17, 5);
+        EXPECT(m.k == 2 && m.changes == 2);
+    }
     {  // too slow for 60: the console's rate
         Machine m;
         auto [fps, speed] = m.run(2, 20, 16, 60);

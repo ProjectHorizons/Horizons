@@ -240,6 +240,34 @@ bool layer_draw(CPU& c) {  // its first instruction: x0 = the display, x1 = the 
     return false;
 }
 
+// The ambient occlusion seen from above (WorldAo, main+1571c10) drawn once per 1/30 s and while a scene is made. Decided
+// per drawn frame, not per update: only the last update's recording is submitted.
+std::atomic<bool> g_world_ao{true};
+void world_ao_frame(uint32_t n, uint32_t k) {
+    static uint32_t since = 0;
+    static uint64_t scene = 0;
+    const uint64_t s = g_scene.load(std::memory_order_relaxed);
+    since += n;
+    const bool draw = since >= k || s != scene;
+    if (draw) since = 0, scene = s;
+    g_world_ao.store(draw, std::memory_order_relaxed);
+}
+bool world_ao(CPU&) { return g_world_ao.load(std::memory_order_relaxed); }
+
+// The pose of a look no view shows, once per 1/30 s: only one that had its pose within the last 1/30 s waits, so a new
+// one is never drawn without.
+bool look_pose(CPU& c) {
+    static std::atomic<uint64_t> posed[2048];  // by the look's address: the address and the update of its last pose
+    const uint64_t look = c.x[0], tick = fps::tick();
+    auto& last = posed[(look >> 4) * 0x9E3779B97F4A7C15ull >> 53];
+    if (!fps::first_tick() && !(as<acnh::ActorLook>(look)->flags & acnh::ActorLook::kSeen)) {
+        const uint64_t was = last.load(std::memory_order_relaxed);
+        if (was >> 24 == (look & 0xFF'FFFF'FFFF) && (tick - was & 0xFF'FFFF) < uint64_t(fps::k())) return false;
+    }
+    last.store(look << 24 | (tick & 0xFF'FFFF), std::memory_order_relaxed);
+    return true;
+}
+
 // sead::GameFramework::procFrame_ calling procCalc_ (blr x8, x0 = the framework): the controller update and the whole
 // calc tree, once per drawn frame. Here: as many times as real time owes at the rate (none: the frame is drawn
 // again), each with its update number set first, so the gates below decide on the main thread before any job runs;
@@ -269,12 +297,14 @@ void updates(CPU& c) {
         plat::sleep_ns(int64_t(due - now));
     }
     if (asked == 1) {  // the console's: one update per frame, paced by the game's own present interval
+        g_world_ao.store(true, std::memory_order_relaxed);
         s.tick = next++;
         g_last_k.store(std::exchange(ran_k, k), std::memory_order_relaxed);
         return;
     }
     const int n = k == 1 ? 1 : clock.frame(now, period);  // at 1 too, timed: update_ns says when to go up again
     const uint64_t fw = c.x[0], calc = c.x[8];
+    if (n > 0) world_ao_frame(uint32_t(n), k);
     int ran = 0;
     while (ran < n) {
         s.tick = next++;
@@ -828,6 +858,9 @@ NX_HOOK(0x7346dc, hold_count);
 NX_HOOK(0x238ccbc, fence_height);
 NX_HOOK(0x238cc74, fence_plan);
 NX_GATE(0x330da70, on_first_tick);  // the credits
+NX_GATE(0x1571c10, world_ao);
+NX_GATE(0x15738a4, world_ao);
+NX_GATE(0x63c0b0, look_pose);
 NX_HOOK(0x1642978, catch_flight);
 NX_HOOK(0x23ea7c4, pipe_plan);
 NX_HOOK(0x23ef0e8, pipe_plan);

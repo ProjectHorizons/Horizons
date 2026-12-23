@@ -1050,6 +1050,10 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 2f39610 tick 1               # add w8, w8, #1: the design list's thumbnails fading in
 1afa0d8 frames 59            # mov w10, #0x3b: the text's longest wait for the voice
 330da70  # FesStaffCreditSeq / WherearenFesEmotionalLightSeq: the credits' song-led scroll
+# - work the console does 30 times a second
+1571c10  # WorldAo draw
+15738a4  # WorldAo's centre
+63c0b0  # an actor look's pose, model matrices and cloth
 # - event scripts (talks, demos, phone calls, ceremonies): their nodes' waits, one count per update
 bffca0 frames                # ldr w8, [x0, #0xd8]: EventFlowActionWaitFrame's length
 c4be28 frames                # ldr w8, [x0, #0xd8]: same, another class's
