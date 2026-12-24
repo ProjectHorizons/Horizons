@@ -524,13 +524,27 @@ endfunction()
 # What the player and libacnh_game must agree on (the CPU context, the module tables, the runtime's calls): a game
 # library built from other headers is refused at start, asking for the game folder to be prepared again. Computed
 # before the game's targets and the preparation (prepare/prepare.cmake), which compiles the game folder's libraries
-# with it. The lines from "// ios-only {" to "// ios-only }" (code under NX_IOS alone) are part of iOS's ABI only
-# (NX_GAME_ABI_IOS): changing them does not ask the other platforms' players to prepare their game folders again.
+# with it. All that library includes of the runtime's is here (prepare.cmake gives it no other header), and comments do
+# not count (nx_abi_text_code). The lines from "// ios-only {" to "// ios-only }" (code under NX_IOS alone) are part of
+# iOS's ABI only (NX_GAME_ABI_IOS): changing them does not ask the other platforms' players to prepare their game
+# folders again.
+include(runtime/abi_text.cmake)
 set(NX_ABI_TEXT "")
-foreach(h cpu.h module.h runtime.h fps.h)
-    file(READ "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}" t)
+set(NX_ABI_TEXT_IOS "")
+foreach(h include/nx/cpu.h include/nx/module.h include/nx/fps.h src/game_abi.cpp)
+    file(READ "${CMAKE_SOURCE_DIR}/runtime/${h}" t)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/${h}")
+    nx_abi_text_code("//" "${t}" ios)
+    string(APPEND NX_ABI_TEXT_IOS "${ios}")
+    nx_abi_text_without_ios("${t}" t)
+    nx_abi_text_code("//" "${t}" t)
     string(APPEND NX_ABI_TEXT "${t}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}")
+    if(NX_IOS_BUILD)
+        set(t "${ios}")
+    endif()
+    # The headers the generated code is compiled with here (game_<module>), rewritten only when their code changes
+    file(WRITE "${CMAKE_BINARY_DIR}/game_abi/${h}.tmp" "${t}")
+    configure_file("${CMAKE_BINARY_DIR}/game_abi/${h}.tmp" "${CMAKE_BINARY_DIR}/game_abi/${h}" COPYONLY)
 endforeach()
 # The hooks and frame-rate rules compiled into the game's code: a library built from another list would hook or scale
 # what this player does not expect (a value moved between a rule and a hook gets scaled twice or not at all)
@@ -538,13 +552,13 @@ file(GLOB _hook_lists "${NX_GAME_DIR}/hooks*.txt")
 list(SORT _hook_lists)
 foreach(h ${_hook_lists})
     file(READ "${h}" t)
+    nx_abi_text_code("#" "${t}" t)
     string(APPEND NX_ABI_TEXT "${t}")
+    string(APPEND NX_ABI_TEXT_IOS "${t}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${h}")
 endforeach()
-string(SHA1 NX_GAME_ABI_IOS "${NX_ABI_TEXT}")
+string(SHA1 NX_GAME_ABI_IOS "${NX_ABI_TEXT_IOS}")
 string(SUBSTRING "${NX_GAME_ABI_IOS}" 0 12 NX_GAME_ABI_IOS)
-include(runtime/abi_text.cmake)
-nx_abi_text_without_ios("${NX_ABI_TEXT}" NX_ABI_TEXT)
 string(SHA1 NX_GAME_ABI "${NX_ABI_TEXT}")
 string(SUBSTRING "${NX_GAME_ABI}" 0 12 NX_GAME_ABI)
 if(NX_IOS_BUILD)
@@ -595,7 +609,7 @@ foreach(mod ${NX_MODULES})
     list(APPEND NX_GAME_LIBS game_${mod})
     file(GLOB src CONFIGURE_DEPENDS "${NX_GEN_DIR}/${mod}/*.cpp")
     add_library(game_${mod} STATIC ${src})
-    target_include_directories(game_${mod} PRIVATE runtime/include "${NX_GEN_DIR}/${mod}")
+    target_include_directories(game_${mod} PRIVATE "${CMAKE_BINARY_DIR}/game_abi/include" "${NX_GEN_DIR}/${mod}")
     nx_use_soft_fma(game_${mod})
     # Every generated file starts with #include "funcs.h" (the module's load address + nx/cpu.h): parsed once into a
     # precompiled header instead of once per file (~1000 files). The code it compiles is the same.

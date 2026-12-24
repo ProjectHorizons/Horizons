@@ -19,7 +19,6 @@ extern bool g_trace;  // verbose tracing (NX_TRACE=1)
 // ---- address space --------------------------------------------------------------------------------------------
 // Guest pointers are host pointers. Everything the guest can see lives in these reserved ranges.
 
-// ios-only { iOS's alone: not part of the other platforms' game library ABI (NX_GAME_ABI, CMakeLists.txt)
 #if NX_IOS
 // iOS: one block at an address the system picks (guest_reserve, memory.cpp, before the game library is loaded),
 // regions in the same order as elsewhere: modules | heap | alias | stack | kernel | thunks. An app signed with a free
@@ -46,7 +45,6 @@ constexpr uint64_t kThunkSize = 0x100000ull;
 // Places the block (once; later calls return at once). False if no layout fits: memory_init then stops with the reason.
 bool guest_reserve();
 #else
-// ios-only }
 // macOS: the same layout as Linux, moved up by kGuestShift (see NX_BASE in nx/cpu.h): the guest's 39-bit address
 // space is 0xC0_0800_0000..0x140_0000_0000 there. svcGetInfo hands every region to the guest, nothing assumes 0.
 #if defined(__APPLE__)
@@ -76,9 +74,7 @@ constexpr uint64_t kStackBase = kGuestShift + 0x6800000000ull;
 // Kept below 0x70_0000_0000: Android (39-bit address space) maps the process's own libraries and heap up there.
 constexpr uint64_t kKernelBase = kGuestShift + 0x6A00000000ull;
 constexpr uint64_t kThunkBase = kGuestShift + 0x6F00000000ull;
-// ios-only { iOS's alone: not part of the other platforms' game library ABI (NX_GAME_ABI, CMakeLists.txt)
 #endif  // NX_IOS
-// ios-only }
 // kKernelBase: TLS pages, main thread stack (memory we hand out). kThunkBase: HLE function addresses (never mapped).
 
 void memory_init();
