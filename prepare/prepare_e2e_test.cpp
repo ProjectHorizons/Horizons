@@ -1265,12 +1265,12 @@ EXPORT uint64_t test_jump(uint64_t buf) {
     for (;;) {
         st = prep::status();
         if (st.finished) break;
-        if (!cancelled && st.stage == prep::Stage::Compile) {
+        if (!cancelled && st.stage == prep::Stage::Compile && st.fraction > 0.05) {  // an object or two kept
 #ifdef __linux__
             procs_with(s(outc), &compilers);
             if (compilers >= 2) prep::cancel(), cancelled = true;  // objects being compiled, side by side
 #else
-            if (st.fraction > 0.05) prep::cancel(), cancelled = true;
+            prep::cancel(), cancelled = true;
 #endif
         }
         if (!cancelled && std::chrono::steady_clock::now() - t0 > std::chrono::seconds(300)) prep::cancel();

@@ -24,10 +24,11 @@ constexpr uint64_t kKeepFree = 1ull << 30;
 fs::path u8p(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
 
 bool read_file(const std::string& p, std::string& out) {
-    std::ifstream f(u8p(p), std::ios::binary | std::ios::ate);
-    if (!f) return false;
-    out.resize(size_t(f.tellg()));
-    f.seekg(0);
+    std::error_code ec;
+    const uint64_t size = fs::file_size(u8p(p), ec);  // fails for a folder, which Linux opens as a file
+    std::ifstream f(u8p(p), std::ios::binary);
+    if (ec || !f) return false;
+    out.resize(size_t(size));
     f.read(out.data(), std::streamsize(out.size()));
     return size_t(f.gcount()) == out.size();
 }
