@@ -597,8 +597,8 @@ namespace SpirvHarness.Extract
             {
                 string codeFile = $"code_{s.Hash}.bin";
                 string ctrlFile = $"ctrl_{Sha1.Hex16(s.Ctrl)}.bin";
-                if (written.Add(codeFile)) File.WriteAllBytes(Path.Combine(outdir, codeFile), s.Code.ToArray());
-                if (written.Add(ctrlFile)) File.WriteAllBytes(Path.Combine(outdir, ctrlFile), s.Ctrl.ToArray());
+                if (written.Add(codeFile)) Extractor.WriteBlock(outdir, codeFile, s.Code.ToArray());
+                if (written.Add(ctrlFile)) Extractor.WriteBlock(outdir, ctrlFile, s.Ctrl.ToArray());
                 m.Append(ManifestLine(s.Id, s, ctrlFile));
             }
             File.WriteAllText(Path.Combine(outdir, "manifest.tsv"), m.ToString(), new UTF8Encoding(false));

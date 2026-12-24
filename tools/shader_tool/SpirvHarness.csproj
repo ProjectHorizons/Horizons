@@ -14,6 +14,9 @@
     <!-- Background GC slows the parallel translation: 39 s -> 25 s for 3.0.3's 9452 blocks on 16 threads, peak
          memory 1.3 GB -> 0.8 GB for the whole prepare run. -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <!-- One heap for every thread kept 16 of them to 2.9 cores: 24 s -> 13 s, at the same peak (0.7 GB). Not on
+         Android, where its memory was not measured. -->
+    <ServerGarbageCollection Condition="!$(RuntimeIdentifier.StartsWith('linux-bionic'))">true</ServerGarbageCollection>
     <RyuDlls>$(MSBuildThisFileDirectory)../../third_party/ryubing/</RyuDlls>
   </PropertyGroup>
 

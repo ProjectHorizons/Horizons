@@ -9,7 +9,7 @@
 //   spirv_harness --extract <romfs dir> <main.bin> --out <shaders_extracted dir> [--jobs N] [--full] [--all-models]
 //       (extract/): extracts the game's shader blocks itself
 //   spirv_harness --prepare <romfs dir> <main.bin> --out <shaders_extracted dir> --spirv <dir> [--jobs N] [--full] [--all-models] [--batch options]
-//       --extract, then --batch on what it extracted
+//       --extract, then --batch on what it extracted; the blocks stay in memory (--extract writes them as files)
 //
 // Everything this program learns about the block comes from the control section:
 // +0x708 program start (0x30 graphics, 0x100 compute), +0x6fc/+0x700 constant data size/offset. The stage comes
@@ -46,7 +46,7 @@ namespace SpirvHarness
     {
         const uint ComputeMagic = 0x12345679;
         const uint GraphicsMagic = 0x12345678;
-        static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
+        static readonly TimeSpan Timeout = TimeSpan.FromMinutes(10);  // of a PC that may be busy: a block takes 0.4 s at most
         static bool NoRetry;   // --no-retry: report attempt 1 only (the translator as Ryujinx runs it)
         static bool Debug;     // --debug-mode: DebugMode from attempt 1 (also reports undecodable opcodes)
 
@@ -78,6 +78,7 @@ namespace SpirvHarness
             int jobsN = int.Parse(Opt(args, "--jobs", Math.Max(1, Environment.ProcessorCount / 2).ToString()));
             string spirv = args[0] == "--prepare" ? Opt(args, "--spirv", null) ?? throw new ArgumentException("--spirv is required") : null;
             Stopwatch sw = Stopwatch.StartNew();
+            if (spirv != null) Extract.Extractor.Blocks = new();
             int rc = Extract.Extractor.Run(args[1], args[2], outDir, jobsN, args.Contains("--full"), args.Contains("--all-models"));
             Console.Error.WriteLine($"extraction: {sw.Elapsed.TotalSeconds:F1} s");
             if (rc != 0 || args[0] == "--extract") return rc;
@@ -251,7 +252,7 @@ namespace SpirvHarness
                 // A translator bug could loop forever; run on a task so a stuck block is reported, not waited on.
                 Task<(Result, byte[])> t = Task.Run(() =>
                 {
-                    Result x = Translate(File.ReadAllBytes(job.CodePath), File.ReadAllBytes(job.CtrlPath), out byte[] s);
+                    Result x = Translate(Extract.Extractor.ReadBlock(job.CodePath), Extract.Extractor.ReadBlock(job.CtrlPath), out byte[] s);
                     return (x, s);
                 });
                 if (t.Wait(Timeout)) (r, spv) = t.Result;
@@ -279,7 +280,10 @@ namespace SpirvHarness
             string summary = Summarize(all, total.Elapsed, validate ? targetEnv : null);
             File.WriteAllText(Path.Combine(outDir, "summary.txt"), summary);
             Console.Write(summary);
-            return 0;
+            // For want of time or memory, not for the shader: done again, as a pack without them would be kept for good
+            int lost = all.Count(r => r.Status == "timeout" || r.Error.StartsWith(nameof(OutOfMemoryException)));
+            if (lost > 0) Console.WriteLine($"{lost} shaders not converted: this PC was too busy or out of memory. Close other programs and try again");
+            return lost > 0 ? 1 : 0;
         }
 
         // spirv-val prints "error: line N: <message>" then the offending instruction; keep the first line.
