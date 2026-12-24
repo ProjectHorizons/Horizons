@@ -29,6 +29,7 @@ struct Live {
 };
 using Liveness = std::unordered_map<uint64_t, Live>;  // by function start: every function
 
-Liveness analyze_liveness(const Analysis& an, const Clobbers& clobbers, const Saves& saves);
+// jobs: its threads (0: one per processor), same result with any
+Liveness analyze_liveness(const Analysis& an, const Clobbers& clobbers, const Saves& saves, unsigned jobs = 0);
 
 }  // namespace rc

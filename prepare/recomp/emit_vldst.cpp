@@ -61,7 +61,7 @@ std::string Emitter::vldst(const Insn& i, const Ops& ops, int nstruct, bool stor
     } else if (replicate) {
         for (size_t k = 0; k < rs.size(); k++)
             parts.push_back(cat("{ uint", Bt, "_t e_ = nx::ld<uint", Bt, "_t>(a + ", dec(int64_t(k * esz)),
-                                "); nx::V128 r_ = nx::vzero(); ", "for (int j = 0; j < ", dec(lanes),
+                                "); nx::V128 r_{}; ", "for (int j = 0; j < ", dec(lanes),
                                 "; j++) r_.u", Bt, "[j] = e_; c.v[", dec(rs[k].n), "] = r_; }"));
     } else if (nstruct == 1) {
         int size = bits * lanes / 8;
@@ -70,7 +70,7 @@ std::string Emitter::vldst(const Insn& i, const Ops& ops, int nstruct, bool stor
                 parts.push_back(cat("std::memcpy(reinterpret_cast<void*>(a + ", dec(int64_t(k * size)), "), &c.v[",
                                     dec(rs[k].n), "], ", dec(size), ");"));
             else
-                parts.push_back(cat("{ nx::V128 r_ = nx::vzero(); std::memcpy(&r_, reinterpret_cast<const void*>(a + ",
+                parts.push_back(cat("{ nx::V128 r_{}; std::memcpy(&r_, reinterpret_cast<const void*>(a + ",
                                     dec(int64_t(k * size)), "), ", dec(size), "); c.v[", dec(rs[k].n), "] = r_; }"));
         }
     } else {

@@ -15,20 +15,20 @@ namespace rc {
 RC_DEF(i_mov) {
     Reg d = regop(i, ops.at(0));
     if (!d.gp() || (ops.at(1).type == ARM64_OP_REG && !regop(i, ops[1]).gp())) return v_mov(f, i, ops);
-    if (ops[1].type == ARM64_OP_IMM) return d.w(hxu(uint64_t(ops[1].imm) & mask_bits(d.bits())) + "ull");
-    return d.w(regop(i, ops[1]).r());
+    if (ops[1].type == ARM64_OP_IMM) return d.w(hxu(uint64_t(ops[1].imm) & mask_bits(d.bits())), true);
+    return d.w(regop(i, ops[1]).r(), true);
 }
 
 RC_DEF(i_movz) {
     Reg d = regop(i, ops.at(0));
     uint64_t v = shl64(uint64_t(ops.at(1).imm), ops[1].shift.type ? ops[1].shift.value : 0);
-    return d.w(hxu(v & mask_bits(d.bits())) + "ull");
+    return d.w(hxu(v & mask_bits(d.bits())), true);
 }
 
 RC_DEF(i_movn) {
     Reg d = regop(i, ops.at(0));
     uint64_t v = ~shl64(uint64_t(ops.at(1).imm), ops[1].shift.type ? ops[1].shift.value : 0);
-    return d.w(hxu(v & mask_bits(d.bits())) + "ull");
+    return d.w(hxu(v & mask_bits(d.bits())), true);
 }
 
 RC_DEF(i_movk) {
@@ -36,8 +36,8 @@ RC_DEF(i_movk) {
     int64_t sh = ops.at(1).shift.type ? ops[1].shift.value : 0;
     uint64_t mask = shl64(0xFFFF, sh) & mask_bits(d.bits());
     // (imm & 0xFFFF) << sh is not masked in Python: sh <= 48, so it fits
-    return d.w(cat("(", d.r(), " & ", hxu(~mask & mask_bits(d.bits())), "ull) | ",
-                   hxu(shl64(uint64_t(ops[1].imm) & 0xFFFF, sh)), "ull"));
+    return d.w(cat("(", d.r(), " & ", hxu(~mask & mask_bits(d.bits())), ") | ",
+                   hxu(shl64(uint64_t(ops[1].imm) & 0xFFFF, sh))), true);
 }
 
 RC_DEF(i_adrp) { return regop(i, ops.at(0)).w(cat(B, " + ", hx(ops.at(1).imm), "ull")); }
@@ -48,12 +48,8 @@ std::string Emitter::arith(const Insn& i, const Ops& ops, const std::string& op,
     Reg n = regop(i, ops.at(1));
     std::string a = n.r();
     std::string b = shifted(i, ops.at(2), bits);
-    if (setflags) {
-        std::string fn = op == "+" ? "adds" : "subs";
-        return d.w(op == "-" ? cat("nx::", fn, dec(bits), "(c, ", a, ", ", b, ")")
-                             : cat("nx::adds", dec(bits), "(c, ", a, ", ", b, ", 0)"));
-    }
-    return d.w(cat(u(bits), "(", a, ") ", op, " ", b));
+    if (setflags) return with_flags(d, op == "+" ? "adds" : "subs", a, op, b);
+    return d.w(cat(a, " ", op, " ", b), true);
 }
 
 RC_DEF(i_add) {
@@ -88,19 +84,19 @@ RC_DEF(i_neg) {
     Reg d = regop(i, ops.at(0));
     if (!d.gp()) return v_un(i, ops, "-a", VOpt{.signed_ = true});
     int bits = d.bits();
-    return d.w(cat(u(bits), "(0) - ", shifted(i, ops.at(1), bits)));
+    return d.w("0 - " + shifted(i, ops.at(1), bits));
 }
 
 RC_DEF(i_negs) {
     Reg d = regop(i, ops.at(0));
-    return d.w(cat("nx::subs", dec(d.bits()), "(c, 0, ", shifted(i, ops.at(1), d.bits()), ")"));
+    return with_flags(d, "subs", d.bits() == 64 ? "0ull" : "0u", "-", shifted(i, ops.at(1), d.bits()));
 }
 
 RC_DEF(i_adc) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat(u(d.bits()), "(", n, " + ", m, " + c.cf)"));
+    return d.w(cat(n, " + ", m, " + c.cf"), true);
 }
 
 RC_DEF(i_adcs) {
@@ -114,7 +110,7 @@ RC_DEF(i_sbc) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat(u(d.bits()), "(", n, " + ", u(d.bits()), "(~", m, ") + c.cf)"));
+    return d.w(cat(n, " + ~", m, " + c.cf"), true);
 }
 
 RC_DEF(i_sbcs) {
@@ -130,10 +126,10 @@ std::string Emitter::logic(const Insn& i, const Ops& ops, const std::string& exp
     int bits = d.bits();
     std::string a = regop(i, ops.at(1)).r();
     std::string b = shifted(i, ops.at(2), bits);
-    if (invert) b = cat(u(bits), "(~", b, ")");
-    std::string v = cat(u(bits), "(", pyformat(expr, {{"a", a}, {"b", b}}), ")");
-    if (setflags) return cat("{ ", u(bits), " r = ", v, "; nx::logic", dec(bits), "(c, r); ", d.w("r"), " }");
-    return d.w(v);
+    if (invert) b = ops.at(2).type == ARM64_OP_IMM ? cat("~", u(bits), "(", b, ")") : "~" + b;
+    std::string v = pyformat(expr, {{"a", a}, {"b", b}});
+    if (setflags) return cat(d.zr() ? "" : d.w(v, true) + " ", "nx::logic", dec(bits), "(c, ", d.zr() ? v : d.r(), ");");
+    return d.w(v, true);
 }
 
 RC_DEF(i_and) {
@@ -177,13 +173,13 @@ RC_DEF(i_tst) {
     Reg n = regop(i, ops.at(0));
     int bits = n.bits();
     std::string b = shifted(i, ops.at(1), bits);
-    return cat("nx::logic", dec(bits), "(c, ", u(bits), "(", n.r(), " & ", b, "));");
+    return cat("nx::logic", dec(bits), "(c, ", n.r(), " & ", b, ");");
 }
 
 RC_DEF(i_mvn) {
     Reg d = regop(i, ops.at(0));
     if (!d.gp()) return v_un(i, ops, "~a", VOpt{.lanes = "bytes"});
-    return d.w(cat(u(d.bits()), "(~", shifted(i, ops.at(1), d.bits()), ")"));
+    return d.w("~" + shifted(i, ops.at(1), d.bits()));
 }
 
 std::string Emitter::shift_op(const Insn& i, const Ops& ops, const std::string& kind) {
@@ -194,12 +190,11 @@ std::string Emitter::shift_op(const Insn& i, const Ops& ops, const std::string& 
     if (ops.at(2).type == ARM64_OP_IMM)
         n = dec(ops[2].imm);
     else
-        n = cat("(", regop(i, ops[2]).r(), " & ", dec(bits - 1), ")");
-    std::string B_ = dec(bits);
-    if (kind == "lsl") return d.w(cat(u(bits), "(", a, ") << ", n));
-    if (kind == "lsr") return d.w(cat(u(bits), "(", a, ") >> ", n));
-    if (kind == "asr") return d.w(cat("nx::asr", B_, "(", a, ", unsigned(", n, "))"));
-    if (kind == "ror") return d.w(cat("nx::ror", B_, "(", a, ", unsigned(", n, "))"));
+        n = cat("(", regop(i, ops[2]).raw(), " & ", dec(bits - 1), ")");
+    if (kind == "lsl") return d.w(cat(a, " << ", n), true);
+    if (kind == "lsr") return d.w(cat(a, " >> ", n), true);
+    if (kind == "asr") return d.w(cat(s(bits), "(", regop(i, ops[1]).raw(), ") >> ", n));
+    if (kind == "ror") return d.w(cat("nx::ror", dec(bits), "(", a, ", ", n, ")"), true);
     throw std::runtime_error("shift_op: " + kind);
 }
 
@@ -217,8 +212,8 @@ RC_DEF(i_extr) {
     std::string hi = regop(i, ops.at(1)).r();
     std::string lo = regop(i, ops.at(2)).r();
     int64_t n = ops.at(3).imm;
-    if (n == 0) return d.w(lo);
-    return d.w(cat("(", u(bits), "(", lo, ") >> ", dec(n), ") | (", u(bits), "(", hi, ") << ", dec(bits - n), ")"));
+    if (n == 0) return d.w(lo, true);
+    return d.w(cat("(", lo, " >> ", dec(n), ") | (", hi, " << ", dec(bits - n), ")"), true);
 }
 
 // Extract `width` bits at `lsb` from source, place at `to_pos` (0 = extract).
@@ -229,19 +224,11 @@ std::string Emitter::bitfield(const Insn& i, const Ops& ops, int64_t lsb, int64_
     std::string src = regop(i, ops.at(1)).r();
     uint64_t field_mask = mask_bits(width);
     std::string v;
-    if (signed_)
-        v = cat(u(bits), "(", s(bits), "(", u(bits), "(", src, ") << ", dec(bits - lsb - width), ") >> ",
-                dec(bits - width), ")");
-    else
-        v = cat("((", u(bits), "(", src, ") >> ", dec(lsb), ") & ", hxu(field_mask), "ull)");
-    int64_t pos = to_pos;
-    if (pos) v = cat(u(bits), "(", v, " << ", dec(pos), ")");
-    if (insert) {
-        uint64_t keep = ~shl64(field_mask, pos) & mask_bits(bits);
-        v = cat("(", d.r(), " & ", hxu(keep), "ull) | (", v, " & ", hxu(shl64(field_mask, pos) & mask_bits(bits)),
-                "ull)");
-    }
-    return d.w(v);
+    if (signed_) return d.w(cat(s(bits), "(", src, " << ", dec(bits - lsb - width), ") >> ", dec(bits - width)));
+    v = cat("(", lsb ? cat("(", src, " >> ", dec(lsb), ")") : src, " & ", hxu(field_mask), ")");
+    if (to_pos) v = cat("(", v, " << ", dec(to_pos), ")");
+    if (insert) v = cat("(", d.r(), " & ", hxu(~shl64(field_mask, to_pos) & mask_bits(bits)), ") | ", v);
+    return d.w(v, true);
 }
 
 RC_DEF(i_ubfx) { return bitfield(i, ops, ops.at(2).imm, ops.at(3).imm, false); }
@@ -255,8 +242,7 @@ RC_DEF(i_sbfiz) {
     int bits = d.bits();
     int64_t lsb = ops.at(2).imm, width = ops.at(3).imm;
     std::string src = regop(i, ops.at(1)).r();
-    return d.w(cat(u(bits), "(", s(bits), "(", u(bits), "(", src, ") << ", dec(bits - width), ") >> ",
-                   dec(bits - width - lsb), ")"));
+    return d.w(cat(s(bits), "(", src, " << ", dec(bits - width), ") >> ", dec(bits - width - lsb)));
 }
 
 RC_DEF(i_bfi) { return bitfield(i, ops, 0, ops.at(3).imm, false, true, ops.at(2).imm); }
@@ -267,9 +253,7 @@ RC_DEF(i_ubfm) { throw Unhandled{"raw ubfm"}; }
 
 std::string Emitter::ext(const Insn& i, const Ops& ops, const std::string& t) {
     Reg d = regop(i, ops.at(0));
-    std::string src = regop(i, ops.at(1)).r();
-    return d.w(starts_with(t, "int") ? cat(u(d.bits()), "(", s(d.bits()), "(", t, "(", src, ")))")
-                                     : cat(u(d.bits()), "(", t, "(", src, "))"));
+    return d.w(cat(t, "(", regop(i, ops.at(1)).raw(), ")"), !starts_with(t, "int"));
 }
 
 RC_DEF(i_sxtb) { return ext(i, ops, "int8_t"); }
@@ -287,7 +271,7 @@ RC_DEF(i_csel) {
     std::string c = cond(i);
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat(c, " ? ", n, " : ", m));
+    return d.w(cat(c, " ? ", n, " : ", m), true);
 }
 
 RC_DEF(i_csinc) {
@@ -295,7 +279,7 @@ RC_DEF(i_csinc) {
     std::string c = cond(i);
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat(c, " ? ", u(d.bits()), "(", n, ") : ", u(d.bits()), "(", m, " + 1)"));
+    return d.w(cat(c, " ? ", n, " : ", m, " + 1"), true);
 }
 
 RC_DEF(i_csinv) {
@@ -303,7 +287,7 @@ RC_DEF(i_csinv) {
     std::string c = cond(i);
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat(c, " ? ", u(d.bits()), "(", n, ") : ", u(d.bits()), "(~", m, ")"));
+    return d.w(cat(c, " ? ", n, " : ~", m), true);
 }
 
 RC_DEF(i_csneg) {
@@ -311,39 +295,35 @@ RC_DEF(i_csneg) {
     std::string c = cond(i);
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat(c, " ? ", u(d.bits()), "(", n, ") : ", u(d.bits()), "(0 - ", m, ")"));
+    return d.w(cat(c, " ? ", n, " : 0 - ", m), true);
 }
 
 RC_DEF(i_cset) {
     Reg d = regop(i, ops.at(0));
-    return d.w(cat("(", cond(i), ") ? 1 : 0"));
+    return d.w(cat(cond(i), " ? 1 : 0"), true);
 }
 
 RC_DEF(i_csetm) {
     Reg d = regop(i, ops.at(0));
-    std::string U = u(d.bits());
-    return d.w(cat("(", cond(i), ") ? ", U, "(~", U, "(0)) : ", U, "(0)"));
+    return d.w(cat(cond(i), " ? ", hxu(mask_bits(d.bits())), " : 0"), true);
 }
 
 RC_DEF(i_cinc) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
-    std::string U = u(d.bits());
-    return d.w(cat("(", cond(i), ") ? ", U, "(", n, " + 1) : ", U, "(", n, ")"));
+    return d.w(cat(cond(i), " ? ", n, " + 1 : ", n), true);
 }
 
 RC_DEF(i_cinv) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
-    std::string U = u(d.bits());
-    return d.w(cat("(", cond(i), ") ? ", U, "(~", n, ") : ", U, "(", n, ")"));
+    return d.w(cat(cond(i), " ? ~", n, " : ", n), true);
 }
 
 RC_DEF(i_cneg) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
-    std::string U = u(d.bits());
-    return d.w(cat("(", cond(i), ") ? ", U, "(0 - ", n, ") : ", U, "(", n, ")"));
+    return d.w(cat(cond(i), " ? 0 - ", n, " : ", n), true);
 }
 
 std::string Emitter::ccmp(const Insn& i, const Ops& ops, const std::string& fn) {
@@ -361,20 +341,18 @@ RC_DEF(i_ccmn) { return ccmp(i, ops, "adds"); }
 
 RC_DEF(i_madd) {
     Reg d = regop(i, ops.at(0));
-    std::string U = u(d.bits());
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
     std::string a = regop(i, ops.at(3)).r();
-    return d.w(cat(U, "(", a, " + ", U, "(", n, ") * ", U, "(", m, "))"));
+    return d.w(cat(a, " + ", n, " * ", m), true);
 }
 
 RC_DEF(i_msub) {
     Reg d = regop(i, ops.at(0));
-    std::string U = u(d.bits());
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
     std::string a = regop(i, ops.at(3)).r();
-    return d.w(cat(U, "(", a, " - ", U, "(", n, ") * ", U, "(", m, "))"));
+    return d.w(cat(a, " - ", n, " * ", m), true);
 }
 
 RC_DEF(i_mul) {
@@ -382,24 +360,21 @@ RC_DEF(i_mul) {
     if (!d.gp()) return v_bin(i, ops, "a * b");
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    std::string U = u(d.bits());
-    return d.w(cat(U, "(", U, "(", n, ") * ", U, "(", m, "))"));
+    return d.w(cat(n, " * ", m), true);
 }
 
 RC_DEF(i_mneg) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    std::string U = u(d.bits());
-    return d.w(cat(U, "(0 - ", U, "(", n, ") * ", U, "(", m, "))"));
+    return d.w(cat("0 - ", n, " * ", m), true);
 }
 
 std::string Emitter::long_mul(const Insn& i, const Ops& ops, bool signed_, const char* acc) {
     Reg d = regop(i, ops.at(0));
-    std::string n = regop(i, ops.at(1)).r();
-    std::string m = regop(i, ops.at(2)).r();
-    std::string t = signed_ ? "int64_t(int32_t" : "uint64_t(uint32_t";
-    std::string prod = cat("uint64_t(", t, "(", n, ")) * ", t, "(", m, ")))");
+    std::string n = regop(i, ops.at(1)).raw();
+    std::string m = regop(i, ops.at(2)).raw();
+    std::string prod = signed_ ? cat("int64_t(int32_t(", n, ")) * int32_t(", m, ")") : cat("uint64_t(uint32_t(", n, ")) * uint32_t(", m, ")");
     if (acc == nullptr) return d.w(prod);
     std::string a = regop(i, ops.at(3)).r();
     return d.w(cat(a, " ", acc, " ", prod));
@@ -426,7 +401,7 @@ RC_DEF(i_umsubl) { return long_mul(i, ops, false, "-"); }
 RC_DEF(i_smulh) {
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return regop(i, ops.at(0)).w(cat("uint64_t(nx::smulh(int64_t(", n, "), int64_t(", m, ")))"));
+    return regop(i, ops.at(0)).w(cat("nx::smulh(", n, ", ", m, ")"));
 }
 
 RC_DEF(i_umulh) {
@@ -439,15 +414,14 @@ RC_DEF(i_udiv) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat("nx::udiv", dec(d.bits()), "(", n, ", ", m, ")"));
+    return d.w(cat("nx::udiv", dec(d.bits()), "(", n, ", ", m, ")"), true);
 }
 
 RC_DEF(i_sdiv) {
     Reg d = regop(i, ops.at(0));
     std::string n = regop(i, ops.at(1)).r();
     std::string m = regop(i, ops.at(2)).r();
-    return d.w(cat(u(d.bits()), "(nx::sdiv", dec(d.bits()), "(", s(d.bits()), "(", n, "), ", s(d.bits()), "(", m,
-                   ")))"));
+    return d.w(cat("nx::sdiv", dec(d.bits()), "(", n, ", ", m, ")"));
 }
 
 RC_DEF(i_clz) {

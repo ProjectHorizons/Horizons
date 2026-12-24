@@ -5,10 +5,9 @@
 
 namespace rc {
 
-Disasm::Disasm(bool detail, bool skipdata) {
+Disasm::Disasm(bool detail) {
     if (cs_open(CS_ARCH_ARM64, CS_MODE_ARM, &h_) != CS_ERR_OK) throw std::runtime_error("capstone: cs_open failed");
     if (detail) cs_option(h_, CS_OPT_DETAIL, CS_OPT_ON);
-    if (skipdata) cs_option(h_, CS_OPT_SKIPDATA, CS_OPT_ON);
     buf_ = cs_malloc(h_);
 }
 

@@ -105,7 +105,7 @@ std::string Emitter::v_bin(const Insn& i, const Ops& ops, const std::string& exp
     std::string e = subst(expr, {{"a", a}, {"b", b}, {"o", o_}});
     std::string ty = lane_ty(kind, bits);
     pre.push_back(cat("nx::V128 O = c.v[", dec(d.n), "];"));
-    return cat("{ ", join(pre, " "), " nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(n), "; k++) r.", t,
+    return cat("{ ", join(pre, " "), " nx::V128 r{}; for (int k = 0; k < ", dec(n), "; k++) r.", t,
                "[k] = ", ty, "(", e, "); ", "c.v[", dec(d.n), "] = r; }");
 }
 
@@ -131,7 +131,7 @@ std::string Emitter::v_un(const Insn& i, const Ops& ops, const std::string& expr
     std::string src = ops[1].vector_index == -1 ? cat("S.", skind, dec(bits), "[k]")
                                                 : cat("S.", skind, dec(bits), "[", dec(ops[1].vector_index), "]");
     std::string e = subst(expr, {{"a", src}});
-    return cat("{ nx::V128 S = c.v[", dec(m.n), "]; nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(n), "; k++) ",
+    return cat("{ nx::V128 S = c.v[", dec(m.n), "]; nx::V128 r{}; for (int k = 0; k < ", dec(n), "; k++) ",
                "r.", kind, dec(bits), "[k] = ", ty, "(", e, "); c.v[", dec(d.n), "] = r; }");
 }
 
@@ -156,13 +156,13 @@ std::string Emitter::v_mov([[maybe_unused]] const Function& f, const Insn& i, co
         }
         if (!dr.gp() && n.vector_index != -1) {  // mov s0, v1.s[1]  (dup scalar)
             int bits = n.vas ? VAS().at(n.vas).first : dr.bits();
-            return cat("{ nx::V128 t_ = nx::vzero(); t_.u", dec(bits), "[0] = c.v[", dec(nr.n), "].u", dec(bits), "[",
+            return cat("{ nx::V128 t_{}; t_.u", dec(bits), "[0] = c.v[", dec(nr.n), "].u", dec(bits), "[",
                        dec(n.vector_index), "]; c.v[", dec(dr.n), "] = t_; }");
         }
         if (d.vas && n.vas) {  // mov v0.16b, v1.16b
             auto [bits, lanes] = VAS().at(d.vas);
             if (bits * lanes == 64)
-                return cat("{ nx::V128 t_ = nx::vzero(); t_.u64[0] = c.v[", dec(nr.n), "].u64[0]; c.v[", dec(dr.n),
+                return cat("{ nx::V128 t_{}; t_.u64[0] = c.v[", dec(nr.n), "].u64[0]; c.v[", dec(dr.n),
                            "] = t_; }");
             return cat("c.v[", dec(dr.n), "] = c.v[", dec(nr.n), "];");
         }
@@ -201,7 +201,7 @@ RC_DEF(i_movi) {
     else if (ops[1].shift.type == ARM64_SFT_MSL)
         imm = shl64(imm, ops[1].shift.value) | mask_bits(ops[1].shift.value);
     if (!ops[0].vas)  // movi d0, #imm  (64-bit scalar, byte mask)
-        return cat("{ nx::V128 r = nx::vzero(); r.u64[0] = ", hxu(imm), "ull; c.v[", dec(d.n), "] = r; }");
+        return cat("{ nx::V128 r{}; r.u64[0] = ", hxu(imm), "ull; c.v[", dec(d.n), "] = r; }");
     auto [bits, lanes] = vinfo(ops[0]);
     return v_whole(d, bits, lanes, cat("nx::vsplat<uint", dec(bits), "_t>(", hxu(imm & mask_bits(bits)), "ull)"));
 }
@@ -317,7 +317,7 @@ std::string Emitter::cmp_mask(const Insn& i, const Ops& ops, const std::string& 
         b = cat("c.v[", dec(regop(i, ops[2]).n), "].", kind, Bt, "[k]");
     int tn = ops[2].type == ARM64_OP_REG ? regop(i, ops[2]).n : a.n;
     std::string head = cat("{ nx::V128 S = c.v[", dec(a.n), "]; nx::V128 T = c.v[", dec(tn),
-                           "]; nx::V128 r = nx::vzero(); ");
+                           "]; nx::V128 r{}; ");
     int tn2 = ops[2].type == ARM64_OP_REG ? regop(i, ops[2]).n : a.n;
     return head + cat("for (int k = 0; k < ", dec(n), "; k++) r.u", Bt, "[k] = (S.", kind, Bt, "[k] ", op, " ",
                       replace_all(b, cat("c.v[", dec(tn2), "]"), "T"), ") ? uint", Bt, "_t(~0ull) : 0; c.v[",
@@ -329,7 +329,7 @@ RC_DEF(i_cmeq) {
         Reg d = regop(i, ops[0]), n = regop(i, ops.at(1));
         std::string b = ops.at(2).type != ARM64_OP_REG ? std::string("0")
                                                        : cat("c.v[", dec(regop(i, ops[2]).n), "].u64[0]");
-        return cat("{ uint64_t r_ = c.v[", dec(n.n), "].u64[0] == ", b, " ? ~0ull : 0; nx::V128 t_ = nx::vzero(); ",
+        return cat("{ uint64_t r_ = c.v[", dec(n.n), "].u64[0] == ", b, " ? ~0ull : 0; nx::V128 t_{}; ",
                    "t_.u64[0] = r_; c.v[", dec(d.n), "] = t_; }");
     }
     return cmp_mask(i, ops, "==", "u");

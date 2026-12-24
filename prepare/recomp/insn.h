@@ -44,20 +44,16 @@ struct Insn {
 // One disassembler (not shareable between threads: one per worker).
 class Disasm {
 public:
-    explicit Disasm(bool detail, bool skipdata = false);
+    explicit Disasm(bool detail);
     ~Disasm();
     Disasm(const Disasm&) = delete;
     Disasm& operator=(const Disasm&) = delete;
     // cs.disasm(code[0:4], addr) with detail: false where Capstone decodes nothing
     bool one(const uint8_t* code, uint64_t addr, Insn& out);
-    // cs.disasm_lite over a buffer: fn(addr, mnemonic, op_str) per instruction, in order
-    template <class Fn>
-    void lite(const uint8_t* code, size_t size, uint64_t addr, Fn&& fn) {
-        cs_insn* ins = cs_malloc(h_);
-        const uint8_t* p = code;
-        uint64_t a = addr;
-        while (size && cs_disasm_iter(h_, &p, &size, &a, ins)) fn(ins->address, ins->mnemonic, ins->op_str);
-        cs_free(ins, 1);
+    // the instruction at code (its mnemonic and op_str), until the next call; nullptr where Capstone decodes nothing
+    const cs_insn* lite(const uint8_t* code, uint64_t addr) {
+        size_t size = 4;
+        return cs_disasm_iter(h_, &code, &size, &addr, buf_) ? buf_ : nullptr;
     }
     csh handle() const { return h_; }
 

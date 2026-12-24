@@ -44,7 +44,7 @@ RC_DEF(i_saddlv) {
     Reg d = regop(i, ops.at(0)), a = regop(i, ops.at(1));
     auto [bits, n] = vinfo(ops.at(1));
     return cat("{ int64_t s_ = 0; for (int k = 0; k < ", dec(n), "; k++) s_ += c.v[", dec(a.n), "].s", dec(bits),
-               "[k]; ", "nx::V128 r = nx::vzero(); r.s", dec(bits * 2), "[0] = int", dec(bits * 2),
+               "[k]; ", "nx::V128 r{}; r.s", dec(bits * 2), "[0] = int", dec(bits * 2),
                "_t(s_); c.v[", dec(d.n), "] = r; }");
 }
 
@@ -133,7 +133,7 @@ RC_DEF(i_pmull) {
     Reg d = regop(i, ops.at(0)), a = regop(i, ops.at(1)), b = regop(i, ops.at(2));
     std::string base = i.mnemonic == "pmull2" ? "8" : "0";
     return cat("{ nx::V128 A_ = c.v[", dec(a.n), "], B_ = c.v[", dec(b.n),
-               "]; nx::V128 r = nx::vzero(); for (int k = 0; k < 8; k++) { ", "uint16_t x_ = A_.u8[", base,
+               "]; nx::V128 r{}; for (int k = 0; k < 8; k++) { ", "uint16_t x_ = A_.u8[", base,
                " + k], p_ = 0; uint8_t y_ = B_.u8[", base, " + k]; ",
                "for (int j = 0; j < 8; j++) if (y_ >> j & 1) p_ ^= uint16_t(x_ << j); r.u16[k] = p_; } c.v[",
                dec(d.n), "] = r; }");

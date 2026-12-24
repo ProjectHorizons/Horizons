@@ -424,8 +424,6 @@ NX_INLINE uint32_t crc32(uint32_t acc, uint64_t data, uint32_t poly) {
 
 inline uint64_t ror64(uint64_t v, unsigned s) { return std::rotr(v, int(s & 63)); }
 inline uint32_t ror32(uint32_t v, unsigned s) { return std::rotr(v, int(s & 31)); }
-inline uint64_t asr64(uint64_t v, unsigned s) { return uint64_t(int64_t(v) >> (s & 63)); }
-inline uint32_t asr32(uint32_t v, unsigned s) { return uint32_t(int32_t(v) >> (s & 31)); }
 
 inline uint64_t udiv64(uint64_t a, uint64_t b) { return b ? a / b : 0; }
 inline uint32_t udiv32(uint32_t a, uint32_t b) { return b ? a / b : 0; }

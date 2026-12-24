@@ -30,13 +30,17 @@ bool set_detour(uint64_t address, DetourFn fn, int slot) {
     const ModuleInfo* mi = lm->info;
     const uint64_t off = address - lm->base;
     const FuncEntry* end = mi->funcs + mi->func_count;
-    const FuncEntry* f = std::lower_bound(mi->funcs, end, off, [](const FuncEntry& e, uint64_t o) { return e.offset < o; });
+    auto from = [&](uint64_t offset) {
+        return std::lower_bound(mi->funcs, end, offset, [](const FuncEntry& e, uint64_t o) { return e.offset < o; });
+    };
+    const FuncEntry* f = from(off);
     if (f == end || f->offset != off) return false;
 
     auto* all = new Detours(*g_detours.load());
     (*all)[address] = {fn, f->fn, slot};
     g_detours.store(all, std::memory_order_release);
-    mi->hooked[f - mi->funcs] = 1;
+    const uint64_t block = off / mi->hooked_block;
+    mi->hooked[block][f - from(block * mi->hooked_block)] = 1;
     return true;
 }
 

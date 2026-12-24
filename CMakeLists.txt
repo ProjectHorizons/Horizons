@@ -611,6 +611,12 @@ foreach(mod ${NX_MODULES})
     add_library(game_${mod} STATIC ${src})
     target_include_directories(game_${mod} PRIVATE "${CMAKE_BINARY_DIR}/game_abi/include" "${NX_GEN_DIR}/${mod}")
     nx_use_soft_fma(game_${mod})
+    # A guest loop may go on for ever: C++ lets the compiler assume that one that writes nothing ends (prepare/gamelib too)
+    if(NOT MSVC)
+        target_compile_options(game_${mod} PRIVATE -fno-finite-loops)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(game_${mod} PRIVATE /clang:-fno-finite-loops)
+    endif()
     # Every generated file starts with #include "funcs.h" (the module's load address + nx/cpu.h): parsed once into a
     # precompiled header instead of once per file (~1000 files). The code it compiles is the same.
     if(EXISTS "${NX_GEN_DIR}/${mod}/funcs.h")

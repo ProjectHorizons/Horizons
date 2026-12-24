@@ -152,7 +152,7 @@ RC_DEF(i_sminv) {
     auto [bits, n] = vinfo(ops.at(1));
     std::string A = dec(a.n), Bt = dec(bits);
     return cat("{ int", Bt, "_t s_ = c.v[", A, "].s", Bt, "[0]; for (int k = 1; k < ", dec(n), "; k++) s_ = c.v[", A,
-               "].s", Bt, "[k] < s_ ? c.v[", A, "].s", Bt, "[k] : s_; ", "nx::V128 r = nx::vzero(); r.s", Bt,
+               "].s", Bt, "[k] < s_ ? c.v[", A, "].s", Bt, "[k] : s_; ", "nx::V128 r{}; r.s", Bt,
                "[0] = s_; c.v[", dec(d.n), "] = r; }");
 }
 
@@ -161,7 +161,7 @@ RC_DEF(i_uminv) {
     auto [bits, n] = vinfo(ops.at(1));
     std::string A = dec(a.n), Bt = dec(bits);
     return cat("{ uint", Bt, "_t s_ = c.v[", A, "].u", Bt, "[0]; for (int k = 1; k < ", dec(n), "; k++) s_ = c.v[", A,
-               "].u", Bt, "[k] < s_ ? c.v[", A, "].u", Bt, "[k] : s_; ", "nx::V128 r = nx::vzero(); r.u", Bt,
+               "].u", Bt, "[k] < s_ ? c.v[", A, "].u", Bt, "[k] : s_; ", "nx::V128 r{}; r.u", Bt,
                "[0] = s_; c.v[", dec(d.n), "] = r; }");
 }
 
@@ -174,7 +174,7 @@ std::string Emitter::pairwise(const Insn& i, const Ops& ops, const std::string& 
         int bits = VAS().at(ops[1].vas).first;
         std::string e = subst(expr, {{"a", cat("c.v[", dec(a.n), "].", kind, dec(bits), "[0]")},
                                      {"b", cat("c.v[", dec(a.n), "].", kind, dec(bits), "[1]")}});
-        return cat("{ nx::V128 r = nx::vzero(); r.", kind, dec(bits), "[0] = ", e, "; c.v[", dec(d.n), "] = r; }");
+        return cat("{ nx::V128 r{}; r.", kind, dec(bits), "[0] = ", e, "; c.v[", dec(d.n), "] = r; }");
     }
     auto [bits, n] = vinfo(ops[0]);
     Reg a = regop(i, ops.at(1)), b = regop(i, ops.at(2));
@@ -182,7 +182,7 @@ std::string Emitter::pairwise(const Insn& i, const Ops& ops, const std::string& 
     std::string ea = subst(expr, {{"a", cat("A_.", t, "[2 * k]")}, {"b", cat("A_.", t, "[2 * k + 1]")}});
     std::string eb = subst(expr, {{"a", cat("B_.", t, "[2 * k]")}, {"b", cat("B_.", t, "[2 * k + 1]")}});
     return cat("{ nx::V128 A_ = c.v[", dec(a.n), "], B_ = c.v[", dec(b.n),
-               "]; nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(n / 2), "; k++) ", "{ r.", t, "[k] = ", ea,
+               "]; nx::V128 r{}; for (int k = 0; k < ", dec(n / 2), "; k++) ", "{ r.", t, "[k] = ", ea,
                "; r.", t, "[k + ", dec(n / 2), "] = ", eb, "; } c.v[", dec(d.n), "] = r; }");
 }
 
@@ -208,7 +208,7 @@ std::string Emitter::fac(const Insn& i, const Ops& ops, const std::string& op) {
     Reg d = regop(i, ops.at(0)), a = regop(i, ops.at(1)), b = regop(i, ops.at(2));
     std::string Bt = dec(bits);
     return cat("{ nx::V128 S = c.v[", dec(a.n), "], T = c.v[", dec(b.n),
-               "]; nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(n), "; k++) ", "r.u", Bt,
+               "]; nx::V128 r{}; for (int k = 0; k < ", dec(n), "; k++) ", "r.u", Bt,
                "[k] = std::fabs(S.f", Bt, "[k]) ", op, " std::fabs(T.f", Bt, "[k]) ? uint", Bt,
                "_t(~0ull) : 0; c.v[", dec(d.n), "] = r; }");
 }
@@ -298,7 +298,7 @@ RC_DEF(i_sha1m) { return sha1_rounds(i, ops, "sha1m"); }
 
 RC_DEF(i_sha1h) {
     Reg d = regop(i, ops.at(0)), n = regop(i, ops.at(1));
-    return cat("{ nx::V128 r = nx::vzero(); r.u32[0] = nx::sha1h(c.v[", dec(n.n), "].u32[0]); c.v[", dec(d.n),
+    return cat("{ nx::V128 r{}; r.u32[0] = nx::sha1h(c.v[", dec(n.n), "].u32[0]); c.v[", dec(d.n),
                "] = r; }");
 }
 
