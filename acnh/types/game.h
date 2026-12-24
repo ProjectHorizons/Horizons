@@ -690,21 +690,44 @@ struct VoiceInput {
 };
 // The per-actor sound update's second argument to the sound object's vt+0x1a0 (main+373c148)
 struct SoundObjectArgs {
-    uint8_t _unk_0[0x10];
+    uint8_t _unk_0[0x8];
+    uint64_t user;
     VoiceInput* input;
 };
 static_assert(offsetof(VoiceInput, letters) == 0x1c);
-static_assert(offsetof(SoundObjectArgs, input) == 0x10);
+static_assert(offsetof(SoundObjectArgs, user) == 0x8 && offsetof(SoundObjectArgs, input) == 0x10);
+
+// A player's or villager's sound object (update main+36c06b0) and what its body asks it to play. Each update the actor
+// sets the animation events anew (main+15e4038) and drops the named requests of the update before (main+16345f8).
+struct HumanBody {
+    uint8_t _unk_0[0x5c71];
+    uint8_t animation_events[3];  // any, sounds, effects: a bit each for PickUp, SitJump, ... (main+4ab4a48)
+    uint8_t _unk_5c74[0x4];
+    uint8_t named_requests[4][0x80];
+};
+struct HumanSound {
+    uint8_t _unk_0[0x220];
+    HumanBody* body;
+};
+static_assert(offsetof(HumanBody, animation_events) == 0x5c71 && offsetof(HumanBody, named_requests) == 0x5c78);
+static_assert(offsetof(HumanSound, body) == 0x220);
 
 // A furniture piece's sound input (filled by main+68ced0 from the actor at +0x988): restart is bit 0x20 of the
 // furniture action's +0x2c0 (main+1333014), which TriggerRestart (main+1366798) and the musical instruments
 // (main+1356778) set and the filler clears after the sound update (main+68d620). FtrObject's update (main+36b04c0)
-// plays the piece's state again when it is set (main+36b1470).
+// plays the piece's state again when it is set (main+36b1470). The filler clears the other two there as well: moment is
+// a sound for what someone on the piece just did (sat, lay down, turned over, stood up: main+1409afc), played whenever
+// it is not empty (main+36b1bb4); switch_flag is bit 0x40, how the piece was switched on or off (main+1333290).
 struct FtrSoundInput {
     uint8_t _unk_0[0x19];
     uint8_t restart;
+    uint8_t _unk_1a[0x1e];
+    const char* moment;
+    uint8_t _unk_40[0xa4];
+    uint8_t switch_flag;
 };
-static_assert(offsetof(FtrSoundInput, restart) == 0x19);
+static_assert(offsetof(FtrSoundInput, restart) == 0x19 && offsetof(FtrSoundInput, moment) == 0x38);
+static_assert(offsetof(FtrSoundInput, switch_flag) == 0xe4);
 
 // The furniture editor cursor's sound object (vtable main+4a4b790): its focus sounds, each written every update from
 // a request (main+36a7828); restart comes from the editor's +0xeb0, which its state changes set and it clears after

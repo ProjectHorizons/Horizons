@@ -890,17 +890,29 @@ NX_HOOK(0x216fb04, pop_in_end);
 //   another function's stack (a crash at main+3ae17a8). The ring also drops what does not fit: at 120, four updates'
 //   requests filled the 9 of main+371d590 on the title and loading screens.
 //   main+3718cb0 also has such a ring but ramps by 0.01 per call, and no request of its has a stack address: gated.
+// - the ones whose input is a request or a state that can last one update: a balloon, creatures, a snowball and the
+//   breaking ones, the thought bubble's letters (main+36db464: 3 blips of 17 at 120), a room's effects, crafting.
+// The human's (main+36c06b0) counts its calls, so it stays on the last update, but it ends by playing what its body
+// asked for in this update alone (lying down on a bed, sitting): the updates in between run that end of it.
 // Two others keep a one-update restart pulse that their actor clears right after the sound update, and stay on the
 // last update (the editor cursor's counts a start delay per call): the pulse of a skipped update is kept for it.
-// - FtrObject (main+36b04c0): a furniture piece played again (TriggerRestart pieces, each note of an instrument);
+// - FtrObject (main+36b04c0): a furniture piece played again (TriggerRestart pieces, each note of an instrument), and
+//   how it was switched on or off. Its third pulse, a sound for someone sitting or lying on it, plays right away;
 // - the furniture editor cursor (main+36a87f0): its focus sounds played again as the editor changes state.
 constexpr uint64_t kVoiceVtable = 0x4a49df8;
 constexpr uint64_t kEveryUpdate[] = {
     0x369c50c,  // the one-shot player
     0x3695350, 0x36a25e0, 0x36a3f60, 0x36bbeb0, 0x36d9cc0, 0x36f1620, 0x36f40d0, 0x36f5dc0,
-    0x3705420, 0x3705bb0, 0x37064c0, 0x3709510, 0x37170b0, 0x371cae0, 0x371d590,
+    0x3705420, 0x3705bb0, 0x37064c0, 0x3709510, 0x37170b0, 0x371cae0, 0x371d590, 0x36daf30, 0x370d230,
+    // the ones that read a request their actor makes for one update
+    0x3693568, 0x36941a8, 0x36b6f10, 0x36b9d80, 0x36c92bc, 0x36c9a30, 0x36db464, 0x36fdf90, 0x3706bf8, 0x3708648,
+    0x370dbc4,
+    // the ones that pass a state on as it changes
+    0x3694814, 0x36962d0, 0x36984d4, 0x3698dd0, 0x369987c, 0x369bc80, 0x36a6f84, 0x36cddc4, 0x36efcd8,
 };
-constexpr uint64_t kFtrUpdate = 0x36b04c0, kEditCursorUpdate = 0x36a87f0;
+// Updates that classes share and that call the class's own from its vtable
+constexpr std::pair<uint64_t, uint64_t> kSharedUpdates[] = {{0x369037c, 0x2c0}, {0x36f7040, 0x278}, {0x36db2f0, 0x268}};
+constexpr uint64_t kFtrUpdate = 0x36b04c0, kEditCursorUpdate = 0x36a87f0, kHumanUpdate = 0x36c06b0;
 std::mutex g_restart_lock;
 std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> g_restarts;  // sound object: its 1/30 s, pulses (bits)
 std::atomic<size_t> g_restarts_kept{0};  // g_restarts.size(): the furniture's runs look nothing up while it is 0
@@ -911,13 +923,16 @@ void keep_restarts(CPU& c, uint64_t update, bool runs) {
     auto* cursor = update == kEditCursorUpdate ? as<acnh::FtrEditCursorSound>(c.x[0]) : nullptr;
     if ((!ftr && !cursor) || (cursor && !cursor->focus) || (runs && !g_restarts_kept.load(std::memory_order_acquire)))
         return;
-    const uint32_t n = cursor ? std::min<uint32_t>(cursor->focus_count, 64) : 1;
+    const uint32_t n = cursor ? std::min<uint32_t>(cursor->focus_count, 64) : 2;
+    const auto pulse = [&](uint32_t i) -> uint8_t& {
+        return cursor ? cursor->focus[i].restart : i ? ftr->switch_flag : ftr->restart;
+    };
     const uint64_t period = fps::tick() / uint64_t(fps::k());
     std::lock_guard l(g_restart_lock);
     if (!runs) {
         uint64_t bits = 0;
         for (uint32_t i = 0; i < n; i++)
-            if (ftr ? ftr->restart : cursor->focus[i].restart) bits |= 1ull << i;
+            if (pulse(i)) bits |= 1ull << i;
         if (!bits) return;
         if (g_restarts.size() >= 64)  // objects gone before their last update
             std::erase_if(g_restarts, [&](const auto& e) { return e.second.first != period; });
@@ -931,7 +946,7 @@ void keep_restarts(CPU& c, uint64_t update, bool runs) {
     if (it == g_restarts.end()) return;
     if (it->second.first == period)
         for (uint32_t i = 0; i < n; i++)
-            if (it->second.second >> i & 1) (ftr ? ftr->restart : cursor->focus[i].restart) = 1;
+            if (it->second.second >> i & 1) pulse(i) = 1;
     g_restarts.erase(it);
     g_restarts_kept.store(g_restarts.size(), std::memory_order_release);
 }
@@ -954,14 +969,43 @@ void voice_letters(acnh::VoiceInput& in) {
     g_voice_letters.erase(it);
 }
 
+// The end of the human's update (main+36c4490, main+36c44a4), for the updates it is skipped on
+void human_one_shots(CPU& c) {
+    acnh::HumanBody* body = as<acnh::HumanSound>(c.x[0])->body;
+    if (!body) return;
+    const uint64_t user = as<acnh::SoundObjectArgs>(c.x[1])->user;
+    c.x[0] = reinterpret_cast<uint64_t>(body->animation_events), c.x[1] = user;
+    guest_call(c, kModuleBase + 0x16277f0);
+    c.x[0] = reinterpret_cast<uint64_t>(body->named_requests), c.x[1] = user;
+    guest_call(c, kModuleBase + 0x16343f0);
+}
+
+// FtrObject's sound for what someone on the piece just did (main+36b1bb4), for the updates it is skipped on
+void ftr_moment(CPU& c) {
+    const auto& args = *as<acnh::SoundObjectArgs>(c.x[1]);
+    const char* moment = reinterpret_cast<acnh::FtrSoundInput*>(args.input)->moment;
+    if (!*moment) return;
+    uint64_t handles[4];
+    c.x[0] = args.user, c.x[1] = reinterpret_cast<uint64_t>(moment), c.x[2] = 0;
+    c.x[8] = reinterpret_cast<uint64_t>(handles);
+    guest_call(c, kModuleBase + 0x373ed30);
+}
+
 void sound_object_update(CPU& c) {  // blr x8: the sound object's vt+0x1a0, its result unused
     static const uint64_t skip = hle_address_or("acnh_sound_object_skipped", [](CPU&) {});
     if (*as<uint64_t>(c.x[0]) == kModuleBase + kVoiceVtable && fps::k() > 1)
         if (acnh::VoiceInput* in = as<acnh::SoundObjectArgs>(c.x[1])->input) voice_letters(*in);
-    const uint64_t update = c.x[8] - kModuleBase;
+    uint64_t update = c.x[8] - kModuleBase;
+    for (const auto& [shared, slot] : kSharedUpdates)
+        if (update == shared) {
+            update = *as<uint64_t>(*as<uint64_t>(c.x[0]) + slot) - kModuleBase;
+            break;
+        }
     const bool every = std::find(std::begin(kEveryUpdate), std::end(kEveryUpdate), update) != std::end(kEveryUpdate);
     const bool runs = fps::last_tick() || every;
     if (fps::k() > 1) keep_restarts(c, update, runs);
+    if (!runs && update == kHumanUpdate) human_one_shots(c);
+    if (!runs && update == kFtrUpdate) ftr_moment(c);
     if (!runs) c.x[8] = skip;
 }
 NX_GATE(0x292c0b0, on_last_tick);
