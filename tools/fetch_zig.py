@@ -4,7 +4,8 @@ folder, trimmed to what the four targets use: the libc headers of Linux (glibc, 
 libc++, compiler-rt, and the standard library zig builds them with. About a third of the full download. The archive is
 checked against the SHA-256 ziglang.org publishes for it (pinned below), and the folder gets sizes.txt, the size of
 every file kept, which the preparation checks before compiling (prepare/gamelib/gamelib.cpp: check_toolchain), so a
-file an antivirus or a cleaner emptied or removed is told at once rather than as a compile error.
+file an antivirus or a cleaner emptied or removed is told at once rather than as a compile error. On Windows it also
+gets runtime/, the C and C++ runtime of a windows-x64 library already built (built_runtime).
 
 Taken from ACNHRecomp-Importer v1.0.7 (tools/fetch_zig.py, MIT, same author), with the checksums and sizes.txt added.
 
@@ -20,8 +21,10 @@ import hashlib
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 
@@ -63,6 +66,50 @@ def write_sizes(root):
         f.writelines(lines)
 
 
+def built_runtime(root):
+    """runtime/windows-x64/: the C and C++ runtime of a Windows library (mingw-w64's, libc++, libunwind, compiler-rt),
+    which zig builds from its sources the first time it links one (560 processes, 400 CPU seconds: minutes of the first
+    preparation), and link.txt (gamelib.cpp: built_runtime): what it was made for, the sizes of zig and of its files,
+    and the arguments zig gave its linker, one a line, with {objects}, {out} and {runtime} where the library's own go.
+    zig's cache cannot be shipped instead: in a copy of the zig folder it finds nothing."""
+    target = ["x86_64-windows-gnu", "-shared", "-s"]  # gamelib.cpp's triple and ldflags: with others it is not used
+    root = os.path.abspath(root)
+    dest = os.path.join(root, "runtime", "windows-x64")
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    print("building the runtime of windows-x64 (some minutes)", flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "empty.cpp"), "w") as f:
+            f.write("\n")
+        # run in tmp with everything named from it: the arguments are printed with spaces between them, none in them
+        env = {**os.environ, "ZIG_GLOBAL_CACHE_DIR": "cache", "ZIG_LOCAL_CACHE_DIR": "cache", "ZIG_VERBOSE_LINK": "1",
+               "PATH": ""}
+        r = subprocess.run([os.path.join(root, "zig.exe"), "c++", "-target", *target, "empty.cpp", "-o", "empty.dll"],
+                           cwd=tmp, env=env, capture_output=True, text=True)
+        line = [ln for ln in r.stderr.splitlines() if ln.startswith("lld-link ")]
+        if r.returncode or not line:
+            sys.exit(f"the runtime of windows-x64 was not built (zig: {r.returncode}):\n{r.stderr[-3000:]}")
+        args, own = [], {"-OUT:": "{out}", "-IMPLIB:": "{out}.lib"}
+        for a in line[-1].split()[1:]:
+            name = os.path.basename(a)
+            option = next((o for o in own if a.startswith(o)), None)
+            if option:
+                a = option + own[option]
+            elif name == "empty.obj":
+                a = "{objects}"
+            elif not a.startswith("-"):
+                shutil.copy(os.path.join(tmp, a), os.path.join(dest, name))
+                a = "{runtime}/" + name
+            args.append(a)
+    if args.count("{objects}") != 1 or "-OUT:{out}" not in args:
+        sys.exit(f"zig's link of windows-x64 is not what built_runtime knows: {args}")
+    files = ["zig.exe"] + ["runtime/windows-x64/" + name for name in sorted(os.listdir(dest))]
+    with open(os.path.join(dest, "link.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"zig {VERSION}:{' '.join(target)}\n")
+        f.writelines(f"#{os.path.getsize(os.path.join(root, name))}\t{name}\n" for name in files)
+        f.writelines(a + "\n" for a in args)
+
+
 def trim(root, android=False):
     for d in DROP + (ANDROID_DROP if android else []):
         shutil.rmtree(os.path.join(root, d), ignore_errors=True)
@@ -70,6 +117,8 @@ def trim(root, android=False):
     for name in os.listdir(inc):
         if name not in (ANDROID_KEEP_INCLUDE if android else KEEP_INCLUDE):
             shutil.rmtree(os.path.join(inc, name))
+    if os.name == "nt" and os.path.exists(os.path.join(root, "zig.exe")):
+        built_runtime(root)
     write_sizes(root)
 
 

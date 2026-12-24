@@ -133,7 +133,7 @@ fi
   echo "(https://github.com/bluescan/proggyfonts, MIT, LICENSE-ProggyClean.txt)."
   echo
   echo "The preparation's tools (tools/): zig 0.17.0 (https://ziglang.org, MIT; trimmed, its own licence and those of"
-  echo "the C libraries' headers it carries are in tools/zig), which compiles the game's code; and the shader converter"
+  echo "the C and C++ libraries it carries are in tools/zig), which compiles the game's code; and the shader converter"
   echo "(tools/shaders/spirv_harness): Ryujinx's shader translator (Ryubing, https://codeberg.org/Software_arch/Ryubing, MIT,"
   echo "LICENSE-Ryubing.txt, which also covers a part of acnh; with its Spv.Generator, LICENSE-Spv.Generator.txt) with"
   echo "this project's extraction of the game's shaders, compiled ahead of time with .NET (https://dot.net, MIT)."

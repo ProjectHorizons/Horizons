@@ -5,7 +5,7 @@
 //   game/android-arm64/libacnh_game.so
 // It holds no C++ runtime of its own: the few C++ runtime calls (the longjmp exception) and the C library come from
 // the player's process, so there is one unwinder and one C++ runtime in it. It is compiled against Project Horizons' own
-// runtime headers (runtime/include/nx/*.h, runtime/src/game_abi.cpp), built in, and carries the ABI the player checks
+// runtime headers (runtime/include/nx/{cpu,module,fps}.h, runtime/src/game_abi.cpp), built in, and carries the ABI the player checks
 // (NX_GAME_ABI, from the top CMakeLists.txt): a library and a player of the same checkout always agree.
 //
 // Taken from ACNHRecomp-Importer v1.0.7 (src/gamelib/, MIT, same author). The Importer's repair of its package's
@@ -53,21 +53,20 @@ struct Options {
     std::string gen;          // <game folder>/gen
     std::string out;          // the game folder: the library goes to <out>/game/<target>/
     std::string work;         // where the objects go (deleted when done)
+    std::string objects;      // where they are kept for the next build, about 100 MB (objcache.h); "": not kept
     std::string target;       // a Target name
-    std::string opt = "-O2";  // the optimisation level: -O2, fast, -O0 (gamelib.cpp: opt_flags)
+    std::string opt = "-O2";  // the optimisation level: -O2, fast, cold, -O0 (gamelib.cpp: opt_flags); -O2 with
+                              // hot_NNN.cpp files in gen/ (hot_functions()): only theirs, the other files' is cold
     int x86_level = 0;        // x86-64 targets: 2 or 3; 0: default_x86_level()
-    // With a hot list for this game (prepare/gamelib/hot/<build id>.txt, by main's build id) only its functions are
-    // built at opt, the rest at "fast" (about a third quicker to compile; the game spends almost no time there).
-    std::string build_id;
-    bool split = true;
+    std::string build_id;     // main's, written beside the library
     unsigned jobs = 0;        // 0: the cores, as many as the memory holds
     const std::atomic<bool>* cancel = nullptr;
     std::function<void(uint64_t done, uint64_t total, const std::string& item)> progress;
     std::function<void(const std::string&)> log;
 };
 
-// The ABI of the runtime headers built in (the first 12 hex digits of the SHA-1 of cpu.h, module.h, runtime.h, fps.h
-// and the hooks lists without their "ios-only" lines, as the top CMakeLists.txt computes it): the player refuses a
+// The ABI of the runtime headers built in (the first 12 hex digits of the SHA-1 of cpu.h, module.h, fps.h,
+// game_abi.cpp and the hooks lists without comments and "ios-only" lines, as the top CMakeLists.txt computes it): the player refuses a
 // library of another ABI. An ios-arm64 library has iOS's own (NX_GAME_ABI_IOS).
 const char* abi();
 
@@ -80,6 +79,15 @@ inline constexpr const char* kBlockedProgram = "Windows blocked this program";
 // is then not 0.
 int run(const std::vector<std::string>& argv, const std::string& log, const std::vector<std::string>& env_extra = {},
         const std::atomic<bool>* cancel = nullptr);
+
+// The memory the preparation may take now, in MB; 0 when it is not known.
+uint64_t memory_budget();
+
+// The functions of a module (offsets) seen running in profiles, for the recompiler to put in files of their own
+// (rc::RecompOptions::hot), from prepare/gamelib/hot/<main's build id>.txt; none without such a list. Only how fast the
+// code is depends on it, never what it does: a function it misses is compiled at "cold", an address that is no function
+// is ignored.
+std::vector<uint64_t> hot_functions(std::string build_id, const std::string& module);
 
 // 0 when the library is in place; else the reason is in error (cancelled: 4).
 int build(const Options& o, std::string& error);
@@ -94,6 +102,12 @@ bool toolchain_broken(const std::string& log, const std::string& lib_dir);
 // there with that size. Without sizes.txt, the executable and a few files every target needs. "" when it is whole,
 // else what is wrong (the first files missing or changed, and how many).
 std::string check_toolchain(const std::string& zig, const std::string& zig_lib);
+
+// The C and C++ runtime of a library for `t` which the toolchain brings built (runtime/<target>/ in the zig folder:
+// tools/fetch_zig.py, built_runtime): the arguments zig gives its linker with it, with {objects} and {out} left to fill
+// in. {} when it brings none, or (`why`) one of another zig, of other flags, or with a file missing or changed: zig then
+// builds its own.
+std::vector<std::string> built_runtime(const std::string& zig, const Target& t, std::string& why);
 
 // Whether <out>/game/<target>/ holds a library built right for its platform (its revision in rev.txt) against this
 // runtime (abi.txt) from the main of this build id (build.txt; "" leaves the build unchecked) and, x86-64, at this

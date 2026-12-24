@@ -1,9 +1,10 @@
 // gamelib.h: the game's library from gen/, compiled and linked with zig as child processes, the biggest files first so
 // the longest ones do not end the build alone; funcs.h (nx/cpu.h and what it includes) precompiled once per
-// module. Plain C++ and the OS's process calls (posix_spawn, CreateProcessW): it runs on Android as on the desktop.
+// module and level. Plain C++ and the OS's process calls (posix_spawn, CreateProcessW): it runs on Android as on the desktop.
 #include "gamelib.h"
 
 #include "library_level.h"
+#include "objcache.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,12 +14,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
+#include <map>
 #include <mutex>
-#include <set>
+#include <optional>
 #include <sstream>
 #include <thread>
-#include <unordered_set>
+#include <unordered_map>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -59,7 +62,7 @@ std::string u8s(const fs::path& p) {
 
 namespace {
 
-// Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, runtime.h, fps.h), runtime/src/game_abi.cpp and
+// Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, fps.h), runtime/src/game_abi.cpp and
 // cpu_model.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
@@ -69,9 +72,8 @@ const Embedded kRuntime[] = {
 #include "gamelib_data.inc"
 };
 
-// The functions the game spends its time in, per build of main (main's build id): "<module> <offset in hex>" lines, from CPU
-// profiles of the game played (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; none so far).
-// Only how fast the code is depends on it, never what it does.
+// The functions seen running in profiles of the game, per build of main (main's build id): "<module> <offset in hex>" lines
+// (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; tools/hot_functions.py makes them).
 struct HotList {
     const char* build_id;
     const char* text;
@@ -79,16 +81,6 @@ struct HotList {
 const HotList kHotLists[] = {
 #include "gamelib_hot.inc"
     {nullptr, nullptr}};
-
-// module (index in kModules) << 40 | offset
-using HotSet = std::unordered_set<uint64_t>;
-const char* const kModules[] = {"main", "sdk", "subsdk0"};
-
-int module_index(const std::string& m) {
-    for (int i = 0; i < 3; i++)
-        if (m == kModules[i]) return i;
-    return -1;
-}
 
 // One argument of a response file: quoted, forward slashes (Windows takes them; a backslash is an escape there).
 std::string rsp_quote(std::string a) {
@@ -110,77 +102,6 @@ std::string slurp_tail(const std::string& path, size_t max) {
     ss << f.rdbuf();
     std::string s = ss.str();
     return s.size() > max ? s.substr(s.size() - max) : s;
-}
-
-// The hot list of a game (its build id, any case) into hot; its id, or "" when there is none.
-std::string load_hot(std::string build_id, HotSet& hot) {
-    for (char& ch : build_id) ch = char(std::toupper(static_cast<unsigned char>(ch)));
-    for (const HotList* l = kHotLists; l->build_id; l++) {
-        if (build_id != l->build_id) continue;
-        std::istringstream in(l->text);
-        std::string m, off;
-        while (in >> m >> off) {
-            int i = module_index(m);
-            if (i >= 0) hot.insert(uint64_t(i) << 40 | std::stoull(off, nullptr, 16));
-        }
-        return hot.empty() ? "" : l->build_id;
-    }
-    return "";
-}
-
-// gen/<module>/code_*.cpp regrouped into gen/split/<module>/hot_<n>.cpp (the hot list's functions) and cold_<n>.cpp
-// (the rest), each about the size of the recompiler's files. The recompiled code is only function definitions, each
-// from its "void <module>_<offset>(nx::CPU& NX_RESTRICT c) {" line to the next one, declaring what it calls itself,
-// so any grouping compiles to the same functions. Done once for every target: "ok" holds the hot list it was made for.
-int split(const fs::path& gen, const std::string& m, const HotSet& hot, const std::string& id, std::string& error) {
-    std::error_code ec;
-    fs::path dir = gen / "split" / m;
-    {
-        std::ifstream ok(dir / "ok");
-        std::string have;
-        if (std::getline(ok, have) && have == id) return 0;
-    }
-    fs::remove_all(dir, ec);
-    fs::create_directories(dir, ec);
-    if (ec) return error = "cannot write " + u8s(dir) + ": " + ec.message(), 1;
-    std::vector<fs::path> files;
-    for (const auto& e : fs::directory_iterator(gen / m, ec))
-        if (e.path().extension() == ".cpp" && e.path().filename() != "table.cpp") files.push_back(e.path());
-    std::sort(files.begin(), files.end());
-    const uint64_t mi = uint64_t(module_index(m)) << 40;
-    const std::string head = "void " + m + "_";
-    constexpr size_t kPiece = 1400000;
-    std::string out[2];  // cold, hot
-    int count[2] = {0, 0};
-    auto flush = [&](int k) {
-        if (out[k].empty()) return true;
-        fs::path f = dir / ((k ? "hot_" : "cold_") + std::to_string(count[k]++) + ".cpp");
-        std::ofstream w(f, std::ios::binary);
-        w << "#include \"funcs.h\"\n\n" << out[k];
-        out[k].clear();
-        return bool(w.flush());
-    };
-    for (const fs::path& f : files) {
-        std::ifstream in(f, std::ios::binary);
-        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (!in.good() && !in.eof()) return error = "cannot read " + u8s(f), 1;
-        int cur = -1;  // before the first function: the #include
-        size_t pos = 0;
-        while (pos < text.size()) {
-            size_t eol = text.find('\n', pos);
-            size_t next = eol == std::string::npos ? text.size() : eol + 1;
-            if (text.compare(pos, head.size(), head) == 0) {
-                uint64_t off = std::strtoull(text.c_str() + pos + head.size(), nullptr, 16);
-                cur = hot.count(mi | off) ? 1 : 0;
-                if (out[cur].size() >= kPiece && !flush(cur)) return error = "cannot write " + u8s(dir), 1;
-            }
-            if (cur >= 0) out[cur].append(text, pos, next - pos);
-            pos = next;
-        }
-    }
-    if (!flush(0) || !flush(1)) return error = "cannot write " + u8s(dir), 1;
-    std::ofstream(dir / "ok") << id << "\n";
-    return 0;
 }
 
 }  // namespace
@@ -215,6 +136,27 @@ void note_failure(const std::string& log, const std::string& what) {
 }  // namespace
 
 namespace {
+
+#ifdef _WIN32
+// The tools take every core for minutes: below normal priority, which the processes they start inherit, keeps the PC
+// usable (beside 16 busy processes, 4 ms of another program's work took 80 to 110 ms, below normal 10). Not where some
+// cores are slower than others: there Windows may keep a process of reduced priority on the slow ones.
+DWORD tool_priority() {
+    static const DWORD priority = [] {
+        ULONG n = 0;
+        GetSystemCpuSetInformation(nullptr, 0, &n, GetCurrentProcess(), 0);
+        std::vector<uint8_t> sets(n);
+        const auto at = [&](ULONG o) { return reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(sets.data() + o); };
+        if (!n || !GetSystemCpuSetInformation(reinterpret_cast<SYSTEM_CPU_SET_INFORMATION*>(sets.data()), n, &n,
+                                              GetCurrentProcess(), 0))
+            return DWORD(0);
+        for (ULONG o = 0; o < n; o += at(o)->Size)
+            if (at(o)->CpuSet.EfficiencyClass != at(0)->CpuSet.EfficiencyClass) return DWORD(0);
+        return DWORD(BELOW_NORMAL_PRIORITY_CLASS);
+    }();
+    return priority;
+}
+#endif
 
 // cancel: polled while the child runs; once set, the child is stopped with every process it started (zig runs a
 // `zig clang` per object, which outlived a signal to zig alone): a Job Object on Windows (TerminateJobObject), the
@@ -273,12 +215,23 @@ int run_once(const std::vector<std::string>& argv, const std::string& log, const
         return -1;
     }
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-    HANDLE out = CreateFileW(widen(log).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = si.hStdError = out;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    // Shared for writing and deletion: a second try opens the log again, maybe before the first one's processes are gone.
+    HANDLE out = CreateFileW(widen(log).c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &sa,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = out;
+    // The child inherits its log and nothing else: a file that another thread has open (romfs.pak.part, written beside
+    // the compile) could not be renamed while a child that inherited it runs.
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<uint8_t> attributes(size);
+    si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+    InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
+    const bool logged = out != INVALID_HANDLE_VALUE;
+    if (logged)
+        UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &out, sizeof out, nullptr, nullptr);
     // The child and everything it starts in a job of their own, assigned before the child runs (CREATE_SUSPENDED):
     // TerminateJobObject ends them all, and closing the job's handle (not inherited) ends what is left of it.
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -287,12 +240,17 @@ int run_once(const std::vector<std::string>& argv, const std::string& log, const
         li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li)) CloseHandle(job), job = nullptr;
     }
+    // CREATE_NO_WINDOW starts a conhost.exe for each child (about 36 ms of CPU). The compiler itself needs no console, and
+    // starts nothing; a child that starts others does: theirs would open windows.
+    const DWORD console = argv.size() > 1 && argv[1] == "-cc1" ? DETACHED_PROCESS : CREATE_NO_WINDOW;
     PROCESS_INFORMATION pi{};
-    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (job ? CREATE_SUSPENDED : 0), envb.data(),
-                             nullptr, &si, &pi);
+    BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, logged,
+                             console | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | tool_priority() |
+                                 (job ? CREATE_SUSPENDED : 0),
+                             envb.data(), nullptr, &si.StartupInfo, &pi);
     DWORD err = ok ? 0 : GetLastError();
-    if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+    DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (logged) CloseHandle(out);
     if (!ok) {
         if (job) CloseHandle(job);
         std::string why = "cannot start " + argv[0] + " (Windows error " + std::to_string(err) + ")";
@@ -474,6 +432,13 @@ std::string check_toolchain(const std::string& zig, const std::string& zig_lib) 
                               "include/stddef.h"})
             if (!fs::is_regular_file(lib / f, ec) || fs::file_size(lib / f, ec) == 0) wrong("lib/" + std::string(f));
     }
+    // The sizes as the folders list them: asking each of the 12,000 files for its own takes 4 s on Windows.
+    std::unordered_map<std::string, uint64_t> there;
+    if (sizes)
+        for (fs::recursive_directory_iterator it(lib, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code fe;
+            if (it->is_regular_file(fe)) there[u8s(it->path())] = it->file_size(fe);
+        }
     for (std::string ln; sizes && std::getline(sizes, ln);) {
         if (ln.empty() || ln[0] == '#') continue;
         const size_t tab = ln.find('\t');
@@ -484,8 +449,9 @@ std::string check_toolchain(const std::string& zig, const std::string& zig_lib) 
         fs::path p;
         if (rel.rfind("lib/", 0) == 0) p = lib / u8p(rel.substr(4));
         else if (rel == u8s(exe.filename())) p = exe;  // Android's libzig.so is not listed: not checked
-        else continue;                                       // LICENSE, README.md
+        else continue;  // LICENSE, README.md; runtime/: a build does without it (built_runtime)
         listed++;
+        if (const auto at = there.find(u8s(p)); at != there.end() && at->second == want) continue;
         const uint64_t have = fs::is_regular_file(p, ec) ? fs::file_size(p, ec) : UINT64_MAX;
         if (have != want) wrong(rel + (have == UINT64_MAX ? " missing" : " changed"));
     }
@@ -495,6 +461,28 @@ std::string check_toolchain(const std::string& zig, const std::string& zig_lib) 
            "). An antivirus or a cleaner may have removed or emptied them: check that the package's SHA-256 is the "
            "one on its GitHub release page, restore only those files in the antivirus, or put the toolchain back "
            "(tools/fetch_zig.py, or Project Horizons's package again)";
+}
+
+std::vector<std::string> built_runtime(const std::string& zig, const Target& t, std::string& why) {
+    const fs::path root = u8p(zig).parent_path(), dir = root / "runtime" / t.name;
+    std::ifstream in(dir / "link.txt");
+    std::string ln, made = t.triple;
+    if (!std::getline(in, ln)) return {};
+    for (const auto& f : t.ldflags) made += " " + f;
+    if (ln.substr(ln.find(':') + 1) != made) return why = "made for " + ln, std::vector<std::string>{};
+    std::vector<std::string> args;
+    while (std::getline(in, ln)) {
+        if (ln[0] == '#') {  // "#<size>\t<file>": zig itself, which says its version, and each library
+            const std::string file = ln.substr(ln.find('\t') + 1);
+            std::error_code ec;
+            if (fs::file_size(root / u8p(file), ec) != std::strtoull(ln.c_str() + 1, nullptr, 10))
+                return why = file + " missing or changed", std::vector<std::string>{};
+        } else {
+            if (ln.rfind("{runtime}", 0) == 0) ln.replace(0, 9, u8s(dir));
+            args.push_back(ln);
+        }
+    }
+    return args;
 }
 
 // A step that failed only because a toolchain file could not be opened is run again, a little later, a few times.
@@ -509,11 +497,7 @@ int run(const std::vector<std::string>& argv, const std::string& log, const std:
     return rc;
 }
 
-namespace {
-
-unsigned default_jobs() {
-    unsigned cores = std::max(1u, std::thread::hardware_concurrency());
-    // the biggest generated files take ~860 MB to compile at -O2 (ACNH main): as many jobs as the memory holds
+uint64_t memory_budget() {
     uint64_t avail_mb = 0;
 #ifdef _WIN32
     MEMORYSTATUSEX ms{sizeof ms};
@@ -531,9 +515,43 @@ unsigned default_jobs() {
     while (f >> k >> v >> unit)
         if (k == "MemAvailable:") avail_mb = v / 1024;
 #endif
-    if (!avail_mb) return cores;
-    uint64_t by_mem = avail_mb > 1000 ? (avail_mb - 1000) / 900 : 1;
-    return unsigned(std::max<uint64_t>(1, std::min<uint64_t>(cores, by_mem)));
+    return avail_mb > 1000 ? avail_mb - 1000 : avail_mb;
+}
+
+namespace {
+
+// The cores, or as many as the memory holds. ACNH's files with zig 0.17, on Windows: main's table.cpp, which comes first,
+// takes 780 MB, the hot files (-O2) and the other two table.cpp up to 190 MB, the rest 36 to 136 MB.
+unsigned default_jobs() {
+    const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+    const uint64_t budget = memory_budget();
+    if (!budget) return cores;
+    return unsigned(std::min<uint64_t>(cores, budget > 1700 ? 3 + (budget - 1700) / 140 : 1));
+}
+
+// The compiler's own command (-cc1) in what a zig c++ command given -### printed ({} when there is none): each argument
+// in quotes, with a backslash before its own `"`, `\` and `$`. Run instead of that command, it makes the same object
+// without what zig does first for each file: reading again every header the PCH was made from (2,700 reads), and one or
+// two more processes. Its options are no stable interface, so it always comes from the zig that runs it.
+std::vector<std::string> cc1_command(const std::string& log) {
+    std::istringstream in(slurp_tail(log, SIZE_MAX));
+    std::string line, ln;
+    while (std::getline(in, ln))
+        if (ln.find("\" \"-cc1\" ") != std::string::npos) line = ln;
+    std::vector<std::string> args;
+    bool quoted = false;
+    for (size_t k = 0; k < line.size(); k++) {
+        if (line[k] == '"') {
+            quoted = !quoted;
+            if (quoted) args.emplace_back();
+        } else if (quoted) {
+            if (line[k] == '\\' && k + 1 < line.size()) k++;
+            args.back() += line[k];
+        }
+    }
+    // the name of zig's own copy of the object, which goes in its .debug$S section only
+    std::erase_if(args, [](const std::string& a) { return a.rfind("-object-file-name=", 0) == 0; });
+    return args;
 }
 
 // The compiler flags of an optimisation level (empty: no such level).
@@ -546,6 +564,16 @@ std::vector<std::string> opt_flags(const std::string& opt) {
     if (opt == "fast")
         return {"-O2", "-Xclang", "-O1", "-mllvm", "-fast-isel=true", "-mllvm", "-enable-misched=false",
                 "-fno-slp-vectorize", "-fno-vectorize"};
+    // The code outside the hot list: "fast" without the passes that find least to do in recompiled code (its loops are
+    // gotos over guest registers and memory). A name the compiler does not know is ignored.
+    if (opt == "cold") {
+        std::vector<std::string> v = opt_flags("fast");
+        v.insert(v.end(), {"-mllvm", "-opt-disable=instcombine,simple-loop-unswitch,licm,loop-rotate,loop-idiom,indvars,"
+                                     "loop-deletion,loop-unroll-full,loop-unroll,loop-vectorize,ipsccp,globalopt,"
+                                     "function-attrs,rpo-function-attrs,memcpyopt,reassociate,sccp,bdce,adce,vector-combine",
+                           "-mllvm", "-opt-bisect-verbose=false"});  // or it prints every pass it skips
+        return v;
+    }
     if (opt == "-O2") return {"-O2"};
     // GlobalISel's Localizer takes minutes on big functions; zig turns on UBSan at -O0, whose handlers no player has
     if (opt == "-O0") return {"-O0", "-fno-global-isel", "-fno-sanitize=all"};
@@ -555,6 +583,18 @@ std::vector<std::string> opt_flags(const std::string& opt) {
 }  // namespace
 
 const char* abi() { return GL_GAME_ABI; }
+
+std::vector<uint64_t> hot_functions(std::string build_id, const std::string& module) {
+    for (char& ch : build_id) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    std::vector<uint64_t> v;
+    for (const HotList* l = kHotLists; l->build_id; l++) {
+        if (build_id != l->build_id) continue;
+        std::istringstream in(l->text);
+        for (std::string m, off; in >> m >> off;)
+            if (m == module) v.push_back(std::strtoull(off.c_str(), nullptr, 16));
+    }
+    return v;
+}
 
 // The start of the error build() gives when the toolchain's own files are at fault (toolchain_broken)
 static const char* const kToolchainFault = "the toolchain files the preparation carries";
@@ -703,26 +743,28 @@ const std::vector<Target>& targets() {
         // No RCPC: with it, clang lowers cpu.h's acquire loads (guest LDAR) to LDAPR, which may be ordered before an
         // earlier STLR to another address; LDAR may not
         {"android-arm64", "aarch64-linux-musl", "libacnh_game.so",
-         {"-mcpu=cortex_a76-rcpc", "-fPIC", "-fvisibility=hidden", "-fno-semantic-interposition"},
+         {"-mcpu=cortex_a76-rcpc", "-fPIC", "-fvisibility=hidden", "-fno-semantic-interposition", "-ffp-contract=off"},
          // --no-as-needed: the stubs define nothing, so --as-needed would drop every DT_NEEDED entry and Android's
          // linker would find neither libc++_shared.so's symbols nor the runtime's ("cannot locate symbol")
          {"-shared", "-nostdlib", "-Wl,--allow-shlib-undefined", "-Wl,-z,max-page-size=16384", "-Wl,--no-as-needed"},
          {"libacnh.so", "libc++_shared.so", "libm.so", "libc.so", "libdl.so"}},
         // Windows: a DLL cannot leave the runtime's calls to the loader; game_abi.cpp defines them through the table
         // the player hands over (nx_game_bind). The player is MSVC-built, so the DLL keeps its own C++ runtime.
+        // -s: its built runtime (tools/fetch_zig.py) without debug information, a third of the size and without the
+        // paths of the PC it was made on; there is none of the game's code (-g0).
         {"windows-x64", "x86_64-windows-gnu", "acnh_game.dll",
          {"-mcpu=x86_64_v3", "-ffp-contract=off"},
-         {"-shared"},
+         {"-shared", "-s"},
          {}},
         {"macos-arm64", "aarch64-macos.11.0", "libacnh_game.dylib",
          // zig adds RCPC back for apple_m1-rcpc (its v8.3a+ base implies it); clang's own feature list does not
-         {"-mcpu=apple_m1", "-Xclang", "-target-feature", "-Xclang", "-rcpc", "-fPIC", "-fvisibility=hidden"},
+         {"-mcpu=apple_m1", "-Xclang", "-target-feature", "-Xclang", "-rcpc", "-fPIC", "-fvisibility=hidden", "-ffp-contract=off"},
          {"-shared", "-nostdlib++", "-Wl,-undefined,dynamic_lookup"},
          {}},
         // iPhone: built as macOS, marked iOS after linking (mark_ios). NX_IOS: NX_BASE is the player's nx_guest_base
         // (nx/cpu.h). The app's signing puts it in the app's Frameworks (tools/ios/README.md). apple_a14: iPhone 12 on.
         {"ios-arm64", "aarch64-macos.11.0", "libacnh_game.dylib",
-         {"-mcpu=apple_a14", "-Xclang", "-target-feature", "-Xclang", "-rcpc", "-fPIC", "-fvisibility=hidden", "-DNX_IOS=1"},
+         {"-mcpu=apple_a14", "-Xclang", "-target-feature", "-Xclang", "-rcpc", "-fPIC", "-fvisibility=hidden", "-ffp-contract=off", "-DNX_IOS=1"},
          {"-shared", "-nostdlib++", "-Wl,-undefined,dynamic_lookup", "-Wl,-install_name,@rpath/libacnh_game.dylib"},
          {}},
     };
@@ -762,6 +804,11 @@ int build(const Options& o, std::string& error) {
     for (const Embedded& e : kRuntime) std::ofstream(work / "runtime" / u8p(e.path), std::ios::binary) << e.text;
     std::vector<std::string> env = {"ZIG_GLOBAL_CACHE_DIR=" + o.cache, "ZIG_LOCAL_CACHE_DIR=" + o.cache};
     if (!o.zig_lib.empty()) env.push_back("ZIG_LIB_DIR=" + o.zig_lib);
+#ifdef _WIN32
+    // For a windows-x64 object clang looks for a MinGW gcc in every folder of PATH, once per PATHEXT extension: about
+    // 10,000 file operations for each of the 1,600 files on a PC with 67 folders there. zig runs nothing from PATH.
+    env.push_back("PATH=");
+#endif
 
     // Each step through run() (which runs one again when a toolchain file could not be opened). One that still fails
     // in the toolchain's own files (toolchain_broken) has it checked against its sizes.txt (check_toolchain), said in
@@ -789,7 +836,7 @@ int build(const Options& o, std::string& error) {
                "files and folder.\n" + what;
     };
 
-    std::vector<std::string> base = {o.zig, "c++", "-target", t->triple, "-std=c++20", "-g0", "-w",
+    std::vector<std::string> base = {o.zig, "c++", "-target", t->triple, "-std=c++20", "-fno-finite-loops", "-g0", "-w",
                                      "-I" + u8s(work / "runtime")};
     base.insert(base.end(), t->cflags.begin(), t->cflags.end());
     const bool x86 = x86_target(*t);
@@ -802,10 +849,8 @@ int build(const Options& o, std::string& error) {
     }
     if (opt_flags(o.opt).empty()) return error = "no such optimisation level: " + o.opt, 1;
 
-    // With a hot list for this game (hot/<build id>.txt): its functions at o.opt, the rest at "fast", regrouped into
-    // files of each kind once for all targets (split()). Without one: the recompiler's files, all at o.opt.
-    HotSet hot;
-    const std::string hot_id = o.split ? load_hot(o.build_id, hot) : "";
+    // Code recompiled with a hot list (hot_functions()) has those functions in hot_NNN.cpp files: these at -O2, the rest
+    // at "cold". Without one, or at another level than -O2: all at o.opt.
     struct Src {
         fs::path file;
         std::string module, opt;
@@ -813,50 +858,96 @@ int build(const Options& o, std::string& error) {
     };
     std::vector<Src> srcs;
     std::vector<std::string> modules;
+    auto named = [](const Src& s, const char* start) { return u8s(s.file.filename()).rfind(start, 0) == 0; };
     for (const char* m : {"main", "sdk", "subsdk0"}) {
         if (!fs::exists(gen / m / "funcs.h", ec)) continue;
         modules.push_back(m);
-        if (!hot_id.empty()) {
-            if (cancelled()) return error = "cancelled", 4;
-            if (int rc = split(gen, m, hot, hot_id, error)) return rc;
-            for (const auto& e : fs::directory_iterator(gen / "split" / m, ec))
-                if (e.path().extension() == ".cpp")
-                    srcs.push_back({e.path(), m, u8s(e.path().filename()).rfind("hot_", 0) == 0 ? o.opt : "fast",
-                                    e.file_size(ec)});
-            srcs.push_back({gen / m / "table.cpp", m, o.opt, fs::file_size(gen / m / "table.cpp", ec)});
-        } else {
-            for (const auto& e : fs::directory_iterator(gen / m, ec))
-                if (e.path().extension() == ".cpp") srcs.push_back({e.path(), m, o.opt, e.file_size(ec)});
-        }
+        for (const auto& e : fs::directory_iterator(gen / m, ec))
+            if (e.path().extension() == ".cpp") srcs.push_back({e.path(), m, o.opt, e.file_size(ec)});
     }
+    const size_t hot = o.opt != "-O2" ? 0 : size_t(std::count_if(srcs.begin(), srcs.end(), [&](const Src& s) { return named(s, "hot_"); }));
     if (srcs.empty()) return error = "no recompiled code in " + o.gen, 1;
-    // the longest first (-O2 takes about 1.5 times "fast"'s time for the same size)
-    auto cost = [](const Src& s) { return double(s.size) * (s.opt == "fast" ? 1.0 : 1.5); };
+    std::string cold = "cold";
+    if (hot) {  // its options are LLVM's internal ones: a compiler without them builds that code at "fast"
+        const std::string probe = u8s(work / "runtime" / "probe.cpp");
+        std::ofstream(u8p(probe)) << "int nx_probe;\n";
+        std::vector<std::string> a = base, lv = opt_flags(cold);
+        a.insert(a.end(), lv.begin(), lv.end());
+        a.insert(a.end(), {"-c", probe, "-o", probe + ".o"});
+        if (step(a, probe + ".log") != 0) cold = "fast";
+        for (Src& s : srcs)
+            if (named(s, "code_")) s.opt = cold;
+    }
+    // the longest first (-O2 takes about 1.5 times "cold"'s time for the same size)
+    auto cost = [&](const Src& s) { return double(s.size) * (s.opt == cold ? 1.0 : 1.5); };
     std::sort(srcs.begin(), srcs.end(), [&](const Src& a, const Src& b) { return cost(a) > cost(b); });
 
-    // funcs.h precompiled per module and level (a PCH holds its optimisation level)
-    std::set<std::pair<std::string, std::string>> pchs;
-    for (const Src& s : srcs) pchs.insert({s.module, s.opt});
-    auto pch_of = [&](const std::string& m, const std::string& opt) { return u8s(work / m / ("funcs" + opt + ".pch")); };
-    for (const auto& [m, opt] : pchs) {
-        if (cancelled()) return error = "cancelled", 4;
-        fs::create_directories(work / m, ec);
+    // the compiler and its flags for a module's sources at a level
+    auto compiler = [&](const std::string& m, const std::string& opt) {
         std::vector<std::string> a = base, lv = opt_flags(opt);
         a.insert(a.end(), lv.begin(), lv.end());
+        a.push_back("-I" + u8s(gen / m));
+        return a;
+    };
+    // funcs.h precompiled per module and level (a PCH holds its optimisation level), by the first source that has to be
+    // compiled, and the compiler's own command for that source (cc1_command), which the others then take
+    struct Pch {
+        std::once_flag once;
+        std::string file, error;
+        fs::path src;
+        std::vector<std::string> cc1;
+    };
+    std::map<std::pair<std::string, std::string>, Pch> pchs;
+    for (const Src& s : srcs) pchs[{s.module, s.opt}].file = u8s(work / s.module / ("funcs" + s.opt + ".pch"));
+    for (const std::string& m : modules) fs::create_directories(work / m, ec);
+    auto precompile = [&](const Src& s, Pch& pch) {
+        std::vector<std::string> a = compiler(s.module, s.opt), c = a;
         // -fno-pch-timestamp: zig's cache hands back a PCH made by an earlier run when the headers' contents match,
         // which clang would refuse for the headers' newer times
-        a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp", "-I" + u8s(gen / m), "-x", "c++-header",
-                           u8s(gen / m / "funcs.h"), "-o", pch_of(m, opt)});
-        std::string lg = u8s(work / m / "pch.log");
-        if (step(a, lg) != 0) return error = failed("precompiling " + m + "/funcs.h failed:\n" + slurp_tail(lg, 2000)), 1;
-    }
+        a.insert(a.end(), {"-Xclang", "-fno-pch-timestamp", "-x", "c++-header", u8s(gen / s.module / "funcs.h"), "-o", pch.file});
+        const std::string lg = pch.file + ".log";
+        if (step(a, lg) != 0) {
+            pch.error = "precompiling " + s.module + "/funcs.h failed:\n" + slurp_tail(lg, 2000);
+            return;
+        }
+        // the exit code says nothing: zig looks for the object, which -### does not make
+        c.insert(c.end(), {"-include-pch", pch.file, "-c", u8s(s.file), "-o", pch.file + ".o", "-###"});
+        run_once(c, lg, env, o.cancel);
+        c = cc1_command(lg);
+        const auto out = std::find(c.begin(), c.end(), "-o");
+        if (out != c.end() && c.back() == u8s(s.file)) pch.src = s.file, pch.cc1 = c;
+        else if (!cancelled()) log("zig gave no compiler command for " + s.module + " (each file starts zig itself, which takes longer): " +
+                                   slurp_tail(lg, 300));
+    };
+
+    // The C and C++ runtime, which zig builds from its sources the first time it links for a target (400 CPU seconds for
+    // windows-x64 when the toolchain does not bring it built, 25 for linux-x64 and macos-arm64, none for Android): made
+    // now, beside the game's code, by linking a library as the game's is with nothing in it. Nothing reads the result,
+    // and what is wrong is told when the game's is linked.
+    std::string why_not;
+    const std::vector<std::string> built = built_runtime(o.zig, *t, why_not);
+    if (!why_not.empty()) log("the toolchain's built runtime is not used (" + why_not + "): zig builds it, which takes longer");
+    std::atomic<bool> no_runtime{false};  // stops it: the future waits for its end, also when the build fails
+    const std::future<int> runtime = std::async(std::launch::async, [&] {
+        if (!built.empty()) return 0;
+        std::ofstream(work / "empty.cpp") << "\n";
+        std::vector<std::string> a = {o.zig, "c++", "-target", t->triple};
+        a.insert(a.end(), t->ldflags.begin(), t->ldflags.end());
+        a.insert(a.end(), {u8s(work / "empty.cpp"), "-o", u8s(work / t->lib_name)});
+        return run_once(a, u8s(work / "runtime.log"), env, &no_runtime);
+    });
+    // The objects an earlier build left, by what they were compiled from
+    ObjectCache cache(o.objects);
+    std::optional<ObjectKeys> keys;
+    if (cache.on()) keys.emplace(o.zig, u8s(work / "keys"), std::vector{u8s(work), u8s(gen)}, step);
 
     unsigned jobs = o.jobs ? o.jobs : default_jobs();
     log("compiling " + std::to_string(srcs.size()) + " files for " + t->name + " (" +
         (x86 ? nx::x86::name(level) + std::string(", ") : std::string()) +
-        (hot_id.empty() ? o.opt : o.opt + " for the " + std::to_string(hot.size()) + " functions of " + hot_id + ", fast for the rest") +
+        o.opt + (hot ? " for the " + std::to_string(hot) + " files of hot functions, " + cold + " for the rest" : "") +
         ", " + std::to_string(jobs) + " jobs)");
     std::atomic<size_t> next{0}, done{0};
+    std::atomic<bool> cc1_failed{false};
     std::mutex mx;
     std::string first_error;
     std::vector<std::string> objects(srcs.size());
@@ -870,21 +961,42 @@ int build(const Options& o, std::string& error) {
                 if (!first_error.empty()) return;
             }
             const Src& s = srcs[k];
-            fs::path obj = work / s.module / (u8s(s.file.stem()) + ".o");
-            objects[k] = u8s(obj);
-            std::vector<std::string> a = base, lv = opt_flags(s.opt);
-            a.insert(a.end(), lv.begin(), lv.end());
-            a.push_back("-I" + u8s(gen / s.module));
-            if (s.file.filename() == "table.cpp") a.push_back("-fvisibility=default");  // nx_module_<name>, looked up by the player
-            else a.insert(a.end(), {"-include-pch", pch_of(s.module, s.opt)});
-            a.insert(a.end(), {"-c", u8s(s.file), "-o", u8s(obj)});
-            std::string lg = u8s(obj) + ".log";
-            if (step(a, lg) != 0) {
-                std::lock_guard<std::mutex> l(mx);
-                if (first_error.empty()) first_error = s.module + "/" + u8s(s.file.filename()) + ":\n" + slurp_tail(lg, 2000);
-                return;
+            const std::string obj = u8s(work / s.module / (u8s(s.file.stem()) + ".o")), lg = obj + ".log";
+            objects[k] = obj;
+            const bool table = s.file.filename() == "table.cpp";
+            std::vector<std::string> a = compiler(s.module, s.opt);
+            if (table) a.push_back("-fvisibility=default");  // nx_module_<name>, looked up by the player
+            const std::string key = keys ? keys->key(u8s(s.file), a) : "";
+            if (!cache.get(key, obj)) {
+                std::string why;
+                std::vector<std::string> c;
+                if (!table) {
+                    Pch& pch = pchs.at({s.module, s.opt});
+                    std::call_once(pch.once, precompile, s, std::ref(pch));
+                    why = pch.error;
+                    a.insert(a.end(), {"-include-pch", pch.file});
+                    c = pch.cc1;
+                    std::replace(c.begin(), c.end(), u8s(pch.src), u8s(s.file));
+                    std::replace(c.begin(), c.end(), u8s(pch.src.filename()), u8s(s.file.filename()));  // -main-file-name
+                    if (!c.empty()) std::find(c.begin(), c.end(), "-o")[1] = obj;
+                }
+                a.insert(a.end(), {"-c", u8s(s.file), "-o", obj});
+                bool made = why.empty() && !c.empty() && run_once(c, lg, env, o.cancel) == 0;
+                if (why.empty() && !c.empty() && !made && !cancelled() && !cc1_failed.exchange(true))
+                    log("the compiler's own command failed for " + s.module + "/" + u8s(s.file.filename()) +
+                        " (zig c++ instead, which takes longer; told once): " + slurp_tail(lg, 300));
+                if (why.empty() && !made && !cancelled() && step(a, lg) != 0)  // zig's error is the one told
+                    why = "compiling " + s.module + "/" + u8s(s.file.filename()) + ":\n" + slurp_tail(lg, 2000);
+                if (cancelled()) return;
+                if (!why.empty()) {
+                    std::lock_guard<std::mutex> l(mx);
+                    if (first_error.empty()) first_error = why;
+                    return;
+                }
+                std::error_code gone;
+                fs::remove(u8p(lg), gone);
+                cache.put(key, obj);
             }
-            fs::remove(u8p(lg), ec);
             size_t d = ++done;
             if (o.progress) o.progress(d, srcs.size() + 1, s.module + "/" + u8s(s.file.filename()));
         }
@@ -892,8 +1004,13 @@ int build(const Options& o, std::string& error) {
     std::vector<std::thread> pool;
     for (unsigned k = 0; k < jobs; k++) pool.emplace_back(worker);
     for (auto& th : pool) th.join();
+    no_runtime = cancelled() || !first_error.empty();
     if (cancelled()) return error = "cancelled", 4;
-    if (!first_error.empty()) return error = failed("compiling " + first_error), 1;
+    if (!first_error.empty()) return error = failed(first_error), 1;
+    while (runtime.wait_for(std::chrono::milliseconds(100)) != std::future_status::ready) no_runtime = cancelled();
+    if (cache.on())
+        log(std::to_string(cache.hits()) + " of them kept from an earlier build" +
+            (cache.damaged() ? ", " + std::to_string(cache.damaged()) + " kept ones were damaged" : ""));
 
     // game_abi.cpp: the ABI string and the longjmp the player throws through
     std::vector<std::string> a = base;
@@ -939,10 +1056,12 @@ int build(const Options& o, std::string& error) {
     fs::path dir = u8p(o.out) / "game" / t->name;
     fs::create_directories(dir, ec);
     fs::path tmp = dir / (std::string(t->lib_name) + ".part");
-    link.insert(link.end(), {"-o", u8s(tmp), u8s(work / "game_abi.o")});
-    if (x86) link.push_back(u8s(work / "cpu_model.o"));
-    if (level == nx::x86::kV2) link.push_back(u8s(work / "soft_fma.o"));
-    for (const auto& obj : objects) link.push_back(obj);
+    std::vector<std::string> all = {u8s(work / "game_abi.o")};
+    if (x86) all.push_back(u8s(work / "cpu_model.o"));
+    if (level == nx::x86::kV2) all.push_back(u8s(work / "soft_fma.o"));
+    all.insert(all.end(), objects.begin(), objects.end());
+    link.insert(link.end(), {"-o", u8s(tmp)});
+    link.insert(link.end(), all.begin(), all.end());
     // iPhone, other linker (tools/ios/README.md): NX_IOS_LD64 names an ld64.lld (LLVM's Mach-O linker, e.g.
     // llvm-mingw's ld.lld.exe copied as ld64.lld.exe), which links the same objects in place of zig's linker. The
     // objects are macOS ones (the triple), so the library is linked as macOS and marked iOS after (mark_ios), as zig's.
@@ -959,24 +1078,49 @@ int build(const Options& o, std::string& error) {
     }
     // Everything after the linker's name in a response file: 1600 objects are far more than Windows' 32767-character
     // command line (it then refuses to start the linker).
-    fs::path rsp = work / "link.rsp";
-    {
-        std::ofstream r(rsp, std::ios::binary);
-        for (size_t k = first_arg; k < link.size(); k++) r << rsp_quote(link[k]) << "\n";
-        if (!r.flush()) return error = "cannot write " + u8s(rsp), 1;
+    fs::path rsp = work / "link.rsp", own_rsp = work / "link_runtime.rsp";
+    auto write_rsp = [](const fs::path& file, const std::vector<std::string>& args, size_t first) {
+        std::ofstream r(file, std::ios::binary);
+        for (size_t k = first; k < args.size(); k++) r << rsp_quote(args[k]) << "\n";
+        return bool(r.flush());
+    };
+    if (!write_rsp(rsp, link, first_arg)) return error = "cannot write " + u8s(rsp), 1;
+    // the same link by zig's linker alone, with the built runtime
+    if (std::string(t->name) == "windows-x64") all.push_back("-DEF:" + u8s(work / "exports.def"));
+    std::vector<std::string> own;
+    for (std::string a : built) {
+        if (a == "{objects}") {
+            own.insert(own.end(), all.begin(), all.end());
+            continue;
+        }
+        if (size_t at = a.find("{out}"); at != std::string::npos) a.replace(at, 5, u8s(tmp));
+        own.push_back(a);
     }
     log("linking " + u8s(dir / t->lib_name));
     if (o.progress) o.progress(srcs.size(), srcs.size() + 1, std::string("linking ") + t->lib_name);  // not the last file
     std::vector<std::string> run_link(link.begin(), link.begin() + first_arg);
     run_link.push_back("@" + u8s(rsp));
-    if (step(run_link, u8s(work / "link.log")) != 0)
-        return error = failed("link: " + slurp_tail(u8s(work / "link.log"), 3000)), 1;
+    const std::string lg = u8s(work / "link.log");
+    bool linked = !own.empty() && write_rsp(own_rsp, own, 0) &&
+                  run_once({o.zig, "lld-link", "@" + u8s(own_rsp)}, lg, env, o.cancel) == 0;
+    if (!linked && !own.empty() && !cancelled())
+        log("the link with the toolchain's built runtime failed, zig builds it, which takes longer: " + slurp_tail(lg, 300));
+    if (!linked && step(run_link, lg) != 0) {
+        // One of the kept objects may be why, unless the library cannot be written. A first build keeps its own: compiling
+        // them again costs far more than a second try, after which they go too.
+        const fs::space_info sp = fs::space(dir, ec);
+        const bool writable = !ec && sp.available > (600ull << 20) && std::ofstream(tmp).good();
+        if (cache.hits() && !cancelled() && !still_broken && writable) cache.clear();
+        fs::remove(tmp, ec);
+        return error = failed("link: " + slurp_tail(lg, 3000)), 1;
+    }
     if (std::string(t->name) == "ios-arm64" && !mark_ios(tmp, error)) return 1;
     if (!install_library(o.out, o.target, u8s(tmp), o.build_id, level, error)) return 1;
     // lld-link's by-products beside the DLL (its .pdb, an import library): the player needs neither
     for (const auto& e : fs::directory_iterator(dir, ec))
         if (e.path().extension() == ".pdb" || e.path().extension() == ".lib") fs::remove(e.path(), ec);
     if (o.progress) o.progress(srcs.size() + 1, srcs.size() + 1, t->lib_name);
+    cache.trim();
     fs::remove_all(work, ec);
     return 0;
 }

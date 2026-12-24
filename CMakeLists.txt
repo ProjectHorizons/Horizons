@@ -629,12 +629,12 @@ foreach(mod ${NX_MODULES})
         # Hidden visibility: calls between recompiled functions are direct, not through the PLT.
         # armv8.2-a+crypto: cpu.h's AES/SHA paths need __ARM_FEATURE_AES/SHA2 (the NDK default armv8-a has neither).
         target_compile_options(game_${mod} PRIVATE -O2 -fPIC -fvisibility=hidden -fno-semantic-interposition
-                               -march=armv8.2-a+crypto)
+                               -march=armv8.2-a+crypto -ffp-contract=off)
         # The module's table (nx_module_<name>) is what the app looks up in libacnh_game.so.
         set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                     PROPERTIES COMPILE_OPTIONS -fvisibility=default)
     elseif(APPLE)
-        target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden)
+        target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden -ffp-contract=off)
         if(NX_GAME_FROM_FOLDER)  # the module's table is what the player looks up in libacnh_game.dylib
             set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                         PROPERTIES COMPILE_OPTIONS -fvisibility=default)
@@ -649,8 +649,8 @@ foreach(mod ${NX_MODULES})
         endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # Windows, clang-cl: /arch:AVX2 comes from above (x86-64-v2: -march here); no FMA contraction either (clang
-        # fuses within a statement by default). -O2 as the players' prepared build (prepare/gamelib): measured ~2% more
-        # fps than -O1 on the island for an 8% longer clean build.
+        # fuses within a statement by default). -O2 for every file (the players' build, prepare/gamelib: the hot list's
+        # only): measured ~2% more fps than -O1 on the island for an 8% longer clean build.
         target_compile_options(game_${mod} PRIVATE /clang:-O2 /clang:-ffp-contract=off)
         if(NX_X86_LEVEL STREQUAL "v2")
             target_compile_options(game_${mod} PRIVATE /clang:-march=${NX_X86_MARCH})

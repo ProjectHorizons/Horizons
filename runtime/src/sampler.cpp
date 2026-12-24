@@ -6,7 +6,8 @@
 // replays and presents); the report names each function by module and start (acnh.exe+0x...: tools/symbolize.py with
 // acnh.map), both where the thread was (self) and the first function of acnh.exe on its stack (ours: where time in
 // the driver comes from), and, for samples outside acnh.exe, the two together (pair: which waits, locks or heap calls
-// are whose).
+// are whose). NX_SAMPLE_GAME=<file> (Windows; with NX_SAMPLE_THREADS=g, every guest thread): the samples of the game's code
+// by guest function are added to the file at every report, what tools/hot_functions.py makes a hot list of.
 #if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -158,6 +159,7 @@ struct Init {
 #include <map>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include <nx/runtime.h>
@@ -172,7 +174,9 @@ struct Sample { uint32_t tid; int n; uint64_t pc[kDepth]; };
 Sample* g_ring = nullptr;
 std::atomic<uint64_t> g_head{0};
 
-struct Target { DWORD tid; HANDLE h; std::string name; };
+struct Target { DWORD tid; HANDLE h; std::string name; ULONG64 cycles = 0; };
+
+const char* const g_game_file = std::getenv("NX_SAMPLE_GAME");
 
 std::string thread_name(HANDLE h) {
     PWSTR d = nullptr;
@@ -214,11 +218,16 @@ int walk(HANDLE h, uint64_t* out) {
     return n;
 }
 
-void sample(const Target& t) {
+void sample(Target& t) {
+    if (g_game_file) {  // every guest thread: the waiting ones are left alone, or their walks would take the whole core
+        ULONG64 c = 0;
+        if (!QueryThreadCycleTime(t.h, &c) || c - t.cycles < 30000) return;  // being suspended costs a thread a few thousand
+    }
     if (SuspendThread(t.h) == DWORD(-1)) return;
     uint64_t pcs[kDepth];
     int n = walk(t.h, pcs);
     ResumeThread(t.h);
+    QueryThreadCycleTime(t.h, &t.cycles);
     if (!n) return;
     Sample& s = g_ring[g_head.fetch_add(1, std::memory_order_relaxed) % kRing];
     s.tid = t.tid, s.n = n;
@@ -280,7 +289,33 @@ std::string where(uint64_t pc) {
     return b;
 }
 
+// "<module> <offset in hex> <samples>" lines
+void write_game(uint64_t from, uint64_t to) {
+    static std::unordered_map<uint64_t, std::string> names;  // by the function's address in this process
+    if (names.empty())
+        for (uint64_t base : {0x4000000000ull, 0x4010000000ull, 0x4018000000ull})  // main, sdk, subsdk0
+            if (const nx::LoadedModule* m = nx::module_at(base))
+                for (size_t k = 0; k < m->info->func_count; k++) {
+                    char b[64];
+                    std::snprintf(b, sizeof b, "%s %llx", m->info->name, (unsigned long long)m->info->funcs[k].offset);
+                    names[uint64_t(m->info->funcs[k].fn)] = b;
+                }
+    std::map<std::string, uint64_t> hits;
+    for (uint64_t k = from; k < to; k++) {
+        const uint64_t pc = g_ring[k % kRing].pc[0];
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(pc, &base, nullptr);
+        auto it = names.find(f ? base + f->BeginAddress : pc);
+        if (it != names.end()) hits[it->second]++;
+    }
+    FILE* f = std::fopen(g_game_file, "a");
+    if (!f) return;
+    for (auto& [name, n] : hits) std::fprintf(f, "%s %llu\n", name.c_str(), (unsigned long long)n);
+    std::fclose(f);
+}
+
 void report(uint64_t from, uint64_t to, const std::vector<Target>& ts) {
+    if (g_game_file) write_game(from, to);
     const uint64_t exe = uint64_t(GetModuleHandleA(nullptr));
     auto in_exe = [&](uint64_t pc) {
         HMODULE m = nullptr;
@@ -335,7 +370,7 @@ struct Init {
             for (auto at = std::chrono::steady_clock::now();; at += period) {
                 auto now = std::chrono::steady_clock::now();
                 if (now >= next_refresh) refresh(ts), next_refresh = now + std::chrono::seconds(2);
-                for (const Target& t : ts) sample(t);
+                for (Target& t : ts) sample(t);
                 if (now >= next_report) {
                     uint64_t to = g_head.load();
                     if (to - from > kRing) from = to - kRing;

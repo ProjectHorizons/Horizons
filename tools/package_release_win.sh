@@ -103,12 +103,13 @@ for exe in "$R/acnh.exe" "$R/acnh_compat.exe" "$R/Project Horizons Launcher.exe"
 done
 echo "== the preparation's tools"
 # Where the launcher and acnh_prepare look for them (launcher/prepare_job.cpp, prepare/prepare_cli.cpp):
-# tools/zig/zig.exe (zig, trimmed to the four targets, with the sizes.txt the preparation checks it against) and
+# tools/zig/zig.exe (zig, trimmed to the four targets, with the sizes.txt the preparation checks it against and the C++
+# runtime of the game's library built, which takes some minutes) and
 # tools/shaders/spirv_harness.exe (the shader tool, NativeAOT: no .NET needed where it runs). zig is kept between runs
 # in private/release/zig-x86_64-windows. vcvars' Platform=x64 is no MSBuild property here.
 PY=${PYTHON:-$(command -v python || command -v python3)}
 ZIG=private/release/zig-x86_64-windows
-[ -f "$ZIG/sizes.txt" ] || "$PY" tools/fetch_zig.py x86_64-windows "$ZIG"
+grep -qs runtime/windows-x64/link.txt "$ZIG/sizes.txt" || "$PY" tools/fetch_zig.py x86_64-windows "$ZIG"
 mkdir -p "$R/tools"
 cp -a "$ZIG" "$R/tools/zig"
 env -u Platform -u PLATFORM "$PY" tools/build_shader_tool.py win-x64 "$R/tools/shaders"

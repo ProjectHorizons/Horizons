@@ -51,7 +51,7 @@ set(NX_GL_INC "${CMAKE_BINARY_DIR}/prepare_gamelib")
 file(WRITE "${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_DATA}")
 configure_file("${NX_GL_INC}/gamelib_data.inc.tmp" "${NX_GL_INC}/gamelib_data.inc" COPYONLY)
 
-# gamelib/hot/<build id>.txt: the functions each build of main spends its time in (gamelib.cpp: kHotLists; none so far).
+# gamelib/hot/<build id>.txt: the functions seen running in each build of main (gamelib.cpp: kHotLists).
 file(GLOB NX_GL_HOT_FILES "${NX_PREPARE_DIR}/gamelib/hot/*.txt")
 set(NX_GL_HOT_ARGS "")
 foreach(f ${NX_GL_HOT_FILES})
@@ -64,12 +64,12 @@ configure_file("${NX_GL_INC}/gamelib_hot.inc.tmp" "${NX_GL_INC}/gamelib_hot.inc"
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NX_PREPARE_DIR}/gamelib/hot")
 
 find_package(Threads REQUIRED)
-add_library(nx_gamelib STATIC "${NX_PREPARE_DIR}/gamelib/gamelib.cpp")
+add_library(nx_gamelib STATIC "${NX_PREPARE_DIR}/gamelib/gamelib.cpp" "${NX_PREPARE_DIR}/gamelib/objcache.cpp")
 target_include_directories(nx_gamelib PUBLIC "${NX_PREPARE_DIR}/gamelib" PRIVATE "${NX_GL_INC}"
-                           "${NX_PREPARE_ROOT}/runtime/src")  # x86_level.h
+                           "${NX_PREPARE_ROOT}/runtime/src")  # library_level.h, sha256.h
 target_compile_definitions(nx_gamelib PRIVATE GL_GAME_ABI="${NX_GAME_ABI}" GL_GAME_ABI_IOS="${NX_GAME_ABI_IOS}")
 target_compile_features(nx_gamelib PUBLIC cxx_std_20)
-target_link_libraries(nx_gamelib PUBLIC Threads::Threads)
+target_link_libraries(nx_gamelib PUBLIC Threads::Threads PRIVATE libzstd_static)
 set_target_properties(nx_gamelib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The recompiler's version (recomp/SOURCE): gen/recomp_source.txt.
@@ -124,6 +124,7 @@ endforeach()
 #   prepare_e2e           the stages and acnh_prepare end to end, the recompile skipped and a fake shader tool
 #   prepare_e2e_zig       the Compile stage with a real zig (NX_PREPARE_ZIG_DIR, fetched there by tools/fetch_zig.py
 #                         when missing; skipped when it cannot be downloaded) on tools/make_fake_gen.py's stand-in
+#   prepare_objects       the objects kept for the next build (gamelib/objcache.h): their keys, and damaged ones
 #   prepare_launcher      the folders written, checked by launcher/files.cpp (with the player beside it, find_build)
 if(NX_TESTS AND NOT ANDROID)
     find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -149,6 +150,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_test(NAME prepare_e2e COMMAND prepare_e2e_test base "${NX_PREPARE_ROOT}" "${CMAKE_BINARY_DIR}/prepare_e2e"
              $<TARGET_FILE:acnh_prepare> $<TARGET_FILE:fake_shader_tool>)
     set_tests_properties(prepare_e2e PROPERTIES TIMEOUT 300 FIXTURES_SETUP prepare_folder)
+    add_executable(objcache_test "${NX_PREPARE_DIR}/gamelib/objcache_test.cpp")
+    target_link_libraries(objcache_test PRIVATE nx_gamelib)
+    add_test(NAME prepare_objects COMMAND objcache_test "${CMAKE_BINARY_DIR}/prepare_objects")
     add_test(NAME prepare_e2e_zig COMMAND prepare_e2e_test zig "${NX_PREPARE_ROOT}" "${CMAKE_BINARY_DIR}/prepare_e2e_zig"
              $<TARGET_FILE:fake_shader_tool> "${NX_PREPARE_ZIG_DIR}" "${Python3_EXECUTABLE}" "${NX_ZIG_HOST}")
     set_tests_properties(prepare_e2e_zig PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 RUN_SERIAL ON)
