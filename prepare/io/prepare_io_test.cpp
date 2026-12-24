@@ -628,7 +628,8 @@ static bool read_romfs_pak(const fs::path& p, std::map<std::string, std::pair<in
 
 static void test_romfs_pak() {
     const fs::path t = g_tmp / "paktree";
-    const size_t sizes[] = {0, 1, 15, 16, 17, 4096, (1u << 20) + 3, (5u << 19) + 1};
+    // one that starts and ends inside the 8 MiB pieces the pack is read in, an empty file and a small one after it
+    const size_t sizes[] = {0, 1, 15, 16, 17, 4096, (1u << 20) + 3, (5u << 19) + 1, (18u << 20) + 5, 0, 3};
     std::map<std::string, Bytes> want;
     auto add = [&](const std::string& rel, const Bytes& b) {
         write_file(t / fs::path(std::u8string(rel.begin(), rel.end())), b);

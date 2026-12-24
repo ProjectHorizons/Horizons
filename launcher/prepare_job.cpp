@@ -294,7 +294,7 @@ PrepareState prepare_state() {
         PrepareState& g = g_state;
         g.running = s.running, g.finished = s.finished, g.rc = s.rc;
         if (s.stage != prep::Stage::Idle && s.stage != prep::Stage::Done) g.stage = int(s.stage);
-        for (int k = kPrepCheck; k < g.stage; k++) g.done[k] = true;
+        for (int k = kPrepCheck; k < int(s.first_open); k++) g.done[k] = true;
         if (s.finished && s.rc == 0)
             for (int k = kPrepCheck; k <= kPrepDone; k++) g.done[k] = true;
         g.fraction = s.fraction, g.overall = s.overall;

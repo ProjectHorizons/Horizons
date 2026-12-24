@@ -1,7 +1,8 @@
-// prepare.h: the stages, on one worker thread. Each stage writes its files as <name>.part and renames them once whole,
-// and .import/complete goes before a stage replaces or deletes anything a finished folder holds (uncomplete()), so a
-// preparation cut short (cancelled, a crash, a full disk, a rename refused) leaves nothing that is taken for complete;
-// run again on the same folder, it keeps what is right and does the rest.
+// prepare.h: the stages, on a worker thread, Shaders and Packs beside Recompile and Compile (lane_of()). Each stage
+// writes its files as <name>.part and renames them once whole, and .import/complete goes before a stage replaces or
+// deletes anything a finished folder holds (uncomplete()), so a preparation cut short (cancelled, a crash, a full disk,
+// a rename refused) leaves nothing that is taken for complete; run again on the same folder, it keeps what is right and
+// does the rest.
 #include "prepare.h"
 
 #include <algorithm>
@@ -30,6 +31,14 @@
 #include "romfs_pak.h"
 #include "spirv_pak.h"
 
+#ifdef _WIN32
+#include <share.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 namespace prep {
 
 namespace fs = std::filesystem;
@@ -45,20 +54,75 @@ const char* kTitle = "01006F8002326000";  // Animal Crossing: New Horizons (the 
 // tools/setup_acnh.py checks before it takes generated code from a game folder.
 const char* kRecompSource = NX_RECOMP_SOURCE;
 
-// The share of the whole each stage takes, roughly as long as it lasts on a desktop (Compile for one platform).
-constexpr double kWeight[] = {0, 0.02, 0.02, 0.18, 0.12, 0.16, 0.48, 0.02, 0};
+// The share of the whole each stage takes, as long as it lasts on a desktop: ACNH's recompile 25 s, one platform's files
+// 310 s with 16 jobs. Shaders and Packs run beside them and add nothing of their own.
+constexpr double kWeight[] = {0, 0.01, 0.01, 0.05, 0.01, 0.01, 0.90, 0.01, 0};
+constexpr double kUnpackWeight = 0.1;  // Check's, when it unpacks a game package
+
+constexpr unsigned kUnpackThreads = 8;  // 1 GB of 10,000 files: 13 s with one, 6.0 with 4, 5.4 with 8, 4.9 with 16
+
+// Below this budget (gl::memory_budget()) the lanes' stages run one after another, in their order: the shader tool takes
+// up to 660 MB beside ACNH's recompile (690 MB) or the first files of the compile (1700 MB).
+constexpr uint64_t kBesideMb = 2500;
+
+constexpr int kStages = int(Stage::Done) + 1;
+
+// The stages run in two lanes, side by side: the game's code (Recompile, Compile), and what needs none of it (Shaders,
+// Packs) and takes the cores and the disk the code leaves idle. Check and ExeFS come before both, Finish after.
+int lane_of(Stage s) { return s == Stage::Shaders || s == Stage::Packs; }
 
 struct Job {
     std::mutex m;
     std::thread th;
-    std::atomic<bool> cancel{false};
-    Status st;  // st.log: the lines not yet taken by status()
-    bool stage_marked = false;  // the current stage's start is in the log
+    std::atomic<bool> cancel{false};  // what the stages and their child processes poll
+    bool cancelled = false;           // by the player, not by a lane that failed stopping the other
+    Status st;                        // st.log: the lines not yet taken by status()
+    Stage running[2] = {Stage::Idle, Stage::Idle};  // each lane's stage
+    double fraction[kStages] = {};
+    double weight[kStages] = {};      // kWeight, for the stages this preparation has
+    std::string item[kStages];
+    std::vector<LogLine> held[kStages];  // the lines of the stages after the one shown
+
+    // The rest with m held.
+    void enter(Stage s, const std::string& what) {
+        leave(s);
+        running[lane_of(s)] = s, item[int(s)] = what;
+        held[int(s)].push_back(LogLine{s, ""});
+        show();
+    }
+    void leave(Stage s) {  // the end of its lane's current stage
+        Stage& r = running[lane_of(s)];
+        fraction[int(r)] = 1;
+        r = Stage::Idle;
+    }
+    // The stage shown is the first that has not ended: those before it are done, and it never goes back. The log reads
+    // in the order of the stages: the lines of a later one wait for its turn.
+    void show() {
+        const Stage a = std::min(running[0], running[1]), s = a == Stage::Idle ? std::max(running[0], running[1]) : a;
+        if (s == Stage::Idle) return;
+        st.stage = st.first_open = s, st.fraction = fraction[int(s)], st.item = item[int(s)];
+        double done = 0, whole = 0;
+        for (int k = 0; k < kStages; k++) {
+            whole += weight[k], done += weight[k] * (k < int(s) ? 1 : fraction[k]);
+        }
+        st.overall = std::min(1.0, done / whole);
+        say(s);
+    }
+    void say(Stage last) {
+        for (int k = 0; k <= int(last); k++) {
+            st.log.insert(st.log.end(), held[k].begin(), held[k].end());
+            held[k].clear();
+        }
+        if (st.log.size() > 2000) st.log.erase(st.log.begin(), st.log.begin() + long(st.log.size() - 2000));
+    }
 };
 Job& job() {
     static Job j;
     return j;
 }
+
+// The stage this thread works for: where its progress and its log lines go.
+thread_local Stage t_stage = Stage::Idle;
 
 // The error of a stage, or a refusal: thrown, caught at the top of the worker.
 struct Failure {
@@ -135,6 +199,40 @@ void write_bytes_atomic(const fs::path& p, const std::vector<uint8_t>& b) {
     fs::rename(part, p, ec);
     if (ec) fail("cannot write " + str(p) + ": " + ec.message());
 }
+
+// The game folder kept to one preparation at a time, whatever process it is in: two would write the same gen/ and the same
+// objects, and one's cache could take in the other's half-written file. Free again when the process ends, however it does.
+class FolderLock {
+public:
+    // False when another one holds it. A file system without locks: true.
+    bool take(const fs::path& file) {
+        if (held()) return true;
+        std::error_code ec;
+        fs::create_directories(file.parent_path(), ec);
+#ifdef _WIN32
+        file_ = _wfsopen(file.c_str(), L"wN", _SH_DENYRW);  // N: not inherited by the tools started
+        return file_ || errno != EACCES;
+#else
+        fd_ = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        return fd_ < 0 || flock(fd_, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK;
+#endif
+    }
+    FolderLock() = default;
+    FolderLock(const FolderLock&) = delete;
+#ifdef _WIN32
+    ~FolderLock() { if (file_) std::fclose(file_); }
+
+private:
+    bool held() const { return file_; }
+    FILE* file_ = nullptr;
+#else
+    ~FolderLock() { if (fd_ >= 0) close(fd_); }
+
+private:
+    bool held() const { return fd_ >= 0; }
+    int fd_ = -1;
+#endif
+};
 
 // The mark of a folder the preparation made in the game folder and replaces, empties and deletes as it goes (gen/,
 // spirv/). It touches no such folder it did not make: in place, the folder of an extraction may be tools/setup_acnh.py's
@@ -295,48 +393,82 @@ public:
             log("recompile skipped (NX_PREPARE_SKIP_RECOMP): " +
                 std::string(fs::exists(gen_ / "main" / "table.cpp") ? "the code in gen/ is built as it is"
                                                                      : "no code in gen/, no library is built"));
-        } else if (int rc = recompile_all()) {
-            throw Failure{rc, err_};
         }
-        shaders();
-        packs();
-        if (!built && fs::exists(gen_ / "main" / "table.cpp"))
+        const bool recompile = !built && !skip_recompile_;
+        const uint64_t memory = gl::memory_budget();
+        const bool beside = !memory || memory >= kBesideMb;
+        if (recompile) stage(Stage::Recompile, "main");
+        const Stage code = t_stage;
+        if (beside) stage(Stage::Shaders);  // entered here, before the other lane can be past it
+        const auto files = [&] {
+            lane(Stage::Shaders, [&] {
+                if (!beside) stage(Stage::Shaders);
+                shaders();
+                packs();
+            });
+        };
+        std::thread t;
+        if (beside) t = std::thread(files);
+        lane(code, [&] {
+            if (!recompile) return;
+            if (int rc = recompile_all()) throw Failure{rc, err_};
+        });
+        if (!beside) files();
+        lane(code, [&] {
+            if (built || !fs::exists(gen_ / "main" / "table.cpp")) return;
             if (int rc = compile_all()) throw Failure{rc, err_};
+        });
+        if (t.joinable()) t.join();
+        if (failed_.rc) {
+            t_stage = failed_at_;
+            throw failed_;
+        }
         finish();
     }
 
 private:
+    // Runs a lane's stages, on this thread, from `s` on. The first lane that fails gives the preparation's error, and
+    // stops the other.
+    void lane(Stage s, const std::function<void()>& stages) {
+        t_stage = s;
+        Failure e{0, ""};
+        try {
+            stages();
+        } catch (const Failure& f) {
+            e = f;
+        } catch (const std::exception& x) {
+            e = Failure{1, x.what()};
+        }
+        std::lock_guard<std::mutex> l(job().m);
+        if (e.rc) {
+            if (!failed_.rc) failed_ = e, failed_at_ = t_stage;
+            cancel_ = true;
+            return;
+        }
+        if (cancel_) return;  // the stage shown stays the one that failed, or was stopped
+        job().leave(t_stage);
+        job().show();
+    }
+
     // ---- status ----
     void stage(Stage s, const std::string& item = "") {
         if (cancel_) throw Failure{4, "cancelled"};
+        t_stage = s;
         std::lock_guard<std::mutex> l(job().m);
-        if (job().st.stage != s || !job().stage_marked) push(LogLine{s, ""});
-        job().stage_marked = true;
-        job().st.stage = s;
-        job().st.fraction = 0;
-        job().st.item = item;
-        job().st.overall = overall(s, 0);
+        job().enter(s, item);
     }
-    static double overall(Stage s, double f) {
-        double before = 0;
-        for (int k = 0; k < int(s); k++) before += kWeight[k];
-        return std::min(1.0, before + kWeight[int(s)] * std::clamp(f, 0.0, 1.0));
-    }
-    void progress(double f, const std::string& item = "") {
+    // `s`: given by a callback that a stage's worker threads call.
+    static void progress(double f, const std::string& item = "", Stage s = t_stage) {
         std::lock_guard<std::mutex> l(job().m);
-        Status& st = job().st;
-        st.fraction = std::clamp(f, 0.0, 1.0);
-        st.overall = overall(st.stage, f);
-        if (!item.empty()) st.item = item;
+        double& at = job().fraction[int(s)];
+        at = std::max(at, std::min(f, 1.0));  // the threads of a stage tell it out of order
+        if (!item.empty()) job().item[int(s)] = item;
+        job().show();
     }
-    static void push(LogLine line) {  // with job().m held
-        auto& lg = job().st.log;
-        lg.push_back(std::move(line));
-        if (lg.size() > 2000) lg.erase(lg.begin(), lg.begin() + long(lg.size() - 2000));
-    }
-    static void log(const std::string& s) {
+    static void log(const std::string& text, Stage s = t_stage) {
         std::lock_guard<std::mutex> l(job().m);
-        push(LogLine{job().st.stage, s});
+        job().held[int(s)].push_back(LogLine{s, text});
+        job().show();
     }
 
     // Whether a folder holds only what the game keeps for the player, none of which the preparation touches: the
@@ -368,6 +500,11 @@ private:
         return fs::weakly_canonical(fs::absolute(out, ec), ec);
     }
 
+    void lock_folder(const fs::path& folder) {
+        if (!lock_.take(folder / ".import" / "lock"))
+            refuse("another preparation is running in " + str(folder) + ": wait until it ends, or stop it first");
+    }
+
     // ---- Check ----
     void check() {
         stage(Stage::Check, "inputs");
@@ -377,6 +514,7 @@ private:
         po.dlc = o_.dlc;
         po.dlc_index = o_.dlc_index;
         r_ = np::probe(o_.inputs, po);
+        if (std::error_code e; fs::exists(game_folder() / ".import", e)) lock_folder(game_folder());
         // Before the probe's errors are looked at: what it misses may be what a swap cut short left renamed.
         if (r_.layout != np::Layout::Archive && recover_add_ons(game_folder())) r_ = np::probe(o_.inputs, po);
         if (r_.layout == np::Layout::Archive && r_.ok) unpack_archive(po);
@@ -454,6 +592,7 @@ private:
                        ", or prepare the game folder somewhere else");
         fs::create_directories(out_, ec);
         if (ec) refuse("cannot make the game folder " + str(out_) + ": " + ec.message());
+        lock_folder(out_);
 
         // The platforms, the tools, the space.
         targets_ = o_.platforms;
@@ -467,6 +606,9 @@ private:
         if (compile) {
             if (o_.zig.empty()) refuse("the toolchain (zig) that compiles the game's code is missing");
             if (std::string why = gl::check_toolchain(o_.zig, o_.zig_lib); !why.empty()) refuse(why);
+        } else {
+            std::lock_guard<std::mutex> l(job().m);
+            job().weight[int(Stage::Recompile)] = job().weight[int(Stage::Compile)] = 0;
         }
         // The shaders depend on the RomFS and on main (the tool extracts from analysis/main.bin too): kept only when
         // converted for this main, and with the program lists the pipeline builder reads (a folder converted before
@@ -490,6 +632,7 @@ private:
                                      : "another version of the game (" + shaders_for + ")") +
                 ": converted again");
         const uint64_t need = space_needed(r_, targets_.size(), in_place_, !shaders_done_, compile).need;
+        fs::remove(out_ / "romfs.pak.part", ec);  // 10 GB, when a preparation was killed
         uint64_t have_already = 0;
         if (fs::is_regular_file(out_ / "romfs.pak", ec)) have_already += fs::file_size(out_ / "romfs.pak", ec);
         const fs::space_info sp = fs::space(out_, ec);
@@ -560,23 +703,48 @@ private:
                        np::detail::human_size(need) + " needed, " + np::detail::human_size(sp.available) + " free on " +
                        str(out));
             log("unpacking " + str(src) + " (" + np::detail::human_size(total) + ") into " + str(dest));
+            lock_folder(out);  // a new folder: check() found no .import to lock
             fs::remove_all(dest, ec);
             if (ec) refuse("cannot empty " + str(dest) + ": " + ec.message());
             // Marked as ours before the first file and matching no archive until the last: an unpack cut short is
             // redone on the next run instead of being taken for someone else's files.
             write_text_atomic(mark, "unpacking\n");
-            uint64_t done = 0;
-            for (const Job& j : jobs) {
-                const std::string item = str(j.to.lexically_relative(dest));
-                progress(total ? double(done) / double(total) : 1, item);
-                if (!a->extract(*j.f, str(j.to), err, &cancel_, [&](uint64_t n) {
-                        if (n % (64u << 20) < (1u << 20)) progress(double(done + n) / double(total));
-                    })) {
-                    if (cancel_) throw Failure{4, "cancelled"};
-                    throw Failure{1, "unpacking " + str(src.filename()) + ": " + err};
-                }
-                done += j.f->size;
+            // Several files at a time: making 100,000 of them takes longer than their bytes, more so with an antivirus
+            // that looks at each. Every thread reads through an archive of its own, whose tables are the same.
+            {
+                std::lock_guard<std::mutex> l(job().m);
+                job().weight[int(Stage::Check)] = kUnpackWeight;
             }
+            std::atomic<uint64_t> done{0};
+            std::atomic<size_t> next{0};
+            std::mutex m;
+            std::string failed;
+            auto unpack = [&](np::Archive* from) {
+                std::string e;
+                try {
+                    std::unique_ptr<np::Archive> own;
+                    if (!from) own = np::open_archive(r_.archive_files, po.prod_keys, po.title_keys, e), from = own.get();
+                    for (size_t k; from && !cancel_ && (k = next++) < jobs.size();) {
+                        progress(total ? double(done) / double(total) : 1, str(jobs[k].to.lexically_relative(dest)),
+                                 Stage::Check);
+                        if (!from->extract(*jobs[k].f, str(jobs[k].to), e, &cancel_)) break;
+                        done += jobs[k].f->size;
+                    }
+                } catch (const std::exception& x) {
+                    e = x.what();
+                }
+                if (e.empty()) return;
+                next = jobs.size();
+                std::lock_guard<std::mutex> l(m);
+                if (failed.empty()) failed = e;
+            };
+            std::vector<std::thread> pool;
+            for (unsigned k = 1; k < std::min(kUnpackThreads, std::thread::hardware_concurrency()); k++)
+                pool.emplace_back(unpack, nullptr);
+            unpack(a.get());
+            for (std::thread& t : pool) t.join();
+            if (cancel_) throw Failure{4, "cancelled"};
+            if (!failed.empty()) throw Failure{1, "unpacking " + str(src.filename()) + ": " + failed};
             write_text_atomic(mark, id);
         }
         // the unpacked game in the archive's place; the probe let only add-on folders be picked beside it
@@ -672,7 +840,6 @@ private:
     // The game's code as C++ (the recompile stage): gen/{sdk,subsdk0,main}, with the profile.txt and
     // recomp_source.txt that tools/setup_acnh.py checks before using it.
     int recompile_all() {
-        stage(Stage::Recompile, "main");
         std::string hooks_text, hooks_path;
         hooks_for(build_id_, hooks_text, hooks_path);
         struct Mod {
@@ -684,8 +851,6 @@ private:
         try {
             fs::create_directories(gen_);
             mark_own(gen_);
-            std::error_code ec;
-            fs::remove_all(gen_ / "split", ec);  // regrouped from the files written now (gamelib split())
             for (int k = 0; k < 3; k++) {
                 const Mod& m = mods[k];
                 rc::RecompOptions ro;
@@ -696,9 +861,10 @@ private:
                 ro.cancel = &cancel_;
                 const bool main = std::string(m.name) == "main";
                 if (main) ro.hooks_text = hooks_text;
-                ro.log = [](const std::string& s) { log(s); };
-                ro.progress = [this, before, w = weight[k], name = m.name](uint64_t done, uint64_t total) {
-                    progress(before + w * (total ? double(done) / double(total) : 1.0), name);
+                ro.hot = gl::hot_functions(build_id_, m.name);
+                ro.log = [](const std::string& s) { log(s, Stage::Recompile); };
+                ro.progress = [before, w = weight[k], name = m.name](uint64_t done, uint64_t total) {
+                    progress(before + w * (total ? double(done) / double(total) : 1.0), name, Stage::Recompile);
                 };
                 progress(before, m.name);
                 rc::recompile(ro);
@@ -721,7 +887,6 @@ private:
     // The shaders, from the RomFS and main to SPIR-V (the shader stage, its translator built native):
     // spirv/<hash>.spv, results.tsv, summary.txt.
     void shaders() {
-        stage(Stage::Shaders);
         std::error_code ec;
         if (shaders_done_) {
             if (!fs::exists(out_ / ".import" / "shaders.build_id", ec)) made("shaders");  // a folder from before it
@@ -1012,11 +1177,14 @@ private:
         if (!np::spirv_pak_layout(str(dir), l, e)) fail("spirv.pak: " + e);
         size_t spv = 0;
         for (const auto& f : l.files) spv += f.key != "results.tsv";
-        if (spv == 0) {
-            if (!is_spirv_pak(pak)) fail("spirv.pak: no converted shader in " + str(dir));
-            log("spirv.pak: written before, kept");
-            return;
-        }
+        const auto packed = [&] {
+            for (const auto& f : l.files)
+                if (f.key != "results.tsv") fs::remove(u8(f.source), ec);
+        };
+        // A pack is whole, and of this conversion (shaders() removes the last one's): .spv files beside it are those a
+        // preparation cut short had not removed yet
+        if (is_spirv_pak(pak)) return packed(), log("spirv.pak: written before, kept");
+        if (spv == 0) fail("spirv.pak: no converted shader in " + str(dir));
         progress(0.95, "spirv.pak");
         uncomplete("spirv.pak");
         np::PakOptions po;
@@ -1024,12 +1192,13 @@ private:
         np::PakResult pr = np::write_spirv_pak(str(dir), str(pak), po);
         if (pr.cancelled) throw Failure{4, "cancelled"};
         if (!pr.ok) fail("spirv.pak: " + pr.error);
-        for (const auto& f : l.files)
-            if (f.key != "results.tsv") fs::remove(u8(f.source), ec);
+        packed();
         log("spirv.pak: " + std::to_string(spv) + " shaders, " + np::detail::human_size(pr.bytes));
     }
 
     // ---- Compile ----
+    fs::path objects_of(const std::string& target) const { return out_ / ".import" / "objects" / target; }
+
     bool chosen_libraries_built() const {
         if (targets_.empty()) return false;
         for (const auto& t : targets_)
@@ -1057,15 +1226,17 @@ private:
             gl::Options g;
             g.zig = o_.zig, g.zig_lib = o_.zig_lib, g.cache = cache;
             g.gen = str(gen_), g.out = str(out_), g.work = str(out_ / ".import" / ("build-" + targets_[k]));
+            if (o_.keep_objects) g.objects = str(objects_of(targets_[k]));
             g.target = targets_[k];
             g.build_id = build_id_;
             g.x86_level = o_.x86_level;
             g.jobs = o_.jobs;
             g.cancel = &cancel_;
-            g.log = [](const std::string& s) { log(s); };
+            g.log = [](const std::string& s) { log(s, Stage::Compile); };
             const std::string tag = targets_[k] + " (" + std::to_string(k + 1) + "/" + std::to_string(n) + ")";
-            g.progress = [this, k, n, tag](uint64_t done, uint64_t total, const std::string& item) {
-                progress((double(k) + (total ? double(done) / double(total) : 0)) / double(n), tag + ": " + item);
+            g.progress = [k, n, tag](uint64_t done, uint64_t total, const std::string& item) {
+                progress((double(k) + (total ? double(done) / double(total) : 0)) / double(n), tag + ": " + item,
+                         Stage::Compile);
             };
             progress(double(k) / double(n), tag);
             std::string e;
@@ -1073,7 +1244,7 @@ private:
             if (rc) return err_ = (rc == 4 ? std::string("cancelled") : "compile (" + targets_[k] + "): " + e), rc;
             log(targets_[k] + ": " + gl::find_target(targets_[k])->lib_name + " built");
             std::error_code ec;
-            if (own_cache) fs::remove_all(cache, ec);  // its objects, of no use to the next platform
+            if (own_cache) fs::remove_all(u8(cache), ec);  // its objects, of no use to the next platform
         }
         // A platform not chosen this time whose library was built from another main (the folder prepared again with
         // another update) would crash its player: it goes, and that platform needs preparing again.
@@ -1084,10 +1255,11 @@ private:
             if (id.empty()) id = previous_build_;  // no build.txt (the Importer's 1.0.6 and earlier): the last main
             if (id.empty() || id == build_id_ || build_id_.empty() || id == "unknown") continue;
             fs::remove_all(out_ / "game" / t.name, ec);
+            fs::remove_all(objects_of(t.name), ec);
             log(std::string(t.name) + ": its library was built from another version of the game (" + id + "), removed");
         }
         fs::remove_all(gen_, ec);  // the libraries are built: the C++ is no longer needed
-        if (own_cache) fs::remove_all(cache, ec);
+        if (own_cache) fs::remove_all(u8(cache), ec);
         progress(1);
         return 0;
     }
@@ -1104,6 +1276,7 @@ private:
     void finish() {
         stage(Stage::Finish);
         std::error_code ec;
+        if (!o_.keep_objects) fs::remove_all(out_ / ".import" / "objects", ec);
         if (in_place_ && !romfs_pak_) {
             const fs::path romfs = u8(r_.romfs.path);
             const std::string base = same_file(romfs, out_ / "romfs") ? "romfs" : "extract/romfs";
@@ -1140,10 +1313,13 @@ private:
 
     const Options& o_;
     std::atomic<bool>& cancel_;
+    FolderLock lock_;
     np::ProbeResult r_;
     fs::path out_, gen_;
     std::vector<std::string> targets_;
     std::string build_id_, version_, previous_build_, err_, index_;
+    Failure failed_{0, ""};  // the first lane's to fail, at failed_at_
+    Stage failed_at_ = Stage::Idle;
     bool in_place_ = false, romfs_pak_ = false, shaders_done_ = false, skip_recompile_ = false, complete_before_ = false;
 };
 
@@ -1157,9 +1333,11 @@ void worker(Options o) {
     } catch (const std::exception& e) {
         rc = 1, error = e.what();
     }
-    if (rc && job().cancel) rc = 4, error = "cancelled";
     std::lock_guard<std::mutex> l(job().m);
+    if (rc && job().cancelled) rc = 4, error = "cancelled";
     Status& st = job().st;
+    job().say(Stage::Done);
+    if (rc && rc != 4) st.stage = t_stage;  // the one that failed, also with an earlier one still running
     if (rc == 0) st.stage = Stage::Done, st.fraction = 1, st.overall = 1, st.item.clear();
     st.rc = rc;
     st.error = error;
@@ -1190,9 +1368,11 @@ bool start(const Options& o) {
     std::lock_guard<std::mutex> l(j.m);
     if (j.st.running) return false;
     if (j.th.joinable()) j.th.join();  // the last one, finished
-    j.cancel = false;
+    j.cancel = j.cancelled = false;
     j.st = Status{};
-    j.stage_marked = false;
+    std::fill(std::begin(j.running), std::end(j.running), Stage::Idle);
+    std::fill(std::begin(j.fraction), std::end(j.fraction), 0.0);
+    std::copy(std::begin(kWeight), std::end(kWeight), j.weight);
     j.st.running = true;
     j.th = std::thread(worker, o);
     return true;
@@ -1206,7 +1386,10 @@ Status status() {
     return s;
 }
 
-void cancel() { job().cancel = true; }
+void cancel() {
+    std::lock_guard<std::mutex> l(job().m);
+    job().cancel = job().cancelled = true;
+}
 
 void wait() {
     Job& j = job();
@@ -1226,9 +1409,10 @@ Space space_needed(const np::ProbeResult& r, size_t platforms, bool in_place, bo
     for (const np::DlcInfo& d : r.dlc) kept += d.bytes;
     s.need = s.result = kept;
     if (shaders) s.need += 600ull << 20, s.result += 300ull << 20;  // the shader tool's work, then spirv.pak
-    // gen/, one platform's objects and zig cache at a time (the cache goes once its library is built), the libraries
-    if (compile) s.need += (2500ull << 20) + (800ull << 20) + platforms * (350ull << 20);
-    s.result += platforms * (350ull << 20);
+    // gen/, one platform's objects and zig cache at a time (the cache goes once its library is built); the libraries, and
+    // the objects kept for the next time (objcache.h, 100 MB)
+    if (compile) s.need += (1250ull << 20) + (800ull << 20) + platforms * (450ull << 20);
+    s.result += platforms * (450ull << 20);
     return s;
 }
 

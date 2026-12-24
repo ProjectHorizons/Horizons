@@ -98,19 +98,10 @@ PakResult write_romfs_pak(const std::string& romfs_dir, const std::string& out_p
     if (!out.open(r.error)) return r;
     const std::string index = index_bytes(l);
     if (!out.write(index.data(), index.size(), r.error)) return r;
-    detail::ProgressPacer pace(opt, l.files.size(), l.size);
-    uint64_t done = 0;
-    for (const RomfsPakEntry& e : l.files) {
-        if (opt.cancel && opt.cancel->load()) return r.cancelled = true, r;
-        if (!out.zeros(e.offset - out.written(), r.error)) return r;
-        if (!detail::copy_file_into(e.source, e.size, out, opt.cancel,
-                                    [&](uint64_t) { pace.update(done, out.written()); }, r.cancelled, r.error))
-            return r;
-        pace.update(++done, out.written());
-    }
+    const auto file = [&](size_t k) { return detail::PakSource{l.files[k].source, l.files[k].offset, l.files[k].size}; };
+    if (!detail::write_files(file, l.files.size(), l.size, out, opt, r.cancelled, r.error)) return r;
     if (out.written() != l.size) return r.error = "internal error: pack size", r;
     if (!out.finish(r.error)) return r;
-    pace.update(done, l.size, true);
     r.ok = true;
     r.files = l.files.size();
     r.bytes = l.size;

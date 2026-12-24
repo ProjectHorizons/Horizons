@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -64,14 +65,17 @@ public:
     // The first `n` bytes of `f` (all of it when shorter), not checked against its SHA-256.
     bool read_head(const ArchiveFile& f, size_t n, std::vector<uint8_t>& out, std::string& error);
     // `f` written to `to` (UTF-8 path, its folder made), its SHA-256 checked; a file left behind on failure is
-    // removed. `progress` gets the bytes written by this call so far.
+    // removed.
     bool extract(const ArchiveFile& f, const std::string& to, std::string& error,
-                 const std::atomic<bool>* cancel = nullptr, const std::function<void(uint64_t)>& progress = {});
+                 const std::atomic<bool>* cancel = nullptr);
 
 protected:
     // `f`'s bytes in order to `sink`, which returns false to stop (not an error).
     using Sink = std::function<bool(const uint8_t*, size_t)>;
     virtual bool stream(const ArchiveFile& f, const Sink& sink, std::string& error) = 0;
+
+private:
+    std::filesystem::path made_;  // the folder extract() made last
 };
 
 // .nsp or .xci (any case).

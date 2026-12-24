@@ -25,10 +25,13 @@ the add-ons, the shaders (another platform builds that platform only).
 
 ## The stages (`prepare.h`, `nx_prepare`)
 
-`prep::start(Options)` runs them on a worker thread, `prep::status()` gives the stage, its fraction and the whole's,
-the current item, the platform k of N, the log lines (each with its stage; an empty one marks where a stage began)
-and, at the end, the exit code and the error; `prep::cancel()` stops it (a child process too, with every process it
-started: its process group, a Job Object on Windows). Taken from
+`prep::start(Options)` runs them on a worker thread: Check and ExeFS, then two lanes side by side, Recompile and Compile
+(the code) beside Shaders and Packs (which need none of it), then Finish. The first lane that fails stops the
+other and gives the error; with little memory (`kBesideMb`) the stages run one after another. The stage shown is the
+first not done, and the log keeps the stages' order: a later one's lines wait for its turn. `prep::status()` gives the
+stage, its fraction and the whole's, the current item, the platform k of N, the log lines (each with its stage; an
+empty one marks where a stage began) and, at the end, the exit code and the error; `prep::cancel()` stops it (a child
+process too, with every process it started: its process group, a Job Object on Windows). Taken from
 ACNHRecomp-Importer v1.0.7 (`src/nxcore_api.cpp`): its stages after the extraction.
 
 | Stage | |
@@ -36,7 +39,7 @@ ACNHRecomp-Importer v1.0.7 (`src/nxcore_api.cpp`): its stages after the extracti
 | Check | `io/` `probe()` of the picks (3.0.3 needed), the game folder (empty or prepared before; never inside the RomFS), the free space, zig against its `sizes.txt`, the shader tool |
 | ExeFS | `exefs/main, sdk, subsdk0, main.npdm` copied; `analysis/<module>.bin`, the flat image ending where the data segment ends (the loader's size rule), and `analysis/main.npdm` |
 | Recompile | `gen/<module>/` (`recomp/`), main with its hooks and frame-rate rules (`acnh/hooks.txt`) |
-| Shaders | the shader tool: `spirv_harness --prepare <romfs> analysis/main.bin --out .import/shaders_extracted --spirv spirv --jobs N --no-val`; kept only when converted for this main and holding `spirv/programs.tsv` and `compute.tsv` (`.import/shaders.build_id`; a folder from before it: `game.ini`'s build id, when it was complete), else `spirv/` and `spirv.pak` are made again |
+| Shaders | the shader tool: `spirv_harness --prepare <romfs> analysis/main.bin --out .import/shaders_extracted --spirv spirv --jobs N --no-val` (the code blocks it extracts stay in its memory); kept only when converted for this main and holding `spirv/programs.tsv` and `compute.tsv` (`.import/shaders.build_id`; a folder from before it: `game.ini`'s build id, when it was complete), else `spirv/` and `spirv.pak` are made again |
 | Packs | `romfs.pak` from the player's RomFS (packages left out; not with `--in-place`; kept when packed for this main, `.import/romfs.pak.build_id`, from a RomFS of the same files), `aoc/<index>/` copies of the add-ons, `spirv.pak` (the packed `.spv` then go; `spirv/summary.txt` and `results.tsv` stay). The folder's own `romfs.pak` as the RomFS is refused when packed for another main (a change of version cut short) |
 | Compile | `game/<platform>/` for each platform chosen (`gamelib/`); a library of a platform not chosen, built from another main, is removed; then `gen/` goes |
 | Finish | `game.ini` (first line names Project Horizons; `title`, `version`, `build_id`), `.import/index.tsv` (the loose files: the RomFS in place, the add-ons) and `.import/complete` (a stage that replaces what a finished folder holds, an add-on, `romfs.pak`, the shaders, takes it away first) |
@@ -61,12 +64,22 @@ The launcher's `prepared_folder()` takes the folder
 
 ## gamelib/
 
+The compiled objects are kept in the game folder (`.import/objects/<platform>/`, `objcache.h`), so a library that has to
+be built again compiles only what changed, and a preparation cut short goes on with what it had compiled. An object is
+found by the SHA-256 of what it is compiled from: the compiler's own bytes, the flags, the headers as that compiler
+preprocesses them, and the source without its comments. It is stored with its own SHA-256 (a damaged one is deleted and
+compiled again), and a whole build deletes those it did not use. About 100 MB a platform, counted by `space_needed()`;
+`--drop-objects` does not keep them. One preparation at a time works in a folder (`.import/lock`).
+
 The game's library from `gen/`, compiled and linked by zig as child processes (`posix_spawn`, `CreateProcessW`), for
 windows-x64 (`acnh_game.dll`), linux-x64 and android-arm64 (`libacnh_game.so`) and macos-arm64 (`libacnh_game.dylib`):
-the biggest files first, as many jobs as the memory holds, funcs.h precompiled per module, a response file for the
-link, Android's `DT_NEEDED` stubs (`libacnh.so`, `libc++_shared.so`, ...), `cpu_model.c` on x86-64. It is compiled
-against this checkout's `runtime/include/nx/*.h` and `runtime/src/game_abi.cpp` (built in) with the top
-`CMakeLists.txt`'s `NX_GAME_ABI` (`NX_GAME_ABI_IOS` for ios-arm64, which also counts the headers' `ios-only` lines), so a
+the biggest files first, as many jobs as the memory holds, funcs.h precompiled per module and level, each file by the compiler's
+own command (`-cc1`, asked of zig with `-###` once for each; `zig c++` itself when it gives none or that fails), a
+response file for the link, Android's `DT_NEEDED` stubs (`libacnh.so`, `libc++_shared.so`, ...), `cpu_model.c` on
+x86-64. It is compiled
+against this checkout's `runtime/include/nx/cpu.h`, `module.h` and `fps.h` and `runtime/src/game_abi.cpp` (built in) with the top
+`CMakeLists.txt`'s `NX_GAME_ABI` (`NX_GAME_ABI_IOS` for ios-arm64, which also counts the headers' `ios-only` lines): a
+hash of these files and `acnh/hooks*.txt` without their comments. So a
 library and the player of the same checkout always agree; `abi.txt`, `build.txt` and `rev.txt` beside it say what it
 was built from, and one of another runtime is built again. The x86-64
 ones are built for the CPU they are prepared on: x86-64-v3, or x86-64-v2 where it lacks AVX2, FMA, ... (`--x86-level`
@@ -75,15 +88,20 @@ gives another): v2 only when `cpu.txt` (`x86-64-v2`) and `rev.txt` (`<revision> 
 level. At v2, the guest's fused multiply-adds are `soft_fma.c`'s (`soft_fma.h` sends `std::fma` there): the results of
 the FMA instructions, unlike the software ones of zig's compiler-rt and glibc, except that a NaN's sign and payload can
 differ from v3's when the guest negates a NaN operand, adds a NaN to infinity times zero, or has several NaN operands
-(`soft_fma.c` says how). Hot lists
-(`gamelib/hot/<build id>.txt`, none yet) build the functions the game spends its time in at -O2 and the rest faster.
+(`soft_fma.c` says how). With a hot list
+(`gamelib/hot/<build id>.txt`: lines of `<module> <offset>`, made by `tools/hot_functions.py` from profiles) the
+recompiler puts those functions, the ones seen running, in `hot_NNN.cpp` files, which are built at -O2, and the rest is
+built "cold" (`opt_flags()`), quicker to compile. A function the list misses only runs slower.
 From the Importer's `src/gamelib/` (its runtime copies were identical to `runtime/`), without its package repair:
 `check_toolchain()` compares the zig folder with the `sizes.txt` `tools/fetch_zig.py` writes.
 
 ## The tools it runs
 
 - zig 0.17.0: `tools/fetch_zig.py <host> <dest>` (x86_64-linux, aarch64-linux, x86_64-windows, aarch64-macos), checked
-  against ziglang.org's SHA-256 and trimmed to the four targets (about 335 MB, 12,000 files). The release carries it
+  against ziglang.org's SHA-256 and trimmed to the four targets (about 335 MB, 12,000 files). On Windows it also builds
+  the C and C++ runtime of a Windows library into `runtime/windows-x64/` (11 MB), which zig would else build from its
+  sources at each preparation; the other platforms' (seconds, or none for Android) zig builds beside the game's code.
+  The release carries it
   as `tools/zig/` beside the launcher and `acnh_prepare` (in ProjectHorizons.app: `Contents/Resources/tools/zig/`; Android:
   `libzig.so` in the APK's native libraries, `--android` trimming its lib folder to the phone's own platform, about
   75 MB, unpacked from the APK's `assets/zig-lib.zip` with its `sizes.txt`: `--zig-lib`).
@@ -111,7 +129,9 @@ C++, taken from its v1.0.7.
   (`recomp.h`); `rc::acnh_data()` (`acnh_data.h`): `acnh/versions.txt` and `acnh/hooks*.txt`, embedded at
   build time.
 - `acnh_recomp`: the command line, which `tools/setup_acnh.py` runs:
-  `acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f]`.
+  `acnh_recomp <module.nso> <out dir> --name main --base 0x4000000000 [--jobs N] [--hooks f] [--comments]`.
+  `--comments` writes each instruction's assembly beside its statement, for reading; the compiler gets through the text
+  faster without.
 - Capstone 5.0.7, AArch64 only (`third_party/capstone/`, BSD-3-Clause). The generated code is built from Capstone's
   text, so another Capstone version can change it.
 
@@ -121,9 +141,8 @@ build of the generated code (`NX_GEN_PROBE`), and always on Android (`libacnh_pr
 ## The recompiler's version
 
 `recomp/SOURCE` names the recompiler's version: the preparation writes it as `gen/recomp_source.txt`, and code made
-by another version (an ACNHRecomp-Importer folder, an earlier preparation) is only reused when it matches. It is the
-hash ACNHRecomp-Importer's Python recompiler had when this port was made, so folders the Importer recompiled are
-reused. Change it whenever a change here changes the generated code.
+by another version (an ACNHRecomp-Importer folder, an earlier preparation) is only reused when it matches. Change it
+whenever a change here, or a new hot list (`gamelib/hot/`), changes the generated files.
 
 ## Tests
 
@@ -135,6 +154,7 @@ reused. Change it whenever a change here changes the generated code.
 - `prepare_e2e`: the stages and `acnh_prepare` end to end on a synthetic ExeFS (`io/test_inputs.h`), RomFS, add-on
   and a package beside them, the recompile skipped and `fake_shader_tool` for the shaders; the folder checked as the
   player reads it, kept again on a second run, a cancel during the shader tool, the refusals, `--in-place`.
+- `prepare_objects`: what makes the key of a kept object and what does not, entries damaged, cut short or written twice.
 - `prepare_e2e_zig`: the Compile stage with a real zig (`NX_PREPARE_ZIG_DIR`, default `<build>/zig`, fetched by
   `tools/fetch_zig.py` when missing; skipped when it cannot be downloaded) on `tools/make_fake_gen.py`'s stand-in; the
   library loaded and its `nx_game_abi()` compared with the player's; a cancel while compiling (no compiler left

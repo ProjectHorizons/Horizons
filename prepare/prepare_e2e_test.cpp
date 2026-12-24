@@ -9,6 +9,7 @@
 // zig: the Compile stage with a real zig on tools/make_fake_gen.py's stand-in for the recompiled code (fetched with
 // tools/fetch_zig.py into <zig folder> when it is not there; exit 77, skipped, when that cannot be done), the library
 // loaded and its ABI checked against the player's (NX_GAME_ABI).
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -22,8 +23,16 @@
 #include <thread>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <share.h>
+#else
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -91,6 +100,7 @@ struct Run {
     std::string log;
     double max_overall = 0;
     bool overall_monotonic = true;
+    bool in_order = true;  // the stages shown and the log's lines never go back to an earlier stage
 };
 
 // Runs the preparation to its end, every stage it went through and its log kept.
@@ -99,10 +109,15 @@ static Run run_prep(const prep::Options& o, double cancel_at_shaders_after = -1)
     CHECK(prep::start(o));
     CHECK(!prep::start(o));  // one at a time
     auto shaders_since = std::chrono::steady_clock::time_point{};
+    prep::Stage shown = prep::Stage::Idle, logged = prep::Stage::Idle;
     for (;;) {
         prep::Status st = prep::status();
         r.stages.insert(st.stage);
+        if (st.stage < shown) r.in_order = false;
+        shown = st.stage;
         for (const auto& l : st.log) {
+            if (l.stage < logged && l.text.rfind("error: ", 0) != 0) r.in_order = false;  // the last: of the one that failed
+            logged = l.stage;
             if (l.text.empty()) r.stages.insert(l.stage);  // where each stage began
             r.log += l.text + "\n";
         }
@@ -120,6 +135,7 @@ static Run run_prep(const prep::Options& o, double cancel_at_shaders_after = -1)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     prep::wait();
+    CHECK(r.in_order);
     if (r.last.rc != 0) std::printf("  rc %d: %s\n", r.last.rc, r.last.error.c_str());
     return r;
 }
@@ -167,6 +183,11 @@ static std::string text(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
+// The objects a build took from an earlier one, as it says (gamelib.cpp); -1: it does not
+static int kept_objects(const std::string& log) {
+    const size_t at = log.find(" of them kept from an earlier build");
+    return at == std::string::npos ? -1 : std::stoi(log.substr(log.rfind('\n', at) + 1));
+}
 // What a program wrote to a redirected stream: Windows' C runtime ends its lines with \r\n there.
 static std::string said_text(const fs::path& p) {
     std::string s = text(p);
@@ -175,7 +196,8 @@ static std::string said_text(const fs::path& p) {
 }
 
 #ifdef __linux__
-// The processes whose command line holds `needle` (/proc/<pid>/cmdline); in *clang, how many of them run clang.
+// The processes whose command line holds `needle` (/proc/<pid>/cmdline); in *clang, how many of them run clang (zig's
+// `zig clang`, or its compiler alone: `zig -cc1`).
 static size_t procs_with(const std::string& needle, size_t* clang = nullptr) {
     size_t n = 0, c = 0;
     std::error_code ec;
@@ -190,7 +212,8 @@ static size_t procs_with(const std::string& needle, size_t* clang = nullptr) {
         }
         if (cmd.find(needle) == std::string::npos) continue;
         n++;
-        if (cmd.find(std::string("\0clang\0", 7)) != std::string::npos) c++;
+        const auto runs = [&](const std::string& a) { return cmd.find(a) != std::string::npos; };
+        c += runs(std::string("\0clang\0", 7)) || runs(std::string("\0-cc1\0", 6));
     }
     if (clang) *clang = c;
     return n;
@@ -338,6 +361,15 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(fs::last_write_time(out1 / "romfs.pak") == pak_time);
     check_folder(in, out1, false, 1000, hhp);
 
+    std::puts("killed while the packed .spv files are removed, or while romfs.pak is written: the packs stay whole");
+    write_text(out1 / "spirv" / "0123456789abcdef.spv", "one of them, not removed yet");
+    write_text(out1 / "romfs.pak.part", "cut short");
+    fs::remove(out1 / ".import" / "complete");
+    r = run_prep(o);
+    CHECK(r.last.rc == 0 && r.log.find("spirv.pak: written before, kept") != std::string::npos);
+    CHECK(!fs::exists(out1 / "romfs.pak.part"));
+    check_folder(in, out1, false, 1000, hhp);
+
     std::puts("a stage replacing what a complete folder holds takes its .import/complete away first");
     // the shaders converted again (spirv.pak gone), cancelled: not complete; then to the end: complete again
     fs::remove(out1 / "spirv.pak");
@@ -415,6 +447,29 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     CHECK(!fs::exists(work / "out_cancel" / ".import" / "complete") && !fs::exists(work / "out_cancel" / "spirv" / "summary.txt"));
     std::printf("  stopped in %.1f s\n", took);
 
+    std::puts("a file open when a tool starts can be renamed while the tool runs (romfs.pak beside the compile)");
+    {
+        std::ofstream open(work / "open.part");
+        std::atomic<bool> stop{false};
+        const fs::path lg = work / "open.log";
+        fs::remove(lg);
+        set_env("NX_FAKE_SHADER_SLEEP", "30");
+        std::thread running([&] {
+            gl::run({s(tool), "--prepare", s(in / "romfs"), s(out1 / "analysis" / "main.bin"), "--out", s(work / "open_x"),
+                     "--spirv", s(work / "open_spirv"), "--jobs", "1", "--no-val"}, s(lg), {}, &stop);
+        });
+        for (int k = 0; k < 100 && text(lg).find("translating") == std::string::npos; k++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        CHECK(text(lg).find("translating") != std::string::npos);
+        open.close();
+        std::error_code ec;
+        fs::rename(work / "open.part", work / "open.whole", ec);
+        CHECK(!ec);
+        stop = true;
+        running.join();
+        set_env("NX_FAKE_SHADER_SLEEP", nullptr);
+    }
+
     std::puts("refused: a game folder inside the RomFS, one holding other things, a version other than 3.0.3");
     r = run_prep(base_options(in, in / "romfs" / "inside", tool));
     CHECK(r.last.rc == 2 && r.last.error.find("inside the RomFS") != std::string::npos);
@@ -425,6 +480,27 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     r = run_prep(base_options(work / "in" / "old", work / "out_old", tool));
     CHECK(r.last.rc == 2 && r.last.error.find("3.0.3") != std::string::npos);
     CHECK(!fs::exists(work / "out_old" / "exefs"));
+    {  // another process preparing the folder
+        const fs::path lock = work / "out_held" / ".import" / "lock";
+        fs::create_directories(lock.parent_path());
+#ifdef _WIN32
+        FILE* held = _wfsopen(lock.c_str(), L"w", _SH_DENYRW);
+        CHECK(held != nullptr);
+#else
+        const int held = open(lock.c_str(), O_RDWR | O_CREAT, 0644);
+        CHECK(flock(held, LOCK_EX) == 0);
+#endif
+        r = run_prep(base_options(in, work / "out_held", tool));
+        CHECK(r.last.rc == 2 && r.last.error.find("another preparation is running in ") != std::string::npos);
+        CHECK(!fs::exists(work / "out_held" / "exefs"));
+#ifdef _WIN32
+        std::fclose(held);
+#else
+        close(held);
+#endif
+        r = run_prep(base_options(in, work / "out_held", tool));
+        CHECK(r.last.rc == 0);
+    }
     prep::Options no_tool = base_options(in, work / "out_tool", tool);
     no_tool.shader_tool = s(work / "nowhere" / "spirv_harness");
     r = run_prep(no_tool);
@@ -472,6 +548,23 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
     write_text(fz / "sizes.txt", "2097152\tzig\n17\tlib/std/std.zig\n");
     CHECK(gl::check_toolchain(s(fz / "zig"), "").empty());
     CHECK(gl::check_toolchain(s(fz / "zig"), s(work / "nolib")).find("lib folder is missing") != std::string::npos);
+    // its built runtime is used only as it was made: of this zig, with the target's flags, no file missing or changed
+    const gl::Target& win = *gl::find_target("windows-x64");
+    std::string not_used;
+    CHECK(gl::built_runtime(s(fz / "zig"), win, not_used).empty() && not_used.empty());
+    const fs::path rt = fz / "runtime" / "windows-x64";
+    const std::string link = "#2097152\tzig\n#3\truntime/windows-x64/c++.lib\n-OUT:{out}\n{objects}\n{runtime}/c++.lib\n";
+    write_text(rt / "c++.lib", "abc");
+    write_text(rt / "link.txt", "zig 1:x86_64-windows-gnu -shared -s\n" + link);
+    CHECK((gl::built_runtime(s(fz / "zig"), win, not_used) ==
+           std::vector<std::string>{"-OUT:{out}", "{objects}", rt.generic_string() + "/c++.lib"}) && not_used.empty());
+    write_text(rt / "c++.lib", "ab");
+    CHECK(gl::built_runtime(s(fz / "zig"), win, not_used).empty() && not_used.find("c++.lib missing or changed") != std::string::npos);
+    write_text(rt / "c++.lib", "abc");
+    write_text(rt / "link.txt", "zig 1:x86_64-windows-gnu -shared\n" + link);
+    CHECK(gl::built_runtime(s(fz / "zig"), win, not_used).empty() && not_used.find("made for") != std::string::npos);
+    write_text(rt / "link.txt", "zig 1:x86_64-windows-gnu -shared -s\n#2097151\tzig\n" + link);  // another zig
+    CHECK(gl::built_runtime(s(fz / "zig"), win, not_used).empty() && not_used.find("zig missing or changed") != std::string::npos);
     write_text(fz / "sizes.txt", "2097152\tzig\n18\tlib/std/std.zig\n");
     compile.zig = s(fz / "zig");
     r = run_prep(compile);
@@ -1015,7 +1108,28 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     const fs::path in = work / "in" / "ACNH", out = work / "out_zig";
     make_inputs(in);
     // the stand-in for the recompiled code, in the recompiler's layout (and a game.ini of its own, replaced)
-    if (sh("\"" + python + "\" -I " + q(src / "tools" / "make_fake_gen.py") + " " + q(out) + " 24") != 0) {
+    auto generate = [&] {
+        if (sh("\"" + python + "\" -I " + q(src / "tools" / "make_fake_gen.py") + " " + q(out) + " 24") != 0) return false;
+        // a guest longjmp as the recompiled code catches it (prepare/recomp/emit.cpp), thrown by game_abi.cpp's object
+        write_text(out / "gen" / "main" / "code_900.cpp", R"(#include "funcs.h"
+#ifdef _WIN32
+#define EXPORT extern "C" __declspec(dllexport)
+#else
+#define EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+extern "C" void nx_game_longjmp(uint64_t buf, uint64_t val);
+EXPORT uint64_t test_jump(uint64_t buf) {
+    try {
+        nx_game_longjmp(buf, 7);
+    } catch (const nx::LongJmp& e) {
+        return e.buf == buf ? e.val : 0;
+    }
+    return 0;
+}
+)");
+        return true;
+    };
+    if (!generate()) {
         std::puts("FAIL: tools/make_fake_gen.py");
         return 1;
     }
@@ -1043,23 +1157,35 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     CHECK(!fs::exists(out / "gen") && !fs::exists(out / ".import" / ("build-" + target)));
     CHECK(!fs::exists(out / "game" / stale->name));
     CHECK(r.log.find(std::string(stale->name) + ": its library was built from another version") != std::string::npos);
+    CHECK(r.log.find("zig gave no compiler command") == std::string::npos);
+    CHECK(r.log.find("own command failed") == std::string::npos);
     check_folder(in, out, false, 0, {});
-#ifndef _WIN32
     if (target == gl::host_target()) {  // loaded as the player loads it (game_folder.cpp)
+#ifdef _WIN32
+        HMODULE h = LoadLibraryW(lib.c_str());
+        if (!h) std::printf("  LoadLibrary: %lu\n", GetLastError());
+        auto sym = [&](const std::string& n) { return reinterpret_cast<void*>(GetProcAddress(h, n.c_str())); };
+#else
         void* h = dlopen(s(lib).c_str(), RTLD_NOW | RTLD_LOCAL);
         if (!h) std::printf("  dlopen: %s\n", dlerror());
+        auto sym = [&](const std::string& n) { return dlsym(h, n.c_str()); };
+#endif
         CHECK(h != nullptr);
         if (h) {
-            auto abi = reinterpret_cast<const char* (*)()>(dlsym(h, "nx_game_abi"));
+            auto abi = reinterpret_cast<const char* (*)()>(sym("nx_game_abi"));
             CHECK(abi && std::strcmp(abi(), NX_GAME_ABI) == 0);
-            CHECK(dlsym(h, "nx_game_longjmp") != nullptr);
+            CHECK(sym("nx_game_longjmp") != nullptr);
+            auto jump = reinterpret_cast<uint64_t (*)(uint64_t)>(sym("test_jump"));
+            CHECK(jump && jump(0x1234) == 7);
             for (const char* m : {"main", "sdk", "subsdk0"}) {
-                auto mi = static_cast<const nx::ModuleInfo*>(dlsym(h, (std::string("nx_module_") + m).c_str()));
+                auto mi = static_cast<const nx::ModuleInfo*>(sym(std::string("nx_module_") + m));
                 CHECK(mi && std::strcmp(mi->name, m) == 0 && mi->func_count > 0);
             }
+#ifdef _WIN32
+            FreeLibrary(h);  // its file is replaced and copied below
+#endif
         }
     }
-#endif
 
     std::puts("prepare again: the library is kept");
     const auto lib_time = fs::last_write_time(lib);
@@ -1067,6 +1193,48 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     CHECK(r.last.rc == 0 && !r.stages.count(prep::Stage::Compile));
     CHECK(r.log.find("its library built from this main for this version of Project Horizons: kept") != std::string::npos);
     CHECK(fs::last_write_time(lib) == lib_time);
+
+    std::puts("a library of another runtime: only what changed is compiled");
+    // the library's and the code's folders as after an update that generates the code again
+    auto update = [&] {
+        write_text(dir / "abi.txt", "000000000000\n");
+        return generate();
+    };
+    const fs::path gen = out / "gen", objects = out / ".import" / "objects" / target;
+    size_t in_main = 0, in_sdk = 0, all = 0;
+    CHECK(update());
+    for (const auto& e : fs::recursive_directory_iterator(gen))
+        if (e.path().extension() == ".cpp")
+            all++, in_main += e.path().parent_path().filename() == "main", in_sdk += e.path().parent_path().filename() == "sdk";
+    auto count_objects = [&] { return size_t(std::distance(fs::directory_iterator(objects), fs::directory_iterator())); };
+    CHECK(count_objects() == all);
+    const std::string first = text(lib);
+    // the same library, but for the dates (3) and the .pdb's GUID that lld writes in a DLL
+    auto as_first = [&] {
+        const std::string now = text(lib);
+        size_t other = 0;
+        for (size_t k = 0; k < now.size() && now.size() == first.size(); k++) other += now[k] != first[k];
+        return now.size() == first.size() && other <= (target == "windows-x64" ? 28u : 0u);
+    };
+    r = run_prep(o);
+    CHECK(r.last.rc == 0 && kept_objects(r.log) == int(all) && gl::library_current(s(out), target, kId303));
+    CHECK(as_first());  // the library made of kept objects is the one compiled
+
+    // new code in one file of main and a declaration more in sdk's header, one of main's objects damaged
+    CHECK(update());
+    const fs::path changed = gen / "main" / "code_000.cpp";
+    CHECK(fs::is_regular_file(changed));
+    write_text(changed, text(changed) + "\nvoid one_more(nx::CPU& c) { c.x[0]++; }\n");
+    write_text(gen / "sdk" / "funcs.h", text(gen / "sdk" / "funcs.h") + "\nvoid sdk_one_more(nx::CPU&);\n");
+    for (const auto& e : fs::directory_iterator(objects)) fs::resize_file(e.path(), fs::file_size(e.path()) / 2);
+    r = run_prep(o);
+    CHECK(r.last.rc == 0 && kept_objects(r.log) == 0);
+    CHECK(r.log.find(std::to_string(all - 1 - in_sdk) + " kept ones were damaged") != std::string::npos);
+    CHECK(count_objects() == all);
+    CHECK(update());
+    r = run_prep(o);  // back to the first code: the file and the module that had changed
+    CHECK(r.last.rc == 0 && kept_objects(r.log) == int(all - 1 - in_sdk));
+    CHECK(as_first() && count_objects() == all);
 
     std::puts("cancel while compiling: zig stops with every compiler it started; prepared again, it ends (in a folder "
               "named with accents)");
@@ -1121,9 +1289,24 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     if (left) std::printf("  %zu processes of the cancelled compile still running\n", left);
     CHECK(left == 0);
 #endif
+    std::puts("the shaders fail while the code compiles: the compile stops, the error is theirs");
+    fs::remove_all(outc / "spirv");
+    fs::remove(outc / "spirv.pak");
+    fs::remove(outc / ".import" / "shaders.build_id");
+    write_text(in / "romfs" / "Shader" / "fake_fail", "x");
+    r = run_prep(oc);
+    fs::remove(in / "romfs" / "Shader" / "fake_fail");
+    CHECK(r.last.rc == 1 && r.last.stage == prep::Stage::Shaders);
+    CHECK(r.last.error.find("the shader tool failed (3") != std::string::npos);
+    CHECK(!gl::library_current(s(outc), target, kId303) && !fs::exists(outc / ".import" / "complete"));
     r = run_prep(oc);
     CHECK(r.last.rc == 0 && r.stages.count(prep::Stage::Compile));
+    CHECK(r.log.find("zig gave no compiler command") == std::string::npos);  // from paths with accents too
+    CHECK(r.log.find("own command failed") == std::string::npos);
+    CHECK(r.log.find("built runtime") == std::string::npos);
+    CHECK(kept_objects(r.log) > 0);  // what the cancelled one compiled is not compiled again
     CHECK(gl::library_current(s(outc), target, kId303));
+    CHECK(!fs::exists(outc / ".import" / "zig-cache"));
     check_folder(in, outc, false, 0, {});
 
     std::puts("recompiling synthetic modules fails (no MOD0)");
@@ -1132,8 +1315,13 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
     prep::Options rec = o;
     rec.out = s(out_recomp);
     rec.skip_recompile = false;
+    set_env("NX_FAKE_SHADER_SLEEP", "60");  // the shaders, converted beside it, are stopped
+    const auto t1 = std::chrono::steady_clock::now();
     r = run_prep(rec);
-    CHECK(r.last.rc == 1 && r.last.error.find("recompile: ") != std::string::npos);
+    set_env("NX_FAKE_SHADER_SLEEP", nullptr);
+    CHECK(std::chrono::steady_clock::now() - t1 < std::chrono::seconds(30));
+    CHECK(r.last.rc == 1 && r.last.stage == prep::Stage::Recompile);
+    CHECK(r.last.error.find("recompile: ") != std::string::npos);
     CHECK(r.last.error.find("cannot open") == std::string::npos);
     CHECK(r.stages.count(prep::Stage::Recompile) && !r.stages.count(prep::Stage::Compile));
     CHECK(!fs::exists(out_recomp / ".import" / "complete") && !fs::exists(out_recomp / "game.ini"));
@@ -1146,7 +1334,7 @@ static int zig(const fs::path& src, const fs::path& work, const fs::path& tool, 
         std::puts("FAIL: tools/make_fake_gen.py");
         return 1;
     }
-    write_text(out2 / "gen" / "main" / "code_900.cpp", R"(#include "funcs.h"
+    write_text(out2 / "gen" / "main" / "hot_900.cpp", R"(#include "funcs.h"
 #include <cmath>
 #ifdef _WIN32
 #define EXPORT extern "C"
@@ -1166,9 +1354,12 @@ EXPORT int v2_bits(uint64_t v) { return __builtin_popcountll(v) + __builtin_clzl
     o2.zig = s(zig_exe);
     o2.cache = s(work / "zig-cache");
     o2.x86_level = 2;
+    o2.keep_objects = false;
     r = run_prep(o2);
     if (r.last.rc != 0) std::fputs(r.log.c_str(), stdout);
     CHECK(r.last.rc == 0 && r.last.platforms == 2);
+    CHECK(!fs::exists(out2 / ".import" / "objects"));
+    CHECK(r.log.find("cold for the rest") != std::string::npos);  // hot_900.cpp: main's other files at the cold level
     for (const std::string& p : o2.platforms) {
         CHECK(first_line(out2 / "game" / p / "cpu.txt") == "x86-64-v2" && gl::library_x86_level(s(out2), p) == 2);
         CHECK(first_line(out2 / "game" / p / "rev.txt") == "7 x86-64-v2");

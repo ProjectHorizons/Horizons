@@ -495,11 +495,13 @@ bool Archive::read_head(const ArchiveFile& f, size_t n, std::vector<uint8_t>& ou
     }, error);
 }
 
-bool Archive::extract(const ArchiveFile& f, const std::string& to, std::string& error, const std::atomic<bool>* cancel,
-                      const std::function<void(uint64_t)>& progress) {
+bool Archive::extract(const ArchiveFile& f, const std::string& to, std::string& error, const std::atomic<bool>* cancel) {
     const fs::path p = u8(to);
     std::error_code ec;
-    fs::create_directories(p.parent_path(), ec);
+    if (p.parent_path() != made_) {  // create_directories tries every folder of the path, which costs more than the file
+        fs::create_directories(p.parent_path(), ec);
+        made_ = p.parent_path();
+    }
     FILE* o = open_file(p, "wb");
     if (!o) return error = "cannot write " + to, false;
     Sha256 h;
@@ -508,9 +510,8 @@ bool Archive::extract(const ArchiveFile& f, const std::string& to, std::string& 
     const bool ok = stream(f, [&](const uint8_t* d, size_t k) {
         if (cancel && *cancel) return stopped = true, false;
         if (std::fwrite(d, 1, k, o) != k) return wrote = false;
-        h.update(d, k);
+        if (f.has_sha256) h.update(d, k);
         done += k;
-        if (progress) progress(done);
         return true;
     }, error);
     wrote = std::fclose(o) == 0 && wrote;

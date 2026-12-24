@@ -10,6 +10,8 @@
 //   Compile    game/<platform>/: the game's library for each platform chosen (gamelib/, with zig); gen/ goes after
 //   Finish     game.ini (its first line names Project Horizons) and .import/complete: launcher/files.cpp's prepared_folder()
 //
+// Recompile and Compile run beside Shaders and Packs, which need none of the code.
+//
 // Run again on the same folder, what is already right is kept: the libraries built from this main for this runtime,
 // romfs.pak, the shaders. Plain C++ and the OS's process calls: it builds for Android as for the desktop (the tools
 // are then the APK's libzig.so and libspirv_harness.so, run from the app's native library folder).
@@ -43,6 +45,9 @@ struct Options {
     std::string zig, zig_lib;  // the toolchain (zig_lib: its lib folder when not beside it, Android)
     std::string shader_tool;   // spirv_harness, NativeAOT (tools/build_shader_tool.py)
     std::string cache;         // zig's caches; "": <out>/.import/zig-cache, removed as each library is built
+    // The library's objects kept in <out>/.import/objects/<platform>/ (about 100 MB each), so that the next preparation,
+    // or this one after a cancel, compiles only what it lacks; false: not kept, and those there deleted
+    bool keep_objects = true;
     unsigned jobs = 0;         // compile jobs; 0: the cores, as many as the memory holds
     int x86_level = 0;         // x86-64 platforms: their library's level, 2 or 3; 0: this CPU's (gl::default_x86_level)
     // Tests (or NX_PREPARE_SKIP_RECOMP=1): no recompile; the Compile stage builds <out>/gen as it is when there is one
@@ -63,6 +68,7 @@ struct LogLine {
 
 struct Status {
     Stage stage = Stage::Idle;
+    Stage first_open = Stage::Idle;  // those before it have ended (stage: the one that failed, maybe a later one)
     double fraction = 0;  // of the current stage, 0 to 1
     double overall = 0;   // of the whole preparation, 0 to 1
     std::string item;     // what is being done: "main", "romfs.pak", "main/code_003.cpp", the shader tool's last line
