@@ -96,6 +96,11 @@ std::vector<Scripted>& script() {
     return s;
 }
 
+bool trace_touch() {
+    static const bool on = std::getenv("NX_TRACE_TOUCH") != nullptr;
+    return on;
+}
+
 // Live input for interactive test runs: a file named input_live in the data folder, holding the NX_INPUT syntax
 // with frames counted from when it is read (buttons, sticks, touches and mouse moves), is added to the script and
 // deleted (checked every 15 frames). Together with the dump_frames file, a session can be driven step by step past
@@ -521,7 +526,7 @@ TouchSample touch_sample() {
         g_tap = {true, cur.x, cur.y, frame};
     } else
         cur.listed = false, cur.attributes = 0;
-    if (std::getenv("NX_TRACE_TOUCH") && cur.listed)
+    if (trace_touch() && cur.listed)
         log("hid: touch at frame %llu: %d x %d%s", (unsigned long long)frame, cur.x, cur.y,
             cur.attributes == 1 ? " (start)" : cur.attributes == 2 ? " (end)" : "");
     return cur;
@@ -543,7 +548,7 @@ void fill_touch(TouchScreenState<N>* out, uint32_t y_bias = 0) {
 }
 
 void GetTouchScreenState1(CPU& c) {
-    if (std::getenv("NX_TRACE_TOUCH")) {
+    if (trace_touch()) {
         static int n = 0;
         if (n++ < 3) log("hid: GetTouchScreenState<1> from %s", describe(c.x[30]).c_str());
     }
@@ -570,7 +575,7 @@ bool moves_touches_up(uint64_t lr) {
 }
 
 void GetTouchScreenStates16(CPU& c) {  // int (TouchScreenState<16>*, int count): the newest state only
-    if (std::getenv("NX_TRACE_TOUCH")) {
+    if (trace_touch()) {
         static int n = 0;
         if (n++ < 3) log("hid: GetTouchScreenStates<16>(count %d) from %s", int(c.x[1]), describe(c.x[30]).c_str());
     }
