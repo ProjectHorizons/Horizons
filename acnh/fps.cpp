@@ -881,17 +881,25 @@ NX_HOOK(0x216fb04, pop_in_end);
 // the XLink system every update, and an instance freed on a skipped update was then still in its list (a crash).
 // A voice reads only the letters typed in its own update: those of the updates in between are added to them, or the
 // voice falls behind the text and stops with it.
-// Two updates that keep no count of their own run on every update, as on the console:
+// Updates that keep no count of their own run on every update, as on the console:
 // - the one-shot player (main+369c50c, vtable main+4a49b80: the house doors' sounds) plays when its input's flag rises,
 //   which the actor raises for one update: on the last update alone the door played 1 to 2 times in 5 at 120;
-// - main+371d590 (vtable main+4a5c150) plays the requests queued since its last update, from a ring of 9 that drops
-//   what does not fit (sead::RingBuffer at +0x1b0): four updates' requests filled it on the title and loading screens.
+// - the ones that play the requests queued since their last update (a sead::RingBuffer in the sound object). A request
+//   holds the address its sound's handle is written to, and that can be on the stack of the actor's sound update, which
+//   calls this one before it returns: the waterfall's (main+6acc70). Played on a later update, its handle went over
+//   another function's stack (a crash at main+3ae17a8). The ring also drops what does not fit: at 120, four updates'
+//   requests filled the 9 of main+371d590 on the title and loading screens.
+//   main+3718cb0 also has such a ring but ramps by 0.01 per call, and no request of its has a stack address: gated.
 // Two others keep a one-update restart pulse that their actor clears right after the sound update, and stay on the
 // last update (the editor cursor's counts a start delay per call): the pulse of a skipped update is kept for it.
 // - FtrObject (main+36b04c0): a furniture piece played again (TriggerRestart pieces, each note of an instrument);
 // - the furniture editor cursor (main+36a87f0): its focus sounds played again as the editor changes state.
 constexpr uint64_t kVoiceVtable = 0x4a49df8;
-constexpr uint64_t kEveryUpdate[] = {0x369c50c, 0x371d590};
+constexpr uint64_t kEveryUpdate[] = {
+    0x369c50c,  // the one-shot player
+    0x3695350, 0x36a25e0, 0x36a3f60, 0x36bbeb0, 0x36d9cc0, 0x36f1620, 0x36f40d0, 0x36f5dc0,
+    0x3705420, 0x3705bb0, 0x37064c0, 0x3709510, 0x37170b0, 0x371cae0, 0x371d590,
+};
 constexpr uint64_t kFtrUpdate = 0x36b04c0, kEditCursorUpdate = 0x36a87f0;
 std::mutex g_restart_lock;
 std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> g_restarts;  // sound object: its 1/30 s, pulses (bits)
