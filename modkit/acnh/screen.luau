@@ -27,7 +27,7 @@ local CURSOR_SIDEWAYS = 0x401
 local HEAP, OWN = 8 * 1024 * 1024, 1024 * 1024 -- what of it is for what we write
 local ZEROS = 0x10000 -- as many units at a time
 local HEAP_OF = "cOthers" -- which has room: what the game takes for its pages is full
-local TRIES = 60 -- frames it waits for the player
+local PATIENCE = 2 -- seconds it waits for the player
 local GONE = 10 -- frames until what is closed is not drawn any more
 
 local INK, WHITE, COLOR, OFF = { 118, 105, 85 }, { 255, 255, 255 }, { 17, 190, 178 }, { 170, 165, 150 }
@@ -2178,7 +2178,7 @@ function Screen.open(of, over, player)
     end
     of.over = if of.options.passive then nil else over or top()
     of.player = player or (of.over and of.over.sequence and of.over.sequence.player) or 0
-    of.isOpen, of.build, of.stack, of.title, of.wanted = true, nil, {}, of.options.title, { opens = true, tries = TRIES }
+    of.isOpen, of.build, of.stack, of.title, of.wanted = true, nil, {}, of.options.title, { opens = true, untilTime = os.clock() + PATIENCE }
     local menus = types.MenuSequences.instance()
     local phone = menus and menus.device
     of.fromPhone = of.options.comesOut ~= false and phone ~= nil and over ~= nil and over.sequence ~= nil
@@ -2295,8 +2295,8 @@ local function change(of)
         local holds = not of.over and not of.options.passive and of.options.hold ~= false
         of.holds = holds and hold(of.player)
         if holds and not of.holds then
-            if wanted.tries > 1 then
-                of.wanted = { opens = true, tries = wanted.tries - 1 }
+            if os.clock() < wanted.untilTime then
+                of.wanted = wanted
                 return
             end
             of.isOpen = false
@@ -2430,16 +2430,19 @@ local function updateList(node)
     end
 end
 
--- Whether a button that is held counts now: at first, and again as the game's do
-local function pulse(of, name, isHeld)
-    local frames = if isHeld then of.pulses[name] else 0
-    of.pulses[name] = if isHeld then frames and frames + 1 else 0
-    if not isHeld or not frames then -- it was before
-        return false
+-- Whether a button that is held counts now: at first, and again after the input root's 1/30 s
+local function pulse(of, name, isHeld, passed)
+    local was = of.pulses[name] -- false: not held, nil: since before
+    if not isHeld or not was then
+        of.pulses[name] = if not isHeld then false elseif was == false then 0 else nil
+        return isHeld and was == false
     end
-    local input = of.page.view.inputRoot
-    local past = frames - input.repeatDelay
-    return frames == 0 or past >= 0 and past % math.max(input.repeatInterval, 1) == 0
+    local now, input = was + passed * 30, of.page.view.inputRoot
+    of.pulses[name] = now
+    local function times(frames)
+        return math.floor((frames - input.repeatDelay) / math.max(input.repeatInterval, 1))
+    end
+    return now >= input.repeatDelay and times(now) > math.max(times(was), -1)
 end
 
 -- The right stick turns a list's page, as the game's lists do (ScrollBtnListCtrl, given the right stick's keys, 26
@@ -2475,7 +2478,7 @@ local function turnPage(of, node)
     end
 end
 
-local function press(of)
+local function press(of, passed)
     local x, y = of:stick("left")
     local isSide = math.abs(x) > STICK and math.abs(x) > math.abs(y)
     local node = of.focused
@@ -2485,12 +2488,12 @@ local function press(of)
     for _, way in { "left", "right" } do
         local isHeld = of:held(way) or isSide and (x < 0) == (way == "left")
         local f = node and node.isEnabled and node.turns and node.turns[way]
-        if pulse(of, way, isHeld) and f then
+        if pulse(of, way, isHeld, passed) and f then
             run(f)
         end
     end
     for key, what in of.keys do
-        if what.repeats and pulse(of, `key {key}`, of:held(key)) then
+        if what.repeats and pulse(of, `key {key}`, of:held(key), passed) then
             of:sound(what.sound)
             run(what[2])
         end
@@ -2552,7 +2555,7 @@ local function update(of, passed)
         run(of.options.onUpdate, passed)
     end
     if top() == of and of.isReady and not of.decided and not of.waits then
-        press(of)
+        press(of, passed)
     end
     for _, node in of.nodes do
         if node.isRemoved then
