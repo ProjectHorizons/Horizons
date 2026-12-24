@@ -325,12 +325,14 @@ static_assert(offsetof(ActorBody, position) == 0x278);
 static_assert(offsetof(ActorBody, previous) == 0x284);
 static_assert(offsetof(ActorBody, rotation) == 0x2b0);
 
+struct ActorLook;
 struct Actor {
     uint64_t vtable;
-    uint8_t _unk_8[0x60];
+    uint8_t _unk_8[0x58];
+    ActorLook* look;
     ActorBody* body;
 };
-static_assert(offsetof(Actor, body) == 0x68);
+static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68);
 
 // A part of an actor with stages of its own (its state machine, its ground check, a museum fish's action)
 struct ActorComponent {
@@ -352,10 +354,12 @@ static_assert(offsetof(SnowBallPush, stick_angle) == 0x18);
 
 // A field insect's action (InsectAction, about 40 kinds), which moves its body
 struct InsectAction {
-    uint8_t _unk_0[0x300];
+    uint8_t _unk_0[0x48];
+    Actor* actor;
+    uint8_t _unk_50[0x2b0];
     ActorBody* body;
 };
-static_assert(offsetof(InsectAction, body) == 0x300);
+static_assert(offsetof(InsectAction, actor) == 0x48 && offsetof(InsectAction, body) == 0x300);
 
 // An input context (main+2aeee64 builds it, main+2aeef0c updates it each update): a held direction repeats after
 // repeat_delay updates, then every repeat_interval. The common one lives all session.
@@ -409,6 +413,14 @@ struct StateComponent {
     StateMachine machine;
 };
 static_assert(offsetof(StateComponent, machine) == 0x278);
+// A villager's, updated by main+1d5883c
+struct VillagerStateComponent {
+    uint8_t _unk_0[0x278];
+    StateMachine machine;
+    uint8_t _unk_2b0[0xa8];
+    Actor* actor;
+};
+static_assert(sizeof(StateMachine) == 0x38 && offsetof(VillagerStateComponent, actor) == 0x358);
 
 // The player actor, as far as the hooks read it: the fishing lure's target, kept in fixed point (x and z in 1/1000,
 // y in 1/4) and drifted with the water by main+23b46a4 while the lure waits for a bite
@@ -420,14 +432,27 @@ struct LureTarget {
 };
 #pragma pack(pop)
 struct PlayerActor {
-    uint8_t _unk_0[0x1900];
+    uint8_t _unk_0[0xed4];
+    uint32_t pressed;  // the buttons that went down in this update
+    uint8_t _unk_ed8[0xa28];
     LureTarget lure_target;
     uint8_t _unk_190a[0x2fa];
     uint32_t state_frames;  // updates its state has run, counted up after each (each state's wrapper, main+22b1f60)
+    uint8_t _unk_1c08[0x2e0];
+    uint8_t index;  // of the 8 players (main+2216f04)
 };
+static_assert(offsetof(PlayerActor, pressed) == 0xed4);
 static_assert(offsetof(PlayerActor, lure_target) == 0x1900);
-static_assert(offsetof(PlayerActor, state_frames) == 0x1c04);
+static_assert(offsetof(PlayerActor, state_frames) == 0x1c04 && offsetof(PlayerActor, index) == 0x1ee8);
 static_assert(offsetof(PlayerActor, lure_target) + offsetof(LureTarget, z) == 0x1906);
+
+// The system behind linked effects (and, a second one, sounds): the delay before one starts goes down by step each
+// update (main+3ae77a4, its only reader), 1 as created (main+3aeb24c)
+struct XLinkSystem {
+    uint8_t _unk_0[0x88];
+    float step;
+};
+static_assert(offsetof(XLinkSystem, step) == 0x88);
 
 // The UI's singleton (sInstance main+59eaba8, created at main+3a1eba0): the step its layout animations and controls
 // take each update, 1 as created and read live (main+3a1e554)
@@ -746,13 +771,92 @@ struct FtrEditCursorSound {
 static_assert(sizeof(CursorFocusSound) == 0x68 && offsetof(CursorFocusSound, restart) == 0x5e);
 static_assert(offsetof(FtrEditCursorSound, focus_count) == 0x3a8 && offsetof(FtrEditCursorSound, focus) == 0x3b0);
 
+// What each player told the insects in its last update (main+17807d0 and three more read it)
+struct PlayerShocks {
+    static constexpr uint64_t kOffset = 0x538ed14;  // one for each of 8 players
+    struct Shock {
+        uint8_t set;
+        uint8_t _unk_1[3];
+        float position[3], tile[3];
+    };
+    Shock shocks[5];  // a tree hit, a hard thing hit, water dug or filled, fireworks held, a party popper
+};
+static_assert(sizeof(PlayerShocks) == 0x8c);
+
 // An actor's look: its model. Each update its pose is worked out (main+63c0b0: matrices, bones, cloth), then it is culled
 // (main+63caf0), which keeps here in which of three views it is seen.
+struct AnimationPlayer;
 struct ActorLook {
     static constexpr uint32_t kSeen = 0x200 | 0x400 | 0x800;
-    uint8_t _unk_0[0x11a0];
+    uint8_t _unk_0[0x1138];
+    AnimationPlayer* animation;
+    uint8_t _unk_1140[0x60];
     uint32_t flags;
 };
-static_assert(offsetof(ActorLook, flags) == 0x11a0);
+static_assert(offsetof(ActorLook, animation) == 0x1138 && offsetof(ActorLook, flags) == 0x11a0);
+
+// The marks an animation's step went over (a foot down, a thing let go), one list a layer: emptied by the layer's next
+// step (main+3dbf780), added to by main+3dc4710, read by main+3750890 ("is this mark on now?")
+struct AnimationMark {
+    struct Event {
+        int32_t _unk_0;
+        uint32_t id;
+    };
+    struct Span {
+        uint8_t _unk_0[0x10];
+        float weight;
+    };
+    const Event* event;
+    const Span* span;
+    uint64_t resource;
+    float weight, most_weight;
+};
+static_assert(sizeof(AnimationMark) == 0x20);
+struct AnimationMarks {
+    uint8_t _unk_0[0x10];
+    uint32_t capacity;
+    AnimationMark* list;
+    uint8_t _unk_20[0x10];
+    uint32_t ids[4];  // a bit for each id in the list
+    uint8_t _unk_40[0x5c];
+    uint32_t count;
+};
+static_assert(offsetof(AnimationMarks, capacity) == 0x10 && offsetof(AnimationMarks, list) == 0x18);
+static_assert(offsetof(AnimationMarks, ids) == 0x30 && offsetof(AnimationMarks, count) == 0x9c);
+struct AnimationLayer {
+    uint8_t _unk_0[0x98];
+    AnimationMarks* marks;
+};
+struct AnimationLayers {
+    struct Entry {
+        AnimationLayer* layer;
+        uint64_t _unk_8;
+    };
+    uint8_t _unk_0[0x18];
+    uint32_t count;
+    Entry* entries;
+};
+struct AnimationPlayer {
+    struct Track {  // one a layer
+        uint8_t _unk_0[0xc0];
+        float last_frame;  // where its last step (main+374f3b0) started; main+37504a0 is the only reader
+        uint8_t _unk_c4[0x24];
+    };
+    uint8_t _unk_0[0x78];
+    AnimationLayers* layers;
+    uint32_t track_count;
+    uint8_t _unk_84[4];
+    Track* tracks;
+};
+static_assert(sizeof(AnimationPlayer::Track) == 0xe8 && offsetof(AnimationPlayer, tracks) == 0x88);
+static_assert(offsetof(AnimationLayer, marks) == 0x98 && offsetof(AnimationPlayer, layers) == 0x78);
+static_assert(offsetof(AnimationLayers, count) == 0x18 && offsetof(AnimationLayers, entries) == 0x20);
+
+// How K.K.'s concert sways its camera (main+7d6440): angles stepped each update
+struct LiveCameraSway {
+    uint8_t _unk_0[0x28];
+    uint32_t phases[3];
+};
+static_assert(offsetof(LiveCameraSway, phases) == 0x28);
 
 }  // namespace acnh

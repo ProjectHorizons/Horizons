@@ -33,5 +33,7 @@ using DetourFn = void (*)(CPU&, uint64_t address, Fn original, int slot);
 bool set_detour(uint64_t address, DetourFn fn, int slot);
 // The function itself, from its detour
 void call_past_detour(CPU& c, uint64_t address, Fn fn);
+// The same, from a gate (NX_GATE) at its first instruction, which runs inside the detour if there is one
+void call_past_gate(CPU& c, uint64_t address);
 
 }  // namespace nx

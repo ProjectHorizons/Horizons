@@ -49,6 +49,39 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 1b87a90  # NetFramework::postSceneCalc entry
 1469c60  # river ripples (main+1469c10): cmp w9, w11, the global count's divisibility by 10
 1469050  # river foam spawner entry
+1468de0  # river petals and mist spawner entry
+1b01ddc  # message window: the wait before a quest's jingle, entry
+2330320  # out of a pitfall (state 173): the struggle's count entry, x0 = the player
+162d084  # a reaction's length from its animation, counted down, entry
+a6bf78  # villagers cheering at the pinata, its waits counted down, entry
+2131350  # Kapp'n's boat: the wait to its next rock counted down, entry
+%FishFieldActorMgr.13  # field fish manager: the wait to the next fish on Kapp'n's islands, entry
+3ae7370  # effects and sounds held by being asked for again: their life counted down, entry
+3a2df70  # a layout's one-time capture pane drawn into its texture, entry
+147cab0  # GameCaptureMgr draw entry: a photo copied into the capture buffer
+1520e54  # OekakiMgr draw entry: a finished handwriting drawn for its encoding
+398f720  # cube map faces drawn, entry
+3dc4710  # an animation adds a mark of its step: x0 = the layer's marks, x1 the mark, x2 its span, x3 its resource
+af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
+15f63f4  # wet clothes (main+15f63b0): fadd s0, s0, s1, +-0.02 (scaled unless at 30 Hz)
+15f646c  # the same: fadd s0, s0, s1, -0.125
+15f6cfc  # the same: fadd s1, s0, s1, 1/90
+15e3f50  # a light's strength fading (main+15e3c74): fadd s0, s0, s1, -0.15 (scaled unless at 30 Hz)
+1638a4c  # a body in the dark of a doorway (main+1638814): fadd s9, s0, s1, its step toward s9
+15da1b8  # bed get-in turn (main+15d9f34): add w11, w10, w24, its rate, bounds and bias set (scaled unless at 30 Hz)
+2216f24  # the player's shocks to insects, cleared each update: cmp w8, #7, the player
+63f510  # a head's turn toward what it looks at (main+63f400): ldr x0, [x19, #0x280], s0 its step
+15da1d8  # the same: cmp w12, w14, its least step and the window of its snap set
+7d68c8  # K.K.'s concert camera (main+7d6440): str w8, [x19, #0x28], a phase stepped
+7d6954  # the same: str w9, [x19, #0x2c]
+7d69cc  # the same: str w9, [x19, #0x30]
+13c7ab4  # decorating cursor (main+13c6300): cmp w9, w8, the ground's height put in a ring
+13c8608  # the same
+13c89a8  # the same
+215485c  # the K.K. festival's ship: subs w8, w8, #1, below 0 once its count is over
+1f78fe4  # a villager led by an event: sub w8, w8, #1, how long it stops
+1f7978c  # same: add w9, w9, #1, how long it has been stuck
+1f7a6c4  # same
 %InsectActionFieldAnt.14  # InsectAction calc (vtable +0x70) entry: the insects' state machine, and the move of some
 %InsectActionFieldAnt.15  # InsectAction calc2 (vtable +0x78) entry, the base: the move of the others (fps.cpp)
 %InsectActionFieldButterfly.15  # a kind's own InsectAction calc2 entry
@@ -254,11 +287,10 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 
 # The angle chases: each copy the compiler inlined of the turn toward an angle, in the function starting here, or in
 # each function of a range that has one (prepare/recomp/emit_fps.cpp angle_chase_rules): the player's (all its code), its
-# preview's (65fd94), a state ObjectKKFesShip runs (2438810), 15d9f34 and the fishing float's turn back to level as it
-# flies back (1641e20)
+# preview's (65fd94), a state ObjectKKFesShip runs (2438810) and the fishing float's turn back to level as it flies back
+# (1641e20). The bed's (15d9f34), which villagers run too, is a hook (fps.cpp)
 220e000 angle_chase 23f0000          # the player
 @cHide.update angle_chase
-15d9f34 angle_chase
 @State::cBack.update angle_chase
 2438810 angle_chase
 # Two of the player's turns bound by a value given (the select of the least step is a csneg), by hand: the least step
@@ -765,7 +797,6 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 7b28ac step s0               # fmul s0, s0, s1: room camera yaw
 7b2884 decay 0.8             # movk w8, #0x3f4c, lsl #16: yaw speed
 7b28fc decay 0.8             # movk w8, #0x3f4c, lsl #16: speed
-7b27f4 tick 1                # sub w8, w8, #1: countdown
 # - first person
 7bb87c step s0               # fmul s0, s0, s1: first person yaw
 7bb854 decay 0.6             # movk w8, #0x3f19, lsl #16: speed
@@ -1097,6 +1128,9 @@ b080e8 step s2               # fadd s1, s1, s2: same
 # - villagers
 1d5883c angle_chase
 1d5a120 step -0.15625        # fmov s0, #-0.15625: a fall's gravity
+1d5a134 step s0              # fadd s0, s1, s0: added to the speed, an amount per update itself (gravity / k twice)
+1d5a138 step -1.25           # fmov s1, #-1.25: the fastest fall
+1d5a174 step -0.15625        # fmov s0, #-0.15625: the speed as it leaves the ground
 1d5a61c tick 1               # subs w8, w8, #1: +0x59d
 162bdb8 step s2              # fadd s1, s1, s2: the item shown over the head: its curve's time
 162beb0 step s2              # fadd s1, s1, s2: same
@@ -1106,7 +1140,6 @@ b080e8 step s2               # fadd s1, s1, s2: same
 162c028 chase s8             # fmadd s0, s0, s8, s5: same
 1605748 step 1.0             # fmov s2, #1.0: a look's blend
 1605764 step -1.0            # fmov s2, #-1.0: same
-15e3f44 step -0.15           # movk w8, #0xbe19, lsl #16
 # - the field: shaken trees, gyroids, glides, the board's bird, a balloon
 10c3e20  # a shaken tree or bush: subs w8, w8, #1, how long it is held
 10c4234 step 0.25            # fmov s2, #0.25: its way back
@@ -1117,3 +1150,207 @@ b080e8 step s2               # fadd s1, s1, s2: same
 7346dc  # the bulletin board's bird: subs w8, w8, #1
 74cc64 tick 1                # subs w8, w8, #1: same
 212759c tick 1               # sub w9, w9, #1: a balloon
+# - the player
+22cb960 frames 239           # cmp w8, #0xef: a reaction the game asked for, its longest (+0x1f80)
+22cba18 frames 240           # cmp w8, #0xf0: same
+23d4cc4 frames 10            # mov w10, #0xa: a party popper's shake
+1648840 frames 10            # cmp w8, #0xa: how long the net stays on what it touched
+1648c60 frames 10            # cmp w8, #0xa: same
+16490ec frames 10            # cmp w8, #0xa: same
+16496f0 frames 10            # cmp w8, #0xa: same
+22131c8 tick 1               # sub w9, w9, #1: another player getting ready, +0x4f0 of its entry
+# - villagers' actions and events
+a1abc8 frames 299            # cmp w9, #0x12b: a reaction's longest in a talk
+7fe384 frames w19            # str w19, [x21]: the house editor's camera frames, +0x30954
+7fe494 frames w19            # same
+7fe5a4 frames w19            # same
+7fe6b4 frames w19            # same
+7fe7d4 frames w19            # same
+7bcc08 frames w23            # str w23, [x21]: K.K.'s concert's camera frames, +0x30954
+7bcd5c frames w22            # str w22, [x21]: same
+7e1818 frames w9             # str w9, [x8]: a finished Happy Home job's camera frames, +0x30954
+b23fa4 frames w10            # cmp w9, w10: the wait after K.K.'s song
+af2f84 tick 20               # add w9, w8, #0x14: Kapp'n's song skipped by holding a button (fps.cpp)
+af2efc tick 1                # subs x8, x9, #1: released
+d8f4b4 frames 150            # cmp w8, #0x96: a villager's stick light waited for
+b9155c frames w9             # cmp w9, w8: the present bag put away
+1afa2c0 tick 1               # add w8, w8, #1: a message page's wait before its letters
+# - the K.K. festival's ship
+215380c step s0              # fcvtzs x8, s0: its sway, +0x5cc
+215383c step s1              # fcvtzs x8, s1: +0x5d0
+2152b20 frames               # ldr w20, [x0]: a state's length, against its updates
+2153f34 frames               # ldr w8, [x0]: same
+2154a64 frames 181           # cmp w8, #0xb5: same
+2153fbc chase 0.2            # movk w8, #0x3e4c, lsl #16: the crowd's radius, +0x43c
+2153fc0 step                 # ldr s2, [x0]: its most step
+2153fcc step 0.1             # movk w8, #0x3dcc, lsl #16: its least
+2153fe4 step -0.1            # movk w8, #0xbdcc, lsl #16: same
+21545ec tick 1               # subs w8, w8, #1: +0x5a0
+21550bc tick 1               # subs w8, w8, #1: same
+# - the UI
+31d1a80 step 1.0             # fmov s0, #1.0: the keyboard's animations
+31ae840 frames               # ldrb w14: the keyboard's hold repeat, its delay
+31ae85c frames               # ldrb w16: its interval
+31b23a4 step 1.0             # fmov s3, #1.0: the keyboard's count +0xa8 of its length +0xa4
+32492c0 chase 0.5            # fmov s2, #0.5: its text sliding to its line
+32492c8 step 20.0            # fmov s1, #20.0: the most of it
+32492d4 step -20.0           # fmov s3, #-20.0: same
+325212c chase 0.5            # fmov s2, #0.5: same
+3252134 step 20.0            # fmov s2, #20.0: same
+3252140 step -20.0           # fmov s4, #-20.0: same
+32585a0 chase 0.5            # fmov s0, #0.5: same
+32585a4 step 200.0           # mov w10, #0x43480000: same
+32585b8 step -200.0          # mov w10, #0xc3480000: same
+13d2004 frames               # ldrb w8, [x0]: decorating, how long A is held to grab (mPickFrame)
+137fdd4 frames               # ldrb w8, [x0]: a piece's turn (mRotate90Frame)
+137ff5c frames               # ldrb w8, [x0]: mRotate180Frame
+138018c frames               # ldrb w24, [x0]: mRotate180UpFrame
+13801ac frames               # ldrb w23, [x0]: mRotate180DownFrame
+13bfffc frames               # ldrb w8, [x0]: a piece put away, its turn per update
+13c02f4 step s2              # fadd s2, s0, s2: its size, 1 / the same frames
+13c0310 step s2              # fsub s2, s0, s2: same
+2fad5c4 frames 150           # mov w8, #0x96: a notice that closes by itself
+32ba934 frames               # ldr w8, [x0]: a menu's 3D figure, frames until it goes
+32c3d0c frames               # ldr w0, [x0]: same
+32edeb0 frames 1800          # mov w8, #0x708: the title without a button
+2e1cb50 frames 300           # cmp w8, #0x12c: the map's load waited for
+33bd088 tick 1               # subs w9, w9, #1: the resort planner's page
+2bc713c tick 1               # sub w8, w8, #1: an event's wait for the UI
+# - creatures, the weather
+10c8f74 tick 1               # sub w8, w8, #1: a watered plant's next sparkle
+14b90e4 step s9              # fmadd s9, s9, s11, s10: rain's rings on the water, their number per update
+21331d8 step s1              # fadd s0, s0, s1: the wind on Kapp'n's boat, +0x470
+214cfec chase 0.5            # fmov s1, #0.5: a gyroid's motion slowing to a stop, +0x810
+214cff4 step 0.05            # movk w9, #0x3d4c, lsl #16: the most of it
+214d00c step 0.005           # movk w9, #0x3ba3, lsl #16: the least
+# - a balloon's rope in the hand (main+1654ab4 and its parts): its time step, drag, stiffness and damping
+1654af0 seconds 0.033333335  # movk w10, #0x3d08, lsl #16
+1654c5c seconds 0.033333335  # movk w10, #0x3d08, lsl #16
+1654b5c decay 0.99           # movk w13, #0x3f7d, lsl #16
+1654df4 divisor 29.999998    # mov w10, #0x41efffff
+1654c30 decay s17            # fmul s21, s17, s21
+1654c34 decay s17            # fmul s24, s17, s22
+1654c48 decay s17            # fmul s20, s17, s20
+# - furniture and the field
+133c9d4 tick 1               # sub w8, w8, #1: a clock's strokes
+7d6524 step -0.031415928     # movk w8, #0xbd00, lsl #16: K.K.'s concert camera, +0x24
+7d6574 step w8               # add w8, w9, w8: its turn, +0xc
+7d6634 step w8               # add w8, w9, w8: a phase, +0x28
+216f04c step 0.04            # movk w8, #0x3d23, lsl #16: Brewster's cup sliding, +0x4a4
+216f0b0 step 0.04            # same
+216f1cc step -0.04           # movk w8, #0xbd23, lsl #16: back
+216f280 step -0.04           # same
+216efa0 frames s2            # fdiv s2, s1, s2: +0x438 += 1 / this many
+10f1cd0 step s0              # fadd s0, s8, s0: an item put away while decorating, its size
+10f1cf8 step s0              # same
+134edf4 step s1              # fadd s1, s0, s1: a lamp's light
+134eeb0 step s1              # same
+135a4e4 tick 1               # add w8, w8, #1: a gate passed through
+74a4e8 frames 35             # mov w9, #0x23: a night bird's hoots, 35 each
+767d50 frames 35             # same
+14c610c tick 1               # sub w8, w8, #1: the sea's current
+806060 tick 1                # subs w8, w8, #1: the camera's name tags, +0x2c4
+806100 tick 1                # sub w8, w8, #1: same
+8063ac tick 1                # subs w8, w8, #1: +0x2c8
+6afbbc step s0               # fadd s0, s0, s1: a window's sound from outside, faded by its wall
+# - looks: the head's turn, held still after the morning exercises
+63f4a8 tick                  # subs w8, w8, #1: its step then goes back to 1 by 0.1, not below 0 between
+# - houses seen from outside: their windows and the light these throw
+2a01440 tick 1               # sub w9, w9, #1: the wait before the second windows (mNpcWaitFrame), day
+2a01784 tick 1               # sub w9, w9, #1: night
+2a01b90 tick 1               # sub w9, w9, #1: out
+2a020c0 tick 1               # sub w9, w9, #1: asleep
+29cf5dc step s0              # fdiv s8, s0, s1: the light's step on (mDynamicLightToONMorphFrame)
+29cf75c step s0              # fdiv s8, s0, s1: off
+# - the field: how long a rock gives after its first hit (270 at main+10e3084), plants brushed past
+10d9de8 tick 1               # sub w11, w11, #1
+10d5c68 frames 5             # mov w8, #5: an actor new here brushes none at first, counted down at 10d5d9c
+# - an item a villager moves to another hand: its way there
+162be6c chase s8             # fmadd s0, s4, s8, s0
+162be70 chase s8             # fmadd s7, s5, s8, s2
+162be78 chase s8             # fmadd s0, s3, s8, s1
+# - a repeating button held by touch (main+31c2b24): its delay, its interval
+31c2bec frames               # ldrb w8, [x19, #0x53]
+31c2c1c frames               # ldrb w10, [x19, #0x54]
+# - a figure turned with the stick in a menu, whole degrees
+32baf58 step s0              # fmul s0, s0, s1
+# - the materials thrown out while crafting or cooking: the update each comes out at, of 100
+11281fc frames               # ldr w8, [x26, #0x198]
+1128320 frames               # ldr w10, [x26, x28, lsl #2]
+# - a timer's colon
+336410c frames 18            # cmp w8, #0x12
+# - the pockets: A held on an item picks it up to move it
+2fc0ca8 frames 16            # cmp w8, #0x10
+# - the photo camera: a taken picture's animation, its frames counted down
+3048040 frames w8            # str w8, [x19, #0x240]
+# - customising lists: the wait after a change
+2c37818 frames 8             # cmp w8, #8
+343b280 frames 8             # cmp w8, #8
+# - the HUD's phone icon: its marks take turns, counted down (loaded again; first at main+312dd80)
+312de64 frames 200           # mov w8, #0xc8
+# - a talk waiting for an amiibo, counted down
+bc4140 frames 450            # mov w8, #0x1c2
+# - furniture pushed, pulled: the wait for a remote player's push, state frames
+13abdf4 frames 8             # cmp w8, #8
+13ac784 frames 8             # cmp w8, #8
+# - a held rumble's fade, by the sound system's frame time (every other user of it runs in the gated sound job)
+3b3a754 step                 # ldr s1, [x9, #0x1c]
+3b3a9f0 step                 # ldr s2, [x9, #0x1c]
+3b3ab60 step                 # ldr s2, [x9, #0x1c]
+# - rain or snow waters every plant this long after a place opens, counted down
+11276a0 frames w8            # strh w8, [x20, #0xb88]
+# - a new hole's collision, growing to its size
+10d4184 step 0.25            # fmov s1, #0.25
+# - the museum's close-up camera: its least stay, in updates of the camera's state (+0x414, counted at 7c7fa8)
+7b3220 frames 11             # cmp w8, #0xb
+# - the keyboard library's lists: 15 px an update by a held direction or a stick
+31b481c step                 # ldr s0, [x0, #0xb0]
+31b482c step                 # ldr s0, [x0, #0xb0]
+31b483c step                 # ldr s0, [x0, #0xb0]
+31b4848 step                 # ldr s0, [x0, #0xb0]
+31b4af0 step                 # ldr s1, [x0, #0xb0]
+31b4b98 step                 # ldr s1, [x0, #0xb0]
+#   and a flick's braking, 1.2 px an update each update: by k where it is read and again where it is used, but for the
+#   one worked out from the speed and the distance left (31b24b4), which is right at any rate
+31b2410 step                 # ldr s9, [x19, #0xb0]
+31b24b4 step s0              # fdiv s9, s1, s0
+31b24ec step                 # fmov s0, s9
+31b2540 step s9              # fmul s2, s9, s2
+31b2544 step s9              # fmul s3, s9, s3
+31b2178 step                 # ldr s3, [x19, #0xb0]: where the flick will end
+31b21a4 step s3              # fmul s2, s3, s2
+31b21a8 step s3              # fmul s3, s3, s6
+31b24dc step 10.0            # fmov s2, #10.0: the speed under which it goes to the next stop
+# - a timed contest's window: the wait before another player's count changes
+2fe9d78 frames w8            # str w8, [x20, #0x270]
+# - the ticker's text slowing to its reading speed: the part of the difference, its most and its least
+32dce74 chase s4             # fmul s4, s3, s4
+32dce78 step                 # ldr s6, [x19, #0x318]
+32dce7c step                 # ldr s5, [x19, #0x314]
+# - animated wallpaper and floors: their clips' frame, counted at main+16eb55c in updates up to the clip's length
+16f9d6c frames w20           # str w20, [x19, #0x15c]
+16f9d7c frames w20           # str w20, [x19, #0x158]
+16fa01c frames w20           # str w20, [x19, #0x174]
+16fa02c frames w20           # str w20, [x19, #0x170]
+167dc74 step                 # ucvtf s0, w0: the count as the clip's frame
+168be9c step                 # ucvtf s8, w0: same, furniture
+# - the item preview: furniture that switches itself on and off, its waits and its light's fade
+1943d04 frames 45            # mov w8, #0x2d: on
+1944254 frames 45            # mov w8, #0x2d: off
+1943f88 step 0.033           # movk w8, #0x3d07, lsl #16
+1943fc4 step -0.033          # movk w8, #0xbd07, lsl #16
+# - a scene change that has to wait: when it is forced, counted down at main+2832538
+2830df0 frames 1800          # mov w8, #0x708
+# - designing a house: the wait after the remake screen closes
+2ce06e4 frames 10            # mov w9, #0xa
+2c1b138 frames 10            # mov w9, #0xa: on the hotel's island
+# - the photo camera's guide: an entry changes once 8 updates agree
+304d6a8 tick 1               # add w10, w11, #1: the index of its history
+# - insects in a vacation home's yard: their fade in and out (main+1714d20), a count of updates
+1713c10 frames               # fcvtzs w8, s0: its length
+1714310 frames               # fcvtzs w8, s0: same
+1767d74 frames               # fcvtzs w8, s0: same
+1714f1c step                 # scvtf s1, s1: the count in the alpha, out
+171501c step                 # scvtf s1, s1: in
+1714980 frames 1             # cmp w8, #1: the last of it, for the next insect's wait
+27bb824 tick_last 1          # sub w8,w8,#0x1: host wait before a shared save +0x108 (0-149), read by cbz before it (27bb820)

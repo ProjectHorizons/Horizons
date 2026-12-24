@@ -14,6 +14,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <nx/fps.h>
 #include <nx/guest.h>
@@ -21,6 +22,7 @@
 
 #include "acnh_types.h"
 #include "config.h"
+#include "mods.h"
 #include "nvn/nvn.h"
 #include "platform.h"
 #include "update_pace.h"
@@ -31,6 +33,7 @@ namespace {
 
 // 3.0.3's
 constexpr uint64_t kUiSystem = 0x59eaba8;            // UiSystem::sInstance
+constexpr uint64_t kEffectLinks = 0x59ec208;         // the effects' XLinkSystem
 constexpr uint64_t kParamRegistry = 0x4ab2f58;       // the pointer to the parameter sets by id
 constexpr uint64_t kDefaultTuning = 0x53f1368;       // the player's default parameter set, built in place
 constexpr uint64_t kDefaultTuningGuard = 0x53f4258;  // ... and its static guard
@@ -61,9 +64,11 @@ uint32_t wanted_k() {
     return k;
 }
 
-// The UI's step (UiSystem, which the game only sets as it makes it): 1/k
-void set_ui_step(uint32_t k) {
+// The steps of the UI and of the effects' linked delays, which the game only sets as it makes their systems: 1/k. The
+// sounds' own XLink system runs in the gated sound job.
+void set_steps(uint32_t k) {
     if (auto* ui = *as<acnh::UiSystem*>(kModuleBase + kUiSystem)) ui->step = 1.0f / float(k);
+    if (auto* effects = *as<acnh::XLinkSystem*>(kModuleBase + kEffectLinks)) effects->step = 1.0f / float(k);
 }
 
 // The NookPhone home's hold repeat (its cursor between apps): the phone is made before the first update sets the rate,
@@ -235,7 +240,7 @@ bool layer_draw(CPU& c) {  // its first instruction: x0 = the display, x1 = the 
     }
     const uint64_t outer = t_layer;
     t_layer = c.x[1], t_layer_entered = true;
-    call(c, kModuleBase + kLayerDraw);
+    call_past_gate(c, kModuleBase + kLayerDraw);
     t_layer = outer;
     return false;
 }
@@ -267,6 +272,12 @@ bool look_pose(CPU& c) {
     last.store(look << 24 | (tick & 0xFF'FFFF), std::memory_order_relaxed);
     return true;
 }
+// A head turned toward what it looks at, with each pose (main+63f400): s0 its step, x19 the look's component. A look no
+// view shows has one pose per 1/30 s.
+void head_turn(CPU& c) {
+    const acnh::ActorLook* look = as<acnh::ActorComponent>(c.x[19])->actor->look;
+    if (look && look->flags & acnh::ActorLook::kSeen) c.v[0].f32[0] = fps::step(c.v[0].f32[0]);
+}
 
 // sead::GameFramework::procFrame_ calling procCalc_ (blr x8, x0 = the framework): the controller update and the whole
 // calc tree, once per drawn frame. Here: as many times as real time owes at the rate (none: the frame is drawn
@@ -287,7 +298,7 @@ void updates(CPU& c) {
         s.k = k;
         clock.restart();
     }
-    set_ui_step(k);
+    set_steps(k);
     keep_phone_repeat(k);
     scale_player_tuning(k);
     const int64_t period = 1'000'000'000 / fps::rate();
@@ -479,23 +490,100 @@ struct At30Hz {
     At30Hz() { t_30hz = true; }
     ~At30Hz() { t_30hz = was; }  // a guest longjmp too
 };
-// A gate's function on the first update of each 1/30 s, run here under t_30hz; skipped on the others
-bool at_30hz(CPU& c) {
+// The marks a villager's animation went over in the updates its code did not run in. They last one step of the
+// animation, which steps every update: at 120 that code, once per 1/30 s, saw one of 4. Each is noted as it is added,
+// and put in its layer's list while that code runs. Only then: main+15e4038 plays the steps' sounds from the lists every
+// update.
+struct VillagerMarks {
+    struct Added {
+        uint64_t number, tick;
+        uint32_t id;  // the event's: one made by the step (main+3ddcf30) is another by a later update
+        acnh::AnimationMark mark;
+    };
+    std::vector<Added> added;
+    uint64_t seen[3] = {};  // by each part of the villager's code: the last mark there was as it ran
+    uint64_t ran = 0;       // the update it last ran in
+};
+std::mutex g_marks_lock;  // animations step in pool jobs
+std::unordered_map<const acnh::AnimationMarks*, VillagerMarks> g_marks;  // the villagers' layers
+uint64_t g_mark_number = 0;
+
+void mark_added(CPU& c) {  // main+3dc4710's first instruction; what a villager's code itself starts is in the list
+    if (t_30hz || fps::k() == 1) return;
+    std::lock_guard l(g_marks_lock);
+    const auto it = g_marks.find(as<acnh::AnimationMarks>(c.x[0]));
+    if (it == g_marks.end()) return;
+    const uint64_t tick = fps::tick(), k = uint64_t(fps::k());
+    auto& added = it->second.added;
+    std::erase_if(added, [&](const auto& e) { return e.tick + k < tick; });
+    const auto* span = as<acnh::AnimationMark::Span>(c.x[2]);
+    const auto* event = as<acnh::AnimationMark::Event>(c.x[1]);
+    added.push_back({++g_mark_number, tick, event->id,
+                     {event, span, c.x[3], span->weight, span->weight}});
+}
+
+// The marks put in one layer's list, taken out again after the code ran (a guest longjmp too)
+struct PutMarks {
+    acnh::AnimationMarks* marks;
+    uint32_t first, count = 0;
+    uint32_t ids[4] = {};
+    const acnh::AnimationMark::Event* event = nullptr;  // the first one's
+
+    PutMarks(acnh::AnimationMarks* m, int part) : marks(m), first(m->count) {
+        const uint64_t tick = fps::tick(), k = uint64_t(fps::k());
+        std::lock_guard l(g_marks_lock);
+        if (g_marks.size() >= 512)  // villagers that are gone
+            std::erase_if(g_marks, [&](const auto& e) { return e.second.ran + k < tick; });
+        VillagerMarks& kept = g_marks[m];
+        for (const auto& [number, at, id, mark] : kept.added) {
+            if (number <= kept.seen[part] || at + k < tick || id >= 128 || m->ids[id / 32] >> id % 32 & 1 ||
+                mark.event->id != id)
+                continue;
+            if (m->count >= m->capacity) break;
+            if (!count++) event = mark.event;
+            m->list[m->count++] = mark;
+            m->ids[id / 32] |= 1u << id % 32, ids[id / 32] |= 1u << id % 32;
+        }
+        kept.seen[part] = g_mark_number, kept.ran = tick;
+    }
+    PutMarks(PutMarks&& o) noexcept
+        : marks(o.marks), first(o.first), count(std::exchange(o.count, 0)), event(o.event) {
+        std::copy(std::begin(o.ids), std::end(o.ids), ids);
+    }
+    ~PutMarks() {
+        // Not there any more: the code started another animation, which emptied the list
+        if (!count || marks->count < first + count || marks->list[first].event != event) return;
+        std::copy(marks->list + first + count, marks->list + marks->count, marks->list + first);
+        marks->count -= count;
+        for (int i = 0; i < 4; i++) marks->ids[i] &= ~ids[i];
+    }
+};
+
+// A part of a villager's code on the first update of each 1/30 s, run here under t_30hz; skipped on the others
+bool villager_at_30hz(CPU& c, const acnh::Actor* villager, int part) {
     if (t_30hz || fps::k() == 1) return true;
     if (!fps::first_tick()) {
         c.x[0] = 0;
         return false;
     }
     const uint64_t entry = hook_offset();
+    std::vector<PutMarks> put;
+    const acnh::AnimationPlayer* animation = villager->look ? villager->look->animation : nullptr;
+    if (const acnh::AnimationLayers* layers = animation ? animation->layers : nullptr)
+        for (uint32_t i = 0; i < layers->count; i++)
+            if (const auto* layer = layers->entries[i].layer; layer && layer->marks) put.emplace_back(layer->marks, part);
     At30Hz in;
-    call(c, kModuleBase + entry);
+    call_past_gate(c, kModuleBase + entry);
     return false;
 }
+bool villager_calc(CPU& c) { return villager_at_30hz(c, as<acnh::Actor>(c.x[0]), 0); }
+bool villager_calc2(CPU& c) { return villager_at_30hz(c, as<acnh::Actor>(c.x[0]), 1); }
 // The state machine runner (main+3dbb268) as the villager's update calls it (main+1d59e64): the villager's own
 // state machine, whose state frames and steps are 30 Hz ones. Every other caller runs it each update.
 bool villager_state_machine(CPU& c) {
     if (c.x[30] != kModuleBase + kVillagerUpdateReturn) return true;
-    return at_30hz(c);
+    const uint64_t component = c.x[0] - offsetof(acnh::VillagerStateComponent, machine);
+    return villager_at_30hz(c, as<acnh::VillagerStateComponent>(component)->actor, 2);
 }
 // A player's state frames, which its states compare for equality, are counted anew on the first update at another rate:
 // at its state machine component's update (main+66acfc, the runner inlined)
@@ -546,6 +634,28 @@ void seat_length_s4(CPU& c) {
 void seat_turn_s1(CPU& c) {
     if (!t_30hz) c.v[1].f32[0] = fps::chase(c.v[1].f32[0]);
 }
+// More that villagers run too: what is added per update of wet clothes and of a light's strength; the turn as one gets
+// into bed (an angle chase as emit_fps.cpp's, inlined in main+15d9f34)
+void added_s1(CPU& c) {
+    if (!t_30hz) c.v[1].f32[0] = fps::step(c.v[1].f32[0]);
+}
+void bed_turn(CPU& c) {  // s1 its rate, w13 to w15 three of its bounds, w10 how far it is, w24 to be added for its snap
+    if (t_30hz) return;
+    c.v[1].f32[0] = fps::chase(c.v[1].f32[0]);
+    for (int r : {13, 14, 15}) c.x[r] = uint32_t(int32_t(c.x[r]) / fps::k());
+    c.x[10] = uint32_t(c.x[10]) - uint32_t(c.x[24]) + uint32_t(c.x[24]) / uint32_t(fps::k());
+}
+void bed_turn_bounds(CPU& c) {  // w10 its snap's window, w13 its least step if it (w12) is a positive one: w24 + 1
+    if (t_30hz) return;
+    c.x[10] = uint32_t(c.x[10]) / uint32_t(fps::k());
+    if (int32_t(c.x[12]) > 0) c.x[13] = uint32_t(c.x[13]) / uint32_t(fps::k());
+}
+// How dark a body is in a doorway: s0 goes toward s9 by half of the way, at least 0.01 and at most 0.3, in s1
+void doorway_step(CPU& c) {
+    if (t_30hz || fps::k() == 1) return;
+    const float way = c.v[9].f32[0] - c.v[0].f32[0];
+    c.v[1].f32[0] = std::copysign(std::clamp(std::fabs(way) * fps::chase(0.5f), fps::step(0.01f), fps::step(0.3f)), way);
+}
 // The camera's scalar chase (main+3db4af0(x0 value, s0 target, s1 rate, s2 most, s3 least), called by it alone),
 // past the compare that jumps when nearer than the least step
 void camera_chase(CPU& c) {
@@ -563,6 +673,67 @@ void editor_pen_step(CPU& c) {
     if (!fps::first_tick()) c.x[11] = 0;
 }
 
+// Out of a pitfall (main+2330320): each 2nd call counts the stick and the buttons that went down in it, in steps of a
+// Counter. Once per 1/30 s, with all the buttons that went down since.
+bool pitfall_struggle(CPU& c) {
+    static struct {
+        uint32_t pressed;
+        uint64_t last;
+    } kept[8];
+    auto* player = as<acnh::PlayerActor>(c.x[0]);
+    if (t_30hz || fps::k() == 1 || player->index >= std::size(kept)) return true;
+    auto& [pressed, last] = kept[player->index];
+    uint32_t& now = player->pressed;
+    if (const uint64_t tick = fps::tick(); std::exchange(last, tick) + 1 < tick) pressed = 0;  // another pitfall
+    if (!fps::first_tick()) {
+        pressed |= now;
+        c.x[0] = 0;
+        return false;
+    }
+    const uint64_t entry = hook_offset();
+    const uint32_t own = now;
+    now |= std::exchange(pressed, 0);
+    At30Hz in;
+    call_past_gate(c, kModuleBase + entry);
+    now = own;
+    return false;
+}
+
+// What a player's blow tells the insects near it (a tree shaken, a rock hit): a flag that player's next update clears
+// (main+2216fa4). The insects move once per 1/30 s, so it stays that long. x8 = the player, above 7: none is cleared.
+void keep_shocks(CPU& c) {
+    static auto* const shocks = as<acnh::PlayerShocks>(kModuleBase + acnh::PlayerShocks::kOffset);
+    static uint8_t seen[8][5] = {};
+    const uint32_t player = uint32_t(c.x[8]);
+    if (fps::k() == 1 || player > 7) return;
+    for (int i = 0; i < 5; i++) {
+        uint8_t& flag = shocks[player].shocks[i].set;
+        uint8_t& times = seen[player][i];
+        if (!flag) times = 0;
+        else if (++times >= fps::k()) flag = times = 0;
+    }
+    c.x[8] = 8;
+}
+
+// The decorating cursor keeps the ground's height of its last 30 updates and shows the one mCursorGroundHeightDelayFrame
+// ago: one per 1/30 s. With its count (w9) and most (w8) 0 the push at main+13c7ab4 (and 13c8608, 13c89a8) adds none.
+void keep_ground_heights(CPU& c) {
+    if (!fps::first_tick() && int32_t(c.x[9]) > 0) c.x[8] = c.x[9] = 0;
+}
+
+// K.K.'s concert camera: phases stepped by two adds each, as they are stored
+uint32_t phase_step(CPU& c, int phase, uint64_t to) {
+    const uint32_t was = as<acnh::LiveCameraSway>(c.x[19])->phases[phase];
+    return was + uint32_t(int32_t(uint32_t(to) - was) / fps::k());
+}
+void live_camera_0(CPU& c) { c.x[8] = phase_step(c, 0, c.x[8]); }
+void live_camera_1(CPU& c) { c.x[9] = phase_step(c, 1, c.x[9]); }
+void live_camera_2(CPU& c) { c.x[9] = phase_step(c, 2, c.x[9]); }
+
+// What the game draws once into a texture, its request cleared as it records it: not in an update that is not shown,
+// whose recording is thrown away. The request then waits for the next one.
+bool shown_update(CPU&) { return !g_hidden.load(std::memory_order_relaxed); }
+
 }  // namespace
 
 NX_HOOK(0x37b8ca0, updates);
@@ -572,7 +743,7 @@ NX_GATE(kLayerDraw, layer_draw);
 
 // Systems with one step: model group animation (fmul s8, s1, s0), particles (nn::vfx::System::Calculate's frame
 // rate) and the cloud shadows (the step the function copies to s8 for their scroll, turn and sway). Character
-// animation, cloth, the player's move, turn and gravity are rules (hooks.txt). The UI's is a field (set_ui_step).
+// animation, cloth, the player's move, turn and gravity are rules (hooks.txt). The UI's is a field (set_steps).
 NX_HOOK(0x38b2b44, step_s0);
 NX_HOOK(0x3a09414, step_s0);
 NX_HOOK(0x39b6e70, step_s0);
@@ -588,9 +759,10 @@ NX_HOOK(0x1afdfc0, typing_pause);
 
 // Villagers think at 30 Hz: their AI (NpcActor vt+0x68), awareness cooldowns (vt+0x70: +0xf5b4/+0xf5b8) and state
 // machine. They walk by animation, which runs every update. vt+0x70 runs in pool jobs: the update number is set before.
-NX_GATE("%NpcActor.13", at_30hz);
-NX_GATE("%NpcActor.14", at_30hz);
+NX_GATE("%NpcActor.13", villager_calc);
+NX_GATE("%NpcActor.14", villager_calc2);
 NX_GATE(0x3dbb268, villager_state_machine);
+NX_HOOK(0x3dc4710, mark_added);
 NX_GATE(0x3db4b60, step_chase_call);
 NX_HOOK(0x15d9268, chase_rate_s18);
 NX_HOOK(0x15d928c, chase_bound_s7);
@@ -608,6 +780,15 @@ NX_HOOK(0x15da268, seat_length_s4);
 NX_HOOK(0x15daa88, seat_length_s4);
 NX_HOOK(0x15d8678, seat_turn_s1);
 NX_HOOK(0x15d86c0, seat_turn_s1);
+NX_HOOK(0x15f63f4, added_s1);
+NX_HOOK(0x15f646c, added_s1);
+NX_HOOK(0x15f6cfc, added_s1);
+NX_HOOK(0x15e3f50, added_s1);
+NX_HOOK(0x15da1b8, bed_turn);
+NX_HOOK(0x15da1d8, bed_turn_bounds);
+NX_HOOK(0x63f510, head_turn);
+NX_HOOK(0x2216f24, keep_shocks);
+NX_HOOK(0x1638a4c, doorway_step);
 NX_HOOK(0x3db4b0c, camera_chase);
 NX_HOOK(0x6020f4, moved_per_30hz);
 NX_HOOK(0x2ee4c68, editor_repeat);
@@ -619,18 +800,26 @@ NX_HOOK(0x2faf95c, editor_pen_step);
 NX_HOOK(0x2faf9bc, editor_pen_step);
 NX_HOOK(0x2fafa1c, editor_pen_step);
 
-// Counts of 30 Hz frames: the game's Counter (insects, villagers, the player's blends, other actors) and the message
-// window's countdowns (main+1b01e6c: the two 20-frame waits it starts at main+1afa2e0 and main+1b01e58)
+// Counts of 30 Hz frames: the game's Counter (insects, villagers, the player's blends, other actors), the message
+// window's 20-frame waits before a quest's jingle (main+1b01ddc, started at main+1afa2e0 and main+1afa38c) and after it
+// (main+1b01e6c, started at main+1b01e58), a reaction's length, the villagers' cheers at the pinata
 NX_GATE(0x165184c, counter_step);
 NX_GATE(0x1651868, counter_step);
+NX_GATE(0x1b01ddc, on_first_tick);
 NX_GATE(0x1b01e6c, on_first_tick);
+NX_GATE(0x162d084, on_first_tick);
+NX_GATE(0xa6bf78, on_first_tick);
+NX_GATE(0x2330320, pitfall_struggle);
 
 // Managers that count their updates and show nothing themselves: villagers (when each appears, visits and goes), the
-// play report's times, the insects' and their field's spawns; and two actors all of whose steps are 30 Hz ones
+// play report's times, the insects', their field's and the fish's spawns, the waits between the rocks of Kapp'n's boat;
+// and two actors all of whose steps are 30 Hz ones
 NX_GATE(0x1fb21c0, on_first_tick);
 NX_GATE(0x71442c, on_first_tick);
 NX_GATE(0x12ce5c0, on_first_tick);
 NX_GATE("%InsectComponentFieldManage.14", on_first_tick);
+NX_GATE("%FishFieldActorMgr.13", on_first_tick);
+NX_GATE(0x2131350, on_first_tick);
 NX_GATE("%ActorWaterFall.14", on_first_tick);
 NX_GATE("%ActorWaterFall.15", on_first_tick);
 NX_GATE("%ObjectPinataActor.13", on_first_tick);
@@ -680,6 +869,8 @@ Pose part_way(const Pose& from, const Pose& to, float share) {
 struct Poses {
     Pose from{}, to{}, shown{};  // before and after this 1/30 s's stages, and what was written since
     uint64_t span = ~0ull;       // the 1/30 s (tick / k) they are of
+    float asked = 0;             // an insect's animation: the frame its state last saw
+    uint64_t asked_span = ~0ull;
 };
 std::mutex g_poses_lock;  // the stages may run in pool jobs
 std::unordered_map<const acnh::ActorBody*, Poses> g_poses;
@@ -701,7 +892,7 @@ bool pose_stage(CPU& c, acnh::ActorBody* body) {
             auto it = g_poses.find(body);
             if (it != g_poses.end() && it->second.span == span) {
                 if (same(read_pose(*body), it->second.shown)) show(*body, it->second, float(update + 1) / float(k));
-                else g_poses.erase(it);
+                else it->second.span = ~0ull, it->second.to = it->second.shown;  // moved by something else
             }
         }
         c.x[0] = 0;
@@ -709,7 +900,8 @@ bool pose_stage(CPU& c, acnh::ActorBody* body) {
     }
     if (body) {
         std::lock_guard l(g_poses_lock);
-        if (g_poses.size() > 256) std::erase_if(g_poses, [&](const auto& v) { return v.second.span + 2 < span; });
+        if (g_poses.size() > 256)
+            std::erase_if(g_poses, [&](const auto& v) { return v.second.span + 2 < span || v.second.span > span; });
         Poses& e = g_poses[body];
         Pose now = read_pose(*body);
         if (same(now, e.shown)) write_pose(*body, e.to), now = e.to;
@@ -717,7 +909,7 @@ bool pose_stage(CPU& c, acnh::ActorBody* body) {
     }
     {
         At30Hz in;
-        call(c, kModuleBase + entry);
+        call_past_gate(c, kModuleBase + entry);
     }
     if (body) {
         std::lock_guard l(g_poses_lock);
@@ -728,7 +920,28 @@ bool pose_stage(CPU& c, acnh::ActorBody* body) {
     return false;
 }
 
-bool insect_stage(CPU& c) { return pose_stage(c, as<acnh::InsectAction>(c.x[0])->body); }
+// An insect's state waits for its animation to pass a frame (main+37504a0: between Track::last_frame and now),
+// asked once per 1/30 s: last_frame is then the frame it had when it was last asked, whichever of the state and the
+// animation's step comes first in an update.
+void keep_asked_frame(const acnh::InsectAction& insect) {
+    const uint64_t k = uint64_t(fps::k()), span = fps::tick() / k, update = fps::tick() % k;
+    if (k == 1 || update > 1 || !insect.body) return;
+    const acnh::ActorLook* look = insect.actor ? insect.actor->look : nullptr;
+    if (!look || !look->animation || !look->animation->track_count) return;
+    float& last = look->animation->tracks[0].last_frame;
+    std::lock_guard l(g_poses_lock);
+    auto it = g_poses.find(insect.body);
+    if (it == g_poses.end()) return;
+    Poses& e = it->second;
+    if (update == 1) e.asked = last, e.asked_span = span;
+    else if (e.asked_span + 1 == span) last = e.asked;
+}
+
+bool insect_stage(CPU& c) {
+    const auto* insect = as<acnh::InsectAction>(c.x[0]);
+    if (!t_30hz) keep_asked_frame(*insect);
+    return pose_stage(c, insect->body);
+}
 bool component_stage(CPU& c) { return pose_stage(c, as<acnh::ActorComponent>(c.x[0])->actor->body); }
 bool actor_stage(CPU& c) { return pose_stage(c, as<acnh::Actor>(c.x[0])->body); }
 
@@ -768,7 +981,7 @@ bool snowball_push(CPU& c) {
         last.from = pose();
         {
             At30Hz in;
-            call(c, kModuleBase + entry);
+            call_past_gate(c, kModuleBase + entry);
         }
         last.to = pose(), last.speed = player->speed, last.result = uint32_t(c.x[0]), last.span = span;
         last.ball = ball ? *ball : 0;
@@ -840,9 +1053,11 @@ NX_HOOK(0x23b4e10, lure_keep_x);
 NX_HOOK(0x23b4e2c, lure_keep_y);
 NX_HOOK(0x23b4e34, lure_keep_z);
 
-// The river: ripples every 10 frames of 30 Hz, and foam (main+1469050, a random spawn per call) once per 1/30 s
+// The river: ripples every 10 frames of 30 Hz, and foam (main+1469050) and petals or mist (main+1468de0), random spawns
+// per call, once per 1/30 s
 NX_HOOK(0x1469c60, river_ripples);
 NX_GATE(0x1469050, on_first_tick);
+NX_GATE(0x1468de0, on_first_tick);
 
 // Items the field throws or drops: the height of each motion step (the others are rules)
 NX_HOOK("%FgActorMulti.13+2a0", fall_new_velocity);
@@ -857,6 +1072,29 @@ NX_HOOK(0x10c3e20, hold_count);
 NX_HOOK(0x7346dc, hold_count);
 NX_HOOK(0x238ccbc, fence_height);
 NX_HOOK(0x238cc74, fence_plan);
+NX_HOOK(0x215485c, hold_count);  // the K.K. festival's ship
+// The machine a villager is led by (main+1d9dbb0): how long it stops (+0x1bc, w8) and how long it has been stuck
+// (+0x1b4, w9). An event's move (main+9f44b0) runs it every update
+void led_stop(CPU& c) {
+    if (!t_30hz) hold_count(c);
+}
+void led_stuck(CPU& c) {
+    if (!t_30hz && !fps::first_tick()) c.x[9] = uint32_t(c.x[9]) - 1;
+}
+NX_HOOK(0x1f78fe4, led_stop);
+NX_HOOK(0x1f7978c, led_stuck);
+NX_HOOK(0x1f7a6c4, led_stuck);
+NX_HOOK(0xaf2f88, fence_plan);  // Kapp'n's song skipped: cmp w8, #0x50, from where the count goes to 100 at once
+NX_HOOK(0x13c7ab4, keep_ground_heights);
+NX_HOOK(0x13c8608, keep_ground_heights);
+NX_HOOK(0x13c89a8, keep_ground_heights);
+NX_HOOK(0x7d68c8, live_camera_0);
+NX_HOOK(0x7d6954, live_camera_1);
+NX_HOOK(0x7d69cc, live_camera_2);
+NX_GATE(0x3a2df70, shown_update);   // a layout's one-time capture pane
+NX_GATE(0x147cab0, shown_update);   // a photo's capture
+NX_GATE(0x1520e54, shown_update);   // a finished handwriting
+NX_GATE(0x398f720, shown_update);   // the faces of a cube map
 NX_GATE(0x330da70, on_first_tick);  // the credits
 NX_GATE(0x1571c10, world_ao);
 NX_GATE(0x15738a4, world_ao);
@@ -906,7 +1144,7 @@ constexpr uint64_t kEveryUpdate[] = {
     0x3705420, 0x3705bb0, 0x37064c0, 0x3709510, 0x37170b0, 0x371cae0, 0x371d590, 0x36daf30, 0x370d230,
     // the ones that read a request their actor makes for one update
     0x3693568, 0x36941a8, 0x36b6f10, 0x36b9d80, 0x36c92bc, 0x36c9a30, 0x36db464, 0x36fdf90, 0x3706bf8, 0x3708648,
-    0x370dbc4,
+    0x370dbc4, 0x36bc7f0, 0x36a5a34,  // the last two: an instrument shaken again, a fish nibbling at the float
     // the ones that pass a state on as it changes
     0x3694814, 0x36962d0, 0x36984d4, 0x3698dd0, 0x369987c, 0x369bc80, 0x36a6f84, 0x36cddc4, 0x36efcd8,
 };
@@ -1014,6 +1252,7 @@ NX_GATE(0x28cfc64, on_last_tick);
 NX_GATE(0x28f58f4, on_last_tick);
 NX_GATE(0x28f5ca4, on_last_tick);
 NX_HOOK(0x373c148, sound_object_update);
+NX_GATE(0x3ae7370, on_last_tick);  // effects and sounds held by being asked for again: the askers above, once per 1/30 s
 NX_GATE(0x28bdf10, on_last_tick);  // AppSys::PostGSys's last call: ages sound-effect entries, under the sound lock
 
 // The network at the console's pace, so packets and their frame counts match a 30 fps player. Unverified: not run
