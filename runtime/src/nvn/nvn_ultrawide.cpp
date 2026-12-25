@@ -850,14 +850,15 @@ void pane_calculate(CPU& c) {
     if (off || !c.x[0]) return;
     const uint64_t vt = uint64_t(p->vtable) - kModuleBase;
     const float k = g_wanted_k.load(std::memory_order_relaxed);
+    static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to undo
+    if (k == 1.0f && !touched.load(std::memory_order_relaxed)) return;
     const Pane* up = p->parent;
     const Edge edge = up ? edge_by_name(p) : kNoEdge;
     const bool picture = vt == kPictureVtable || vt == kWindowVtable || vt == kGamePictureVtable ||
                          (vt == kPartsVtable && prefixed(p, "L_Mask"));  // a screen mask
     const bool group = up && !key_hint(p) && !key_hint(up) && (vt == kNullVtable || vt == kGameNullVtable || edge);
     const bool align = up && vt == kAlignVtable;
-    static std::atomic<bool> touched{false};  // 16:9 since the start: nothing to undo
-    if ((up && !picture && !group && !align) || (k == 1.0f && !touched.load(std::memory_order_relaxed))) return;
+    if (up && !picture && !group && !align) return;
     touched = true;
     std::lock_guard lk(g_pane_lock);
     auto it = g_panes.find(c.x[0]);

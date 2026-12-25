@@ -331,8 +331,33 @@ struct Actor {
     uint8_t _unk_8[0x58];
     ActorLook* look;
     ActorBody* body;
+    uint8_t _unk_70[0x1dc];
+    int32_t group;  // by its kind; the actors are updated a group after the other
 };
-static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68);
+static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68 && offsetof(Actor, group) == 0x24c);
+
+// Where the threads of a stage of the actors' update meet; the last one lets the others go
+struct StageEnd {
+    uint32_t arrived;
+    uint8_t _unk_4[0x34];
+    uint32_t threads;
+    uint8_t _unk_3c[0xc];
+};
+static_assert(offsetof(StageEnd, threads) == 0x38 && sizeof(StageEnd) == 0x48);
+
+// The actors' update: stages 0, 2 and 3 on three threads, which take the next actor of the list in turn
+struct ActorManager {
+    uint8_t _unk_0[0x274];
+    int32_t next_actor;
+    int32_t actor_count;
+    int32_t actor_capacity;
+    Actor** actors;  // by group
+    uint32_t stage;
+    uint8_t _unk_28c[0xbc];
+    StageEnd stage_ends[4];
+};
+static_assert(offsetof(ActorManager, next_actor) == 0x274 && offsetof(ActorManager, actors) == 0x280);
+static_assert(offsetof(ActorManager, stage) == 0x288 && offsetof(ActorManager, stage_ends) == 0x348);
 
 // A part of an actor with stages of its own (its state machine, its ground check, a museum fish's action)
 struct ActorComponent {

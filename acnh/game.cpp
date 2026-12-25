@@ -23,6 +23,7 @@ void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
 void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 void font_swap_install(uint64_t main);         // font_swap.cpp
 void edit_mouse_install(uint64_t main);        // edit_mouse.cpp
+void actor_stages_install(uint64_t main);      // actor_stages.cpp
 void smaa_install(uint64_t main);              // smaa.cpp
 void online_install(uint64_t main);            // online.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
@@ -140,6 +141,7 @@ void game::after_init() {
     if (b) edit_mouse_install(main_base());
     else log("acnh: main is not 3.0.3's: decorating with the mouse is off");
     if (b) smaa_install(main_base());
+    if (b) actor_stages_install(main_base());
     if (b) metal_render_rows(main_base());
     resource_sizes_install(*module_at(main_base()));
     if (b) online_install(main_base());

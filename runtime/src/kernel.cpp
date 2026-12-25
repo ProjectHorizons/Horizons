@@ -157,21 +157,6 @@ void notify_all() {
     for (auto& t : woken) t->cv.notify_one();
 }
 
-// Watches for up to `ns`. False once `holds` ends.
-template <class F>
-static bool spin_while(F holds, uint64_t ns = 5'000) {
-    const uint64_t end = plat::monotonic_ns() + ns;
-    for (int k = 1; holds(); k++) {
-#if defined(__x86_64__) || defined(_M_X64)
-        __builtin_ia32_pause();
-#elif defined(__aarch64__)
-        asm volatile("yield" ::: "memory");
-#endif
-        if (k % 16 == 0 && plat::monotonic_ns() > end) return holds();
-    }
-    return false;
-}
-
 // Wait (with g_k held) until `self->wake` or timeout (ns, <0 = forever). Returns false on timeout.
 // Mutex and address waits (`brief`) mostly end within 50 us: the actor threads' barriers and the locks they share. With
 // cores to spare they watch `wake` for 30 us before sleeping, which saves the waker the notify's syscall and this thread
@@ -180,9 +165,7 @@ static bool spin_while(F holds, uint64_t ns = 5'000) {
 // battery.
 static bool block(std::unique_lock<std::recursive_mutex>& lk, KThread* self, int64_t timeout_ns, bool brief) {
     if (t_wakes) t_wakes->flush();
-#if !defined(__ANDROID__) && !NX_IOS
-    static const bool cores_to_spare = std::thread::hardware_concurrency() >= 6;
-    if (brief && cores_to_spare) {
+    if (brief && cores_to_spare()) {
         self->watching = true;
         lk.unlock();
         spin_while([&] { return !self->wake.load(std::memory_order_acquire); }, 30'000);
@@ -190,7 +173,6 @@ static bool block(std::unique_lock<std::recursive_mutex>& lk, KThread* self, int
         self->watching = false;
         if (self->wake) return true;
     }
-#endif
     if (timeout_ns < 0) {
         self->cv.wait(lk, [&] { return self->wake.load(); });
         return true;
@@ -266,6 +248,38 @@ static uint32_t svc_arbitrate_unlock(uint64_t addr) {
     unlock_mutex(addr);
     return 0;
 }
+
+// nn::os::LockMutex and UnlockMutex on the SDK's own data: main locks thousands of times a frame, and nearly every time
+// the mutex is free, which three recompiled functions took about 30 ns to find out. The SDK's versions (its own calls,
+// condition variables, TryLock) work on the same mutexes.
+static ThreadType* current_thread(CPU& c) { return as<ThreadType>(as<ThreadLocalRegion>(c.tpidrro)->thread); }
+
+void hle_lock_mutex(CPU& c) {
+    MutexType* m = as<MutexType>(c.x[0]);
+    ThreadType* self = current_thread(c);
+    if (!(m->recursive && m->owner == uint64_t(self))) {
+        const uint64_t word = uint64_t(&m->word);
+        const uint32_t tag = self->handle;
+        while (!cas32(word, 0, tag)) {
+            const uint32_t held = load32(word);
+            if (!held || (!(held & kHandleWaitMask) && !cas32(word, held, held | kHandleWaitMask))) continue;
+            if (const uint32_t rc = svc_arbitrate_lock(held & ~kHandleWaitMask, word, tag))
+                fatal("LockMutex: svcArbitrateLock gave %#x, from %s", rc, describe(c.x[30]).c_str());
+            if ((load32(word) & ~kHandleWaitMask) == tag) break;
+        }
+    }
+    m->owner = uint64_t(self);
+    m->nest_count++;
+}
+NX_HLE("_ZN2nn2os9LockMutexEPNS0_9MutexTypeE", hle_lock_mutex);
+
+void hle_unlock_mutex(CPU& c) {
+    MutexType* m = as<MutexType>(c.x[0]);
+    if (--m->nest_count) return;
+    m->owner = 0;
+    if (!cas32(uint64_t(&m->word), current_thread(c)->handle, 0)) svc_arbitrate_unlock(uint64_t(&m->word));
+}
+NX_HLE("_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE", hle_unlock_mutex);
 
 static uint32_t svc_wait_process_wide_key(uint64_t mutex, uint64_t key, uint32_t tag, int64_t timeout) {
     DeferredWakes wakes;  // sent after lk is released
