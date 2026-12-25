@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "nvn_draw_state.h"
+#include "nvn_write_back.h"
 
 namespace nx::nvn::replay {
 
@@ -142,9 +143,9 @@ Upload written_bind(VkCommandBuffer cb, const uint8_t* p, uint64_t size, uint64_
     r.cap = std::max(n + kTail, off + padded);
     r.up = alloc_anchored(r.cap, off);
     late_prepare(lo, n);  // a previous submit's results not yet in guest memory (nvn_frames.cpp)
-    std::memcpy(r.up.ptr, lo, n);
+    r.before = std::make_shared<std::vector<uint8_t>>(lo, lo + n);
+    std::memcpy(r.up.ptr, r.before->data(), n);  // the same bytes, whatever the game writes meanwhile
     std::memset(r.up.ptr + n, 0, r.cap - n);
-    r.before = std::make_shared<std::vector<uint8_t>>(r.up.ptr, r.up.ptr + n);
     for (It it : old)  // their parts: as they were before their own GPU writes
         if (it->second.before)
             std::memcpy(r.before->data() + (it->first - lo), it->second.before->data(), it->second.before->size());
@@ -365,15 +366,7 @@ void apply_write_back(const WriteBack& w) {
         std::memcpy(w.to, w.from, w.size);
         return;
     }
-    const uint8_t* was = w.before->data();
-    uint64_t k = 0;
-    for (; k + 8 <= w.size; k += 8) {
-        if (std::memcmp(w.from + k, was + k, 8) == 0) continue;
-        for (uint64_t b = k; b < k + 8; b += 4)
-            if (std::memcmp(w.from + b, was + b, 4) != 0) std::memcpy(w.to + b, w.from + b, 4);
-    }
-    for (; k < w.size; k++)
-        if (w.from[k] != was[k]) w.to[k] = w.from[k];
+    copy_changed_words(w.to, w.from, w.before->data(), w.size);
 }
 
 }  // namespace nx::nvn

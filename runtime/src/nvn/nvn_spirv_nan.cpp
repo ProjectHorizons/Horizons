@@ -1,9 +1,11 @@
 // NaN texture coordinates read texel 0. Maxwell's texture unit turns a NaN coordinate into 0 when it converts it to
 // fixed point; Apple's GPU does not (MoltenVK passes the NaN on). ACNH's tone mapping divides by the luminance, so a
 // black pixel looks up its colour-grading LUT at NaN: on the Switch the LUT's first texel (black), on the Mac its last
-// (white). Before each sample a float coordinate is replaced by select(isnan(c), 0, c). NX_NAN_COORDS=0: off.
+// (white). Before each sample a float coordinate is replaced by select(isnan(c), 0, c), unless the shader translator has
+// done so already. NX_NAN_COORDS=0: off.
 #include <cstdlib>
 #include <map>
+#include <set>
 
 #include "nvn_pipeline.h"
 
@@ -12,7 +14,8 @@ namespace nx::nvn {
 namespace {
 
 enum : uint32_t {
-    OpExtInst = 12, OpTypeBool = 20, OpTypeFloat = 22, OpTypeVector = 23, OpConstantNull = 46, OpFunction = 54,
+    OpExtInst = 12, OpTypeBool = 20, OpTypeFloat = 22, OpTypeVector = 23, OpConstant = 43, OpConstantComposite = 44,
+    OpConstantNull = 46, OpFunction = 54,
     OpLoad = 61, OpVectorShuffle = 79, OpCompositeConstruct = 80, OpCompositeExtract = 81,
     OpImageSampleImplicitLod = 87, OpImageSampleProjDrefExplicitLod = 94, OpImageGather = 96, OpImageDrefGather = 97,
     OpConvertSToF = 111, OpConvertUToF = 112, OpBitcast = 124, OpFNegate = 127, OpFAdd = 129, OpFSub = 131,
@@ -38,6 +41,8 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
     std::map<uint32_t, uint32_t> float_vectors;  // float vector type -> components
     std::map<uint32_t, uint32_t> bool_vectors;   // components -> bool vector type
     std::map<uint32_t, uint32_t> value_type;     // value -> its type (the ops a coordinate is made by)
+    std::set<uint32_t> constants, never_nan;     // never_nan: select(isnan(c), constant, c)
+    std::map<uint32_t, uint32_t> tests;          // isnan(c) -> c
     size_t first_function = in.size();
     bool any = false;
     for (const Inst& n : insts) {
@@ -51,6 +56,12 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
                 if (n.len == 4 && f32 && w[2] == f32) float_vectors[w[1]] = w[3];
                 if (n.len == 4 && boolean && w[2] == boolean) bool_vectors[w[3]] = w[1];
                 break;
+            case OpConstant: case OpConstantComposite: case OpConstantNull:
+                if (n.len >= 3) constants.insert(w[2]);
+                break;
+            case OpIsNan:
+                if (n.len == 4) tests[w[2]] = w[3];
+                break;
             case OpFunction:
                 if (first_function == in.size()) first_function = n.at;
                 break;
@@ -58,6 +69,8 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
             case OpConvertSToF: case OpConvertUToF: case OpBitcast: case OpFNegate: case OpFAdd: case OpFSub:
             case OpFMul: case OpFDiv: case OpVectorTimesScalar: case OpDot: case OpSelect: case OpPhi:
                 if (n.len >= 3) value_type[w[2]] = w[1];
+                if (n.op == OpSelect && n.len == 6 && constants.count(w[4]))
+                    if (auto t = tests.find(w[3]); t != tests.end() && t->second == w[5]) never_nan.insert(w[2]);
                 break;
             default:
                 if ((n.op >= OpImageSampleImplicitLod && n.op <= OpImageSampleProjDrefExplicitLod) || n.op == OpImageGather ||
@@ -93,7 +106,7 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
         const uint32_t* w = &in[n.at];
         bool sample = (n.op >= OpImageSampleImplicitLod && n.op <= OpImageSampleProjDrefExplicitLod) ||
                       n.op == OpImageGather || n.op == OpImageDrefGather;
-        if (sample && n.len >= 5) {
+        if (sample && n.len >= 5 && !never_nan.count(w[4])) {
             auto t = value_type.find(w[4]);
             uint32_t b = t == value_type.end() ? 0 : bool_of(t->second);
             if (b) {

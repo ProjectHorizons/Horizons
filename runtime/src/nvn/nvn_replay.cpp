@@ -34,7 +34,7 @@ void calls_grow() {
     old.swap(g_calls);
     for (const CallSlot& s : old)
         if (s.generation == g_call_gen) {
-            size_t k = (s.handle >> 4) * 0x9E3779B97F4A7C15ull >> 40;
+            size_t k = s.handle * 0x9E3779B97F4A7C15ull >> 40;
             while (g_calls[k & (g_calls.size() - 1)].generation == g_call_gen) k++;
             g_calls[k & (g_calls.size() - 1)] = s;
         }
@@ -56,7 +56,7 @@ CmdList* submit_command_list(uint64_t handle) {
         return l.get();
     }
     const size_t mask = g_calls.size() - 1;
-    size_t k = (handle >> 4) * 0x9E3779B97F4A7C15ull >> 40;
+    size_t k = handle * 0x9E3779B97F4A7C15ull >> 40;
     for (;; k++) {
         CallSlot& s = g_calls[k & mask];
         if (s.generation != g_call_gen) break;

@@ -73,15 +73,15 @@ bool native_r11g11b10() {
     return on;
 }
 
-// Image flags that keep Adreno's framebuffer compression: MUTABLE_FORMAT only with a format list.
-// Android by default (NX_UBWC_FLAGS=0: every colour image mutable); elsewhere NX_UBWC_FLAGS=1.
+// Image flags that keep the GPU's colour compression: MUTABLE_FORMAT only with a format list (nvn_image.cpp).
+// On by default (NX_UBWC_FLAGS=0: every colour image mutable); on Apple with NX_UBWC_FLAGS=1.
 bool ubwc_flags() {
     static const bool on = [] {
         const char* e = std::getenv("NX_UBWC_FLAGS");
-#if defined(__ANDROID__)
-        return !(e && e[0] == '0');
-#else
+#if defined(__APPLE__)
         return e && e[0] == '1';
+#else
+        return !(e && e[0] == '0');
 #endif
     }();
     return on;

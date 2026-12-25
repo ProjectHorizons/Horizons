@@ -90,7 +90,7 @@ void recorder() {
         plat::frame_helper_tick();
         uint64_t head = g_head.load(std::memory_order_acquire);
         if (head == tail) {
-            // A short spin, then sleep until a quarter of the ring is waiting (publish) or the replay drains.
+            // A short spin, then sleep until enough is waiting (publish), a submit or a drain.
             for (int k = 0; k < 200 && head == tail; k++) head = g_head.load(std::memory_order_acquire);
             if (head == tail) {
                 std::unique_lock lk(g_lock);
@@ -149,10 +149,11 @@ void publish() {
     g_deferred_calls++;
     // The replay makes a call about every microsecond (~5300 a frame on the island) and the recorder runs them much
     // faster, so it is always caught up: woken for each call, both sides paid a syscall per call; kept awake by
-    // spinning between calls, it took ~65% of a core. Woken a quarter of a ring at a time (or by a drain), it sleeps
+    // spinning between calls, it took ~65% of a core. Woken 64 KB at a time (or by a submit or a drain), it sleeps
     // in between (~15% of a core). Island at 120, 16 processes of background load: 108-110 -> 114-117 fps, process CPU 3.6 -> 3.0
     // cores; without the load the same 120 fps and replay time.
-    if (head - g_tail.load(std::memory_order_relaxed) >= kRingBytes / 4) wake();
+    // 256 KB at a time and no wake at the submit, the replay waited longer for it at its end: 4.98 ms, 4.68 so.
+    if (head - g_tail.load(std::memory_order_relaxed) >= 64 << 10) wake();
 }
 
 // A bump allocator over a reserved payload: the call's arguments, then copies of what they point to.
@@ -349,6 +350,7 @@ VKAPI_ATTR VkResult VKAPI_CALL W_QueueSubmit(VkQueue q, uint32_t n, const VkSubm
     a->si.pWaitDstStageMask = w.array(s->pWaitDstStageMask, s->waitSemaphoreCount);
     a->si.pSignalSemaphores = w.array(s->pSignalSemaphores, s->signalSemaphoreCount);
     publish();
+    wake();  // the GPU can start on it
     return VK_SUCCESS;
 }
 

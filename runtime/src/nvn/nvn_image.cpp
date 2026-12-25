@@ -309,8 +309,8 @@ GpuImage* image_of(uint64_t guest) {
     // (Metal otherwise refuses a 2D view of a 3D texture).
     ci.flags = cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : is3d ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT : 0;
     // Colour images may be viewed in another format of the same size (an sRGB view of RGBA8). With ubwc_flags
-    // (Android): only where a view can differ, and with the list of those formats, as Adreno keeps its framebuffer
-    // compression (UBWC) on an image whose views are listed; MUTABLE_FORMAT alone turns it off. The only
+    // (not on Apple): only where a view can differ, and with the list of those formats, as Adreno, AMD (the Steam Deck
+    // too) and Intel keep their colour compression on an image whose views are listed; MUTABLE_FORMAT alone turns it off. The only
     // reinterpretation seen is RGBA8 viewed as sRGB.
     VkFormat listed[2] = {};
     VkImageFormatListCreateInfo list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
@@ -324,6 +324,7 @@ GpuImage* image_of(uint64_t guest) {
         if (pair(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB) ||
             pair(VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB)) {
             list.viewFormatCount = 2, list.pViewFormats = listed;
+            img->other_view = img->format == listed[0] ? listed[1] : listed[0];
             ci.pNext = &list;
         } else {
             img->mutable_format = compressed;  // block formats: no UBWC to keep, views of the sRGB variant
@@ -343,14 +344,14 @@ GpuImage* image_of(uint64_t guest) {
         VkFormatProperties fp{};
         p_vkGetPhysicalDeviceFormatProperties(vk_physical(), ci.format, &fp);
         // Storage only for textures made with NVN_TEXTURE_FLAGS_IMAGE (4: the game's image load/store needs it): on
-        // Adreno 6xx Turnip keeps no framebuffer compression (UBWC) on an image with STORAGE usage, and every colour
-        // target had it. NX_STORAGE_ALL=1: every colour image (the default except on Android).
+        // Adreno 6xx Turnip keeps no framebuffer compression (UBWC) on an image with STORAGE usage, nor do older AMD GPUs
+        // (DCC), and every colour target had it. NX_STORAGE_ALL=1: every colour image (the default on Apple).
         static const bool all = [] {
             const char* e = std::getenv("NX_STORAGE_ALL");
-#if defined(__ANDROID__)
-            return e && e[0] == '1';
-#else
+#if defined(__APPLE__)
             return !(e && e[0] == '0');
+#else
+            return e && e[0] == '1';
 #endif
         }();
         img->storage = !compressed && !aspect && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) &&
