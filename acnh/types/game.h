@@ -480,4 +480,22 @@ struct Env {
 };
 static_assert(offsetof(Env, hemisphere) == 0x65204);
 
+struct ItemAccessor {
+    uint8_t _unk_0[0x10];
+    const uint8_t* row;  // in ItemParam, null for no item
+};
+static_assert(offsetof(ItemAccessor, row) == 0x10);
+
+struct ActorMultiResArrayLook {
+    uint8_t _unk_0[0x1390];
+    struct {
+        uint8_t _unk_0[0x10];
+        int32_t count;
+        uint8_t _unk_14[0x14];
+        int32_t capacity;
+    } requests;
+};
+static_assert(offsetof(ActorMultiResArrayLook, requests.count) == 0x13a0);
+static_assert(offsetof(ActorMultiResArrayLook, requests.capacity) == 0x13b8);
+
 }  // namespace acnh
