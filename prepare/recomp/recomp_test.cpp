@@ -293,6 +293,8 @@ void liveness() {
     check(line(0x10, "nx::svc(c, 1); return;").find("c.nf") != std::string::npos, "everything before a system call");
     check(line(0x00, "return;") == "    c.x[9] = x9; c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; return;",
           "the flags a caller reads before " + line(0x00, "return;"));
+    const std::string x18 = rc::regcache_apply({"void t(nx::CPU& c) {", "    c.x[18] = 1;", "    t_00000000(c); return;", "}"}, nullptr, &live, 0x10)[3];
+    check(x18 == "    c.x[18] = x18; t_00000000(c); return;", "x18, whose bit the flags use: " + x18);
 }
 
 // Callee-saved registers stay in locals: the context gets one only for a callee that reads it, or a caller that finds it

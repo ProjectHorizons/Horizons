@@ -449,7 +449,7 @@ private:
                 const uint64_t wanted = s.kind != Step::RETURN ? read_by(text(ln, s), s.kind == Step::CALL)
                                         : own                  ? ~TRACKED | own->out | own->changed
                                                                : ~0ull;
-                s.spill.regs = (d.regs | rewritten()) & wanted & locals.regs;
+                s.spill.regs = (d.regs | rewritten()) & (wanted | NZCV) & locals.regs;  // here the bit is x18, always wanted
                 if (d.flags && wanted & NZCV) s.spill.flags = CONTEXT_FLAGS;
                 if (s.kind == Step::TAIL_CALL && own) {  // OWN registers its caller finds changed: the callee may have used the context for others
                     const Live* l = live_of(callee(text(ln, s)));
