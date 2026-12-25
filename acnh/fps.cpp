@@ -279,11 +279,24 @@ void head_turn(CPU& c) {
     if (look && look->flags & acnh::ActorLook::kSeen) c.v[0].f32[0] = fps::step(c.v[0].f32[0]);
 }
 
+// The game's main thread, once per drawn frame, for Android's scheduler and the thermal governor.
+void main_thread_frame() {
+    plat::perf_hint_thread();
+    // Its CPU time, not the time passed, which also counts its waits for the replay and the GPU: frames late because of
+    // the GPU would look like a busy CPU and keep the big cores at their top clock, heating the phone for nothing.
+    static uint64_t cpu_from = 0;
+    if (const uint64_t cpu = plat::thread_cpu_ns(); cpu) {
+        if (cpu_from && cpu >= cpu_from) plat::thermal_main_work(int64_t(cpu - cpu_from));
+        cpu_from = cpu;
+    }
+}
+
 // sead::GameFramework::procFrame_ calling procCalc_ (blr x8, x0 = the framework): the controller update and the whole
 // calc tree, once per drawn frame. Here: as many times as real time owes at the rate (none: the frame is drawn
 // again), each with its update number set first, so the gates below decide on the main thread before any job runs;
 // the blr then calls nothing. After it procFrame_ only uses x19, so x0 and x8 may change.
 void updates(CPU& c) {
+    main_thread_frame();
     fps::State& s = *fps::g_state;
     static uint64_t next = 0, update_ns = 0;
     static UpdateClock clock;
