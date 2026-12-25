@@ -82,6 +82,9 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 1f78fe4  # a villager led by an event: sub w8, w8, #1, how long it stops
 1f7978c  # same: add w9, w9, #1, how long it has been stuck
 1f7a6c4  # same
+374f568  # an animation state's updates (+0xc8): add w9, w9, #1, the frame its sounds and effects start and stop at
+3740474  # the same read: str w8, [x20, #0x18]
+3b57540  # the same of a state machine (+0xc) read: ret, x8 = the machine
 %InsectActionFieldAnt.14  # InsectAction calc (vtable +0x70) entry: the insects' state machine, and the move of some
 %InsectActionFieldAnt.15  # InsectAction calc2 (vtable +0x78) entry, the base: the move of the others (fps.cpp)
 %InsectActionFieldButterfly.15  # a kind's own InsectAction calc2 entry
@@ -234,6 +237,8 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 1410f30 tick 1               # add w26,w26,#0x1: updates pushing into a chair, event +0x44 (1410b7c), the chair sits at 8 after it
 14172d8 tick_last 1          # add w9,w9,#0x1: updates pushing into a seat +0x274, sits at 10, read by cmp before it (1415e80)
 2aefb18 frames 6             # cmp w8,#0x6: input context cooldown counter +0x24 (2aeef0c)
+373ecd4 tick 1               # add w8,w8,#0x1: an action's own count (+0x18), the frame its sounds and effects start and stop at
+3b56c78 tick 1               # the same, in menus
 
 # Player state frames (+0x1c04, counted up by each state's exec wrapper, 228f188-22b4788). Every compare of the
 # counter with a constant, in the player's state code (counter_rules); below, the limits it is compared with that

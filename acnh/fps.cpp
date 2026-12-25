@@ -598,15 +598,28 @@ bool villager_state_machine(CPU& c) {
     const uint64_t component = c.x[0] - offsetof(acnh::VillagerStateComponent, machine);
     return villager_at_30hz(c, as<acnh::VillagerStateComponent>(component)->actor, 2);
 }
+bool is_players(const acnh::StateMachine& m) {
+    return m.count && m.states[0].update[0] == kModuleBase + kPlayerFirstState;
+}
 // A player's state frames, which its states compare for equality, are counted anew on the first update at another rate:
 // at its state machine component's update (main+66acfc, the runner inlined)
 void recount_state_frames(CPU& c) {
     const uint32_t was = g_last_k.load(std::memory_order_relaxed), k = uint32_t(fps::k());
     if (was == k) return;
-    const auto& m = as<acnh::StateComponent>(c.x[0])->machine;
-    if (!m.count || m.states[0].update[0] != kModuleBase + kPlayerFirstState) return;
+    auto& m = as<acnh::StateComponent>(c.x[0])->machine;
+    if (!is_players(m)) return;
     uint32_t& frames = as<acnh::PlayerActor>(m.states[0].actor)->state_frames;
     frames = recounted(frames, was, k);
+    m.frames = recounted(m.frames, was, k);
+}
+
+// The frame that starts and stops the sounds and effects of a state, in updates: an animation's state, a player's
+void count_state_update(CPU& c) {  // add w9, w9, #1
+    c.x[9] = state_count_next(uint32_t(c.x[9]), uint32_t(fps::k())) - 1;
+}
+void state_effect_frame(CPU& c) { c.x[8] = state_count_frame(uint32_t(c.x[8])); }
+void player_effect_frame(CPU& c) {  // ret, x8 = the state machine
+    if (is_players(*as<acnh::StateMachine>(c.x[8]))) c.x[0] = uint32_t(c.x[0]) / uint32_t(fps::k());
 }
 
 // The step chase the game calls (main+3db4b60(x0 point, x1 target, s0 rate, s1 most, s2 least), an out-of-line copy
@@ -1124,6 +1137,9 @@ NX_HOOK("%FgActorMulti.14+164", item_fade_count);
 NX_HOOK(0x13ab640, pop_in_end);
 NX_HOOK(0x29ec394, pop_in_end);
 NX_HOOK(0x216fb04, pop_in_end);
+NX_HOOK(0x374f568, count_state_update);
+NX_HOOK(0x3740474, state_effect_frame);
+NX_HOOK(0x3b57540, player_effect_frame);
 
 // Sound runs once per 1/30 s, after its last update: the director (from AppSys::PostUICalc), the
 // four producers that add a changed source to its lists (they never check for one already there: a list walked by

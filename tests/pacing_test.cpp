@@ -453,6 +453,20 @@ void counts_end() {
                 for (int i = 0; i < 40; i++) events += count++ == 5 * k;
                 EXPECT(events == 1);
             }
+    // an animation state's frame: the console's at 30 Hz; at k, frame n from the k n-th update after the first 1/30 s;
+    // never back when k changes
+    for (uint32_t k : {1, 2, 3, 4}) {
+        uint32_t count = 0;
+        for (uint32_t update = 0; update < 200; update++, count = nx::state_count_next(count, k))
+            EXPECT(nx::state_count_frame(count) == std::max((update + 1) / k, 1u) - 1);
+        for (uint32_t to : {1, 2, 3, 4})
+            for (uint32_t at = 0; at < 30; at++) {
+                uint32_t n = 0;
+                for (uint32_t i = 0; i < at; i++) n = nx::state_count_next(n, k);
+                const uint32_t before = nx::state_count_frame(n), after = nx::state_count_frame(nx::state_count_next(n, to));
+                EXPECT(after == before || after == before + 1);
+            }
+    }
 }
 
 // A machine whose frame takes `frame` ms and `update` ms for each update, no faster than the rate. Returns the frames a

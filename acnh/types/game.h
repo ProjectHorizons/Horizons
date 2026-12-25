@@ -426,11 +426,14 @@ struct StateMachine {
         uint64_t actor;
         uint64_t enter[2], update[2], exit[2];  // pointers to member (pointer, adjustment)
     };
-    uint8_t _unk_0[0x28];
+    uint8_t _unk_0[0xc];
+    uint32_t frames;  // updates its state has run
+    uint8_t _unk_10[0x18];
     uint32_t count;
     State* states;
 };
 static_assert(sizeof(StateMachine::State) == 0x40 && offsetof(StateMachine::State, update) == 0x20);
+static_assert(offsetof(StateMachine, frames) == 0xc);
 static_assert(offsetof(StateMachine, count) == 0x28 && offsetof(StateMachine, states) == 0x30);
 // An actor's component with one (+0x70 of the player; its update main+66acfc)
 struct StateComponent {
