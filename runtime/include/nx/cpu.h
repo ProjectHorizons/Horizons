@@ -12,6 +12,8 @@
 #include <type_traits>
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 
 #if defined(_MSC_VER)
@@ -166,6 +168,31 @@ template <typename T>
 NX_INLINE V128 vsplat(T x) {
     static_assert(std::is_integral_v<T>);  // 0 + x is not x for -0.0
     return vput(Vec<T>{} + x);
+}
+
+// a * b + c with one rounding, lane by lane.
+template <typename V>
+NX_INLINE V vfma(V a, V b, V c) {
+#if defined(__FMA__) || defined(__aarch64__)
+    return __builtin_elementwise_fma(a, b, c);
+#else  // x86-64-v2: std::fma is soft_fma.c's
+    for (size_t k = 0; k < sizeof(V) / sizeof(a[0]); k++) c[k] = std::fma(a[k], b[k], c[k]);
+    return c;
+#endif
+}
+
+// FCVTZS of four floats: fcvt_sat<int32_t>(std::trunc(x)) of each.
+NX_INLINE V128 vcvtzs(const V128& v) {
+#if defined(__x86_64__) || defined(__i386__)
+    const __m128 x = _mm_load_ps(v.f32);  // CVTTPS2DQ gives 0x80000000 for all it cannot: right below, one off above
+    const __m128i above = _mm_castps_si128(_mm_cmpge_ps(x, _mm_set1_ps(2147483648.0f)));
+    const __m128i number = _mm_castps_si128(_mm_cmpord_ps(x, x));
+    V128 r;
+    _mm_store_si128(reinterpret_cast<__m128i*>(&r), _mm_and_si128(_mm_xor_si128(_mm_cvttps_epi32(x), above), number));
+    return r;
+#else
+    return vput(vcvtq_s32_f32(vld1q_f32(v.f32)));
+#endif
 }
 
 // ---- memory -------------------------------------------------------------------------------------------------

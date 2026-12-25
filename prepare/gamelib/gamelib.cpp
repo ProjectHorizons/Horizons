@@ -4,7 +4,9 @@
 #include "gamelib.h"
 
 #include "library_level.h"
+#include "branch_profile.h"
 #include "objcache.h"
+#include "sha256.h"
 
 #include <algorithm>
 #include <cctype>
@@ -63,7 +65,7 @@ std::string u8s(const fs::path& p) {
 namespace {
 
 // Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, fps.h), runtime/src/game_abi.cpp and
-// cpu_model.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
+// cpu_model.c, hot_counts.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
     const char* text;
@@ -73,7 +75,9 @@ const Embedded kRuntime[] = {
 };
 
 // The functions seen running in profiles of the game, per build of main (main's build id): "<module> <offset in hex>" lines
-// (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; tools/hot_functions.py makes them).
+// (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; tools/hot_functions.py makes them). After the
+// offset, for most: clang's hash of the function's control flow and how often each of its branches was taken
+// (tools/hot_profile.py).
 struct HotList {
     const char* build_id;
     const char* text;
@@ -590,10 +594,32 @@ std::vector<uint64_t> hot_functions(std::string build_id, const std::string& mod
     for (const HotList* l = kHotLists; l->build_id; l++) {
         if (build_id != l->build_id) continue;
         std::istringstream in(l->text);
-        for (std::string m, off; in >> m >> off;)
+        for (std::string m, off, counts; in >> m >> off && std::getline(in, counts);)
             if (m == module) v.push_back(std::strtoull(off.c_str(), nullptr, 16));
     }
     return v;
+}
+
+// The hot list's branch counts as a profile (branch_profile.h). A function whose recompiled code has another control flow
+// by now is compiled as one without counts.
+static std::string branch_profile(std::string build_id) {
+    for (char& ch : build_id) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    std::vector<CountedFunction> functions;
+    for (const HotList* l = kHotLists; l->build_id; l++) {
+        if (build_id != l->build_id) continue;
+        std::istringstream in(l->text);
+        for (std::string m, off, counts; in >> m >> off && std::getline(in, counts);) {
+            std::istringstream c(counts);
+            CountedFunction f;
+            if (!(c >> f.control_flow)) continue;
+            for (double n; c >> n;) f.counts.push_back(uint64_t(n));  // 123e5
+            char name[64];
+            std::snprintf(name, sizeof name, "%s_%08llX", m.c_str(), std::strtoull(off.c_str(), nullptr, 16));
+            f.name = "_Z" + std::to_string(std::strlen(name)) + name + "RN2nx3CPUE";
+            functions.push_back(std::move(f));
+        }
+    }
+    return functions.empty() ? "" : indexed_profile(functions);
 }
 
 // The start of the error build() gives when the toolchain's own files are at fault (toolchain_broken)
@@ -868,15 +894,33 @@ int build(const Options& o, std::string& error) {
     const size_t hot = o.opt != "-O2" ? 0 : size_t(std::count_if(srcs.begin(), srcs.end(), [&](const Src& s) { return named(s, "hot_"); }));
     if (srcs.empty()) return error = "no recompiled code in " + o.gen, 1;
     std::string cold = "cold";
-    if (hot) {  // its options are LLVM's internal ones: a compiler without them builds that code at "fast"
+    auto compiler_takes = [&](const std::vector<std::string>& flags) {
         const std::string probe = u8s(work / "runtime" / "probe.cpp");
         std::ofstream(u8p(probe)) << "int nx_probe;\n";
-        std::vector<std::string> a = base, lv = opt_flags(cold);
-        a.insert(a.end(), lv.begin(), lv.end());
+        std::vector<std::string> a = base;
+        a.insert(a.end(), flags.begin(), flags.end());
         a.insert(a.end(), {"-c", probe, "-o", probe + ".o"});
-        if (step(a, probe + ".log") != 0) cold = "fast";
+        return step(a, probe + ".log") == 0;
+    };
+    if (hot) {  // its options are LLVM's internal ones: a compiler without them builds that code at "fast"
+        if (!compiler_takes(opt_flags(cold))) cold = "fast";
         for (Src& s : srcs)
             if (named(s, "code_")) s.opt = cold;
+    }
+    // The hot files' branch counts. The file is named by what is in it: zig's cache and the kept objects go by the command.
+    // NX_GL_COUNT=1: a windows-x64 library that counts them instead (hot_counts.c, tools/hot_profile.py).
+    const char* count = std::getenv("NX_GL_COUNT");
+    const bool counting = hot && count && *count == '1' && std::string(t->name) == "windows-x64";
+    std::vector<std::string> counted;
+    if (counting) {
+        counted = {"-Xclang", "-fprofile-instrument=clang", "-mllvm", "-enable-name-compression=false"};
+    } else if (const std::string profile = hot ? branch_profile(o.build_id) : ""; !profile.empty()) {
+        nx::Sha256 sha;
+        sha.update(profile.data(), profile.size());
+        const std::string file = u8s(work / "runtime" / (sha.hex().substr(0, 16) + ".profdata"));
+        std::ofstream(u8p(file), std::ios::binary) << profile;
+        counted = {"-Xclang", "-fprofile-instrument-use=clang", "-Xclang", "-fprofile-instrument-use-path=" + file};
+        if (!compiler_takes(counted)) counted.clear();
     }
     // the longest first (-O2 takes about 1.5 times "cold"'s time for the same size)
     auto cost = [&](const Src& s) { return double(s.size) * (s.opt == cold ? 1.0 : 1.5); };
@@ -886,6 +930,7 @@ int build(const Options& o, std::string& error) {
     auto compiler = [&](const std::string& m, const std::string& opt) {
         std::vector<std::string> a = base, lv = opt_flags(opt);
         a.insert(a.end(), lv.begin(), lv.end());
+        if (opt == "-O2") a.insert(a.end(), counted.begin(), counted.end());
         a.push_back("-I" + u8s(gen / m));
         return a;
     };
@@ -1025,6 +1070,11 @@ int build(const Options& o, std::string& error) {
         if (std::string(t->name) != "windows-x64") c.insert(c.begin() + 4, "-fPIC");
         if (step(c, u8s(work / "cpu.log")) != 0) return error = failed("cpu_model.c: " + slurp_tail(u8s(work / "cpu.log"), 2000)), 1;
     }
+    if (counting) {
+        const std::vector<std::string> c = {o.zig, "cc", "-target", t->triple, "-O2", "-c",
+                                            u8s(work / "runtime" / "hot_counts.c"), "-o", u8s(work / "hot_counts.o")};
+        if (step(c, u8s(work / "counts.log")) != 0) return error = failed("hot_counts.c: " + slurp_tail(u8s(work / "counts.log"), 2000)), 1;
+    }
     // x86-64-v2: the exact nx_fma and nx_fmaf soft_fma.h has the code call
     if (level == nx::x86::kV2) {
         std::vector<std::string> c = {o.zig, "cc", "-target", t->triple, "-mcpu=x86_64_v2", "-O2", "-ffp-contract=off",
@@ -1059,6 +1109,7 @@ int build(const Options& o, std::string& error) {
     std::vector<std::string> all = {u8s(work / "game_abi.o")};
     if (x86) all.push_back(u8s(work / "cpu_model.o"));
     if (level == nx::x86::kV2) all.push_back(u8s(work / "soft_fma.o"));
+    if (counting) all.push_back(u8s(work / "hot_counts.o"));
     all.insert(all.end(), objects.begin(), objects.end());
     link.insert(link.end(), {"-o", u8s(tmp)});
     link.insert(link.end(), all.begin(), all.end());

@@ -158,7 +158,8 @@ RecompResult recompile(const RecompOptions& opt) {
         // not wait. Costs no instruction.
         h += "\n#define NX_LOOP __atomic_signal_fence(__ATOMIC_SEQ_CST)\n";
         h += "\n";
-        for (size_t b = 0; b < hooked.size(); b++) h += cat("extern uint8_t ", hooked_name(b), "[];\n");
+        // hidden: read where it is, not through a pointer the linker fills in
+        for (size_t b = 0; b < hooked.size(); b++) h += cat("extern __attribute__((visibility(\"hidden\"))) uint8_t ", hooked_name(b), "[];\n");
         h += "bool nx_detour(nx::CPU& c, uint64_t pc);\n\n";
         if (opt.probe_fstores) h += "void nx_probe_fstore(uint64_t pc, uint64_t a, uint32_t v);\n\n";
         write_if_changed(opt.out_dir + "/funcs.h", h);

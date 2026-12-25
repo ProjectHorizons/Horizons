@@ -216,6 +216,8 @@ RC_DEF(i_fcvtl) {
 std::string Emitter::v_cvt_to_int(const Insn& i, const Ops& ops, char rnd, bool signed_) {
     auto [bits, n] = vinfo(ops.at(0));
     Reg d = regop(i, ops[0]), a = regop(i, ops.at(1));
+    if (rnd == 'z' && signed_ && bits == 32 && n == 4 && ops.size() == 2)
+        return v_whole(d, bits, n, cat("nx::vcvtzs(c.v[", dec(a.n), "])"));
     std::string v = cat("S.f", dec(bits), "[k]");
     if (ops.size() > 2) v = cat("(", v, ") * ", pyfloat(std::ldexp(1.0, int(ops[2].imm))));  // float(2 ** imm)!r
     switch (rnd) {

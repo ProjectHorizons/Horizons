@@ -403,6 +403,33 @@ void loops() {
     check(emit(back).find("L_4:;\n    NX_LOOP;\n") != std::string::npos, "a jump table's branch back is a loop too");
 }
 
+// Multiply-adds and conversions of a whole register go as one operation (nx/cpu.h: vfma, vcvtzs; tests/vector_test.cpp),
+// not lane by lane
+void vectors() {
+    static const std::pair<uint32_t, const char*> code[] = {
+        {0x4e22cc20, "nx::vfma(nx::vget<float>(vr1), nx::vget<float>(vr2), nx::vget<float>(vr0))"},  // fmla v0.4s, v1.4s, v2.4s
+        {0x4ea2cc20, "nx::vfma(-nx::vget<float>(vr1), nx::vget<float>(vr2), nx::vget<float>(vr0))"},  // fmls v0.4s, v1.4s, v2.4s
+        {0x4fa21020, "nx::vsplat<uint32_t>(vr2.u32[1])"},  // fmla v0.4s, v1.4s, v2.s[1]
+        {0x4e62cc20, "nx::vfma(nx::vget<double>(vr1)"},    // fmla v0.2d, v1.2d, v2.2d
+        {0x0e22cc20, "std::fma(S0.f32[0], S1.f32[0], O.f32[0])"},  // fmla v0.2s, v1.2s, v2.2s
+        {0x4ea1b820, "nx::vcvtzs(vr1)"},                   // fcvtzs v0.4s, v1.4s
+    };
+    for (const auto& [word, wanted] : code) {
+        rc::Module m;
+        m.image.resize(8);
+        put32(m.image, 0, word);
+        put32(m.image, 4, 0xd65f03c0);  // ret
+        m.text[1] = 8;
+        rc::Analysis an;
+        an.module = &m;
+        an.functions = {{0x00, 8, true, ""}};
+        rc::Emitter e(an, "t");
+        e.index[0] = 0;
+        const std::string text = e.function(an.functions.front());
+        check(text.find(wanted) != std::string::npos, std::string("a vector operation as ") + wanted + ": " + text);
+    }
+}
+
 // The start of every function asks for a mod's hook, by its place in its block's flags: the one set_detour turns on
 // (runtime/src/detours.cpp; tests/detours_test.cpp runs such functions)
 void mod_hooks() {
@@ -689,6 +716,7 @@ int main(int argc, char** argv) {
     own_registers();
     mod_hooks();
     loops();
+    vectors();
     rc::Module m = overlapping_jump_table();
     rc::Analysis an;
     rc::analyze(m, an, [](const std::string&) {});

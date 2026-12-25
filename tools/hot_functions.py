@@ -8,6 +8,7 @@ ones cost little to build and are what the slowest frames run.
 The list holds offsets in the game, so a change to the recompiler does not touch it: make it again for another version
 of the game, or when the profile of the game has changed, and give prepare/recomp/SOURCE a new ID with it: which file a
 function is written to depends on the list.
+The new list has no branch counts: tools/hot_profile.py writes them again.
 """
 import argparse
 import collections

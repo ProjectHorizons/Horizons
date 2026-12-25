@@ -45,6 +45,7 @@ nx_embed(NX_GL_DATA
     nx/fps.h "${NX_PREPARE_ROOT}/runtime/include/nx/fps.h"
     game_abi.cpp "${NX_PREPARE_ROOT}/runtime/src/game_abi.cpp"
     cpu_model.c "${NX_PREPARE_DIR}/gamelib/cpu_model.c"
+    hot_counts.c "${NX_PREPARE_DIR}/gamelib/hot_counts.c"
     soft_fma.c "${NX_PREPARE_DIR}/gamelib/soft_fma.c"
     soft_fma.h "${NX_PREPARE_DIR}/gamelib/soft_fma.h")
 set(NX_GL_INC "${CMAKE_BINARY_DIR}/prepare_gamelib")
@@ -125,6 +126,7 @@ endforeach()
 #   prepare_e2e_zig       the Compile stage with a real zig (NX_PREPARE_ZIG_DIR, fetched there by tools/fetch_zig.py
 #                         when missing; skipped when it cannot be downloaded) on tools/make_fake_gen.py's stand-in
 #   prepare_objects       the objects kept for the next build (gamelib/objcache.h): their keys, and damaged ones
+#   prepare_branch_profile  the hot functions' branch counts as the file clang reads (gamelib/branch_profile.h)
 #   prepare_launcher      the folders written, checked by launcher/files.cpp (with the player beside it, find_build)
 if(NX_TESTS AND NOT ANDROID)
     find_package(Python3 COMPONENTS Interpreter QUIET)
@@ -153,6 +155,9 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(objcache_test "${NX_PREPARE_DIR}/gamelib/objcache_test.cpp")
     target_link_libraries(objcache_test PRIVATE nx_gamelib)
     add_test(NAME prepare_objects COMMAND objcache_test "${CMAKE_BINARY_DIR}/prepare_objects")
+    add_executable(branch_profile_test "${NX_PREPARE_DIR}/gamelib/branch_profile_test.cpp")
+    target_include_directories(branch_profile_test PRIVATE "${NX_PREPARE_ROOT}/runtime/src")
+    add_test(NAME prepare_branch_profile COMMAND branch_profile_test)
     add_test(NAME prepare_e2e_zig COMMAND prepare_e2e_test zig "${NX_PREPARE_ROOT}" "${CMAKE_BINARY_DIR}/prepare_e2e_zig"
              $<TARGET_FILE:fake_shader_tool> "${NX_PREPARE_ZIG_DIR}" "${Python3_EXECUTABLE}" "${NX_ZIG_HOST}")
     set_tests_properties(prepare_e2e_zig PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77 RUN_SERIAL ON)

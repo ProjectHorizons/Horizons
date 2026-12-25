@@ -226,6 +226,19 @@ std::string Emitter::v_imm_logic(const Insn& i, const Ops& ops, const std::strin
     return v_whole(d, bits, lanes, cat("nx::vput(", vget(ty, d.n), " ", op.substr(0, 1), " ", ty, "(", hxu(imm), "ull))"));
 }
 
+// d + n * m, or d - n * m with sign "-"
+std::string Emitter::v_fma(const Insn& i, const Ops& ops, const std::string& sign) {
+    auto [bits, n] = vinfo(ops.at(0));
+    if (bits * n != 128) return v_bin(i, ops, cat("std::fma(", sign, "a, b, o)"), VOpt{.fp = true});
+    const std::string ty = lane_ty("f", bits);
+    const Reg d = regop(i, ops[0]), m = regop(i, ops.at(2));
+    const int lane = ops[2].vector_index;
+    const std::string b = lane == -1 ? vget(ty, m.n)
+                                     : cat("nx::vget<", ty, ">(nx::vsplat<uint", dec(bits), "_t>(c.v[", dec(m.n), "].u",
+                                           dec(bits), "[", dec(lane), "]))");
+    return v_whole(d, bits, n, cat("nx::vput(nx::vfma(", sign, vget(ty, regop(i, ops.at(1)).n), ", ", b, ", ", vget(ty, d.n), "))"));
+}
+
 RC_DEF(i_fmla) {
     if (!ops.at(0).vas) {  // scalar by element: fmla s0, s1, v2.s[1]
         Reg d = regop(i, ops[0]), n = regop(i, ops.at(1));
@@ -234,7 +247,7 @@ RC_DEF(i_fmla) {
         std::string D = fr(d);
         return fw(d, cat("std::fma(", N, ", ", E, ", ", D, ")"));
     }
-    return v_bin(i, ops, "std::fma(a, b, o)", VOpt{.fp = true});
+    return v_fma(i, ops, "");
 }
 
 RC_DEF(i_fmls) {
@@ -245,7 +258,7 @@ RC_DEF(i_fmls) {
         std::string D = fr(d);
         return fw(d, cat("std::fma(-(", N, "), ", E, ", ", D, ")"));
     }
-    return v_bin(i, ops, "std::fma(-a, b, o)", VOpt{.fp = true});
+    return v_fma(i, ops, "-");
 }
 
 RC_DEF(i_mla) { return v_bin(i, ops, "o + a * b"); }

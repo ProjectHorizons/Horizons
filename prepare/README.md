@@ -92,6 +92,9 @@ differ from v3's when the guest negates a NaN operand, adds a NaN to infinity ti
 (`gamelib/hot/<build id>.txt`: lines of `<module> <offset>`, made by `tools/hot_functions.py` from profiles) the
 recompiler puts those functions, the ones seen running, in `hot_NNN.cpp` files, which are built at -O2, and the rest is
 built "cold" (`opt_flags()`), quicker to compile. A function the list misses only runs slower.
+After its offset a line can carry how often each of the function's branches was taken, which clang lays the code out by
+(`gamelib/branch_profile.h`): `tools/hot_profile.py` writes them from play with a library prepared with `NX_GL_COUNT=1`.
+One count serves every platform; a function whose control flow a recompiler change altered is built as one without.
 From the Importer's `src/gamelib/` (its runtime copies were identical to `runtime/`), without its package repair:
 `check_toolchain()` compares the zig folder with the `sizes.txt` `tools/fetch_zig.py` writes.
 
