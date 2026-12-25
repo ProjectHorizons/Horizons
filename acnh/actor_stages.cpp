@@ -59,9 +59,9 @@ void stage_worker(CPU& c, uint64_t address, Fn original, int) {
     if (stage == 0 || stage >= std::size(m->stage_ends)) return call_past_detour(c, address, original);  // 0 has no groups
 
     const int32_t count = m->actor_count;
-    std::atomic_ref<int32_t> next(m->next_actor);
+    int32_t* next = &m->next_actor;  // std::atomic_ref is missing from the NDK's libc++
     int32_t before = -1, group_start = 0;  // the actor this thread had before; where its group starts
-    for (int32_t i; (i = next.fetch_add(1)) < count; before = i) {
+    for (int32_t i; (i = __atomic_fetch_add(next, 1, __ATOMIC_SEQ_CST)) < count; before = i) {
         const int32_t group = m->actors[i]->group;
         int32_t start = i;
         while (start > before + 1 && m->actors[start - 1]->group == group) start--;
@@ -74,7 +74,8 @@ void stage_worker(CPU& c, uint64_t address, Fn original, int) {
     }
     // The last one leaves the counts ready before any thread can pass the stage's end
     if (g_left.fetch_add(1) + 1 == m->stage_ends[stage].threads) g_left = 0, g_done = 0;
-    next.fetch_add(2);  // past what the game's loop takes (two more than there are): only its end is left to run
+    // Past what the game's loop takes (two more than there are): only its end is left to run
+    __atomic_fetch_add(next, 2, __ATOMIC_SEQ_CST);
     c.x[0] = self;
     call_past_detour(c, address, original);
 }
