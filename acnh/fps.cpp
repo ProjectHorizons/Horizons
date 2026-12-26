@@ -39,6 +39,9 @@ constexpr uint64_t kDefaultTuning = 0x53f1368;       // the player's default par
 constexpr uint64_t kDefaultTuningGuard = 0x53f4258;  // ... and its static guard
 constexpr uint64_t kVillagerUpdateReturn = 0x1d59e68;  // after the villager update's call to its state machine
 constexpr uint64_t kPlayerFirstState = 0x228f188;      // the update of a player's state 0, cHide
+constexpr uint64_t kFramework = 0x59ec718;             // the pointer to the game's framework
+constexpr uint64_t kUpdateCount = 0x4ab2118;           // the pointer to where the update count's object is held
+constexpr uint64_t kVillagerSoundVtable = 0x4a530a0;   // a villager's sound object
 constexpr uint64_t kLayerDraw = 0x386d4d0;             // agl::lyr's draw job for one layer
 constexpr uint64_t kLayoutLayerVtable = 0x4a7e208;     // the game's layout (UI) layers' class (made at main+3b2120c)
 
@@ -47,6 +50,13 @@ constexpr uint64_t kLayoutLayerVtable = 0x4a7e208;     // the game's layout (UI)
 // of 2 updates, each update recording its rendering), so the rate stays at or below the refresh (3% slack, as the
 // pacing's, nvn_vk.cpp).
 HeldRate g_held;
+
+// The refreshes a frame lasts, as the game set it: 2, and 1 while it runs a console item's game, one emulated frame an
+// update
+uint32_t present_interval() {
+    const auto* framework = *as<acnh::GameFramework*>(kModuleBase + kFramework);
+    return framework ? framework->present_interval : 2;
+}
 
 uint32_t wanted_k() {
     static uint64_t generation = 0;
@@ -58,6 +68,7 @@ uint32_t wanted_k() {
         g_held.restart();  // a setting may have made the frames cheaper
     }
     if (plat::window_minimized()) return 1;  // nothing is shown
+    if (present_interval() == 1) return 1;
     uint32_t k = asked;
     if (const int hz = nvn::vsync_display_hz(); hz > 0)
         while (k > 1 && 30.0 * k > hz * 1.03) k--;
@@ -259,6 +270,23 @@ void world_ao_frame(uint32_t n, uint32_t k) {
 }
 bool world_ao(CPU&) { return g_world_ao.load(std::memory_order_relaxed); }
 
+// The water's waves and the rain's rings on them take one step where they are drawn, so one per drawn frame: over all
+// its updates. The textures that hold the last steps then only move on with an update that is shown.
+std::atomic<uint32_t> g_frame_updates{1};  // the updates of this drawn frame, at most k
+void wave_step(CPU& c) {
+    c.x[8] = std::bit_cast<uint32_t>(60.0f * float(fps::k()) / float(g_frame_updates.load(std::memory_order_relaxed)));
+}
+void rain_rings(CPU& c) {
+    c.v[0].f32[0] = fps::step(c.v[0].f32[0] * float(g_frame_updates.load(std::memory_order_relaxed)));
+}
+// A particle on the water turns to the current by at most so many degrees; 180 is at once
+void ripple_turn(CPU& c) {
+    if (c.v[9].f32[0] < 180) c.v[0].f32[0] *= float(fps::k());
+}
+void wave_texture(CPU& c) {
+    if (g_hidden.load(std::memory_order_relaxed)) c.x[0] = as<acnh::WaterWaves>(c.x[26])->newest_texture;
+}
+
 // The pose of a look no view shows, once per 1/30 s: only one that had its pose within the last 1/30 s waits, so a new
 // one is never drawn without.
 bool look_pose(CPU& c) {
@@ -315,11 +343,12 @@ void updates(CPU& c) {
     keep_phone_repeat(k);
     scale_player_tuning(k);
     const int64_t period = 1'000'000'000 / fps::rate();
-    if (k == 1 && nvn::presents_every_refresh()) {  // nothing holds the frame to two refreshes: here
+    if (k == 1 && nvn::presents_every_refresh()) {  // nothing holds the frame to its refreshes: here
         static uint64_t due = 0;
-        due = std::max(due + period, now);
+        due = std::max(due + (present_interval() == 1 ? period / 2 : period), now);
         plat::sleep_ns(int64_t(due - now));
     }
+    g_frame_updates.store(1, std::memory_order_relaxed);
     if (asked == 1) {  // the console's: one update per frame, paced by the game's own present interval
         g_world_ao.store(true, std::memory_order_relaxed);
         s.tick = next++;
@@ -329,6 +358,7 @@ void updates(CPU& c) {
     const int n = k == 1 ? 1 : clock.frame(now, period);  // at 1 too, timed: update_ns says when to go up again
     const uint64_t fw = c.x[0], calc = c.x[8];
     if (n > 0) world_ao_frame(uint32_t(n), k);
+    g_frame_updates.store(uint32_t(std::clamp(n, 1, int(k))), std::memory_order_relaxed);
     int ran = 0;
     while (ran < n) {
         s.tick = next++;
@@ -381,7 +411,7 @@ void typing_pause(CPU& c) {
     if (!fps::first_tick()) c.x[9] = uint32_t(*as<int32_t>(c.x[8]));
 }
 
-// ---- the fishing lure's target (main+23b46a4, while it waits for a bite) --------------------------------------------
+// ---- the fishing lure's target (main+23b46a4, while it waits for a bite; and down a waterfall) ----------------------
 
 // It drifts by 0.2 of the water flow and is stored in fixed point, which truncates on every store: both only on the
 // first update of each 1/30 s, so the target moves and rounds as at 30 (smaller steps would lose their fractions)
@@ -601,16 +631,16 @@ bool villager_state_machine(CPU& c) {
 bool is_players(const acnh::StateMachine& m) {
     return m.count && m.states[0].update[0] == kModuleBase + kPlayerFirstState;
 }
-// A player's state frames, which its states compare for equality, are counted anew on the first update at another rate:
-// at its state machine component's update (main+66acfc, the runner inlined)
+// State frames, which a player's states compare for equality and which time a machine's sounds and effects, are counted
+// anew on the first update at another rate: at the state machine component's update (main+66acfc, the runner inlined)
 void recount_state_frames(CPU& c) {
     const uint32_t was = g_last_k.load(std::memory_order_relaxed), k = uint32_t(fps::k());
     if (was == k) return;
     auto& m = as<acnh::StateComponent>(c.x[0])->machine;
+    m.frames = recounted(m.frames, was, k);
     if (!is_players(m)) return;
     uint32_t& frames = as<acnh::PlayerActor>(m.states[0].actor)->state_frames;
     frames = recounted(frames, was, k);
-    m.frames = recounted(m.frames, was, k);
 }
 
 // The frame that starts and stops the sounds and effects of a state, in updates: an animation's state, a player's
@@ -618,8 +648,9 @@ void count_state_update(CPU& c) {  // add w9, w9, #1
     c.x[9] = state_count_next(uint32_t(c.x[9]), uint32_t(fps::k())) - 1;
 }
 void state_effect_frame(CPU& c) { c.x[8] = state_count_frame(uint32_t(c.x[8])); }
-void player_effect_frame(CPU& c) {  // ret, x8 = the state machine
-    if (is_players(*as<acnh::StateMachine>(c.x[8]))) c.x[0] = uint32_t(c.x[0]) / uint32_t(fps::k());
+// Any machine's: those at 30 Hz (villagers, snowballs) time none of theirs, all start with the state.
+void machine_effect_frame(CPU& c) {  // ret
+    c.x[0] = uint32_t(c.x[0]) / uint32_t(fps::k());
 }
 
 // The step chase the game calls (main+3db4b60(x0 point, x1 target, s0 rate, s1 most, s2 least), an out-of-line copy
@@ -760,10 +791,32 @@ void live_camera_2(CPU& c) { c.x[9] = phase_step(c, 2, c.x[9]); }
 // whose recording is thrown away. The request then waits for the next one.
 bool shown_update(CPU&) { return !g_hidden.load(std::memory_order_relaxed); }
 
+// A number that rolls to its new value takes whole steps, a coin's sound with each: at the console's pace. The page acts
+// on every update that finds it finished, so only the one that finished it may say so.
+bool rolling_number(CPU& c) {
+    if (fps::first_tick()) return true;
+    as<acnh::RollingNumber>(c.x[0])->finished = 0;
+    return false;
+}
+// The sound of a slider without steps (the room's brightness), asked for on each update that moves it: once per 1/30 s
+bool slider_sound(CPU& c) {
+    constexpr uint32_t kMoved = 1;
+    static std::atomic<uint64_t> last{0};
+    if (fps::k() == 1 || uint32_t(c.x[1]) != kMoved || !as<acnh::SliderBar>(c.x[0])->continuous) return true;
+    const uint64_t now = fps::tick();
+    if (now - last.load(std::memory_order_relaxed) < uint64_t(fps::k())) return false;
+    last.store(now, std::memory_order_relaxed);
+    return true;
+}
+
 }  // namespace
 
 NX_HOOK(0x37b8ca0, updates);
 NX_HOOK(0x145d650, map_added);
+NX_HOOK(0x14c9550, wave_step);
+NX_HOOK(0x14b9080, rain_rings);
+NX_HOOK(0x14c6978, wave_texture);
+NX_HOOK(0x14b9b18, ripple_turn);
 NX_HOOK(0x3b3e8b0, scene_mgr_calc);
 NX_GATE(kLayerDraw, layer_draw);
 
@@ -774,6 +827,8 @@ NX_HOOK(0x38b2b44, step_s0);
 NX_HOOK(0x3a09414, step_s0);
 NX_HOOK(0x39b6e70, step_s0);
 
+NX_GATE(0x3025a44, rolling_number);
+NX_GATE(0x3026c70, slider_sound);
 NX_HOOK(0x2aeef0c, input_repeat);
 NX_HOOK(0x2e5c8c4, phone_repeat_made);
 
@@ -983,7 +1038,7 @@ bool snowball_part(CPU& c) {
 }
 // Every actor's state machine component. One gate: a hook on a gated address never runs.
 bool state_component(CPU& c) {
-    recount_state_frames(c);
+    if (!is_snowball(as<acnh::ActorComponent>(c.x[0])->actor)) recount_state_frames(c);
     return snowball_part(c);
 }
 
@@ -1078,6 +1133,10 @@ NX_HOOK(0x23b4d58, lure_drift);
 NX_HOOK(0x23b4e10, lure_keep_x);
 NX_HOOK(0x23b4e2c, lure_keep_y);
 NX_HOOK(0x23b4e34, lure_keep_z);
+NX_HOOK(0x23b5b80, lure_drift);  // on a waterfall
+NX_HOOK(0x23b5bf0, lure_keep_x);
+NX_HOOK(0x23b5c0c, lure_keep_y);
+NX_HOOK(0x23b5c14, lure_keep_z);
 
 // The river: ripples every 10 frames of 30 Hz, and foam (main+1469050) and petals or mist (main+1468de0), random spawns
 // per call, once per 1/30 s
@@ -1139,7 +1198,7 @@ NX_HOOK(0x29ec394, pop_in_end);
 NX_HOOK(0x216fb04, pop_in_end);
 NX_HOOK(0x374f568, count_state_update);
 NX_HOOK(0x3740474, state_effect_frame);
-NX_HOOK(0x3b57540, player_effect_frame);
+NX_HOOK(0x3b57540, machine_effect_frame);
 
 // Sound runs once per 1/30 s, after its last update: the director (from AppSys::PostUICalc), the
 // four producers that add a changed source to its lists (they never check for one already there: a list walked by
@@ -1181,39 +1240,51 @@ constexpr uint64_t kEveryUpdate[] = {
 constexpr std::pair<uint64_t, uint64_t> kSharedUpdates[] = {{0x369037c, 0x2c0}, {0x36f7040, 0x278}, {0x36db2f0, 0x268}};
 constexpr uint64_t kFtrUpdate = 0x36b04c0, kEditCursorUpdate = 0x36a87f0, kHumanUpdate = 0x36c06b0;
 std::mutex g_restart_lock;
-std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> g_restarts;  // sound object: its 1/30 s, pulses (bits)
+std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> g_restarts;  // sound object: the update, pulses (bits)
 std::atomic<size_t> g_restarts_kept{0};  // g_restarts.size(): the furniture's runs look nothing up while it is 0
 
 void keep_restarts(CPU& c, uint64_t update, bool runs) {
     auto* ftr = update == kFtrUpdate ? reinterpret_cast<acnh::FtrSoundInput*>(as<acnh::SoundObjectArgs>(c.x[1])->input)
                                      : nullptr;
     auto* cursor = update == kEditCursorUpdate ? as<acnh::FtrEditCursorSound>(c.x[0]) : nullptr;
-    if ((!ftr && !cursor) || (cursor && !cursor->focus) || (runs && !g_restarts_kept.load(std::memory_order_acquire)))
+    auto* villager = *as<uint64_t>(c.x[0]) == kModuleBase + kVillagerSoundVtable
+                         ? reinterpret_cast<acnh::VillagerSoundInput*>(as<acnh::SoundObjectArgs>(c.x[1])->input)
+                         : nullptr;
+    if ((!ftr && !cursor && !villager) || (cursor && !cursor->focus) ||
+        (runs && !g_restarts_kept.load(std::memory_order_acquire)))
         return;
-    const uint32_t n = cursor ? std::min<uint32_t>(cursor->focus_count, 64) : 2;
+    const uint32_t n = cursor ? std::min<uint32_t>(cursor->focus_count, 64) : villager ? 3 : 2;
     const auto pulse = [&](uint32_t i) -> uint8_t& {
+        if (villager) return i == 0 ? villager->talk_started : i == 1 ? villager->hum_tune : villager->hum_song;
         return cursor ? cursor->focus[i].restart : i ? ftr->switch_flag : ftr->restart;
     };
-    const uint64_t period = fps::tick() / uint64_t(fps::k());
+    constexpr uint32_t kSongShift = 32;  // the villager's song, above its pulses
+    // By their age, not by the 1/30 s they came in, which another k would count differently: a talk waits for its tune
+    const uint64_t now = fps::tick();
+    const auto old = [&](uint64_t at) { return now - at >= 4; };
     std::lock_guard l(g_restart_lock);
     if (!runs) {
         uint64_t bits = 0;
         for (uint32_t i = 0; i < n; i++)
             if (pulse(i)) bits |= 1ull << i;
         if (!bits) return;
+        if (villager && villager->hum_song) bits |= uint64_t(uint32_t(villager->song)) << kSongShift;
         if (g_restarts.size() >= 64)  // objects gone before their last update
-            std::erase_if(g_restarts, [&](const auto& e) { return e.second.first != period; });
+            std::erase_if(g_restarts, [&](const auto& e) { return old(e.second.first); });
         auto& [at, kept] = g_restarts[c.x[0]];
-        if (at != period) at = period, kept = 0;
-        kept |= bits;
+        if (old(at)) kept = 0;
+        at = now, kept |= bits;
         g_restarts_kept.store(g_restarts.size(), std::memory_order_release);
         return;
     }
     auto it = g_restarts.find(c.x[0]);
     if (it == g_restarts.end()) return;
-    if (it->second.first == period)
+    if (!old(it->second.first)) {
+        if (villager && it->second.second & 4 && !villager->hum_song)
+            villager->song = int32_t(it->second.second >> kSongShift);
         for (uint32_t i = 0; i < n; i++)
             if (it->second.second >> i & 1) pulse(i) = 1;
+    }
     g_restarts.erase(it);
     g_restarts_kept.store(g_restarts.size(), std::memory_order_release);
 }
@@ -1247,6 +1318,16 @@ void human_one_shots(CPU& c) {
     guest_call(c, kModuleBase + 0x16343f0);
 }
 
+// A villager drops its named requests of the update before at 30 Hz only, with its AI: a one-shot already played would
+// play again on each update until then.
+void drop_played_requests(CPU& c) {
+    acnh::HumanBody* body = as<acnh::HumanSound>(c.x[0])->body;
+    if (!body) return;
+    const int32_t now = (**as<acnh::UpdateCount**>(kModuleBase + kUpdateCount))->updates;
+    for (acnh::NamedRequest& r : body->named_requests)
+        if (r.in_use && !r.held && !r.stays[0] && !r.stays[1] && r.update < now) r.in_use = 0;
+}
+
 // FtrObject's sound for what someone on the piece just did (main+36b1bb4), for the updates it is skipped on
 void ftr_moment(CPU& c) {
     const auto& args = *as<acnh::SoundObjectArgs>(c.x[1]);
@@ -1270,7 +1351,8 @@ void sound_object_update(CPU& c) {  // blr x8: the sound object's vt+0x1a0, its 
         }
     const bool every = std::find(std::begin(kEveryUpdate), std::end(kEveryUpdate), update) != std::end(kEveryUpdate);
     const bool runs = fps::last_tick() || every;
-    if (fps::k() > 1) keep_restarts(c, update, runs);
+    keep_restarts(c, update, runs);  // at 1 too: what is left from before k fell
+    if (fps::k() > 1 && update == kHumanUpdate) drop_played_requests(c);
     if (!runs && update == kHumanUpdate) human_one_shots(c);
     if (!runs && update == kFtrUpdate) ftr_moment(c);
     if (!runs) c.x[8] = skip;
