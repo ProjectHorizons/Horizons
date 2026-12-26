@@ -173,4 +173,20 @@ void deswizzle_layout(const uint8_t* tiled, const TextureLayout& t, uint32_t byt
     }
 }
 
+std::vector<RowRun> rows_with_data(const uint8_t* src, uint64_t stride, uint64_t row_bytes, uint64_t rows) {
+    constexpr uint64_t kBand = 32;  // a copy each at worst: 128 for 4096 rows
+    std::vector<RowRun> runs;
+    // Zero when the first byte is and every byte equals the one before it.
+    auto zero = [&](const uint8_t* s) { return !row_bytes || (!s[0] && !std::memcmp(s, s + 1, row_bytes - 1)); };
+    for (uint64_t y = 0; y < rows; y += kBand) {
+        const uint64_t end = std::min(rows, y + kBand);
+        uint64_t k = y;
+        while (k < end && zero(src + k * stride)) k++;
+        if (k == end) continue;
+        if (!runs.empty() && runs.back().end == y) runs.back().end = end;
+        else runs.push_back({y, end});
+    }
+    return runs;
+}
+
 }  // namespace nx::nvn

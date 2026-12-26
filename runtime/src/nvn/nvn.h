@@ -8,6 +8,7 @@
 // built from the builder through the driver's getters.
 #pragma once
 
+#include "nvn_change_table.h"
 #include "nvn_per_thread.h"
 #include <type_traits>
 #include <cstdint>
@@ -54,6 +55,10 @@ inline uint64_t driver(CPU& c, const char* name, std::initializer_list<uint64_t>
 struct Object {
     virtual ~Object() = default;
 };
+// Objects that stay while textures and command buffers come and go all frame long: a game thread remembers where they
+// are (get<T>) until one of these is retired, not until anything changes.
+struct Lasting : Object {};
+uint64_t lasting_retired();  // how many were so far (defer_object)
 
 // Looked up for every command recorded and every draw replayed, from several threads: a hash map under a
 // reader/writer lock (lookups share it; make/destroy take it alone). Every exclusive lock bumps `generation`.
@@ -105,6 +110,7 @@ Object* find_object(uint64_t guest, uint64_t mark);  // under objects_lock (shar
 void note_replaced(uint64_t guest);                  // under objects_lock (alone): guest's object is about to change
 void purge_incarnations(uint64_t upto);              // under objects_lock (alone), from drain_objects: records <= upto
 uint64_t current_epoch();                            // the epoch of the last recorded change
+extern ChangeTable g_changes;  // objects by guest address and pool slots by slot_key (nvn_incarnation.cpp)
 uint64_t replay_floor();                             // the last replay's mark: objects retired up to it can go
 // A submit's replay (gpu_submit, under the GPU lock): takes the mark, then drains the deferred objects no replay
 // needs any more. `lists_epoch`: the newest epoch at which the submit's command lists ended recording (0: unknown).
@@ -112,6 +118,12 @@ struct ReplayScope {
     explicit ReplayScope(uint64_t lists_epoch);
     ~ReplayScope();
 };
+
+inline uint32_t replay_slot_index(uint64_t guest) { return uint32_t((guest >> 4) ^ (guest >> 14)) & 1023; }
+// get<Texture>(guest) for the rest of this replay, known without a lookup (nvn_sets.cpp).
+inline void replay_knows(ReplayTls& tl, uint64_t guest, Texture* t) {
+    if (tl.textures) tl.textures[replay_slot_index(guest)] = {guest, tl.serial, t};
+}
 
 // A per-thread cache of the last lookups of each type, valid until anything takes the lock alone: a recorded command
 // looks up its command buffer, a replayed draw the same texture 5-10 times, and libc++'s shared lock is a mutex and a
@@ -136,7 +148,7 @@ T* get(uint64_t guest) {
             if (!*own) *own = new ReplaySlot[1024]();
             table = *own;
         }
-        ReplaySlot& s = table[((guest >> 4) ^ (guest >> 14)) & 1023];
+        ReplaySlot& s = table[replay_slot_index(guest)];
         if (s.serial == serial && s.guest == guest) return static_cast<T*>(s.object);
         T* p;
         {
@@ -146,6 +158,24 @@ T* get(uint64_t guest) {
         if (p) s = {guest, serial, p};
         return p;
     }
+    if constexpr (std::is_base_of_v<Lasting, T>)
+        if (!tl.mark) {
+            struct Known {
+                uint64_t guest = 0, retired = 0;
+                T* object = nullptr;
+            };
+            thread_local Known known[256];
+            const uint64_t retired = lasting_retired();  // before the lookup: a retirement meanwhile invalidates it
+            Known& k = known[((guest >> 4) ^ (guest >> 12)) & 255];
+            if (k.object && k.guest == guest && k.retired == retired) return k.object;
+            T* p;
+            {
+                std::shared_lock lk(objects_lock());
+                p = dynamic_cast<T*>(find_object(guest, 0));
+            }
+            if (p) k = {guest, retired, p};
+            return p;
+        }
     struct Entry {
         uint64_t guest = 0, generation = 0, mark = 0;
         T* object = nullptr;
@@ -176,6 +206,7 @@ bool cpu_read_after_write_backs(const uint8_t* p, uint64_t size);  // nvn_frames
 template <typename T>
 T& make(uint64_t guest) {
     std::lock_guard lk(objects_lock());
+    g_changes.changed(guest, current_epoch());
     auto& slot = objects()[guest];
     if (slot) defer_object(std::move(slot));
     slot = std::make_unique<T>();
@@ -184,6 +215,7 @@ T& make(uint64_t guest) {
 
 // Installs a fully built object at `guest` (the one there goes to defer_object). Under objects_lock (alone).
 inline void publish_locked(uint64_t guest, std::unique_ptr<Object> o) {
+    g_changes.changed(guest, current_epoch());
     auto& slot = objects()[guest];
     if (slot) defer_object(std::move(slot));
     slot = std::move(o);
@@ -193,13 +225,14 @@ inline void destroy(uint64_t guest) {
     std::lock_guard lk(objects_lock());
     auto it = objects().find(guest);
     if (it == objects().end()) return;
+    g_changes.changed(guest, current_epoch());
     defer_object(std::move(it->second));
     objects().erase(it);
 }
 
 // ---- memory ---------------------------------------------------------------------------------------------------
 
-struct MemoryPool : Object {
+struct MemoryPool : Lasting {
     uint64_t memory = 0;  // guest (= host) address of the storage the game gave; 0 for a virtual pool
     uint64_t size = 0;
     uint32_t flags = 0;
@@ -303,7 +336,7 @@ struct ViewInfo {
 };
 ViewInfo read_view(CPU& c, uint64_t view);  // nvn_objects.cpp; a null view gives the defaults
 
-struct DescriptorPool : Object {  // an NVNtexturePool or NVNsamplerPool
+struct DescriptorPool : Lasting {  // an NVNtexturePool or NVNsamplerPool
     uint64_t pool = 0, offset = 0;
     uint32_t count = 0;
     std::map<uint32_t, uint64_t> textures;     // id -> guest NVNtexture*
@@ -376,14 +409,17 @@ struct Cmd {
         SetAlphaRef,           // f[0]: the alpha test's reference (nvn_spirv_alpha.cpp)
     } op;
     uint32_t n = 0, mask = 0;
-    uint64_t a[9] = {};  // textures (render targets: colors then depth), handles, GPU addresses, sizes, ...
-    float f[4] = {};
-    int32_t i[4] = {};
-    uint32_t blob = 0;  // index into CmdList::blobs (decoded state, inline data)
+    uint32_t blob = 0;   // index into CmdList::blobs (decoded state, inline data)
+    uint64_t a[3] = {};  // textures, handles, GPU addresses, sizes, ...
+    union {              // a command has one of them
+        int32_t i[4] = {};
+        float f[4];
+    };
 };
+static_assert(sizeof(Cmd) == 56);  // a frame records and replays more than 10,000
 
-// A list's blobs end to end in one buffer, each at a multiple of 16 bytes: a buffer each was an allocation and a free
-// per state object and inline update, a few percent of the game thread recording.
+// A list's blobs end to end in one buffer, each at a multiple of 16 bytes, after its size: a buffer each was an
+// allocation and a free per state object and inline update, a few percent of the game thread recording.
 struct Blobs {
     struct Blob {
         const uint8_t* p;
@@ -391,33 +427,40 @@ struct Blobs {
         const uint8_t* data() const { return p; }
         size_t size() const { return n; }
     };
-    size_t size() const { return spans.size(); }
-    Blob operator[](size_t k) const { return {bytes.data() + spans[k].first, spans[k].second}; }
-    uint32_t add(const void* p, size_t n) {  // its index
-        const size_t at = (bytes.size() + 15) & ~size_t(15);
-        bytes.resize(at + n);
-        if (n) std::memcpy(bytes.data() + at, p, n);
-        spans.push_back({uint32_t(at), uint32_t(n)});
-        return uint32_t(spans.size() - 1);
+    static constexpr size_t kStep = 16;
+    size_t size() const { return bytes.size() / kStep; }  // above every index add() gave
+    Blob operator[](size_t k) const {
+        const uint8_t* p = bytes.data() + k * kStep;
+        uint64_t n;
+        std::memcpy(&n, p, sizeof n);
+        return {p + kStep, size_t(n)};
+    }
+    uint32_t add(const void* p, uint64_t n) {  // its index
+        const size_t at = (bytes.size() + kStep - 1) & ~(kStep - 1);
+        bytes.resize(at + kStep + n);
+        std::memcpy(bytes.data() + at, &n, sizeof n);
+        if (n) std::memcpy(bytes.data() + at + kStep, p, n);
+        return uint32_t(at / kStep);
     }
     std::vector<uint8_t> bytes;  // operator new's alignment (16) at the start
-    std::vector<std::pair<uint32_t, uint32_t>> spans;  // offset, size
 };
 
 struct CmdList {
-    ~CmdList();  // gives cmds to the next recording (nvn_cmd.cpp)
+    ~CmdList();  // gives its vectors to the next recording (nvn_cmd.cpp)
     std::vector<Cmd> cmds;
     Blobs blobs;
     uint64_t handle = 0;     // its NVNcommandHandle
     uint64_t epoch = 0;      // the texture epoch when its recording ended (nvn_incarnation.cpp): what its draws name
     uint32_t skinned = 0;    // NX_TRACE_SKINLISTS: binds of skinned programs (a vertex input at location 6) in it
-    // count_dispatches' scan of cmds (nvn_frames.cpp): its own DispatchCompute commands and the handles it calls,
-    // valid while cmds has scanned_size entries. Kept up by record() as commands come (an empty list is scanned).
-    size_t scanned_size = 0;
+    // Kept up by record(): its DispatchCompute commands, and its CallList commands in order.
     uint32_t own_dispatches = 0;
-    uint64_t counted_plan = 0;  // count_dispatches' total with the lists it calls, for frame plan counted_plan
-    uint32_t counted_total = 0;
-    std::vector<uint64_t> calls;
+    struct Call {
+        uint64_t handle = 0;
+        CmdList* list = nullptr;  // of the submit `resolved` (null: unknown handle)
+    };
+    std::vector<Call> calls;
+    uint64_t resolved = 0;    // the submit resolve_calls() last looked `calls` up for
+    uint32_t dispatches = 0;  // in that submit, with the lists it calls
 };
 // NX_TRACE_SKINLISTS (nvn_cmd.cpp): follows the lists that bind skinned programs, from recording to replay.
 bool skin_lists_on();
@@ -452,13 +495,21 @@ struct PolygonInfo {
 // toward the camera. NX_EQUAL_SLACK=<units> (default 4, 0: off); the slope term is 1 per unit of it.
 bool equal_slack_pass(const DepthStencilInfo& d);
 
-struct TargetViews {  // SetRenderTargets' blob: level and layer per color target (0..7) and depth (8)
+struct TargetViews {  // level and layer per color target (0..7) and depth (8)
     uint8_t level[9] = {};
     uint16_t layer[9] = {};
     uint16_t format[9] = {};  // the views' NVN formats (0: the texture's own)
 };
+struct TargetsInfo {  // SetRenderTargets' blob
+    uint64_t colors[8] = {}, depth = 0;  // textures
+    TargetViews views;
+};
 
 std::shared_ptr<CmdList> command_list(uint64_t handle);  // a recorded handle's commands (nvn_cmd.cpp)
+// The replay's lookup of the lists `list` calls, and of those they call: each list's `calls` get their pointers, once a
+// submit, valid until the next submit_lists_reset(). Returns the DispatchCompute commands in all of them.
+uint32_t resolve_calls(const CmdList& list, int depth);
+void submit_lists_reset();  // at each submit's start (draw_begin_submit)
 std::string explain_handle(uint64_t handle);             // why a handle has no list (NX_CMD_DROPS=1: what dropped it)
 void command_memory_released(uint64_t gpu, uint64_t size);  // a pool finalized: the lists recorded in it go
 // Appends to the command buffer (guest NVNcommandBuffer*) being recorded; `blob` is copied into the list.

@@ -100,6 +100,29 @@ bool selftest() {
         failures += !ok;
     }
 
+    // rows_with_data: every byte outside its runs is zero, every run holds data, runs do not touch.
+    for (int i = 0; i < 2000; i++) {
+        const uint64_t rows = rng() % 200, width = 1 + rng() % 70, stride = width + rng() % 10;
+        std::vector<uint8_t> src(rows * stride + 1);
+        for (int n = int(rng() % 6); n > 0 && rows; n--) src[rng() % rows * stride + rng() % width] = 1;
+        uint64_t at = 0;
+        bool ok = true;
+        auto data = [&](uint64_t from, uint64_t to) {
+            bool any = false;
+            for (uint64_t y = from; y < to; y++)
+                for (uint64_t x = 0; x < width; x++) any |= src[y * stride + x] != 0;
+            return any;
+        };
+        for (const RowRun& r : rows_with_data(src.data(), stride, width, rows)) {
+            ok &= (r.first > at || (at == 0 && r.first == 0)) && r.end > r.first && r.end <= rows;
+            ok &= !data(at, r.first) && data(r.first, r.end);
+            at = r.end;
+        }
+        ok &= !data(at, rows);
+        if (!ok) std::printf("rows_with_data: %d rows of %d differ\n", int(rows), int(width));
+        failures += !ok;
+    }
+
     // Speed: a 1920x1080 RGBA8 level (block height 16), the size of a full-screen UI texture.
     {
         uint32_t w = 1920, h = 1080;

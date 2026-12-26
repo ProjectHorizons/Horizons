@@ -232,7 +232,7 @@ void MemoryPoolInvalidateMappedRange(CPU&) {
 
 // ---- buffers ----------------------------------------------------------------------------------------------------
 
-struct Buffer : Object {
+struct Buffer : Lasting {
     uint64_t pool = 0;  // guest NVNmemoryPool*
     uint64_t offset = 0, size = 0;
     uint64_t memory = 0, gpu = 0;

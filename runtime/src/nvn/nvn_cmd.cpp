@@ -15,11 +15,12 @@
 #include <vector>
 #include <mutex>
 #include <set>
+#include <span>
 #include <deque>
 #include <map>
-#include <unordered_map>
 
 #include "nvn.h"
+#include "nvn_live_lists.h"
 #include "nvn_shaders.h"
 
 namespace nx::nvn {
@@ -28,36 +29,50 @@ std::shared_ptr<CmdList> peek_list(uint64_t handle);
 
 namespace {
 
-// The command vectors of dropped lists, for the next recordings: the game records its lists again every frame, and
-// growing a fresh vector each time (copies, and new pages to fault in) was ~8% of the game thread on the island.
+// The vectors of dropped lists, for the next recordings: the game records its lists again every frame, and growing fresh
+// ones each time (copies, and new pages to fault in) was ~8% of the game thread on the island for the commands alone.
 // Leaked: lists are dropped until the process ends.
-struct SpareCmds {
+template <typename T>
+struct Spares {
     std::mutex lock;
-    std::vector<std::vector<Cmd>> v;
+    std::vector<std::vector<T>> v;
 };
-SpareCmds& spare_cmds() {
-    static auto* s = new SpareCmds;
+template <typename T>
+Spares<T>& spares() {
+    static auto* s = new Spares<T>;
     return *s;
 }
+constexpr size_t kSmallSpare = 4096;  // bytes: less is not kept
 
-void give_cmds(std::vector<Cmd>&& cmds) {
-    if (cmds.capacity() < 256) return;
-    cmds.clear();
-    std::lock_guard lk(spare_cmds().lock);
-    if (spare_cmds().v.size() < 32) spare_cmds().v.push_back(std::move(cmds));
+template <typename T>
+void give(std::vector<T>&& given) {
+    if (given.capacity() * sizeof(T) < kSmallSpare) return;
+    given.clear();
+    Spares<T>& s = spares<T>();
+    std::lock_guard lk(s.lock);
+    if (s.v.size() < 32) return s.v.push_back(std::move(given));
+    auto least = std::min_element(s.v.begin(), s.v.end(), [](auto& a, auto& b) { return a.capacity() < b.capacity(); });
+    if (least->capacity() < given.capacity()) least->swap(given);
 }
 
-// The largest: a small list that takes it gives it back at its end (CommandBufferEndRecording), a big one would grow
-// a small spare again.
-std::vector<Cmd> take_cmds() {
-    std::lock_guard lk(spare_cmds().lock);
-    auto& v = spare_cmds().v;
-    if (v.empty()) return {};
-    auto best = std::max_element(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.capacity() < b.capacity(); });
-    std::vector<Cmd> cmds = std::move(*best);
-    *best = std::move(v.back());
-    v.pop_back();
-    return cmds;
+// The largest: a small list that takes it gives it back at its end (fit), a big one would grow a small spare again.
+template <typename T>
+void take(std::vector<T>& to) {
+    Spares<T>& s = spares<T>();
+    std::lock_guard lk(s.lock);
+    if (s.v.empty()) return;
+    auto best = std::max_element(s.v.begin(), s.v.end(), [](auto& a, auto& b) { return a.capacity() < b.capacity(); });
+    to = std::move(*best);
+    *best = std::move(s.v.back());
+    s.v.pop_back();
+}
+
+template <typename T>
+void fit(std::vector<T>& v) {
+    if (v.capacity() * sizeof(T) < kSmallSpare || v.size() * 4 >= v.capacity()) return;
+    std::vector<T> own(v.begin(), v.end());
+    own.swap(v);
+    give(std::move(own));
 }
 
 // No lock: like NVN's, a command buffer is recorded by one thread at a time.
@@ -72,7 +87,6 @@ struct CommandBuffer : Object {
     uint64_t command_base = 0, control_base = 0;  // usage before this recording
     uint64_t command_memory = 0;                  // the memory added last: its GPU address (see AddCommandMemory)
     uint64_t command_pool = 0;                    // its NVNmemoryPool*
-    size_t last_cmds = 0, last_blob_bytes = 0, last_blobs = 0;  // the last recording's: the next one reserves as many
 };
 
 // get<CommandBuffer> for the recording calls. get<T>'s own cache empties at every exclusive objects_lock, which the
@@ -104,14 +118,12 @@ uint64_t used(uint64_t size, uint64_t base, size_t cmds, uint64_t per) {
 // record some lists once and call them for a long time (draw lists recorded at a load and first called much later), so
 // a count limit would drop live lists. kKeepHandles is only a safety net: past it the oldest lists that were used but
 // not since they were queued go.
-struct HandleEntry {
-    std::shared_ptr<CmdList> list;
-    uint64_t queued = 0, used = 0;  // g_handle_clock values
-    uint64_t start = 0, end = 0;    // command memory bytes: memory address + usage estimate
-    uint64_t pool = 0;              // the NVNmemoryPool* of that memory
-    uint64_t cb = 0;                // the NVNcommandBuffer* it was recorded in
-    double t = 0;                   // seconds since the first list, when it was recorded
-    uint64_t calls = 0;             // lookups (replays and submits)
+struct Recorded {  // a live list's recording, by its slot in g_lists (which has what lookups touch)
+    uint64_t queued = 0;          // g_lists.tick()
+    uint64_t start = 0, end = 0;  // command memory bytes: memory address + usage estimate
+    uint64_t pool = 0;            // the NVNmemoryPool* of that memory
+    uint64_t cb = 0;              // the NVNcommandBuffer* it was recorded in
+    double t = 0;                 // seconds since the first list, when it was recorded
 };
 uint64_t g_cross_pool_drops = 0;  // lists dropped by a list recorded in another pool (only with NX_CMD_REGION_OLD)
 
@@ -126,22 +138,13 @@ uint64_t command_memory_address(uint64_t pool, uint64_t offset) {
 }
 std::map<uint64_t, std::pair<uint64_t, uint64_t>> g_regions;  // start -> (end, handle)
 plat::FastMutex g_handles_lock;
-// Hashed (only found, inserted and erased by handle): a tree of tens of thousands of live lists cost each submit's
-// lookups a walk of cache misses.
-struct InOrder {  // handles count up: lists recorded together lie together, where std::hash spreads them on Windows
-    size_t operator()(uint64_t handle) const { return size_t(handle); }
-};
-std::unordered_map<uint64_t, HandleEntry, InOrder> g_handles = [] {
-    std::unordered_map<uint64_t, HandleEntry, InOrder> m;
-    m.reserve(1 << 15);
-    return m;
-}();
+LiveLists<CmdList> g_lists;
+std::vector<Recorded> g_recorded;
 std::deque<std::pair<uint64_t, uint64_t>> g_handle_order;  // (handle, queued at), oldest first
 constexpr size_t kKeepHandles = 1 << 18;
-uint64_t g_handle_clock = 0;
-std::atomic<uint64_t> g_next_handle{1};
+uint64_t g_submit = 1;  // the submit being replayed (CmdList::resolved; under the GPU lock)
 
-// The safety net counts live lists (g_handles), and stale queue entries are compacted away: g_handle_order keeps an
+// The safety net counts live lists (g_lists), and stale queue entries are compacted away: g_handle_order keeps an
 // entry for every list recorded, also those already dropped, so counting it dropped live lists not called for a few
 // minutes. NX_HANDLES_OLD=1: count g_handle_order. NX_KEEP_HANDLES=<n>: the limit (to reproduce it quickly).
 bool handles_old() {
@@ -163,7 +166,8 @@ double seconds_now() {
 // NX_CMD_DROPS=1: what dropped each list (a ring by handle), told when a dropped handle is called (explain_handle).
 struct Dropped {
     uint64_t handle = 0, by = 0;  // by: the list recorded over it; 0: the safety net
-    uint64_t start = 0, end = 0, pool = 0, cb = 0, calls = 0;
+    uint64_t start = 0, end = 0, pool = 0, cb = 0;
+    bool used = false;
     uint64_t by_start = 0, by_end = 0, by_pool = 0, by_cb = 0;
     float t = 0, t_drop = 0;
 };
@@ -175,12 +179,15 @@ bool drops_on() {
     static const bool on = std::getenv("NX_CMD_DROPS") != nullptr;
     return on;
 }
-void note_drop(uint64_t h, const HandleEntry& e, uint64_t by, uint64_t by_start, uint64_t by_end, uint64_t by_pool,
-               uint64_t by_cb) {
+// Drops a live list, with why.
+void drop_list(uint64_t h, uint64_t by, uint64_t by_start, uint64_t by_end, uint64_t by_pool, uint64_t by_cb) {
+    const Recorded& e = g_recorded[handle_slot_of(h)];
+    const bool used = g_lists.find(h)->used != 0;
+    g_lists.drop(h);
     if (by == ~0ull) g_pool_drops++;
     else if (by) g_overlap_drops++;
-    else g_aged++, g_aged_called += e.calls != 0;
-    Dropped d{h,     by,       e.start, e.end,   e.pool, e.cb, e.calls, by_start, by_end, by_pool,
+    else g_aged++, g_aged_called += used;
+    Dropped d{h,     by,       e.start, e.end,   e.pool, e.cb, used, by_start, by_end, by_pool,
               by_cb, float(e.t), float(seconds_now())};
     if (!by) {  // few: kept by handle (the ring below is overwritten by later handles' overlap drops)
         if (g_aged_lists.size() > 100000) g_aged_lists.clear();
@@ -188,9 +195,8 @@ void note_drop(uint64_t h, const HandleEntry& e, uint64_t by, uint64_t by_start,
     }
     if (!drops_on()) return;
     if (g_dropped.empty()) g_dropped.resize(kDropRing);
-    g_dropped[h % kDropRing] = d;
+    g_dropped[handle_serial(h) % kDropRing] = d;
 }
-
 
 void CommandBufferInitialize(CPU& c) {  // NVNboolean (NVNcommandBuffer*, NVNdevice*)
     make<CommandBuffer>(c.x[0]);
@@ -202,10 +208,8 @@ void CommandBufferFinalize(CPU& c) { destroy(c.x[0]); }
 void CommandBufferBeginRecording(CPU& c) {
     if (auto* cb = recording_cb(c.x[0])) {
         cb->recording = std::make_shared<CmdList>();
-        cb->recording->cmds = take_cmds();
-        cb->recording->cmds.reserve(cb->last_cmds);
-        cb->recording->blobs.bytes.reserve(cb->last_blob_bytes);
-        cb->recording->blobs.spans.reserve(cb->last_blobs);
+        CmdList& l = *cb->recording;
+        take(l.cmds), take(l.blobs.bytes), take(l.calls);
     }
 }
 
@@ -256,8 +260,6 @@ void CommandBufferEndRecording(CPU& c) {  // NVNcommandHandle
     const uint64_t cb_guest = c.x[0];
     if (auto* cb = recording_cb(c.x[0])) {
         size_t n = cb->recording->cmds.size() + 1;  // + the end of the list, so even an empty one used something
-        cb->last_cmds = n - 1;
-        cb->last_blob_bytes = cb->recording->blobs.bytes.size(), cb->last_blobs = cb->recording->blobs.size();
         start = cb->command_memory + cb->command_base;
         pool = cb->command_pool;
         cb->command_base = used(cb->command_size, cb->command_base, n, kCommandBytes);
@@ -265,16 +267,15 @@ void CommandBufferEndRecording(CPU& c) {  // NVNcommandHandle
         cb->control_base = used(cb->control_size, cb->control_base, n, kControlBytes);
         list.swap(cb->recording);
     }
-    if (list->cmds.capacity() >= 4096 && list->cmds.size() * 4 < list->cmds.capacity()) {  // a big spare, a few commands
-        std::vector<Cmd> fit(list->cmds.begin(), list->cmds.end());
-        fit.swap(list->cmds);
-        give_cmds(std::move(fit));
-    }
+    fit(list->cmds), fit(list->blobs.bytes), fit(list->calls);
     list->epoch = current_epoch();
     g_ends++;
     g_end_cmds += list->cmds.size();
-    uint64_t h = g_next_handle++;
-    list->handle = h;
+    uint64_t h;
+    {
+        std::lock_guard lk(g_handles_lock);
+        h = g_lists.add(list, list->own_dispatches || !list->calls.empty());
+    }
     if (skin_lists_on()) {
         size_t draws = 0, calls = 0;
         for (const Cmd& k : list->cmds) {
@@ -307,19 +308,19 @@ void CommandBufferEndRecording(CPU& c) {  // NVNcommandHandle
     }
     {
         std::lock_guard lk(g_handles_lock);
-        uint64_t now = ++g_handle_clock;
+        uint64_t now = g_lists.tick();
         // Older lists recorded over these bytes are gone.
         auto r = g_regions.lower_bound(start);
         if (r != g_regions.begin()) --r;
         while (r != g_regions.end() && r->first < end) {
             if (r->second.first > start) {
-                if (auto old = g_handles.find(r->second.second); old != g_handles.end()) {
-                    if (old->second.pool != pool && ++g_cross_pool_drops <= 5)
+                if (const uint64_t old = r->second.second; g_lists.find(old)) {
+                    const uint64_t old_pool = g_recorded[handle_slot_of(old)].pool;
+                    if (old_pool != pool && ++g_cross_pool_drops <= 5)
                         log("nvn: list %llx (pool %llx) dropped by list %llx recorded in pool %llx",
-                            (unsigned long long)old->first, (unsigned long long)old->second.pool, (unsigned long long)h,
+                            (unsigned long long)old, (unsigned long long)old_pool, (unsigned long long)h,
                             (unsigned long long)pool);
-                    note_drop(old->first, old->second, h, start, end, pool, cb_guest);
-                    g_handles.erase(old);
+                    drop_list(old, h, start, end, pool, cb_guest);
                 }
                 r = g_regions.erase(r);
             } else {
@@ -327,39 +328,39 @@ void CommandBufferEndRecording(CPU& c) {  // NVNcommandHandle
             }
         }
         g_regions[start] = {end, h};
-        g_handles[h] = {list, now, 0, start, end, pool, cb_guest, seconds_now(), 0};
+        if (handle_slot_of(h) >= g_recorded.size()) g_recorded.resize(handle_slot_of(h) + 1);
+        g_recorded[handle_slot_of(h)] = {now, start, end, pool, cb_guest, seconds_now()};
         g_handle_order.push_back({h, now});
         // The safety net (see handles_old): over the limit of live lists, the oldest not called since they were
         // queued go. The queue's entries of lists already dropped are compacted away when they outnumber the live.
         const bool old_rule = handles_old();
-        if (!old_rule && g_handle_order.size() > 2 * g_handles.size() + 4096) {
+        if (!old_rule && g_handle_order.size() > 2 * g_lists.live() + 4096) {
             std::deque<std::pair<uint64_t, uint64_t>> live;
             for (auto& e : g_handle_order)
-                if (auto it = g_handles.find(e.first); it != g_handles.end() && it->second.queued == e.second)
-                    live.push_back(e);
+                if (g_lists.find(e.first) && g_recorded[handle_slot_of(e.first)].queued == e.second) live.push_back(e);
             g_handle_order.swap(live);
         }
         const size_t keep = keep_handles();
         for (size_t turns = g_handle_order.size();
-             (old_rule ? g_handle_order.size() : g_handles.size()) > keep && turns && !g_handle_order.empty(); turns--) {
+             (old_rule ? g_handle_order.size() : g_lists.live()) > keep && turns && !g_handle_order.empty(); turns--) {
             auto [old, queued] = g_handle_order.front();
             g_handle_order.pop_front();
-            auto it = g_handles.find(old);
-            if (it == g_handles.end() || it->second.queued != queued) continue;  // dropped, or queued again later
-            if (it->second.used > queued || !it->second.used) {  // in use, or not called yet: queue it again
-                it->second.queued = ++g_handle_clock;
-                g_handle_order.push_back({old, it->second.queued});
+            auto* s = g_lists.find(old);
+            Recorded& e = g_recorded[handle_slot_of(old)];
+            if (!s || e.queued != queued) continue;  // dropped, or queued again later
+            if (s->used > queued || !s->used) {      // in use, or not called yet: queue it again
+                e.queued = g_lists.tick();
+                g_handle_order.push_back({old, e.queued});
             } else {
-                auto reg = g_regions.find(it->second.start);
+                auto reg = g_regions.find(e.start);
                 if (reg != g_regions.end() && reg->second.second == old) g_regions.erase(reg);
-                note_drop(old, it->second, 0, 0, 0, 0, 0);
-                g_handles.erase(it);
+                drop_list(old, 0, 0, 0, 0, 0);
             }
         }
         if ((g_ends & 4095) == 0)
             log("nvn: handles: %zu live, %zu queued, %llu dropped by overlap, %llu with their pool, %llu by the safety "
                 "net (%llu of them called before)",
-                g_handles.size(), g_handle_order.size(), (unsigned long long)g_overlap_drops,
+                g_lists.live(), g_handle_order.size(), (unsigned long long)g_overlap_drops,
                 (unsigned long long)g_pool_drops, (unsigned long long)g_aged, (unsigned long long)g_aged_called);
     }
     c.x[0] = h;
@@ -383,17 +384,19 @@ void SetRenderTargets(CPU& c) {
     Cmd cmd{Cmd::SetRenderTargets};
     uint32_t n = std::min<uint32_t>(uint32_t(c.x[1]), 8);
     cmd.n = n;
-    for (uint32_t k = 0; k < n && c.x[2]; k++) cmd.a[k] = as<uint64_t>(c.x[2])[k];
-    cmd.a[8] = c.x[4];  // depth/stencil
+    TargetsInfo targets;
+    for (uint32_t k = 0; k < n && c.x[2]; k++) targets.colors[k] = as<uint64_t>(c.x[2])[k];
+    targets.depth = c.x[4];  // depth/stencil
+    cmd.a[0] = targets.colors[0];  // for the traces
     // The views pick the level and layer rendered to (a bloom chain renders each mip of one texture in turn).
-    TargetViews tv;
+    TargetViews& tv = targets.views;
     for (uint32_t k = 0; k < n && c.x[3]; k++) {
         ViewInfo v = read_view(c, as<uint64_t>(c.x[3])[k]);
         tv.level[k] = uint8_t(v.base_level), tv.layer[k] = uint16_t(v.min_layer), tv.format[k] = uint16_t(v.format);
     }
     ViewInfo dv = read_view(c, c.x[5]);
     tv.level[8] = uint8_t(dv.base_level), tv.layer[8] = uint16_t(dv.min_layer), tv.format[8] = uint16_t(dv.format);
-    record(c.x[0], cmd, &tv, sizeof tv);
+    record(c.x[0], cmd, &targets, sizeof targets);
 }
 
 void ClearColor(CPU& c) {
@@ -433,7 +436,7 @@ void ClearDepthStencil(CPU& c) {
     Cmd cmd{Cmd::ClearDepthStencil};
     cmd.f[0] = c.v[0].f32[0];
     cmd.mask = (c.x[1] & 1) | ((uint32_t(c.x[3]) & 0xFF) << 8);  // depth mask, stencil mask
-    cmd.i[0] = int32_t(c.x[2]);
+    cmd.n = uint32_t(c.x[2]);                                     // stencil
     record(c.x[0], cmd);
 }
 
@@ -457,7 +460,8 @@ void SetScissor(CPU& c) {
 
 void CallCommands(CPU& c) {
     uint32_t n = uint32_t(c.x[1]);
-    g_calls += n;
+    // Only for the log: an atomic += waited for the commands just written to leave the store buffer.
+    g_calls.store(g_calls.load(std::memory_order_relaxed) + n, std::memory_order_relaxed);
     for (uint32_t k = 0; k < n; k++) {
         Cmd cmd{Cmd::CallList};
         cmd.a[0] = as<uint64_t>(c.x[2])[k];
@@ -471,7 +475,9 @@ void CallCommands(CPU& c) {
 
 }  // namespace
 
-CmdList::~CmdList() { give_cmds(std::move(cmds)); }
+CmdList::~CmdList() {
+    give(std::move(cmds)), give(std::move(blobs.bytes)), give(std::move(calls));
+}
 
 void record(uint64_t guest, Cmd cmd, const void* blob, size_t size) {
     auto* cb = recording_cb(guest);
@@ -481,21 +487,18 @@ void record(uint64_t guest, Cmd cmd, const void* blob, size_t size) {
     }
     if (blob) cmd.blob = cb->recording->blobs.add(blob, size);
     CmdList& l = *cb->recording;
-    // count_dispatches' scan (nvn_frames.cpp) kept up here, one compare per command on the recording thread: the
-    // game records its lists again every frame, so a scan on the replay thread would walk every command of the frame.
-    if (l.scanned_size == l.cmds.size()) {
-        if (cmd.op == Cmd::DispatchCompute) l.own_dispatches++;
-        if (cmd.op == Cmd::CallList) l.calls.push_back(cmd.a[0]);
-        l.scanned_size++;
-    }
+    // For resolve_calls, here on the recording thread: the game records its lists again every frame, so a scan on the
+    // replay thread would walk every command of the frame.
+    if (cmd.op == Cmd::DispatchCompute) l.own_dispatches++;
+    if (cmd.op == Cmd::CallList) l.calls.push_back({cmd.a[0]});
     l.cmds.push_back(cmd);
 }
 
 // A handle's list for the traces, without marking it used (which would keep it from being dropped).
 std::shared_ptr<CmdList> peek_list(uint64_t handle) {
     std::lock_guard lk(g_handles_lock);
-    auto it = g_handles.find(handle);
-    return it == g_handles.end() ? nullptr : it->second.list;
+    const auto* s = g_lists.find(handle);
+    return s ? s->list : nullptr;
 }
 
 bool skin_lists_on() {
@@ -546,11 +549,35 @@ void skin_list_replayed(const CmdList& list, int depth) {
 
 std::shared_ptr<CmdList> command_list(uint64_t handle) {
     std::lock_guard lk(g_handles_lock);
-    auto it = g_handles.find(handle);
-    if (it == g_handles.end()) return nullptr;
-    it->second.used = ++g_handle_clock;
-    it->second.calls++;
-    return it->second.list;
+    auto* s = g_lists.find(handle);
+    if (!s) return nullptr;
+    s->used = g_lists.tick();
+    return s->list;
+}
+
+uint32_t resolve_calls(const CmdList& list, int depth) {
+    auto& l = const_cast<CmdList&>(list);
+    if (l.resolved == g_submit) return l.dispatches;
+    if (depth >= 8) return l.own_dispatches;  // replay_list does not follow its calls either
+    constexpr size_t kBatch = 64;  // a turn of the lock: the recording threads take it too
+    for (size_t from = 0; from < l.calls.size(); from += kBatch) {
+        const std::span calls(l.calls.data() + from, std::min(kBatch, l.calls.size() - from));
+        std::lock_guard lk(g_handles_lock);
+        for (const CmdList::Call& c : calls) g_lists.prefetch(c.handle);
+        for (const uint64_t now = g_lists.tick(); CmdList::Call& c : calls) c.list = g_lists.pin(c.handle, now);
+    }
+    uint32_t n = l.own_dispatches;
+    for (const CmdList::Call& c : l.calls)
+        if (c.list && calls_or_dispatches(c.handle)) n += resolve_calls(*c.list, depth + 1);
+    l.resolved = g_submit, l.dispatches = n;
+    return n;
+}
+
+void submit_lists_reset() {
+    g_submit++;
+    std::vector<std::shared_ptr<CmdList>> dropped;  // freed at the end, without the lock
+    std::lock_guard lk(g_handles_lock);
+    dropped = g_lists.begin_submit();
 }
 
 // A memory pool finalized: the lists recorded in its memory are gone with it (on the GPU they are invalid). GPU
@@ -565,10 +592,7 @@ void command_memory_released(uint64_t gpu, uint64_t size) {
     std::lock_guard lk(g_handles_lock);
     size_t n = 0;
     for (auto r = g_regions.lower_bound(gpu); r != g_regions.end() && r->first < gpu + size;) {
-        if (auto it = g_handles.find(r->second.second); it != g_handles.end()) {
-            note_drop(it->first, it->second, ~0ull, gpu, gpu + size, 0, 0);
-            g_handles.erase(it), n++;
-        }
+        if (g_lists.find(r->second.second)) drop_list(r->second.second, ~0ull, gpu, gpu + size, 0, 0), n++;
         r = g_regions.erase(r);
     }
     static int logged = 0;
@@ -581,30 +605,30 @@ void command_memory_released(uint64_t gpu, uint64_t size) {
 std::string explain_handle(uint64_t handle) {
     std::lock_guard lk(g_handles_lock);
     char b[400];
-    if (handle >= g_next_handle.load()) return "never recorded";
+    if (handle_serial(handle) == 0 || handle_serial(handle) > g_lists.last_serial()) return "never recorded";
     auto aged = g_aged_lists.find(handle);
     if (aged == g_aged_lists.end() &&
-        (!drops_on() || g_dropped.empty() || g_dropped[handle % kDropRing].handle != handle))
+        (!drops_on() || g_dropped.empty() || g_dropped[handle_serial(handle) % kDropRing].handle != handle))
         return drops_on() ? "dropped by overlap (not in the ring any more)" : "dropped (NX_CMD_DROPS=1 tells by what)";
-    const Dropped& d = aged != g_aged_lists.end() ? aged->second : g_dropped[handle % kDropRing];
+    const Dropped& d = aged != g_aged_lists.end() ? aged->second : g_dropped[handle_serial(handle) % kDropRing];
+    const char* const called = d.used ? "called" : "never called";
     if (d.by == ~0ull)
         std::snprintf(b, sizeof b, "its memory pool (gpu %llx-%llx) was finalized at %.1f s (recorded at %.1f s in cmd "
-                      "%llx, %llu calls)", (unsigned long long)d.by_start, (unsigned long long)d.by_end, d.t_drop, d.t,
-                      (unsigned long long)d.cb, (unsigned long long)d.calls);
+                      "%llx, %s)", (unsigned long long)d.by_start, (unsigned long long)d.by_end, d.t_drop, d.t,
+                      (unsigned long long)d.cb, called);
     else if (!d.by)
         std::snprintf(b, sizeof b,
-                      "aged out by the safety net at %.1f s (recorded at %.1f s in cmd %llx, %llu calls, memory %llx-%llx "
+                      "aged out by the safety net at %.1f s (recorded at %.1f s in cmd %llx, %s, memory %llx-%llx "
                       "pool %llx)",
-                      d.t_drop, d.t, (unsigned long long)d.cb, (unsigned long long)d.calls, (unsigned long long)d.start,
+                      d.t_drop, d.t, (unsigned long long)d.cb, called, (unsigned long long)d.start,
                       (unsigned long long)d.end, (unsigned long long)d.pool);
     else
         std::snprintf(b, sizeof b,
                       "dropped at %.1f s by list %llx (cmd %llx, memory %llx-%llx pool %llx); it was recorded at %.1f s "
-                      "in cmd %llx, %llu calls, memory %llx-%llx pool %llx",
+                      "in cmd %llx, %s, memory %llx-%llx pool %llx",
                       d.t_drop, (unsigned long long)d.by, (unsigned long long)d.by_cb, (unsigned long long)d.by_start,
                       (unsigned long long)d.by_end, (unsigned long long)d.by_pool, d.t, (unsigned long long)d.cb,
-                      (unsigned long long)d.calls, (unsigned long long)d.start, (unsigned long long)d.end,
-                      (unsigned long long)d.pool);
+                      called, (unsigned long long)d.start, (unsigned long long)d.end, (unsigned long long)d.pool);
     return b;
 }
 

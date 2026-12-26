@@ -47,9 +47,9 @@ namespace {
 int api_stage(ShaderStage s) { return s == ShaderStage::Fragment ? 1 : s == ShaderStage::Compute ? 5 : 0; }
 
 // The texture and sampler a handle names in the bound pools, looked up (texture_for without its cache).
-// `has_sampler`: the sampler pool had the slot (`sampler` is left alone otherwise).
+// `has_sampler`: the sampler pool had the slot (`sampler` is left alone otherwise). `entry`: the texture pool's slot.
 void lookup_handle(uint64_t handle, uint64_t& texture, SamplerInfo& sampler, ViewInfo* view,
-                   bool* has_sampler = nullptr) {
+                   bool* has_sampler = nullptr, PoolEntry* entry = nullptr) {
     uint32_t sid = 0;
     uint32_t tid = handle_texture(handle, &sid);
     texture = 0;
@@ -107,6 +107,7 @@ void lookup_handle(uint64_t handle, uint64_t& texture, SamplerInfo& sampler, Vie
         }
         if (view && e.has_view) *view = e.view;
     }
+    if (entry) *entry = e;
 }
 
 }  // namespace
@@ -141,51 +142,83 @@ std::string explain_texture_slot(uint64_t handle) {
 
 namespace {
 
-// What a handle resolves to, once per submit. The replay's mark (nvn_incarnation.cpp) makes (texture pool, sampler
-// pool, handle) -> (texture, its object, view) constant within a submit: every lookup answers as of the mark, and what
-// the mark resolves to is freed only by drain_objects, between replays. Sampler slots have no such history; one
-// registered again during a replay keeps its first value here. The image's state is not cached (sampled_ready and
-// sampled_view run for every draw). Open addressing, no removal; emptied by bumping the generation.
+// What a handle resolves to. The replay's mark (nvn_incarnation.cpp) makes (texture pool, sampler pool, handle) ->
+// (texture, its object, view) constant within a submit: every lookup answers as of the mark, and what the mark resolves
+// to is freed only by drain_objects, between replays. From submit to submit an answer is kept while nothing it was made
+// from changed (g_changes, nvn.h): the two pools, their two slots, the texture the slot names and its copy.
+// The image's state is not cached (sampled_ready and sampled_view run for every draw). Open addressing, no removal;
+// emptied by bumping the generation.
 struct HandleSlot {
     uint64_t generation = 0;  // (*g_handle_generation) when filled
+    uint64_t serial = 0;      // the last replay (ReplayTls::serial) that looked it up or found nothing changed
     uint64_t handle = 0, texture_pool = 0, sampler_pool = 0;  // the key (handle: its 32 bits)
     uint64_t texture = 0;       // as lookup_handle gives it
     Texture* object = nullptr;  // get<Texture>(texture)
+    uint64_t mark = 0;          // looked up at this mark
+    uint64_t named = 0, copy = 0;  // PoolEntry's texture and snapshot
+    VkSampler vk_sampler[2] = {};  // sampler_for(sampler, shadow), once a binding asked
+    ViewInfo view;
     bool has_sampler = false;
     SamplerInfo sampler;
-    ViewInfo view;
-    VkSampler vk_sampler[2] = {};  // sampler_for(sampler, shadow), once a binding asked
 };
 constexpr uint32_t kHandleSlots = 2048;  // a frame names a few hundred handles
 PerThread<TlsArray<HandleSlot, kHandleSlots>> g_handle_slots;
-PerThread<uint64_t> g_handle_generation{1}, g_handle_mark;
+PerThread<uint64_t> g_handle_generation{1};
 PerThread<uint32_t> g_handle_used;
-PerThread<uint64_t> g_handle_hits, g_handle_misses, g_sets_skipped;
+PerThread<uint64_t> g_handle_hits, g_handle_kept, g_handle_misses, g_sets_skipped;
 PerThread<uint64_t> g_binds_made, g_binds_kept;  // bind_sets: binds recorded, and the repeats left out
 
 void handles_reset() { (*g_handle_generation)++, (*g_handle_used) = 0; }
 
+// Not with the experiments that change what a slot names without a note of it (nvn_objects.cpp) or compare sizes, which
+// a new screen scale changes in place.
+bool handles_kept() {
+    static const bool on = !std::getenv("NX_KEEP_TEXTURES") && !std::getenv("NX_SNAPSHOT_SHAPE");
+    return on;
+}
+
+bool handle_unchanged(const HandleSlot& s) {
+    uint32_t sid = 0;
+    const uint32_t tid = handle_texture(s.handle, &sid);
+    for (uint64_t key : {s.texture_pool, s.sampler_pool, ChangeTable::slot_key(s.texture_pool, tid),
+                         ChangeTable::slot_key(s.sampler_pool, sid), s.named, s.copy})
+        if (!g_changes.same_since(key, s.mark)) return false;
+    return true;
+}
+
 // The slot of `handle` in the bound pools, filled on first use; null without a replay mark (NX_TEXTURE_RACE_OLD: a
 // lookup then answers as of now) or with NX_DRAW_SLOW. Valid until the next call.
 HandleSlot* handle_slot(uint64_t handle) {
-    uint64_t mark = replay_tls().mark;
-    if (!mark || draw_slow(kSlowHandles)) return nullptr;
-    if (mark != (*g_handle_mark) || (*g_handle_used) > kHandleSlots / 2) handles_reset(), (*g_handle_mark) = mark;
+    ReplayTls& tl = replay_tls();
+    if (!tl.mark || draw_slow(kSlowHandles)) return nullptr;
+    if ((*g_handle_used) > kHandleSlots / 2) handles_reset();
     handle &= 0xFFFFFFFFull;  // 20 bits of texture id, 12 of sampler id
     uint64_t tp = (*g_state).texture_pool, sp = (*g_state).sampler_pool;
     uint64_t h = (handle + 1) * 0x9E3779B97F4A7C15ull ^ tp * 0xC2B2AE3D27D4EB4Full ^ sp * 0x165667B19E3779F9ull;
     for (uint32_t k = uint32_t(h >> 40);; k++) {
         HandleSlot& s = (*g_handle_slots)[k & (kHandleSlots - 1)];
-        if (s.generation == (*g_handle_generation)) {
+        const bool filled = s.generation == (*g_handle_generation);
+        if (filled) {
             if (s.handle != handle || s.texture_pool != tp || s.sampler_pool != sp) continue;
-            (*g_handle_hits)++;
-            return &s;
+            if (s.serial == tl.serial) {
+                (*g_handle_hits)++;
+                return &s;
+            }
+            if (handle_unchanged(s)) {
+                s.serial = tl.serial;
+                if (s.object) replay_knows(tl, s.texture, s.object);
+                (*g_handle_kept)++;
+                return &s;
+            }
         }
         s = HandleSlot{};
-        s.generation = (*g_handle_generation), s.handle = handle, s.texture_pool = tp, s.sampler_pool = sp;
-        lookup_handle(handle, s.texture, s.sampler, &s.view, &s.has_sampler);
+        s.generation = (*g_handle_generation), s.serial = tl.serial, s.mark = tl.mark;
+        s.handle = handle, s.texture_pool = tp, s.sampler_pool = sp;
+        PoolEntry e;
+        lookup_handle(handle, s.texture, s.sampler, &s.view, &s.has_sampler, &e);
+        s.named = e.texture, s.copy = e.snapshot;
         s.object = s.texture ? get<Texture>(s.texture) : nullptr;
-        (*g_handle_used)++, (*g_handle_misses)++;
+        (*g_handle_used) += !filled, (*g_handle_misses)++;
         return &s;
     }
 }
@@ -606,6 +639,7 @@ void build_sets(VkCommandBuffer cb, const std::vector<const ShaderInfo*>& shader
     // that read what the dispatch writes see it, as on the GPU.
     for (const ShaderInfo* s : shaders)
         for (const DescriptorBinding& b : s->refl.bindings) {
+            if (s->stage != ShaderStage::Compute) break;  // `storage` is false for the others
             const uint8_t* p;
             uint64_t size;
             if (b.set < 2 && b.nvn.source == NvnSource::StorageBuffer && storage(s, b, api_stage(s->stage), p, size) &&
@@ -615,7 +649,7 @@ void build_sets(VkCommandBuffer cb, const std::vector<const ShaderInfo*>& shader
     for (const ShaderInfo* s : shaders) {
         int st = api_stage(s->stage);
         for (const DescriptorBinding& b : s->refl.bindings) {
-            if (b.set >= 2) continue;
+            if (b.set >= 2) break;  // sorted by set (nvn_spirv_reflect.cpp)
             VkDescriptorBufferInfo info{};
             switch (b.nvn.source) {
                 case NvnSource::SupportBuffer: info = support(); break;
@@ -918,7 +952,7 @@ bool draw_inputs_shared(VkCommandBuffer cb, const ShaderInfo* vs, bool indexed, 
 }
 
 void sets_begin_submit() {
-    handles_reset();
+    if (!handles_kept()) handles_reset();
     (*g_set_generation)++, (*g_set_used) = 0, (*g_set_arena).clear();
     (*g_support_used) = (*g_constants_used) = 0;
 }
@@ -932,8 +966,9 @@ void sets_log() {
         log("nvn: upload memo: %llu hits, %llu misses", (unsigned long long)(*g_memo_hits), (unsigned long long)(*g_memo_misses));
     (*g_memo_hits) = (*g_memo_misses) = 0;
     if ((*g_handle_hits) + (*g_handle_misses) + (*g_sets_skipped))
-        log("nvn: texture handles: %llu from the submit's cache, %llu looked up; %llu empty descriptor sets skipped",
-            (unsigned long long)(*g_handle_hits), (unsigned long long)(*g_handle_misses), (unsigned long long)(*g_sets_skipped));
+        log("nvn: texture handles: %llu from the submit's cache, %llu kept from an earlier one, %llu looked up; %llu empty "
+            "descriptor sets skipped", (unsigned long long)(*g_handle_hits), (unsigned long long)(*g_handle_kept),
+            (unsigned long long)(*g_handle_misses), (unsigned long long)(*g_sets_skipped));
     if ((*g_set_hits) + (*g_set_misses))
         log("nvn: descriptor sets: %llu reused from the submit's cache, %llu made (per set: %llu/%llu %llu/%llu %llu/%llu "
             "%llu/%llu)", (unsigned long long)(*g_set_hits), (unsigned long long)(*g_set_misses),
@@ -941,7 +976,7 @@ void sets_log() {
             (unsigned long long)(*g_set_misses_by)[1], (unsigned long long)(*g_set_hits_by)[2], (unsigned long long)(*g_set_misses_by)[2],
             (unsigned long long)(*g_set_hits_by)[3], (unsigned long long)(*g_set_misses_by)[3]);
     for (int k = 0; k < 4; k++) (*g_set_hits_by)[k] = (*g_set_misses_by)[k] = 0;
-    (*g_handle_hits) = (*g_handle_misses) = (*g_sets_skipped) = (*g_set_hits) = (*g_set_misses) = 0;
+    (*g_handle_hits) = (*g_handle_kept) = (*g_handle_misses) = (*g_sets_skipped) = (*g_set_hits) = (*g_set_misses) = 0;
 }
 
 }  // namespace nx::nvn::replay

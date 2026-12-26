@@ -324,19 +324,41 @@ void upload_texture(VkCommandBuffer cb, const Texture& t, GpuImage& img, uint64_
         if (was_uploaded && layers == 1 && !full_upload() && hi != UINT64_MAX)
             y0 = std::min(rows, lo / t.stride), y1 = std::min(rows, (hi + t.stride - 1) / t.stride);
         if (y1 <= y0) return;
-        Upload u = texture_stage((y1 - y0) * img.width * 4);  // the 2048x8192 glyph atlas: 64 MB at its first upload
-        for (uint64_t y = y0; y < y1; y++) {
-            const uint8_t* s = src + y * t.stride;
-            uint32_t* d = reinterpret_cast<uint32_t*>(u.ptr + (y - y0) * img.width * 4);
-            for (uint32_t x = 0; x < img.width; x++) d[x] = 0x00FFFFFFu | (uint32_t(s[x]) << 24);
-        }
-        VkBufferImageCopy r{};
-        r.bufferOffset = u.offset;
-        r.imageSubresource = {img.aspect, 0, 0, img.layers};
-        r.imageOffset = {0, int32_t(y0), 0};
-        r.imageExtent = {img.width, uint32_t(std::min<uint64_t>(y1, img.height) - y0), 1};
+        // The glyph atlas goes up whole at every scene change with a tenth of its rows in use: cleared to what a zero
+        // expands to, and only the rows that hold glyphs are copied.
+        std::vector<RowRun> runs{{y0, y1}};
+        if (layers == 1 && y0 == 0 && y1 == rows) runs = rows_with_data(src, t.stride, img.width, rows);
+        uint64_t used = 0;
+        for (const RowRun& run : runs) used += run.end - run.first;
+        Upload u;
+        if (used) u = texture_stage(used * img.width * 4);
         transition(cb, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        p_vkCmdCopyBufferToImage(cb, u.buffer, img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+        if (used < y1 - y0) {
+            const VkClearColorValue empty{{1.0f, 1.0f, 1.0f, 0.0f}};
+            const VkImageSubresourceRange level{img.aspect, 0, 1, 0, 1};
+            p_vkCmdClearColorImage(cb, img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &empty, 1, &level);
+            VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};  // the copies land after the clear
+            mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            p_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0,
+                                   nullptr, 0, nullptr);
+        }
+        uint64_t at = 0;
+        for (const RowRun& run : runs) {
+            VkBufferImageCopy r{};
+            r.bufferOffset = u.offset + at;
+            r.imageSubresource = {img.aspect, 0, 0, img.layers};
+            r.imageOffset = {0, int32_t(run.first), 0};
+            r.imageExtent = {img.width, uint32_t(std::min<uint64_t>(run.end, img.height) - run.first), 1};
+            copies.push_back(r);
+            for (uint64_t y = run.first; y < run.end; y++, at += img.width * 4) {
+                const uint8_t* s = src + y * t.stride;
+                uint32_t* d = reinterpret_cast<uint32_t*>(u.ptr + at);
+                for (uint32_t x = 0; x < img.width; x++) d[x] = 0x00FFFFFFu | (uint32_t(s[x]) << 24);
+            }
+        }
+        if (used)
+            p_vkCmdCopyBufferToImage(cb, u.buffer, img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     uint32_t(copies.size()), copies.data());
         return;
     }
     bool decode = bc_host_decode(t.format);  // nvn_bc.cpp: no BC on this GPU

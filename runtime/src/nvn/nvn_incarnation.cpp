@@ -30,7 +30,16 @@ std::atomic<uint64_t> g_epoch{1};  // bumped under objects_lock (alone) by each 
 std::unordered_map<uint64_t, std::vector<std::pair<uint64_t, Object*>>> g_retired;
 std::atomic<uint64_t> g_resolved_old{0};  // replay lookups answered with a retired incarnation
 
+// A recorded change of `key` (g_changes): its epoch.
+uint64_t next_epoch(uint64_t key) {
+    const uint64_t e = g_epoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+    g_changes.changed(key, e);
+    return e;
+}
+
 }  // namespace
+
+ChangeTable g_changes;
 
 bool texture_race_old() {
     static const bool old = [] {
@@ -49,7 +58,7 @@ void note_replaced(uint64_t guest) {
     if (texture_race_old()) return;
     auto it = objects().find(guest);
     Object* current = it == objects().end() ? nullptr : it->second.get();
-    g_retired[guest].push_back({g_epoch.fetch_add(1, std::memory_order_acq_rel) + 1, current});
+    g_retired[guest].push_back({next_epoch(guest), current});
 }
 
 Object* find_object(uint64_t guest, uint64_t mark) {
@@ -81,7 +90,7 @@ std::atomic<uint64_t> g_pool_old{0};
 
 void note_pool_change(uint64_t pool, uint32_t id, const PoolEntry& before) {
     if (texture_race_old()) return;
-    g_pool_changes[{pool, id}].push_back({g_epoch.fetch_add(1, std::memory_order_acq_rel) + 1, before});
+    g_pool_changes[{pool, id}].push_back({next_epoch(ChangeTable::slot_key(pool, id)), before});
 }
 
 bool pool_entry_at(uint64_t pool, uint32_t id, uint64_t mark, PoolEntry& out) {
@@ -105,7 +114,7 @@ std::map<std::pair<uint64_t, uint32_t>, std::vector<std::pair<uint64_t, SamplerS
 
 void note_sampler_change(uint64_t pool, uint32_t id, const SamplerSlot& before) {
     if (texture_race_old()) return;
-    g_sampler_changes[{pool, id}].push_back({g_epoch.fetch_add(1, std::memory_order_acq_rel) + 1, before});
+    g_sampler_changes[{pool, id}].push_back({next_epoch(ChangeTable::slot_key(pool, id)), before});
 }
 
 bool sampler_entry_at(uint64_t pool, uint32_t id, uint64_t mark, SamplerSlot& out) {

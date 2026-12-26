@@ -111,7 +111,6 @@ std::atomic<uint64_t> g_submitted{0}, g_completed{0};
 std::atomic<uint64_t> g_barrier{0};  // NX_ASYNC_GPU: the last submit with write-backs, retired before the next replay
 FrameTimes g_times;
 uint32_t g_max_replays = 2;                       // pipelined: submits in flight
-uint64_t g_plan_serial = 0;  // frame_plan_split's count: a list's dispatch total is counted once per plan
 uint32_t g_plan_dispatches = 0, g_seen_dispatches = 0;  // pipelined: the submit's DispatchCompute commands, replayed
 // Pipelined, per log period: submits, split ones, write-backs after the first part's fence / after the whole submit,
 // waits for the oldest submit (two in flight), and how far into the replay the split came.
@@ -480,27 +479,6 @@ bool submit_part(VkCommandBuffer cb, VkFence fence, VkSemaphore wait, VkSemaphor
     return r == VK_SUCCESS;
 }
 
-// As replay_list walks it. A list's own commands are scanned once (a recorded list does not change).
-uint32_t count_dispatches(const CmdList& list, int depth) {
-    auto& l = const_cast<CmdList&>(list);
-    if (l.scanned_size != l.cmds.size()) {
-        l.own_dispatches = 0, l.calls.clear();
-        for (const Cmd& c : l.cmds) {
-            if (c.op == Cmd::DispatchCompute) l.own_dispatches++;
-            if (c.op == Cmd::CallList) l.calls.push_back(c.a[0]);
-        }
-        l.scanned_size = l.cmds.size();
-    }
-    // Once per plan: the game calls the same lists from many places, and walking every call path is costly.
-    if (l.counted_plan == g_plan_serial) return l.counted_total;
-    uint32_t n = l.own_dispatches;
-    if (depth < 8)
-        for (uint64_t h : l.calls)
-            if (auto called = submit_command_list(h)) n += count_dispatches(*called, depth + 1);
-    l.counted_plan = g_plan_serial, l.counted_total = n;
-    return n;
-}
-
 int env_int(const char* name) {
     const char* e = std::getenv(name);
     return e ? std::atoi(e) : 0;
@@ -628,9 +606,8 @@ size_t frame_plan_split(const std::vector<std::shared_ptr<CmdList>>& lists) {
     // NX_COMPUTE_SEPARATE's write-backs are not counted by written_bind_count(): such a submit is waited for whole.
     if (!pipelined() || off || !g_current || replay::written_separate()) return SIZE_MAX;
     size_t last = SIZE_MAX;
-    g_plan_serial++;
     for (size_t k = 0; k < lists.size(); k++)
-        if (uint32_t n = count_dispatches(*lists[k], 0)) g_plan_dispatches += n, last = k;
+        if (uint32_t n = resolve_calls(*lists[k], 0)) g_plan_dispatches += n, last = k;
     return last;
 }
 
@@ -940,8 +917,9 @@ VkDescriptorSet frame_descriptor_set(VkDescriptorSetLayout layout) {
     if (!g_current) return VK_NULL_HANDLE;
     Slot& s = *g_current;
     {
-        uint32_t c[16] = {};
-        descriptor_layout_counts(layout, c);
+        static const std::array<uint32_t, 16> none{};
+        const auto* counts = descriptor_layout_counts(layout);
+        const auto& c = counts ? *counts : none;
         s.sets_used++;
         g_peak_sets = std::max(g_peak_sets, s.sets_used);
         for (int t = 0; t < 16; t++) s.descs_used[t] += c[t], g_peak_descs[t] = std::max(g_peak_descs[t], s.descs_used[t]);

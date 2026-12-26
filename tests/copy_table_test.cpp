@@ -14,7 +14,7 @@ int main() {
     const uint8_t* const base = reinterpret_cast<const uint8_t*>(uintptr_t(0x4000000000));
     uint32_t copies = 0, found = 0, forgotten = 0;
     for (int step = 0; step < 2'000'000; step++) {
-        const uint8_t* p = base + below(20'000) * 16;
+        const uint8_t* p = base + below(20'000) * 16 + (uint64_t(below(3)) << 23);  // 8 MB apart: pages that share a list
         const uint32_t what = below(1000);
         if (what < 500) {
             const uint32_t* c = table.find(p);
@@ -29,7 +29,7 @@ int main() {
             table.put(p, bytes, ++copies);
             model[p] = {bytes, copies};
         } else if (what < 999 || below(20)) {
-            const uint64_t bytes = 1 + below(512);
+            const uint64_t bytes = 1 + below(below(10) ? 512 : below(10) ? 65536 : 20 << 20);
             table.invalidate(p, bytes);
             forgotten += uint32_t(std::erase_if(model, [&](auto& e) { return e.first < p + bytes && e.first + e.second.first > p; }));
         } else {

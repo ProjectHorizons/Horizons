@@ -2,6 +2,7 @@
 // resources, draws). Everything here runs under the GPU lock taken by gpu_submit / gpu_present.
 #pragma once
 
+#include <array>
 #include <atomic>
 #include "nvn_per_thread.h"
 
@@ -244,7 +245,7 @@ Upload upload(const void* data, uint64_t size, uint64_t align);
 // Descriptor sets for this submit (freed when it completes).
 VkDescriptorSet descriptor_set(VkDescriptorSetLayout layout);
 VkDescriptorPool make_descriptor_pool(uint32_t scale = 1);  // 4096 sets times that
-bool descriptor_layout_counts(VkDescriptorSetLayout layout, uint32_t (&by_type)[16]);  // descriptors of a layout, by VkDescriptorType (nvn_pipeline.cpp)
+const std::array<uint32_t, 16>* descriptor_layout_counts(VkDescriptorSetLayout layout);  // by VkDescriptorType (nvn_pipeline.cpp)
 
 // A lost device or a submit running past 2 s: the process ends at once.
 [[noreturn]] void gpu_hung(const char* why);
@@ -401,10 +402,8 @@ bool mask_clear(VkCommandBuffer cb, const Targets& t, uint32_t slot, uint32_t ma
                 const VkRect2D& rect);
 // nvn_replay.cpp: a command list into `cb` (`depth`: CallList nesting).
 void replay_list(VkCommandBuffer cb, Targets& st, const CmdList& list, int depth);
-CmdList* submit_command_list(uint64_t handle);
 bool parallel_plan_on();  // nvn_parallel.cpp (docs/PARALLEL_REPLAY.md)
-void parallel_plan_frame(const std::vector<std::shared_ptr<CmdList>>& lists);  // command_list(), once per handle per submit (kept alive by it)
-void submit_lists_reset();  // at each submit's start (draw_begin_submit)
+void parallel_plan_frame(const std::vector<std::shared_ptr<CmdList>>& lists);
 
 void replay_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list);  // nvn_copy.cpp: texture copies
 void replay_buffer_copy(VkCommandBuffer cb, const Cmd& c, const CmdList& list);  // nvn_copy.cpp: buffer -> texture

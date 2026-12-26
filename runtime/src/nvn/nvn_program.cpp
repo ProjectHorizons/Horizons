@@ -17,7 +17,7 @@ namespace nx::nvn {
 
 namespace {
 
-struct Program : Object {
+struct Program : Lasting {
     std::vector<const ShaderInfo*> shaders;  // a stage with no translation is left out (and logged once)
     uint32_t missing = 0;                    // stages left out: draws with it lose them (a fragment: depth only)
     std::atomic<bool> bound{false};          // pipeline_program_bound was told
@@ -73,7 +73,7 @@ const std::vector<const ShaderInfo*>* program_shaders(uint64_t program) {
 
 void program_bound(uint64_t program) {
     auto* p = get<Program>(program);
-    if (p && !p->bound.exchange(true, std::memory_order_relaxed)) pipeline_program_bound(p->shaders);
+    if (p && !p->bound.load(std::memory_order_relaxed) && !p->bound.exchange(true, std::memory_order_relaxed)) pipeline_program_bound(p->shaders);
 }
 
 uint32_t program_missing_stages(uint64_t program) {

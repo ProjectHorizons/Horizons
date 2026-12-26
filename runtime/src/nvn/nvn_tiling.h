@@ -79,4 +79,11 @@ std::vector<LinearLevel> deswizzle_texture(const uint8_t* tiled, uint64_t tiled_
 // checked that `tiled` holds t.tiled_size bytes. The gaps between levels are left as they were.
 void deswizzle_layout(const uint8_t* tiled, const TextureLayout& t, uint32_t bytes_per_block, uint8_t* dst);
 
+struct RowRun {
+    uint64_t first = 0, end = 0;  // rows [first, end)
+};
+
+// The rows of a pitch-linear surface outside of which every byte is zero, in bands of 32 rows, neighbours joined.
+std::vector<RowRun> rows_with_data(const uint8_t* src, uint64_t stride, uint64_t row_bytes, uint64_t rows);
+
 }  // namespace nx::nvn

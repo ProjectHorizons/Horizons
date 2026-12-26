@@ -31,7 +31,10 @@ constexpr uint32_t kFullCalls = 32;  // calls of one proc traced with their argu
 
 std::mutex g_lock;
 FILE* g_trace_file = nullptr;
-std::map<std::string, uint64_t> g_calls;  // proc -> calls
+struct Proc {
+    uint64_t calls = 0, result = 0;
+};
+std::map<const char*, Proc> g_procs;  // by hle_current_name(): each thunk's name stays where it is
 std::atomic<uint64_t> g_seq{0};
 
 std::string guest_str(uint64_t addr) {
@@ -46,7 +49,7 @@ void write_line(const char* line) {  // g_lock held
             std::lock_guard lk(g_lock);
             if (!g_trace_file) return;
             std::fprintf(g_trace_file, "\n# calls per proc\n");
-            for (auto& [name, n] : g_calls) std::fprintf(g_trace_file, "%10llu %s\n", (unsigned long long)n, name.c_str());
+            for (auto& [name, p] : g_procs) std::fprintf(g_trace_file, "%10llu %s\n", (unsigned long long)p.calls, name);
             std::fclose(g_trace_file);
             g_trace_file = nullptr;
         });
@@ -61,10 +64,14 @@ void write_line(const char* line) {  // g_lock held
 // A proc we do not implement yet: record it, return 0 except for the ones whose 0 means "failed" to the game.
 void trace_stub(CPU& c) {
     const char* name = hle_current_name();
-    uint64_t n, seq = g_seq++;
+    uint64_t n, result, seq = g_seq++;
     {
         std::lock_guard lk(g_lock);
-        n = ++g_calls[name];
+        Proc& p = g_procs[name];
+        n = ++p.calls;
+        // Initialize functions return NVNboolean: false would make the engine give up at the first object.
+        if (n == 1) p.result = std::strstr(name, "Initialize") ? 1 : 0;
+        result = p.result;
         if (n <= kFullCalls) {
             char line[512];
             std::snprintf(line, sizeof line, "%8llu %s(%llx, %llx, %llx, %llx, %llx, %llx) lr %s", (unsigned long long)seq,
@@ -75,8 +82,7 @@ void trace_stub(CPU& c) {
         }
     }
     if (n == 1) log("nvn: first call of %s (lr %s)", name, describe(c.x[30]).c_str());
-    // Initialize functions return NVNboolean: false would make the engine give up at the first object.
-    c.x[0] = std::strstr(name, "Initialize") ? 1 : 0;
+    c.x[0] = result;
 }
 
 // Builders, state objects and texture views only store and return fields: the driver's own code serves them.
@@ -232,7 +238,11 @@ std::vector<std::pair<uint64_t, std::unique_ptr<Object>>>& deferred_objects() { 
 std::atomic<uint64_t> g_deferred_count{0};
 uint64_t deferred_count() { return g_deferred_count.load(std::memory_order_acquire); }
 
+std::atomic<uint64_t> g_lasting_retired{0};
+uint64_t lasting_retired() { return g_lasting_retired.load(std::memory_order_acquire); }
+
 void defer_object(std::unique_ptr<Object> o) {
+    if (dynamic_cast<Lasting*>(o.get())) g_lasting_retired.fetch_add(1, std::memory_order_acq_rel);
     deferred_objects().push_back({current_epoch(), std::move(o)});
     g_deferred_count.fetch_add(1, std::memory_order_acq_rel);
 }

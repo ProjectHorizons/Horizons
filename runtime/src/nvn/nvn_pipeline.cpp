@@ -441,12 +441,22 @@ bool ufloat_raw() {
 
 }  // namespace
 
-bool descriptor_layout_counts(VkDescriptorSetLayout layout, uint32_t (&out)[16]) {
+const std::array<uint32_t, 16>* descriptor_layout_counts(VkDescriptorSetLayout layout) {
+    // Asked for every set made: each thread's last answers in front of the lock (layouts are never destroyed).
+    struct Known {
+        VkDescriptorSetLayout layout = VK_NULL_HANDLE;
+        const std::array<uint32_t, 16>* counts = nullptr;
+    };
+    static PerThread<Known[256]> known_pt;
+    uint64_t h = 0;
+    std::memcpy(&h, &layout, sizeof layout);
+    Known& k = (*known_pt)[(h ^ h >> 6 ^ h >> 14) & 255];
+    if (k.counts && k.layout == layout) return k.counts;
     std::lock_guard lk(cache_mutex());
     auto it = layout_counts().find(layout);
-    if (it == layout_counts().end()) return false;
-    std::copy(it->second.begin(), it->second.end(), out);
-    return true;
+    if (it == layout_counts().end()) return nullptr;
+    k = {layout, &it->second};
+    return k.counts;
 }
 
 // ---- layouts ----------------------------------------------------------------------------------------------------------

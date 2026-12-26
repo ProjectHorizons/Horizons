@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -40,21 +41,21 @@ struct Flat {
 
 // As replay_list walks them: a called list's commands in place of the call.
 void flatten(const CmdList& list, int depth, size_t top, std::vector<Flat>& out) {
+    resolve_calls(list, depth);
+    const CmdList::Call* call = list.calls.data();
     for (const Cmd& c : list.cmds) {
         if (c.op == Cmd::CallList) {
-            if (depth < 8)
-                if (CmdList* l = submit_command_list(c.a[0])) flatten(*l, depth + 1, top, out);
+            const CmdList* l = call++->list;
+            if (depth < 8 && l) flatten(*l, depth + 1, top, out);
             continue;
         }
         out.push_back({&c, &list, top});
     }
 }
 
-bool targets_differ(const Cmd& a, const Cmd& b) {
-    if (a.n != b.n) return true;
-    for (int k = 0; k < 9; k++)
-        if (a.a[k] != b.a[k]) return true;
-    return false;
+bool targets_differ(const Flat& a, const Flat& b) {
+    return a.cmd->n != b.cmd->n || std::memcmp(a.list->blobs[a.cmd->blob].data(), b.list->blobs[b.cmd->blob].data(),
+                                               offsetof(TargetsInfo, views)) != 0;
 }
 
 struct PlanStats {
@@ -83,7 +84,7 @@ void parallel_plan_frame(const std::vector<std::shared_ptr<CmdList>>& lists) {
     for (size_t k = 0; k < lists.size(); k++) flatten(*lists[k], 0, k, flat);
     constexpr uint64_t kBig = 64;  // draws: a segment worth a worker
     constexpr int kWorkers = 3;
-    const Cmd* targets = nullptr;
+    const Flat* targets = nullptr;
     uint64_t seg_draws = 0;
     // Simulated schedule, in draws: A walks (small segments cost their draws on A, a big one goes to the worker free
     // first); an update that overlaps what in-flight segments read waits for them all.
@@ -118,8 +119,8 @@ void parallel_plan_frame(const std::vector<std::shared_ptr<CmdList>>& lists) {
         const Cmd& c = *f.cmd;
         switch (c.op) {
             case Cmd::SetRenderTargets:
-                if (targets && targets_differ(*targets, c)) end_segment(), g_plan.breaks_targets++;
-                targets = &c;
+                if (targets && targets_differ(*targets, f)) end_segment(), g_plan.breaks_targets++;
+                targets = &f;
                 break;
             case Cmd::DispatchCompute: end_segment(), g_plan.breaks_dispatch++, wait_all(); break;
             case Cmd::CopyTextureToTexture:

@@ -5,7 +5,6 @@
 // done so already. NX_NAN_COORDS=0: off.
 #include <cstdlib>
 #include <map>
-#include <set>
 
 #include "nvn_pipeline.h"
 
@@ -22,6 +21,11 @@ enum : uint32_t {
     OpFMul = 133, OpFDiv = 136, OpVectorTimesScalar = 142, OpDot = 148, OpIsNan = 156, OpSelect = 169, OpPhi = 245,
 };
 
+bool samples(uint32_t op) {
+    return (op >= OpImageSampleImplicitLod && op <= OpImageSampleProjDrefExplicitLod) || op == OpImageGather ||
+           op == OpImageDrefGather;
+}
+
 }  // namespace
 
 bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& out) {
@@ -31,20 +35,24 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
         uint32_t op, len;
     };
     std::vector<Inst> insts;
+    bool any = false;
     for (size_t i = 5; i < in.size();) {
-        uint32_t len = in[i] >> 16;
+        uint32_t len = in[i] >> 16, op = in[i] & 0xffff;
         if (!len || i + len > in.size()) return false;
-        insts.push_back({i, in[i] & 0xffff, len});
+        any |= samples(op);
+        insts.push_back({i, op, len});
         i += len;
     }
+    if (!any) return false;
     uint32_t bound = in[3], f32 = 0, boolean = 0;
     std::map<uint32_t, uint32_t> float_vectors;  // float vector type -> components
     std::map<uint32_t, uint32_t> bool_vectors;   // components -> bool vector type
-    std::map<uint32_t, uint32_t> value_type;     // value -> its type (the ops a coordinate is made by)
-    std::set<uint32_t> constants, never_nan;     // never_nan: select(isnan(c), constant, c)
-    std::map<uint32_t, uint32_t> tests;          // isnan(c) -> c
+    // Per id, below the header's bound (maps made this over half of what a module's patches cost); 0: none.
+    const uint32_t ids = bound;
+    std::vector<uint32_t> value_type(ids), tests(ids);   // value -> its type; isnan(c) -> c
+    std::vector<uint8_t> constant(ids), never_nan(ids);  // never_nan: select(isnan(c), constant, c)
+    auto id = [ids](uint32_t v) { return v < ids; };
     size_t first_function = in.size();
-    bool any = false;
     for (const Inst& n : insts) {
         const uint32_t* w = &in[n.at];
         switch (n.op) {
@@ -57,10 +65,10 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
                 if (n.len == 4 && boolean && w[2] == boolean) bool_vectors[w[3]] = w[1];
                 break;
             case OpConstant: case OpConstantComposite: case OpConstantNull:
-                if (n.len >= 3) constants.insert(w[2]);
+                if (n.len >= 3 && id(w[2])) constant[w[2]] = 1;
                 break;
             case OpIsNan:
-                if (n.len == 4) tests[w[2]] = w[3];
+                if (n.len == 4 && id(w[2])) tests[w[2]] = w[3];
                 break;
             case OpFunction:
                 if (first_function == in.size()) first_function = n.at;
@@ -68,17 +76,14 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
             case OpExtInst: case OpLoad: case OpVectorShuffle: case OpCompositeConstruct: case OpCompositeExtract:
             case OpConvertSToF: case OpConvertUToF: case OpBitcast: case OpFNegate: case OpFAdd: case OpFSub:
             case OpFMul: case OpFDiv: case OpVectorTimesScalar: case OpDot: case OpSelect: case OpPhi:
-                if (n.len >= 3) value_type[w[2]] = w[1];
-                if (n.op == OpSelect && n.len == 6 && constants.count(w[4]))
-                    if (auto t = tests.find(w[3]); t != tests.end() && t->second == w[5]) never_nan.insert(w[2]);
+                if (n.len < 3 || !id(w[2])) break;
+                value_type[w[2]] = w[1];
+                if (n.op == OpSelect && n.len == 6 && id(w[4]) && constant[w[4]] && id(w[3]) && tests[w[3]] == w[5])
+                    never_nan[w[2]] = 1;
                 break;
-            default:
-                if ((n.op >= OpImageSampleImplicitLod && n.op <= OpImageSampleProjDrefExplicitLod) || n.op == OpImageGather ||
-                    n.op == OpImageDrefGather)
-                    any = true;
         }
     }
-    if (!any || !f32 || first_function == in.size()) return false;
+    if (!f32 || first_function == in.size()) return false;
 
     // The types and constants the selects need, added before the first function.
     std::vector<uint32_t> globals;
@@ -99,18 +104,16 @@ bool patch_nan_coords(const std::vector<uint32_t>& in, std::vector<uint32_t>& ou
     };
 
     std::vector<uint32_t> body;  // the functions, with the selects in
+    body.reserve(in.size() - first_function);
     int patched = 0;
     for (size_t k = 0; k < insts.size(); k++) {
         const Inst& n = insts[k];
         if (n.at < first_function) continue;
         const uint32_t* w = &in[n.at];
-        bool sample = (n.op >= OpImageSampleImplicitLod && n.op <= OpImageSampleProjDrefExplicitLod) ||
-                      n.op == OpImageGather || n.op == OpImageDrefGather;
-        if (sample && n.len >= 5 && !never_nan.count(w[4])) {
-            auto t = value_type.find(w[4]);
-            uint32_t b = t == value_type.end() ? 0 : bool_of(t->second);
+        if (samples(n.op) && n.len >= 5 && id(w[4]) && !never_nan[w[4]]) {
+            const uint32_t type = value_type[w[4]], b = type ? bool_of(type) : 0;
             if (b) {
-                uint32_t type = t->second, isnan = bound++, fixed = bound++;
+                uint32_t isnan = bound++, fixed = bound++;
                 body.insert(body.end(), {(4u << 16) | OpIsNan, b, isnan, w[4]});
                 body.insert(body.end(), {(6u << 16) | OpSelect, type, fixed, isnan, null_of(type), w[4]});
                 size_t at = body.size();
