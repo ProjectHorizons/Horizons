@@ -392,10 +392,47 @@ struct NetSingleton {
     uint8_t _unk_8[8];
     NetSessionManager* manager;
     uint8_t _unk_18[0x68];
-    uint32_t online;  // & ~1 is 2 while connected (main+f6eca4)
+    uint32_t online;
+    bool connected() const { return (online & ~1u) == 2; }  // main+f6eca4
 };
 static_assert(offsetof(NetSingleton, manager) == 0x10);
 static_assert(offsetof(NetSingleton, online) == 0x80);
+
+// The wipe or fade between scenes (its states: main+2d2c298's)
+struct FaderSeq {
+    static constexpr int32_t kClosed = 3;  // the picture is covered: the closing animation has ended (main+2d2c720)
+    uint8_t _unk_0[0x1b0];
+    int32_t state;  // 1 idle, 2 closing, 3 closed, 4 opening
+    uint8_t _unk_1b4[0x320 - 0x1b4];
+    int32_t open_kind, close_kind;  // which wipe or fade
+    uint8_t _unk_328[0x350 - 0x328];
+    int32_t hold;
+};
+static_assert(offsetof(FaderSeq, state) == 0x1b0 && offsetof(FaderSeq, open_kind) == 0x320);
+static_assert(offsetof(FaderSeq, close_kind) == 0x324 && offsetof(FaderSeq, hold) == 0x350);
+
+// [main+5594df8], the scene manager's fader
+struct UiSceneFader {
+    uint8_t _unk_0[8];
+    FaderSeq* seq;
+    int32_t keep;  // not 0: held closed, by an event or as a scene starts (main+2812664)
+};
+static_assert(offsetof(UiSceneFader, seq) == 8 && offsetof(UiSceneFader, keep) == 0x10);
+
+// [main+59ed670]
+struct SceneMgr {
+    static constexpr int32_t kRunning = 1;
+    uint8_t _unk_0[0x330];
+    const uint8_t* current;  // the scene in play
+    uint8_t _unk_338[0x344 - 0x338];
+    uint8_t request;  // a scene change is asked for
+    uint8_t _unk_345[0x690 - 0x345];
+    int32_t state;  // 0 loading, 1 running, 2 leaving, 3 destroying
+    uint8_t _unk_694[0x6d8 - 0x694];
+    uint64_t* fader;  // an object: its vtable's +0x10 tells the fader's state, 0 open, 1 closing, 2 closed, 3 opening
+};
+static_assert(offsetof(SceneMgr, current) == 0x330 && offsetof(SceneMgr, request) == 0x344);
+static_assert(offsetof(SceneMgr, state) == 0x690 && offsetof(SceneMgr, fader) == 0x6d8);
 
 // How far the world bends away from the camera: main+1564334 bends each point before it projects it.
 struct WorldCurve {

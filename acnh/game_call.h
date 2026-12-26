@@ -1,4 +1,4 @@
-// Calling into the game from a frame callback (mods.h add_frame_callback): online.cpp, switch_player.cpp
+// Calling into the game from a frame callback (mods.h add_frame_callback), and the globals several of them read
 #pragma once
 
 #include <cstdint>
@@ -31,5 +31,10 @@ inline std::string stage_name(uint64_t main) {
     const char* name = as<sead::SafeString>(main + 0x54cdaf8)->string_top;
     return name ? name : "";
 }
+
+// The game's singletons, null until it makes them
+inline const acnh::NetSingleton* net_singleton(uint64_t main) { return *as<acnh::NetSingleton*>(main + 0x527d558); }
+inline const acnh::UiSceneFader* scene_fader(uint64_t main) { return *as<acnh::UiSceneFader*>(main + 0x5594df8); }
+inline const acnh::SceneMgr* scene_mgr(uint64_t main) { return *as<acnh::SceneMgr*>(main + 0x59ed670); }
 
 }  // namespace nx

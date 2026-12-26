@@ -10,6 +10,7 @@
 //
 // Entry points:
 //   std::string glyph_override(const std::string& romfs_path);  // hle_fs.cpp: host path to serve instead, or ""
+//   void icons_prepare();                                       // loader.cpp: the boot archive, ahead of the game
 //   IconFont icon_font_wanted();                                // font_swap.cpp: the variant to show now
 #include <cstdio>
 #include <filesystem>
@@ -112,7 +113,7 @@ const std::string* keep(const std::string& id, std::string ttf) {
 
 // A variant not drawn yet, on a thread of its own: the game's thread never waits for one. With g_lock held.
 void draw_later(Want w) {
-    if (g_building) return;
+    if (g_building || g_fonts.count(w.id())) return;
     g_building = true;
     std::thread([w = std::move(w), layout = g_layout] {
         std::string ttf = draw(layout, w);
@@ -143,13 +144,16 @@ IconFont icon_font_at_boot() {
     return g_boot;
 }
 
-std::string glyph_override(const std::string& romfs_path) {
-    if (romfs_path != "Font/ScalableFont.sarc.zs") return {};
-    std::lock_guard lk(g_lock);
+namespace {
+
+constexpr const char* kArchive = "Font/ScalableFont.sarc.zs";
+
+// The host path of the archive with the base icons, made once; empty when it cannot be (logged). With g_lock held.
+std::string boot_archive() {
     static std::string served;  // the game may open the archive more than once
     if (!served.empty()) return served;
     std::string error;
-    g_layout = icon_layout(read_game_file(romfs_path), &error);
+    g_layout = icon_layout(read_game_file(kArchive), &error);
     if (!g_layout) {
         log("glyphs: no icons (%s); the original ones are shown", error.c_str());
         return {};
@@ -162,7 +166,7 @@ std::string glyph_override(const std::string& romfs_path) {
     const std::string* ttf = keep("base", std::move(base));
     const std::string data = icon_archive(*g_layout, *ttf);
     // Written next to the other game data, so that hle_fs.cpp serves it as a file; again only when it changed.
-    fs::path p = fs::u8path(plat::data_root()) / "fonts" / "live" / "romfs" / fs::u8path(romfs_path);
+    fs::path p = fs::u8path(plat::data_root()) / "fonts" / "live" / "romfs" / fs::u8path(kArchive);
     auto s = p.u8string();  // not string(): Windows converts that to the ANSI code page and throws
     std::string host(s.begin(), s.end());
     std::error_code ec;
@@ -187,9 +191,27 @@ std::string glyph_override(const std::string& romfs_path) {
     }
     if (data.empty()) return {};
     g_boot = g_shown = {ttf, g_ids["base"]};
-    draw_later(wanted());  // ready for the font manager's first update, which puts it in place
     log("glyphs: the game's icons at boot <- %s", host.c_str());
     return served = host;
+}
+
+}  // namespace
+
+// Drawing the icons takes 0.4 s, which the game would wait out with the file system locked (OpenFile).
+void icons_prepare() {
+    std::thread([] {
+        plat::set_thread_name("glyphs");
+        std::lock_guard lk(g_lock);
+        boot_archive();
+    }).detach();
+}
+
+std::string glyph_override(const std::string& romfs_path) {
+    if (romfs_path != kArchive) return {};
+    std::lock_guard lk(g_lock);
+    std::string host = boot_archive();
+    if (!host.empty()) draw_later(wanted());  // ready for the font manager's first update, which puts it in place
+    return host;
 }
 
 }  // namespace nx

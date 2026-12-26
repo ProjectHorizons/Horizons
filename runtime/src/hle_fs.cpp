@@ -558,8 +558,16 @@ FILE* temp_file() {
 #endif
 }
 
+// The game's own files, which nothing writes or renames while it runs: opened and closed without g_fs, as a load does
+// hundreds from several threads. A save's never are. With g_fs held.
+bool of_romfs(const std::string& guest) {
+    static const fs::path romfs = romfs_root();
+    const auto it = g_mounts.find(guest.substr(0, guest.find(':')));
+    return it != g_mounts.end() && it->second == romfs;
+}
+
 void OpenFile(CPU& c) {  // (FileHandle* out, path, int mode: 1 read, 2 write, 4 append)
-    std::lock_guard lk(g_fs);
+    std::unique_lock lk(g_fs);
     std::string guest = cstr(c.x[1]);
     fs::path p = resolve(guest);
     int mode = int(c.x[2]);
@@ -597,18 +605,26 @@ void OpenFile(CPU& c) {  // (FileHandle* out, path, int mode: 1 read, 2 write, 4
         c.x[0] = kOk;
         return;
     }
+#ifdef _WIN32  // where fopen opens no folder, and asking first takes as long as opening
+    const bool there = !p.empty();
+#else
     std::error_code ec;
-    if (p.empty() || !fs::is_regular_file(p, ec)) {
+    const bool there = !p.empty() && fs::is_regular_file(p, ec);
+#endif
+    if (!(mode & 2) && of_romfs(guest)) lk.unlock();
+    FILE* f = there ? plat::fopen_utf8(utf8(p), (mode & 2) ? "r+b" : "rb") : nullptr;
+    const int error = errno;
+    if (!lk.owns_lock()) lk.lock();
+    if (!there || (!f && error == ENOENT)) {
         note_open("OpenFile", guest, p.empty() ? "unknown mount" : "not found");
         if (trace_fs() || (mode & 2)) log("fs: OpenFile(%s, %d) not found", guest.c_str(), mode);
         if (!p.empty()) note_lost_file(p);
         c.x[0] = kPathNotFound;
         return;
     }
-    FILE* f = plat::fopen_utf8(utf8(p), (mode & 2) ? "r+b" : "rb");
     if (!f) {
         note_open("OpenFile", guest, "the host could not open it");
-        if (trace_fs()) log("fs: OpenFile(%s) failed to open on the host (errno %d)", guest.c_str(), errno);
+        if (trace_fs()) log("fs: OpenFile(%s) failed to open on the host (errno %d)", guest.c_str(), error);
         c.x[0] = kPathNotFound;
         return;
     }
@@ -627,11 +643,13 @@ std::shared_ptr<File> open_file(uint64_t h) {
 }
 
 void CloseFile(CPU& c) {
+    std::shared_ptr<File> file;  // of_romfs: closed with the lock given back
     std::lock_guard lk(g_fs);
     auto it = g_files.find(c.x[0]);
     if (it == g_files.end()) return;
     if (it->second->written)
         log("fs: save: wrote %llu bytes to %s", (unsigned long long)it->second->written, it->second->path.c_str());
+    if (of_romfs(it->second->path)) file = std::move(it->second);
     g_files.erase(it);
 }
 

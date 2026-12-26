@@ -38,6 +38,7 @@ extern const nx::ModuleInfo nx_module_subsdk0;
 namespace nx {
 
 void discord_presence_start();  // discord_presence.cpp
+void bcat_start();              // hle_bcat.cpp
 namespace rustendo {
 void load_account();
 void presence_start();
@@ -181,6 +182,7 @@ static void nn_main(CPU& c) {
     log("entering nnMain");
     // The account before Discord: a game Discord started for a join gets it as soon as it connects (discord_presence.cpp)
     rustendo::load_account();  // Rustendo OAuth session (rustendo::account_file())
+    bcat_start();              // hle_bcat.cpp
     discord_presence_start();  // [discord] in config.ini; enabled = 0 turns it off
     rustendo::presence_start();  // POST /api/presence every 60 s while online; nothing when signed out or Local Only
     cpu_profile_register("main");  // NX_CPU_PROFILE (cpu_profile.cpp)

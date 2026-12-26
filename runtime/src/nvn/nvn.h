@@ -473,6 +473,7 @@ using DeferredValues = std::unordered_map<uint64_t, std::vector<uint64_t>>;
 DeferredValues deferred_snapshot(const std::vector<std::shared_ptr<CmdList>>& lists);
 void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_ptr<const DeferredValues> deferred = {});
 const DeferredValues* current_deferred();  // the submit being replayed
+void gpu_open_ahead();  // opens the GPU on a thread of its own; the first submit or present waits for it, or does it
 // nvn_worker.cpp: the replay thread. worker_run queues a job (runs it at once when the thread is off) and returns its
 // serial (0: done); worker_wait waits for a serial; worker_finish for everything queued so far.
 uint64_t worker_run(std::function<void()> job);
@@ -480,7 +481,11 @@ void worker_wait(uint64_t serial);
 uint64_t worker_last();
 void worker_finish();
 // guest NVNtexture* of a window texture; crop: the part shown (x, y, w, h; w 0: all), scaled to the window.
-void gpu_present(uint64_t texture, const int32_t* crop = nullptr, int interval = 0);
+// unpaced: one of frames_unpaced's, of which the window gets one per 1/30 s.
+void gpu_present(uint64_t texture, const int32_t* crop = nullptr, int interval = 0, bool unpaced = false);
+// Nothing but a loading screen (or nothing yet) is on the window: frames run unpaced (nvn_queue.cpp)
+bool frames_unpaced();
+bool picture_shown();  // nvn_vk.cpp: a frame with something on it was presented
 bool present_vsync_paced();  // nvn_vk.cpp: frames paced by the display's vsync (pace_present then only caps them)
 // The time a game frame paced by vsync may go on at: `now`, unless vsync lets frames come too fast (nvn_frame_cap.h).
 uint64_t vsync_frame_cap(uint64_t now, uint64_t asked);

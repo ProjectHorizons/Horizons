@@ -83,6 +83,7 @@ void run_on_main(std::function<void()> fn) {
 }
 
 SDL_Window* g_window = nullptr;
+std::atomic<bool> g_window_made{false};  // g_window may be read by any thread
 std::atomic<bool> g_held_back{false};  // made hidden, for picture_shown to show
 int g_held_x = 0, g_held_y = 0;        // where: a window made hidden was shown elsewhere than it was asked to be
 std::atomic<bool> g_minimized{false};
@@ -122,6 +123,7 @@ void* sdl_native_window() {
 }
 
 void* create_window() {
+    if (g_window_made) return g_window;
     run_on_main([] {
         if (g_window) return;
         int w = 1280, h = 720;
@@ -164,6 +166,7 @@ void* create_window() {
         SDL_GetWindowSizeInPixels(g_window, &pw, &ph);
         g_pixel_w = uint32_t(pw), g_pixel_h = uint32_t(ph);
         update_refresh_hz();
+        g_window_made = true;
     });
     return g_window;  // the Vulkan surface is made from it (on the main thread, vulkan_create_surface)
 }
@@ -782,6 +785,10 @@ int vulkan_create_surface(void* instance, void* native_window, uint64_t* surface
 
 
 void sdl_main_loop() {
+    // Now: the game asks for it while the gamepads below keep this thread. Not for the shader cache builder, which loads
+    // Vulkan at once on its own thread: SDL's window loads it too, and of two at the same time one fails. Nor while the
+    // save is fixed (save_unlink.cpp), which closing the window would cut short.
+    if (!std::getenv("NX_BUILD_PIPELINES") && !std::getenv("NX_UNLINK_SAVE")) create_window();
     // Gamepads once the game runs: their subsystem takes ~0.3 s to start on Windows (device enumeration), which the
     // boot then no longer waits for. On this thread, the one that samples them (sample_input).
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) nx::fatal("SDL_InitSubSystem(gamepad): %s", SDL_GetError());

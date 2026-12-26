@@ -90,6 +90,10 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
   so naming the island and the player does not go through the system's swkbd applet.
 - **Clock:** the game's day and season come from `nn::time` (the user system clock). The runtime answers it from the
   host clock (`runtime/src/svc_time.cpp`), so the island follows the computer's date and time.
+- **Loads:** much of a load is counted in frames, not in work, so while a scene loads behind the closed wipe the frames run
+  without waiting for the next 1/30 s (`acnh/fast_load.cpp`; never in an online session; `NX_FAST_LOADS=0` turns it
+  off). Frame numbers (`NX_INPUT` scripts, dumps) are therefore not a measure of time across a load.
+  `NX_TRACE_LOAD=1` logs each stage, scene and wipe change with its time, frames and longest frame.
 - **Online:** online mode can enable nifm/sockets/DNS redirects and account tokens for Dodo / Search
   ([docs/RUSTENDO.md](RUSTENDO.md)). Local mode keeps NEX/Pia/friends offline and uses LDN peer play
   ([docs/LOCAL_PLAY.md](LOCAL_PLAY.md)). Nintendo servers are never contacted.

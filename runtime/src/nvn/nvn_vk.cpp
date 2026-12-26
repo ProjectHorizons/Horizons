@@ -82,7 +82,12 @@ bool g_intel_windows_legacy = false;
 std::atomic<bool> g_fifo{false};    // the swapchain presents in FIFO (VSync): present_vsync_paced
 uint64_t g_shown_frames = 0;  // game frames given to the window (under the GPU lock, as gpu_present)
 std::atomic<bool> g_frame_shown{true};  // the last game frame was one of them (vsync_frame_cap)
-std::atomic<bool> g_picture{false};  // a frame with something on it was presented (present_image)
+std::atomic<bool> g_picture{false};  // a frame with something on it was presented (picture_check)
+// Whether this frame is the one: it has something on it, or a minute has passed (not every format can be read back).
+bool picture_check(bool lit) {
+    static const uint64_t first_ns = plat::monotonic_ns();
+    return g_picture = lit || plat::monotonic_ns() - first_ns > 60'000'000'000ull;
+}
 bool g_display_timing = false;      // VK_GOOGLE_display_timing enabled
 bool g_integrated = false;  // the chosen GPU is an integrated one (unified memory, the GPU is the long side)
 bool g_nvidia = false;  // the device's vendor is NVIDIA (the settings screen offers DLSS)
@@ -1027,6 +1032,21 @@ std::shared_ptr<const DeferredValues> g_deferred;  // the submit being replayed 
 }
 const DeferredValues* current_deferred() { return g_deferred.get(); }
 
+void gpu_open_ahead() {
+#ifdef _WIN32  // measured there (0.9 s of the first frame); zero copy (nvn_zero_copy.cpp) asks for the device elsewhere
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::thread([] {
+            plat::set_thread_name("nvn open");
+            std::lock_guard lk(g_gpu);
+            if (!init()) return;
+            if (!plat::headless() && make_swapchain()) ui::ui_prepare(g_sc_format, g_sc_extent);
+            pipeline_cache();
+        }).detach();
+    });
+#endif
+}
+
 void gpu_submit(const std::vector<std::shared_ptr<CmdList>>& lists, std::shared_ptr<const DeferredValues> deferred) {
     g_deferred = std::move(deferred);
     std::lock_guard lk(g_gpu);
@@ -1146,7 +1166,8 @@ void present_headless(uint64_t texture) {
             submit(false);
         }
     }
-    if (!due && !every) return;
+    const bool probe = !g_picture && presents % 8 == 0;  // as present_image's
+    if (!due && !every && !probe) return;
     static uint64_t timed_ns = 0, timed = 0;
     const uint64_t t0 = plat::monotonic_ns();
     if (src && src->layout != VK_IMAGE_LAYOUT_UNDEFINED && begin()) {
@@ -1160,12 +1181,13 @@ void present_headless(uint64_t texture) {
             ui::ui_record(g_cb, shown->image, shown->format, VkExtent2D{shown->width, shown->height});
         }
         transition(g_cb, *shown, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        bool dump = due && frame_dump_record(g_cb, *shown);
+        bool dump = (due || probe) && frame_dump_record(g_cb, *shown);
         if (async_gpu())
             frame_submit(VK_NULL_HANDLE, VK_NULL_HANDLE, {}, dump);  // a dumped frame is waited for
         else
             end_and_wait(VK_NULL_HANDLE, VK_NULL_HANDLE);
-        if (dump) frame_dump_write(*shown, presents);
+        if (probe) picture_check(dump && frame_readback_lit(*shown));
+        if (dump && due) frame_dump_write(*shown, presents);
         if (every && !due && ++timed % 120 == 0) {
             log("nvn/vk: present test: pass + wait %.2f ms/frame over the last %llu", double(timed_ns) / 1e6 / 120, 120ull);
             timed_ns = 0;
@@ -1441,7 +1463,6 @@ void present_image(const int32_t* crop, Record&& record) {
     const bool due = real && frame_dump_due(presents);
     // The game's boot shows black frames for a while: every other one is read back until one has something on it. A
     // window held back for that (plat::picture_shown) appears then, and the startup hint follows (ui.cpp).
-    static uint64_t first_ns = 0;
     const bool probe = real && !g_picture && src && presents % 2 == 0;
     bool dump = src && (due || probe);
     if (dump) transition(g_cb, *src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);  // the present pass left it sampled
@@ -1477,10 +1498,7 @@ void present_image(const int32_t* crop, Record&& record) {
     if (due) debug_dump_textures(presents);
     bool shown_now = false;
     if (real && !g_picture) {
-        if (!first_ns) first_ns = plat::monotonic_ns();
-        // Not every format can be read back; after a minute the window shows whatever it holds.
-        g_picture = (dump && probe && frame_readback_lit(*src)) || plat::monotonic_ns() - first_ns > 60'000'000'000ull;
-        shown_now = g_picture;
+        shown_now = picture_check(dump && probe && frame_readback_lit(*src));
     }
     VkPresentTimeGOOGLE when{uint32_t(display_timing_next(real)), 0};
     // On the display's vblank its interval asks for (hle_vi.cpp). Not with AMD frame generation: its swapchain paces
@@ -1619,7 +1637,9 @@ void slow_presents_check(uint64_t start, int interval, uint64_t shortest, int re
             repeats, slow.present_ms(), 1000.0 / hz, g_sc_images.size());
 }
 
-void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
+bool picture_shown() { return g_picture; }
+
+void gpu_present(uint64_t texture, const int32_t* crop, int interval, bool unpaced) {
     plat::perf_hint_thread();  // the thread that presents takes part in the frame (perf_hint.cpp)
     std::unique_lock lk(g_gpu);
     framegen_update();  // the settings screen's choice, the same for all of this frame's presents (nvn_framegen.cpp)
@@ -1644,6 +1664,12 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     if (!async_gpu() || pipelined()) free_retired_images(async_gpu() ? frame_completed() : UINT64_MAX);
     if (plat::headless()) return present_headless(texture);
     if (plat::window_minimized()) return;
+    if (unpaced) {
+        static uint64_t shown_ns = 0;
+        const uint64_t now = plat::monotonic_ns();
+        if (now - shown_ns < 2 * tick_period_ns()) return;
+        shown_ns = now;
+    }
     if (plat::window_generation() != g_window_gen) {  // Android: a new window after home or the lock screen
         presenter_idle();
         if (async_gpu()) frame_wait_all();
@@ -1703,7 +1729,7 @@ void gpu_present(uint64_t texture, const int32_t* crop, int interval) {
     present_image(crop, [&](VkCommandBuffer, bool&) { return src; });
     // A display faster than the game: the frame again each refresh between two. Not with AMD frame generation, whose
     // own frame fills that refresh: a repeat would be a game frame to it, each waiting out its pacing.
-    if (present_vsync_paced() && interval > 0 && !ffx_fg_on()) {
+    if (present_vsync_paced() && interval > 0 && !ffx_fg_on() && !unpaced) {
         const int repeats = std::max(1, int(std::lround(double(interval) * plat::display_refresh_hz() / 60.0))) - 1;
         const uint64_t start = plat::monotonic_ns();
         uint64_t shortest = UINT64_MAX, t = start;
