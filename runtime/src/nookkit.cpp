@@ -980,6 +980,24 @@ int64_t resource_size(const std::string& name, const std::string& file) {
     return size;
 }
 
+std::string model_problem(const std::string& file) {
+    std::string d;
+    if (!unzstd(file, d)) return "not a whole .zs file";
+    std::vector<SarcFile> members;
+    size_t data_off = 0;
+    if (!sarc_files(d, members, data_off)) return "not a whole SARC archive";
+    for (const SarcFile& m : members) {
+        const size_t length = m.end - m.start;
+        if (d.compare(m.start, std::min<size_t>(length, 8), "FRES    ") != 0) continue;
+        // Its relocation table's offset, then its size
+        const size_t table = length < 0x20 ? length : u32(d, m.start + 0x18);
+        if (table > length || length - table < 0x10 || u32(d, m.start + 0x1C) > length ||
+            d.compare(m.start + table, 4, "_RLT") != 0)
+            return m.name + " in it is not a whole BFRES";
+    }
+    return {};
+}
+
 int roundtrip_failures(const std::string& sarc_zs) {
     std::string raw;
     std::vector<SarcFile> files;

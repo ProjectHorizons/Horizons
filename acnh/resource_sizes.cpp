@@ -31,11 +31,12 @@ uint64_t hash_of(const uint32_t* code) {
     return hash;
 }
 
+std::mutex g_sizes_lock;
+std::unordered_map<std::string, int64_t> g_sizes;  // 0: no mod has it
+
 int64_t mod_file_size(const std::string& name) {
-    static std::mutex lock;
-    static std::unordered_map<std::string, int64_t> sizes;  // 0: no mod has it
-    std::lock_guard lk(lock);
-    auto [it, added] = sizes.try_emplace(name, 0);
+    std::lock_guard lk(g_sizes_lock);
+    auto [it, added] = g_sizes.try_emplace(name, 0);
     if (added) {
         std::string file = read_mod_file(name + ".zs");
         if (file.empty()) file = read_mod_file(name);
@@ -66,6 +67,17 @@ void lookup(CPU& c, uint64_t address, Fn original, int) {
 }
 
 }  // namespace
+
+// For model_reload.cpp: the mods' files changed, and whether the game has loaded a resource since
+void forget_resource_sizes() {
+    std::lock_guard lk(g_sizes_lock);
+    g_sizes.clear();
+}
+
+bool resource_loaded_since(const std::string& name) {
+    std::lock_guard lk(g_sizes_lock);
+    return g_sizes.count(name) != 0;
+}
 
 void resource_sizes_install(const LoadedModule& main) {  // game.cpp
     if (romfs_mod_roots().empty()) return;

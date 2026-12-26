@@ -176,7 +176,13 @@ end)
 game.onUnload(putBack) -- luau-mods' graphics does both
 ```
 
-The game has to start again for another `romfs/`, a layout that was made (`ui.onLayout`, the first `ui.onMap` or `phone.app`), a list the
+Models are loaded again too (`romfs/Model/*.Nin_NX_NVN.zs`, with the game's names, of a mod without a `main.luau` as well): furniture,
+the island's villagers and the clothes of villagers and players change where they are, once the player stands, walks or sits, and
+offline. Others show the next time the game loads them: the player's body after a door, a special character once it left and is
+back, a villager in Photopia once removed and placed again. While one of the changed files is cut short none of them show, and
+the screen names it.
+
+The game has to start again for the other files of `romfs/`, a layout that was made (`ui.onLayout`, the first `ui.onMap` or `phone.app`), a list the
 page did not have when it was built, and another mod. `mem.alloc` and `types.Class.new()` are not given back.
 
 ## Types

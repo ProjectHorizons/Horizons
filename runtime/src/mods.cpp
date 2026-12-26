@@ -22,6 +22,8 @@
 #include <nx/runtime.h>
 
 #include "config.h"
+#include "model_files.h"
+#include "nookkit.h"
 #include "platform.h"
 #include "save_storage.h"
 #include "ui/ui.h"
@@ -242,6 +244,7 @@ std::string files_of(const std::string& mod) {
 void watch_files() {
     std::map<std::string, std::string> loaded, last;
     for (const std::string& name : g_names) loaded[name] = last[name] = files_of(name);
+    model_files_watch();
     for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         if (!config_get_bool("mods.reload", false)) continue;
@@ -255,6 +258,7 @@ void watch_files() {
             }
             last[name] = std::move(files);
         }
+        model_files_watch();
     }
 }
 
@@ -284,7 +288,10 @@ void mods_load(const char* version, uint64_t base, const mk_lib* libs, size_t li
         const bool good = !name.empty() && name.find("..") == name.npos;
         if (good && std::filesystem::exists(std::filesystem::u8path(g_dir + "/" + name + "/main.luau"), ec)) g_names.push_back(name);
     }
-    if (g_names.empty()) return;
+    if (g_names.empty()) {
+        if (!romfs_mod_roots().empty()) std::thread(watch_files).detach();
+        return;
+    }
 
     mk_host host{};
     host.version = version;

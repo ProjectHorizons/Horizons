@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <set>
+#include <shared_mutex>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -30,6 +31,7 @@
 
 #include "guest_path.h"
 #include "mods.h"
+#include "model_files.h"
 #include "nookkit.h"
 #include "platform.h"
 #include "types/fs.h"
@@ -220,34 +222,56 @@ const std::vector<fs::path>& mod_roots() {
     return roots;
 }
 
+// '/' separators; ASCII case folded on Windows, whose file system matches names that way.
+std::string layered_key(std::string s) {
+    std::replace(s.begin(), s.end(), '\\', '/');
+#ifdef _WIN32
+    for (char& ch : s)
+        if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+#endif
+    return s;
+}
+
+std::shared_mutex g_layered_lock;
+std::vector<std::unordered_set<std::string>> g_layered;  // each mod's files, as layered_key has them
+
+}  // namespace
+
+void rescan_mod_files() {  // model_files.h
+    std::vector<std::unordered_set<std::string>> v;
+    for (const fs::path& root : mod_roots()) {
+        std::unordered_set<std::string>& set = v.emplace_back();
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(root, fs::directory_options::follow_directory_symlink, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            std::error_code gone;
+            if (it->is_regular_file(gone)) set.insert(layered_key(utf8(it->path().lexically_relative(root))));
+        }
+        // A folder went away meanwhile and the rest was not looked at: what was there before stays
+        std::shared_lock lk(g_layered_lock);
+        if (ec && v.size() <= g_layered.size()) set.insert(g_layered[v.size() - 1].begin(), g_layered[v.size() - 1].end());
+    }
+    std::lock_guard lk(g_layered_lock);
+    g_layered = std::move(v);
+}
+
+namespace {
+
 // The enabled mods' file of a RomFS path; empty when none has it. Not a ResourceSizeTable where the sizes are answered
 // for (acnh/resource_sizes.cpp): one mod's knows nothing of the others' files.
 fs::path layered_file(const std::string& relative_to_romfs) {
     if (nookkit::resource_sizes_hooked && relative_to_romfs == "System/Resource/ResourceSizeTable.srsizetable") return {};
-    // '/' separators; ASCII case folded on Windows, whose file system matches names that way.
-    auto key = [](std::string s) {
-        std::replace(s.begin(), s.end(), '\\', '/');
-#ifdef _WIN32
-        for (char& ch : s)
-            if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
-#endif
-        return s;
-    };
-    
-    static const std::vector<std::unordered_set<std::string>> files = [&] {
-        std::vector<std::unordered_set<std::string>> v;
-        for (const fs::path& root : mod_roots()) {
-            std::unordered_set<std::string>& set = v.emplace_back();
-            std::error_code ec;
-            for (fs::recursive_directory_iterator it(root, fs::directory_options::follow_directory_symlink, ec), end;
-                 !ec && it != end; it.increment(ec))
-                if (it->is_regular_file(ec)) set.insert(key(utf8(it->path().lexically_relative(root))));
-        }
-        return v;
-    }();
-    const std::string k = key(relative_to_romfs);
-    for (size_t i = 0; i < files.size(); i++)
-        if (files[i].count(k)) return mod_roots()[i] / fs::u8path(relative_to_romfs);
+    static std::once_flag scanned;
+    std::call_once(scanned, rescan_mod_files);
+
+    const std::string k = layered_key(relative_to_romfs);
+    std::shared_lock lk(g_layered_lock);
+    for (size_t i = 0; i < g_layered.size(); i++) {
+        if (!g_layered[i].count(k)) continue;
+        fs::path p = mod_roots()[i] / fs::u8path(relative_to_romfs);
+        std::error_code ec;
+        if (fs::is_regular_file(p, ec)) return p;  // else deleted since: the game would ask for it forever
+    }
     return {};
 }
 

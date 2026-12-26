@@ -348,6 +348,11 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(discord_url_test tests/discord_url_test.cpp)
     target_include_directories(discord_url_test PRIVATE launcher)
     add_test(NAME discord_url COMMAND discord_url_test)
+    add_executable(model_reload_test tests/model_reload_test.cpp runtime/src/model_files.cpp runtime/src/nookkit.cpp
+        runtime/src/online_flows.cpp runtime/src/byml.cpp)
+    target_include_directories(model_reload_test PRIVATE acnh runtime/src runtime/include "${NX_GEN_INC}")
+    target_link_libraries(model_reload_test PRIVATE libzstd_static)
+    add_test(NAME model_reload COMMAND model_reload_test)
     # Needs the game's RomFS: run by hand, nookkit_test <data root>/extract/romfs.
     add_executable(nookkit_test tests/nookkit_test.cpp runtime/src/nookkit.cpp runtime/src/online_flows.cpp
         runtime/src/byml.cpp)
@@ -1054,7 +1059,7 @@ target_sources(acnh PRIVATE runtime/src/saves.cpp)
 if(NOT TARGET modkit)
     add_subdirectory(modkit)
 endif()
-target_sources(acnh PRIVATE runtime/src/mods.cpp)
+target_sources(acnh PRIVATE runtime/src/mods.cpp runtime/src/model_files.cpp)
 target_link_libraries(acnh PRIVATE modkit)
 modkit_embed(acnh modkit_libs.h "struct=${CMAKE_SOURCE_DIR}/modkit/lib/struct.luau"
     "acnh=${CMAKE_SOURCE_DIR}/modkit/acnh/acnh.luau"

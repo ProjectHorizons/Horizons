@@ -118,6 +118,10 @@ std::string raise_rstb(const std::string& table, const std::map<std::string, int
 // this much or less), by the table's name for it ("Model/X.Nin_NX_NVN") and its file, as it is in the RomFS.
 int64_t resource_size(const std::string& name, const std::string& file);
 
+// Why a Model file (.Nin_NX_NVN.zs) cannot be one the game loads, empty when it can: the game crashes on an archive cut
+// short. Every file of 3.0.3 passes. What is inside the BFRES is not looked at.
+std::string model_problem(const std::string& file);
+
 // The game looks sizes up through it (acnh/resource_sizes.cpp): the table is left as it is
 extern bool resource_sizes_hooked;
 

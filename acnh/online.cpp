@@ -58,17 +58,17 @@ T* global(uint64_t offset) {
 // hold_player: on the island, the player is held while the flow runs, or a villager talk started meanwhile never shows
 // its dialogue. The GrowUp stage, where the game's selector launches with the same params, has no one to hold.
 void launch_system_flow(CPU& c, const char* file_entry, bool hold_player) {
-    static uint64_t block = kernel_alloc(sizeof(acnh::SystemFlowLauncherParams));  // reused: the spawn copies it
-    auto* p = as<acnh::SystemFlowLauncherParams>(block);
+    static uint64_t block = kernel_alloc(sizeof(acnh::ActorSpawn));  // reused: the spawn copies it
+    auto* p = as<acnh::ActorSpawn>(block);
     *p = {};
     p->profile = kFlowLauncher;
-    p->_unk_14 = 1.0f;
+    p->scale = 1.0f;
     p->mode = 1;
     p->flags = hold_player ? 1 : 0;
-    p->flow.vtable = as<void>(main_base() + kFixedSafeString128);
-    p->flow.string_top = p->flow.buffer;
-    p->flow.capacity = sizeof p->flow.buffer;
-    std::strncpy(p->flow.buffer, file_entry, sizeof p->flow.buffer - 1);
+    p->name.vtable = as<void>(main_base() + kFixedSafeString128);
+    p->name.string_top = p->name.buffer;
+    p->name.capacity = sizeof p->name.buffer;
+    std::strncpy(p->name.buffer, file_entry, sizeof p->name.buffer - 1);
     p->_unk_c8 = 7;
     const uint64_t manager = *as<uint64_t>(main_base() + kActorMgr);
     const uint32_t actor = uint32_t(guest_call(c, main_base() + kSpawnActor, {manager, block, 0, 1}));
