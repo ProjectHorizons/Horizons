@@ -45,6 +45,11 @@ void call_past_detour(CPU& c, uint64_t address, Fn fn) {
     fn(c);
 }
 
+void call_past_gate(CPU& c, uint64_t address) {
+    if (g_detours.load(std::memory_order_acquire)->contains(address)) t_past_detour = address;
+    call(c, address);
+}
+
 }  // namespace nx
 
 // Called by the generated code at the start of a function with its hooked flag on: true when the detour ran instead.

@@ -233,6 +233,10 @@ static void edge_push_fires_after_ten_frames() {
     check(fired == 1 && at == 11, t, "pushing past the right end turns right on the 11th frame");
     for (int f = 1; f <= 12 && !(fired = e.update(2.5f, -4, 0)); f++) {}
     check(fired == -1, t, "and past the left end, left");
+    EdgePush fast;  // four updates a 1/30 s
+    fired = at = 0;
+    for (int f = 1; f <= 48 && !fired; f++) fired = fast.update(-2.5f, 4, 1, 0.25f), at = f;
+    check(fired == 1 && at == 41, t, "and after as long at 120 fps");
     EdgePush quiet;
     bool any = false;
     for (int f = 0; f < 30; f++) any |= quiet.update(-2.5f, 0, 0) != 0;  // clamped but the mouse rests

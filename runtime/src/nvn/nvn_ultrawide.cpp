@@ -337,9 +337,10 @@ void uw_resize(Texture& t) {
     double sx = double(c.s) * std::max(1.0, double(c.k)), sy = double(c.s) * std::max(1.0, 1.0 / double(c.k));
     // The scene's targets are capped by the scale itself (wanted()). Only targets taller than the scene (handheld
     // mode's 1080-row window textures over a 720-row scene) are capped here: the present crops them by their own scale.
-    const double scene = config_is_handheld() ? 720.0 : 1080.0;
+    // The mode is asked last: it reads the environment and the settings, too slow for each target.
     if (const uint32_t rows = g_display_rows.load(std::memory_order_relaxed);
-        row_cap() && rows >= 240 && t.base_h > scene && t.base_h * sy > rows) {
+        row_cap() && rows >= 240 && t.base_h > 720 && t.base_h * sy > rows &&
+        (t.base_h > 1080 || config_is_handheld())) {
         const double f = double(rows) / (double(t.base_h) * sy);
         sx *= f, sy *= f;
     }

@@ -6,11 +6,13 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include <nx/fps.h>
+
 #include "types/game.h"
 
 namespace nx::wheel {
 
-constexpr uint64_t kWait = 6;  // frames a notch waits for a list to take it, as a click does
+constexpr uint64_t kWait = 6;  // 30 Hz frames a notch waits for a list to take it, as a click does
 constexpr float kNotch = 0.999f;  // some wheels send a notch in parts, whose sum rounds to just under 1
 
 // Notches into rows, one at a time: a list takes one request per update
@@ -21,7 +23,7 @@ struct Wheel {
     // Notches still waiting keep their time: a spin no list takes must not pile up for the next one.
     void add(float notches, uint64_t frame) {
         if (lines * notches < 0) lines = 0;
-        if (!step(frame)) until = frame + kWait;
+        if (!step(frame)) until = frame + fps::frames(kWait);
         lines += notches;
     }
 
@@ -34,7 +36,7 @@ struct Wheel {
 
     void taken(uint64_t frame) {
         lines -= std::copysign(1.0f, lines);
-        until = frame + kWait;
+        until = frame + fps::frames(kWait);
     }
 };
 

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include <nx/fps.h>
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
@@ -95,18 +96,18 @@ void edit_frame(CPU& c) {
     last_mode = e->mode, last_state = e->state, last_held = held, last_on = g_mode.on;
 }
 
-// After the editor's input fill (main+13f6c90, called only from main+13c496c; x25 the editor), before its states
+// After the editor's input fill (main+13f6c90, called only from main+13c496c; x0 the editor's input), before its states
 // run: a move of the mouse is the stick pushed, as in the Switch 2's fill, so a held item is grabbed as soon as the
 // mouse moves instead of after the hold time (main+13d1c14 grabs on action 4 or the hold).
 // On a wall, pushing the mouse on past its end turns to the next wall, as the stick does: main+13d1c14 turns on
 // action 0x10 (right) or 0x11 (left) while the clamp holds the cursor and the stick rests.
-void edit_input(CPU& c) {
-    auto* e = as<InteriorEdit>(c.x[25]);
-    if (!e || e->mode < 3 || e->mode > 5 || !g_mode.on) return;
+void edit_input(InteriorEdit* e) {
+    if (e->mode < 3 || e->mode > 5 || !g_mode.on) return;
 
-    uint32_t actions = stick_from_mouse(float(g_mode.dx), float(g_mode.dy)) ? 1u << 4 : 0;
+    const float per_30hz = float(fps::k()), dx = float(g_mode.dx) * per_30hz, dy = float(g_mode.dy) * per_30hz;
+    uint32_t actions = stick_from_mouse(dx, dy) ? 1u << 4 : 0;
     if (e->mode == 4) {
-        const int turn = g_edge.update(e->clamp_correction[0], float(g_mode.dx), float(g_mode.dy));
+        const int turn = g_edge.update(e->clamp_correction[0], dx, dy, fps::step(1));
         if (turn) actions |= turn > 0 ? 1u << 0x10 : 1u << 0x11;
     }
     e->action_bits[0] |= actions;
@@ -183,8 +184,9 @@ void editor_update(CPU& c, uint64_t address, Fn original, int) {
 }
 
 void input_fill(CPU& c, uint64_t address, Fn original, int) {
+    auto* e = as<InteriorEdit>(c.x[0] - offsetof(InteriorEdit, input));
     call_past_detour(c, address, original);
-    edit_input(c);
+    edit_input(e);
 }
 
 // The boxes the clamp joins to the cursor's point (main+13ce640..13ce764): the held item's, or each selected one's

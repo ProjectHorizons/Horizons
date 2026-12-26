@@ -1,7 +1,7 @@
 // ACNHRecomp's recomp/regcache.py, ported. The Python works on the emitted text with regular expressions; each one is
 // matched here by hand with the same semantics (word boundaries, the look-behind of CALL, the order of alternatives),
-// so the rewritten text is the same. The environment switches of the Python (NX_REGCACHE, NX_REGCACHE_REGS,
-// NX_REGCACHE_FLAGS, NX_REGCACHE_V) are honoured the same way.
+// so the rewritten text is the same. The Python's environment switches are gone: calls count on the registers being
+// locals (liveness.h).
 //   REG         \bc\.x\[(\d+)\]
 //   WRITE       \bx(\d+)\s*(?:[-+|&^]?=(?!=)|\+\+|--)
 //   GOTO        \bgoto L_([0-9A-F]+);
@@ -41,37 +41,6 @@ size_t digits_end(sv s, size_t i) {
     return i;
 }
 bool at(sv s, size_t i, sv t) { return s.substr(i, t.size()) == t; }
-
-struct Settings {
-    bool enabled = true, flags = true, vectors = true;
-    std::set<int> cached;
-    Settings() {
-        auto env = [](const char* n, const char* d) {
-            const char* v = std::getenv(n);
-            return std::string(v ? v : d);
-        };
-        enabled = env("NX_REGCACHE", "1") != "0";
-        std::string regs = env("NX_REGCACHE_REGS", "all");
-        if (regs == "all") {
-            for (int k = 0; k < 32; k++) cached.insert(k);
-        } else {
-            size_t p = 0;
-            while (p <= regs.size()) {
-                size_t q = regs.find(',', p);
-                std::string x = regs.substr(p, q == std::string::npos ? std::string::npos : q - p);
-                if (!x.empty()) cached.insert(std::stoi(x));
-                if (q == std::string::npos) break;
-                p = q + 1;
-            }
-        }
-        flags = env("NX_REGCACHE_FLAGS", "1") != "0";
-        vectors = env("NX_REGCACHE_V", "1") != "0";
-    }
-};
-const Settings& settings() {
-    static const Settings s;
-    return s;
-}
 
 // REG / VREG: "c.x[" or "c.v[" (tag) + digits + "]" at a word boundary; fn(start, end, number)
 template <class Fn>
@@ -389,13 +358,12 @@ bool terminal(sv stmt) {
 
 constexpr int FL = 32, VB = 33;
 
-// _kept: the registers (a clobbers mask) still equal to their locals after a call, nothing: none. Never the flags.
-// DIRECT (\w+_([0-9A-F]{8,})): a recompiled function's symbol.
-std::optional<uint64_t> kept_after(sv call, const Clobbers* clobbers) {
-    sv name = call.substr(0, call.find_first_of("(<"));
-    if (name == "nx::call") return KEPT;
+sv callee(sv call) { return call.substr(0, call.find_first_of("(<")); }
+
+// DIRECT (\w+_([0-9A-F]{8,})): the address in a recompiled function's symbol, nothing when it is not one.
+std::optional<uint64_t> direct_address(sv name) {
     size_t us = name.rfind('_');
-    if (!clobbers || us == sv::npos || us == 0 || name.size() - us - 1 < 8) return std::nullopt;
+    if (us == sv::npos || us == 0 || name.size() - us - 1 < 8) return std::nullopt;
     for (size_t k = 0; k < us; k++)
         if (!w(name[k])) return std::nullopt;
     uint64_t addr = 0;
@@ -403,26 +371,51 @@ std::optional<uint64_t> kept_after(sv call, const Clobbers* clobbers) {
         if (!(dig(ch) || (ch >= 'A' && ch <= 'F'))) return std::nullopt;
         addr = addr << 4 | uint64_t(dig(ch) ? ch - '0' : ch - 'A' + 10);
     }
-    auto it = clobbers->find(addr);
+    return addr;
+}
+
+// _kept: the registers (a clobbers mask) still equal to their locals after a call, nothing: none. Never the flags.
+// hook_keeps: what a hook leaves (it may run guest code, which uses the context's OWN registers as its own).
+std::optional<uint64_t> kept_after(sv call, const Clobbers* clobbers, uint64_t hook_keeps) {
+    if (callee(call) == "nx::call") return KEPT;
+    if (callee(call) == "nx_hook" || callee(call) == "nx_hook_entry") return hook_keeps;
+    const auto addr = clobbers ? direct_address(callee(call)) : std::nullopt;
+    if (!addr) return std::nullopt;
+    auto it = clobbers->find(*addr);
     return KEPT & ~(it == clobbers->end() ? 0 : it->second);
 }
 
 }  // namespace
 
-std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t header_index, const Clobbers* clobbers) {
-    const Settings& st = settings();
-    if (!st.enabled) return lines;
+std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t header_index, const Clobbers* clobbers,
+                                        const Liveness* live, uint64_t start) {
     std::set<int> used_set, v_set;
     bool flags = false;
     for (const auto& ln : lines) {
-        each_ctx_reg(ln, 'x', [&](size_t, size_t, int n) {
-            if (st.cached.count(n)) used_set.insert(n);
-        });
-        if (st.vectors) each_ctx_reg(ln, 'v', [&](size_t, size_t, int n) { v_set.insert(n); });
-        if (st.flags && !flags) {
+        each_ctx_reg(ln, 'x', [&](size_t, size_t, int n) { used_set.insert(n); });
+        each_ctx_reg(ln, 'v', [&](size_t, size_t, int n) { v_set.insert(n); });
+        if (!flags) {
             each_flag(ln, [&](size_t, size_t, sv) { flags = true; });
             if (!flags) each_flag_helper(ln, [&](size_t, size_t, size_t) { flags = true; });
         }
+    }
+    const Live* own = nullptr;
+    if (live)
+        if (auto it = live->find(start); it != live->end()) own = &it->second;
+    const auto callee_live = [&](sv call) -> const Live* {
+        const auto addr = own ? direct_address(callee(call)) : std::nullopt;
+        const auto it = addr ? live->find(*addr) : Liveness::const_iterator{};
+        return addr && it != live->end() ? &it->second : nullptr;
+    };
+    if (own) {  // the callee-saved registers its callees, its caller or it take from one another: locals here too
+        uint64_t shared = own->in | own->changed;
+        for (const auto& ln : lines)
+            for (auto [s0, e0] : calls(sv(ln).substr(0, ln.find(" // "))))
+                if (const Live* l = callee_live(sv(ln).substr(s0, e0 - s0))) shared |= l->in | l->changed;
+        for (int r = 19; r <= 28; r++)
+            if (shared & OWN & 1ull << r) used_set.insert(r);
+        for (int r = 8; r <= 15; r++)
+            if (shared & OWN & 1ull << (32 + r)) v_set.insert(r);
     }
     std::vector<int> used(used_set.begin(), used_set.end()), vused(v_set.begin(), v_set.end());
     if (used.empty() && !flags && vused.empty()) return lines;
@@ -444,7 +437,7 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
         size_t p = 0;
         each_ctx_reg(ln, 'x', [&](size_t a, size_t e, int n) {
             o.append(ln, p, a - p);
-            o += st.cached.count(n) ? cat("x", dec(n)) : ln.substr(a, e - a);
+            o += cat("x", dec(n));
             p = e;
         });
         o.append(ln, p, std::string::npos);
@@ -544,15 +537,29 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
             }
         }
     }
-    auto spill_of = [&](const Mask& mask) {
+    // what a call reads or passes on, as a liveness mask
+    auto read_by = [&](sv call, sv stmt) {
+        if (!own) return ~0ull;
+        if (callee(call) == "nx::call")  // x8 says where a result goes, unless blr took its target from it
+            return ~TRACKED | (contains(stmt, "{ uint64_t t = x8;") ? 0 : 1ull << 8) | own->call;
+        const Live* l = callee_live(call);
+        return l ? ~TRACKED | l->in : ~0ull;
+    };
+    // The context's OWN registers are anybody's: whatever this function last wrote there may be gone, so each one
+    // wanted is written again.
+    const uint64_t rewritten = own ? OWN : 0;
+    auto spill_of = [&](const Mask& mask, uint64_t wanted) {
         std::string sp;
         for (int r : used)
-            if (mask.test(size_t(r))) sp += cat("c.x[", dec(r), "] = x", dec(r), "; ");
+            if ((mask.test(size_t(r)) || rewritten >> r & 1) && wanted >> r & 1) sp += cat("c.x[", dec(r), "] = x", dec(r), "; ");
         for (int r : vused)
-            if (mask.test(size_t(VB + r))) sp += cat("c.v[", dec(r), "] = vr", dec(r), "; ");
-        if (flags && mask.test(FL)) sp += "c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; ";
+            if ((mask.test(size_t(VB + r)) || rewritten >> (32 + r) & 1) && wanted >> (32 + r) & 1) sp += cat("c.v[", dec(r), "] = vr", dec(r), "; ");
+        if (flags && mask.test(FL) && wanted & NZCV) sp += "c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; ";
         return sp;
     };
+
+    // Does the entry's value count? An OWN register's the function only saves and restores is its caller's, not here.
+    auto given = [&](int bit) { return !own || !(OWN >> bit & 1) || own->in >> bit & 1; };
 
     std::vector<std::string> res;
     res.reserve(n + 3);
@@ -562,13 +569,13 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
             res.push_back(ln);
             if (!used.empty()) {
                 std::vector<std::string> d;
-                for (int r : used) d.push_back(cat("x", dec(r), " = c.x[", dec(r), "]"));
+                for (int r : used) d.push_back(cat("x", dec(r), given(r) ? cat(" = c.x[", dec(r), "]") : " = 0"));
                 res.push_back("    uint64_t " + join(d, ", ") + ";");
             }
             if (flags) res.push_back(cat("    nx::Flags fl_", flags_init, ";"));
             if (!vused.empty()) {
                 std::vector<std::string> d;
-                for (int r : vused) d.push_back(cat("vr", dec(r), " = c.v[", dec(r), "]"));
+                for (int r : vused) d.push_back(cat("vr", dec(r), given(32 + r) ? cat(" = c.v[", dec(r), "]") : "{}"));
                 res.push_back("    nx::V128 " + join(d, ", ") + ";");
             }
             continue;
@@ -592,16 +599,19 @@ std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t h
             out.append(code, pos, e.pos - pos);
             pos = e.val;
             if (e.kind == 2) {  // nothing is read after it
-                out += cat("{ ", spill_of(d), call, " }");
+                // OWN registers its caller finds changed: the callee may have used the context for others
+                const Live* l = callee_live(call);
+                out += cat("{ ", spill_of(d, read_by(call, code)), call,
+                           own ? " " + spill_of({}, own->changed & ~(l ? l->changed : 0)) : " ", "}");
                 tail = true;
                 continue;
             }
-            out += cat("{ ", spill_of(d), call, fill(kept_after(call, clobbers)), " }");
+            out += cat("{ ", spill_of(d, read_by(call, code)), call, fill(kept_after(call, clobbers, rewritten)), " }");
             if (!info[k].cond) d.reset();
         }
         out.append(code, pos, std::string::npos);
         if (!tail && contains(out, "return;")) {  // re.sub(r"\breturn;", "{ <spill>return; }", code)
-            std::string rep = cat("{ ", spill_of(d), "return; }"), o2;
+            std::string rep = cat("{ ", spill_of(d, own ? ~TRACKED | own->out | own->changed : ~0ull), "return; }"), o2;
             size_t i = 0;
             while (i < out.size()) {
                 if (at(out, i, "return;") && bnd_before(out, i)) {

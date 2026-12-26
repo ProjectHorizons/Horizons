@@ -27,7 +27,7 @@ local CURSOR_SIDEWAYS = 0x401
 local HEAP, OWN = 8 * 1024 * 1024, 1024 * 1024 -- what of it is for what we write
 local ZEROS = 0x10000 -- as many units at a time
 local HEAP_OF = "cOthers" -- which has room: what the game takes for its pages is full
-local TRIES = 60 -- frames it waits for the player
+local PATIENCE = 2 -- seconds it waits for the player
 local GONE = 10 -- frames until what is closed is not drawn any more
 
 local INK, WHITE, COLOR, OFF = { 118, 105, 85 }, { 255, 255, 255 }, { 17, 190, 178 }, { 170, 165, 150 }
@@ -2178,7 +2178,7 @@ function Screen.open(of, over, player)
     end
     of.over = if of.options.passive then nil else over or top()
     of.player = player or (of.over and of.over.sequence and of.over.sequence.player) or 0
-    of.isOpen, of.build, of.stack, of.title, of.wanted = true, nil, {}, of.options.title, { opens = true, tries = TRIES }
+    of.isOpen, of.build, of.stack, of.title, of.wanted = true, nil, {}, of.options.title, { opens = true, untilTime = os.clock() + PATIENCE }
     local menus = types.MenuSequences.instance()
     local phone = menus and menus.device
     of.fromPhone = of.options.comesOut ~= false and phone ~= nil and over ~= nil and over.sequence ~= nil
@@ -2295,8 +2295,8 @@ local function change(of)
         local holds = not of.over and not of.options.passive and of.options.hold ~= false
         of.holds = holds and hold(of.player)
         if holds and not of.holds then
-            if wanted.tries > 1 then
-                of.wanted = { opens = true, tries = wanted.tries - 1 }
+            if os.clock() < wanted.untilTime then
+                of.wanted = wanted
                 return
             end
             of.isOpen = false
@@ -2334,21 +2334,26 @@ local function change(of)
     end
 end
 
--- How far a list moves to the page turned to in a frame, in lines, of how far it is: as the game's lists turn theirs
+-- A share of what is left taken each 1/30 s, for the time that passed
+local function shareIn(share, passed)
+    return 1 - (1 - share) ^ (passed * 30)
+end
+
+-- How far a list moves to the page turned to in the time that passed, in lines, of how far it is: as the game's lists turn theirs
 -- with the right stick (0x2fbccec), by what the menus have for it (0x3763480 moves them)
-local function pageStep(far, turned)
+local function pageStep(far, turned, passed)
     local menus = types.MenuSequences.instance()
     local settings = menus and menus._address
     local kind = if settings then mem.read("u32", settings + 0x410) else nil
     if kind == 1 then -- a share of it, within a least and a most, and more on the frame it is turned
-        local step = far * mem.read("f32", settings + 0x418)
-        step = if step < mem.read("f32", settings + 0x41c) then mem.read("f32", settings + 0x41c)
-            else math.min(step, mem.read("f32", settings + 0x420))
+        local step, frames = far * shareIn(mem.read("f32", settings + 0x418), passed), passed * 30
+        step = if step < mem.read("f32", settings + 0x41c) * frames then mem.read("f32", settings + 0x41c) * frames
+            else math.min(step, mem.read("f32", settings + 0x420) * frames)
         return step + if turned then mem.read("f32", settings + 0x424) else 0
     elseif kind == 0 then -- in as many frames
-        return far / math.max(mem.read("u32", settings + 0x414), 1)
+        return far * shareIn(1 / math.max(mem.read("u32", settings + 0x414), 1), passed)
     end
-    return far * SCROLL
+    return far * shareIn(SCROLL, passed)
 end
 
 -- Moves to what has the cursor
@@ -2358,7 +2363,7 @@ local function scroll(node, passed)
     if node.pageTo then -- to the page turnPages turned to, with no cursor until it is near
         local y, pitch = plain(content.props.y, 0), node.ring.pitch
         local far = math.abs(node.pageTo - y) / pitch
-        local step = math.min(pageStep(far, node.pageTurned), far)
+        local step = math.min(pageStep(far, node.pageTurned, passed), far)
         node.pageTurned = nil
         y = if far < 0.0001 then node.pageTo else y + math.sign(node.pageTo - y) * step * pitch
         content.props.y = y
@@ -2400,7 +2405,7 @@ local function scroll(node, passed)
     end
     wanted = math.clamp(wanted, node.start, node.start + mostOf(node))
     if wanted ~= y then
-        y = if math.abs(wanted - y) < 1 then wanted else y + (wanted - y) * SCROLL
+        y = if math.abs(wanted - y) < 1 then wanted else y + (wanted - y) * shareIn(SCROLL, passed)
         content.props.y = y
         apply(content, "y", y)
         of.relinks = of.relinks or y == wanted
@@ -2425,16 +2430,19 @@ local function updateList(node)
     end
 end
 
--- Whether a button that is held counts now: at first, and again as the game's do
-local function pulse(of, name, isHeld)
-    local frames = if isHeld then of.pulses[name] else 0
-    of.pulses[name] = if isHeld then frames and frames + 1 else 0
-    if not isHeld or not frames then -- it was before
-        return false
+-- Whether a button that is held counts now: at first, and again after the input root's 1/30 s
+local function pulse(of, name, isHeld, passed)
+    local was = of.pulses[name] -- false: not held, nil: since before
+    if not isHeld or not was then
+        of.pulses[name] = if not isHeld then false elseif was == false then 0 else nil
+        return isHeld and was == false
     end
-    local input = of.page.view.inputRoot
-    local past = frames - input.repeatDelay
-    return frames == 0 or past >= 0 and past % math.max(input.repeatInterval, 1) == 0
+    local now, input = was + passed * 30, of.page.view.inputRoot
+    of.pulses[name] = now
+    local function times(frames)
+        return math.floor((frames - input.repeatDelay) / math.max(input.repeatInterval, 1))
+    end
+    return now >= input.repeatDelay and times(now) > math.max(times(was), -1)
 end
 
 -- The right stick turns a list's page, as the game's lists do (ScrollBtnListCtrl, given the right stick's keys, 26
@@ -2470,7 +2478,7 @@ local function turnPage(of, node)
     end
 end
 
-local function press(of)
+local function press(of, passed)
     local x, y = of:stick("left")
     local isSide = math.abs(x) > STICK and math.abs(x) > math.abs(y)
     local node = of.focused
@@ -2480,12 +2488,12 @@ local function press(of)
     for _, way in { "left", "right" } do
         local isHeld = of:held(way) or isSide and (x < 0) == (way == "left")
         local f = node and node.isEnabled and node.turns and node.turns[way]
-        if pulse(of, way, isHeld) and f then
+        if pulse(of, way, isHeld, passed) and f then
             run(f)
         end
     end
     for key, what in of.keys do
-        if what.repeats and pulse(of, `key {key}`, of:held(key)) then
+        if what.repeats and pulse(of, `key {key}`, of:held(key), passed) then
             of:sound(what.sound)
             run(what[2])
         end
@@ -2547,7 +2555,7 @@ local function update(of, passed)
         run(of.options.onUpdate, passed)
     end
     if top() == of and of.isReady and not of.decided and not of.waits then
-        press(of)
+        press(of, passed)
     end
     for _, node in of.nodes do
         if node.isRemoved then

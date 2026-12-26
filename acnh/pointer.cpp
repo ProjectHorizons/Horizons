@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include <nx/fps.h>
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
@@ -295,7 +296,7 @@ void focus_input(CPU& c) {
         uint32_t x, y;
         uint64_t at;
         if (!touch_take_tap(x, y, at)) return;
-        g_click = {true, int32_t(x), int32_t(y), at, at + 6, false};
+        g_click = {true, int32_t(x), int32_t(y), at, at + fps::frames(6), false};
     }
     // A frame later, once guiTouchManager has had its turn with the same click; a few frames to find a taker.
     if (f <= g_click.frame) return;
@@ -317,9 +318,9 @@ void focus_input(CPU& c) {
     if (!t && !g_click.woke && !entry->node && !has_enabled(mgr) &&
         target_at(mgr, float(g_click.x), float(g_click.y), true)) {
         g_click.woke = true;
-        g_click.until = f + 45;
+        g_click.until = f + fps::frames(45);
         if (tracing()) log("acnh: click at %d x %d on a list without a cursor: A to wake it", g_click.x, g_click.y);
-        hid_hold_buttons(1 /* A */, 3);
+        hid_hold_buttons(1 /* A */, fps::frames(3));
         return;
     }
 
@@ -333,7 +334,7 @@ void focus_input(CPU& c) {
         log("acnh: click at %d x %d: item %llx (target %llx, manager %llx), focus and A", g_click.x, g_click.y,
             (unsigned long long)t->focus_delegates[0].object, (unsigned long long)t, (unsigned long long)mgr);
     set_focus(c, mgr, entry, t);
-    hid_hold_buttons(1 /* A */, 3);
+    hid_hold_buttons(1 /* A */, fps::frames(3));
 }
 
 // ---- the design editor -------------------------------------------------------------------------------------------
@@ -508,7 +509,7 @@ void button_input(CPU& c) {
         uint32_t x, y;
         uint64_t at;
         if (!touch_take_tap(x, y, at)) return;
-        g_click = {true, int32_t(x), int32_t(y), at, at + 6, false};
+        g_click = {true, int32_t(x), int32_t(y), at, at + fps::frames(6), false};
     }
     if (f < g_click.frame + 2) return;
     if (f > g_click.until || g_gui_click_frame >= g_click.frame) {
@@ -517,7 +518,7 @@ void button_input(CPU& c) {
     }
     g_click.pending = false;
     if (tracing()) log("acnh: click at %d x %d while a message waits: A", g_click.x, g_click.y);
-    hid_hold_buttons(1 /* A */, 3);
+    hid_hold_buttons(1 /* A */, fps::frames(3));
 }
 
 }  // namespace

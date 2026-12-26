@@ -14,7 +14,7 @@
 namespace rc {
 
 constexpr unsigned R_AARCH64_ABS64 = 257, R_AARCH64_GLOB_DAT = 1025, R_AARCH64_JUMP_SLOT = 1026,
-                   R_AARCH64_RELATIVE = 1027;
+                   R_AARCH64_RELATIVE = 1027, R_AARCH64_TLSDESC = 1031;
 
 struct Symbol {
     std::string name;
@@ -120,6 +120,7 @@ struct Analysis {
     // not known (jumptables.h). Only those in the function being emitted count; none becomes an entry.
     std::map<uint64_t, std::vector<uint64_t>> jump_windows;
     std::map<uint64_t, std::string> names;         // addr -> symbol name
+    std::map<uint64_t, uint64_t> code_pointers;    // relocated slot -> the text address it holds
     std::vector<uint64_t> unresolved_br;
     // br -> what is not known of its jump table, for the report; it may go elsewhere than its targets
     std::map<uint64_t, std::string> jump_notes;
@@ -129,8 +130,7 @@ struct Analysis {
     const Function* function_at(uint64_t a) const;
 };
 
-// analysis.analyze(m, log, patched); jobs: the disassembly's threads (0: one per processor), same result with any
-void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log,
-             const std::vector<uint64_t>& patched = {}, unsigned jobs = 0);
+// analysis.analyze(m, log); jobs: the disassembly's threads (0: one per processor), same result with any
+void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log, unsigned jobs = 0);
 
 }  // namespace rc

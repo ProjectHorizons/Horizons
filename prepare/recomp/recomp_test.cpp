@@ -1,13 +1,17 @@
 // Host test of the recompiler's analysis (recomp/analysis.cpp) on tiny hand-made modules (no game code): a function
 // whose FDE covers a jump table, with a second entry in its middle, before the table's br; the jump tables of
 // tests/jump_tables.txt (jumptables.cpp); and which functions change
-// callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp).
-//   recomp_test <jump_tables.txt>
+// callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp); the frame-rate rules of the
+// hooks files (emit_fps.cpp) on tests/fps_rules.txt.
+//   recomp_test <jump_tables.txt> <fps_rules.txt>
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <map>
+#include <stdexcept>
+#include <tuple>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -16,6 +20,7 @@
 #include "clobbers.h"
 #include "emitter.h"
 #include "regcache.h"
+#include "states.h"
 
 namespace {
 
@@ -41,6 +46,24 @@ std::string list(const std::vector<uint64_t>& v) {
         s += b;
     }
     return "{" + s + "}";
+}
+
+// Unwind information at `at` of m's image: one function, [start, end)
+void put_fde(rc::Module& m, size_t at, uint64_t start, uint64_t end) {
+    // .eh_frame: a CIE without augmentation (absolute pointers) and the FDE
+    put32(m.image, at, 9);  // CIE: length, id 0, version 1, "", code align 4, data align -8, return register 30
+    m.image[at + 8] = 1, m.image[at + 9] = 0, m.image[at + 10] = 4, m.image[at + 11] = 0x78, m.image[at + 12] = 30;
+    put32(m.image, at + 0x20, 20);    // FDE: length, CIE pointer, start, size
+    put32(m.image, at + 0x24, 0x24);  // from this word to the CIE
+    put64(m.image, at + 0x28, start);
+    put64(m.image, at + 0x30, end - start);
+    // .eh_frame_hdr: version 1, no eh_frame pointer, a udata4 count, udata4 (initial location, FDE) pairs
+    const size_t hdr = at + 0x100;
+    m.image[hdr] = 1, m.image[hdr + 1] = 0xff, m.image[hdr + 2] = 0x03, m.image[hdr + 3] = 0x03;
+    put32(m.image, hdr + 4, 1);
+    put32(m.image, hdr + 8, uint32_t(start));
+    put32(m.image, hdr + 12, uint32_t(at + 0x20));
+    m.eh_frame_hdr[0] = hdr, m.eh_frame_hdr[1] = 0x10;
 }
 
 // The function f (0x00-0x44, one FDE) and "mid", a symbol inside it (0x0c): the functions [0x00, 0x44) and
@@ -75,22 +98,32 @@ rc::Module overlapping_jump_table() {
     m.ro[0] = 0x100, m.ro[1] = 0x300;
     // the table: (case - case0) / 4
     m.image[0x100] = 0, m.image[0x101] = (0x2c - 0x04) / 4, m.image[0x102] = (0x34 - 0x04) / 4;
-    // .eh_frame: a CIE without augmentation (absolute pointers) and f's FDE
-    put32(m.image, 0x200, 9);  // CIE: length, id 0, version 1, "", code align 4, data align -8, return register 30
-    m.image[0x208] = 1, m.image[0x209] = 0, m.image[0x20a] = 4, m.image[0x20b] = 0x78, m.image[0x20c] = 30;
-    put32(m.image, 0x220, 20);    // FDE: length, CIE pointer, start, size
-    put32(m.image, 0x224, 0x24);  // 0x224 - 0x200
-    put64(m.image, 0x228, 0);
-    put64(m.image, 0x230, text_size);
-    // .eh_frame_hdr: version 1, no eh_frame pointer, a udata4 count, udata4 (initial location, FDE) pairs
-    m.image[0x300] = 1, m.image[0x301] = 0xff, m.image[0x302] = 0x03, m.image[0x303] = 0x03;
-    put32(m.image, 0x304, 1);
-    put32(m.image, 0x308, 0);
-    put32(m.image, 0x30c, 0x220);
-    m.eh_frame_hdr[0] = 0x300, m.eh_frame_hdr[1] = 0x10;
+    put_fde(m, 0x200, 0, text_size);
     m.symbols.resize(2);
     m.symbols[1].name = "mid", m.symbols[1].value = 0x0c, m.symbols[1].shndx = 1;
     return m;
+}
+
+// A br to a pointer that is not known, in a function with a pointer to its middle: an error, not a call to that middle
+void unknown_goto() {
+    rc::Module m;
+    m.name = "goto";
+    m.image.assign(0x400, 0);
+    put32(m.image, 0, 0xf9400001);  // ldr x1, [x0]
+    put32(m.image, 4, 0xd61f0020);  // br  x1
+    put32(m.image, 8, 0xd65f03c0);  // ret
+    m.text[1] = 12;
+    m.symbols.resize(1);
+    put_fde(m, 0x200, 0, 12);
+    m.relocs.push_back({0x100, rc::R_AARCH64_RELATIVE, 0, 8});
+    rc::Analysis an;
+    std::string error;
+    try {
+        rc::analyze(m, an, [](const std::string&) {});
+    } catch (const std::exception& e) {
+        error = e.what();
+    }
+    check(error.find("inside its function") != std::string::npos, "an unknown computed goto stops the recompiler: " + error);
 }
 
 // keeps: x19 saved and restored; breaks: x19 written; tails: branches to breaks; wraps: saves x19 around a call to it
@@ -144,6 +177,135 @@ void clobbers() {
     }
     auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    nx::subs64(c, c.x[19], c.x[0]);", "    return;", "}"}, 0, &got);
     check(r[r.size() - 2].find(spill + "return;") != std::string::npos, "flags before a return");
+}
+
+// What calls and returns must write of x8-x17 and the flags: only what is read on the other side
+void liveness() {
+    static const uint32_t code[] = {
+        0xeb00001f,  // 0x00 compares: cmp x0, x0       an outlined function: its caller branches on the flags
+        0xd65f03c0,  // 0x04           ret
+        0xf9400128,  // 0x08 reads9:   ldr x8, [x9]     an outlined function that takes x9
+        0xd65f03c0,  // 0x0c           ret
+        0xeb00001f,  // 0x10 plain:    cmp x0, x0       nobody reads its flags
+        0xd2800028,  // 0x14           mov x8, #1
+        0xd65f03c0,  // 0x18           ret
+        0xd2800029,  // 0x1c caller:   mov x9, #1
+        0x97fffff8,  // 0x20           bl  compares     x9 lives across it
+        0x540000a0,  // 0x24           b.eq 0x38
+        0x97fffff8,  // 0x28           bl  reads9
+        0xeb1f011f,  // 0x2c           cmp x8, xzr      reads what reads9 returned
+        0x97fffff8,  // 0x30           bl  plain
+        0xd63f0060,  // 0x34           blr x3
+        0x14000001,  // 0x38           b   passes
+        0x17fffff3,  // 0x3c passes:   b   reads9       with the x9 of its own caller
+    };
+    rc::Module m;
+    for (uint32_t w : code)
+        for (int k = 0; k < 4; k++) m.image.push_back(uint8_t(w >> (8 * k)));
+    m.text[1] = sizeof code;
+    rc::Analysis an;
+    an.module = &m;
+    static const uint64_t bounds[] = {0x00, 0x08, 0x10, 0x1c, 0x3c, 0x40};
+    for (int k = 0; k < 5; k++) an.functions.push_back({bounds[k], bounds[k + 1], true, ""});
+    const rc::Liveness live = rc::analyze_liveness(an, {}, {});
+    const uint64_t x8 = 1 << 8, x9 = 1 << 9;
+    auto is = [&](uint64_t f, uint64_t in, uint64_t out, uint64_t call, const char* what) {
+        const rc::Live& l = live.at(f);
+        check(l.in == in && l.out == out && l.call == call, std::string("live: ") + what + " " + list({l.in, l.out, l.call}));
+    };
+    is(0x00, x9, rc::NZCV | x9, 0, "compares returns its flags and lets x9 through");
+    is(0x08, x9, x8, 0, "reads9 takes x9 and returns x8");
+    is(0x10, 0, x8, 0, "nobody reads plain's flags; x8 may be where the indirect call puts its result");
+    is(0x1c, 0, 0, 0, "caller takes nothing, and nothing lives across its indirect call");
+    is(0x3c, x9, 0, 0, "passes hands x9 on");
+
+    auto line = [&](uint64_t f, const char* call) {
+        auto r = rc::regcache_apply({"void t(nx::CPU& c) {", "    c.x[8] = 1; c.x[9] = 2; nx::subs64(c, c.x[19], c.x[0]);",
+                                     "    " + std::string(call), "}"}, 0, nullptr, &live, f);
+        return r[r.size() - 2];
+    };
+    check(line(0x10, "t_00000000(c); return;") == "    { c.x[9] = x9; t_00000000(c); } return;",
+          "only x9 before a call: " + line(0x10, "t_00000000(c); return;"));
+    check(line(0x10, "nx::call(c, c.x[0]); return;").find("c.nf") == std::string::npos, "no flags before an indirect call");
+    check(line(0x10, "nx::call(c, c.x[0]); return;").find("c.x[8] = x8") != std::string::npos, "where a result goes");
+    check(line(0x10, "{ uint64_t t = c.x[8]; nx::call(c, t); }").find("c.x[8] = x8") == std::string::npos, "x8 is only the target");
+    check(line(0x10, "nx::svc(c, 1); return;").find("c.nf") != std::string::npos, "everything before a system call");
+    check(line(0x00, "return;") == "    { c.x[9] = x9; c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; return; }",
+          "the flags a caller reads before " + line(0x00, "return;"));
+}
+
+// Callee-saved registers stay in locals: the context gets one only for a callee that reads it, or a caller that finds it
+// changed
+void own_registers() {
+    static const uint32_t code[] = {
+        0xa9be4ff4,  // 0x00 keeps:   stp x20, x19, [sp, #-32]!
+        0x6d0123e9,  // 0x04          stp d9, d8, [sp, #16]
+        0xaa0003f3,  // 0x08          mov x19, x0
+        0x1e204008,  // 0x0c          fmov s8, s0
+        0x9400000c,  // 0x10          bl  reads19        needs keeps' x19
+        0xd63f0260,  // 0x14          blr x19            needs none
+        0x9400000c,  // 0x18          bl  sets20         changes keeps' x20
+        0xaa1403e0,  // 0x1c          mov x0, x20
+        0x1e204100,  // 0x20          fmov s0, s8
+        0x6d4123e9,  // 0x24          ldp d9, d8, [sp, #16]
+        0xa8c24ff4,  // 0x28          ldp x20, x19, [sp], #32
+        0xd65f03c0,  // 0x2c          ret
+        0xd503201f,  // 0x30          nop
+        0xd503201f,  // 0x34          nop
+        0xd503201f,  // 0x38          nop
+        0xd503201f,  // 0x3c          nop
+        0xf9400260,  // 0x40 reads19: ldr x0, [x19]      an outlined function
+        0xd65f03c0,  // 0x44          ret
+        0xaa0103f4,  // 0x48 sets20:  mov x20, x1        an outlined function
+        0xd65f03c0,  // 0x4c          ret
+        0xf81f0ff3,  // 0x50 passes:  str x19, [sp, #-16]!
+        0xaa0003f3,  // 0x54          mov x19, x0
+        0xf84107f3,  // 0x58          ldr x19, [sp], #16
+        0x17fffff9,  // 0x5c          b   reads19        with its caller's x19: the save was a read
+        0xaa0003f4,  // 0x60 changes: mov x20, x0        its caller finds x20 changed
+        0x17fffff7,  // 0x64          b   reads19
+    };
+    rc::Module m;
+    m.name = "t";
+    for (uint32_t w : code)
+        for (int k = 0; k < 4; k++) m.image.push_back(uint8_t(w >> (8 * k)));
+    m.text[1] = sizeof code;
+    rc::Analysis an;
+    an.module = &m;
+    static const uint64_t bounds[] = {0x00, 0x40, 0x48, 0x50, 0x60, 0x68};
+    for (int k = 0; k < 5; k++) an.functions.push_back({bounds[k], bounds[k + 1], true, ""});
+    rc::Saves saves;
+    const rc::Clobbers clob = rc::analyze_clobbers(an, &saves);
+    const rc::Liveness live = rc::analyze_liveness(an, clob, saves);
+    const uint64_t x19 = 1 << 19, x20 = 1 << 20;
+    check((live.at(0x00).in & rc::OWN) == 0, "keeps reads nothing of its caller's");
+    check((live.at(0x40).in & rc::OWN) == x19 && live.at(0x40).changed == 0, "reads19 takes x19");
+    check((live.at(0x48).in & rc::OWN) == 0 && live.at(0x48).changed == x20, "sets20 returns x20");
+    check((live.at(0x50).in & rc::OWN) == x19, "passes hands its caller's x19 on");
+
+    rc::Emitter e(an, "t");
+    e.clobbers = &clob, e.live = &live, e.saves = &saves;
+    for (const rc::Function& f : an.functions) e.index[f.start] = e.index.size();
+    std::map<uint64_t, std::string> out;
+    for (const rc::Function& f : an.functions) out[f.start] = e.function(f);
+    auto has = [&](uint64_t f, const char* what) { return out[f].find(what) != std::string::npos; };
+    auto stmt = [&](uint64_t f, const char* what) {  // the line with it
+        const size_t k = out[f].find(what);
+        const size_t b = out[f].rfind('\n', k) + 1;
+        return k == std::string::npos ? std::string() : out[f].substr(b, out[f].find('\n', k) - b);
+    };
+    check(has(0x00, "x19 = 0, x20 = 0") && has(0x00, "vr8{}"), "keeps does not load its caller's: " + stmt(0x00, "x19 ="));
+    check(has(0x00, "/* its caller's, in a local there */ // stp d9, d8"), "nor store them");
+    check(stmt(0x00, "t_00000040(c)").find("c.x[19] = x19;") != std::string::npos, "x19 for reads19");
+    check(stmt(0x00, "nx::call(c").find("c.x[19]") == std::string::npos, "nothing for an indirect call");
+    check(stmt(0x00, "t_00000048(c)").find("x20 = c.x[20];") != std::string::npos, "x20 from sets20");
+    check(stmt(0x00, "// ret").find("c.x[19]") == std::string::npos && stmt(0x00, "// ret").find("c.v[8]") == std::string::npos,
+          "nothing on return: " + stmt(0x00, "// ret"));
+    check(stmt(0x48, "// ret").find("c.x[20] = x20;") != std::string::npos, "sets20 writes x20 on return");
+    check(has(0x50, "x19 = c.x[19]") && stmt(0x50, "t_00000040(c)").find("c.x[19] = x19;") != std::string::npos,
+          "passes loads x19 and hands it on");
+    check(stmt(0x60, "t_00000040(c)").find("t_00000040(c); c.x[20] = x20;") != std::string::npos,
+          "changes writes x20 after its tail call: " + stmt(0x60, "t_00000040(c)"));
 }
 
 // The start of every function asks for a mod's hook, by its place in the module's table (runtime/src/detours.cpp;
@@ -224,6 +386,11 @@ std::vector<Case> read_cases(const char* path) {
                 c.m.image.at(at++) = uint8_t(v);
                 if (w[0] == "half") c.m.image.at(at++) = uint8_t(v >> 8);
             }
+        } else if (w[0] == "fde") {
+            put_fde(c.m, 0x3000, hex(1), hex(2));
+        } else if (w[0] == "pointers") {
+            for (size_t k = 2; k < w.size(); k++)
+                if (hex(k)) c.m.relocs.push_back({hex(1) + 8 * (k - 2), rc::R_AARCH64_RELATIVE, 0, int64_t(hex(k))});
         } else if (w[0] == "functions") {
             c.functions = rest(1);
         } else if (w[0] == "clobbers") {
@@ -277,15 +444,144 @@ void jump_tables(const char* path) {
     }
 }
 
+// Each function of the module, emitted with these hooks-file lines
+std::map<uint64_t, std::string> emit_all(const rc::Analysis& an, const std::string& rules) {
+    rc::Emitter e(an, "fps");
+    std::istringstream in(rules);
+    std::tie(e.hooks, e.rules) = rc::parse_hooks(in);
+    for (const rc::Function& f : an.functions) e.index[f.start] = e.index.size();
+    std::map<uint64_t, std::string> out;
+    for (const rc::Function& f : an.functions) out[f.start] = e.function(f);
+    return out;
+}
+
+// tests/fps_rules.txt
+void fps_rules(const char* path) {
+    rc::Module m;
+    m.name = "fps";
+    m.image.assign(0x4000, 0);
+    m.text[0] = 0x1000, m.ro[0] = 0x2000, m.ro[1] = 0x2000;
+    m.symbols.resize(1);
+    std::string rules;
+    std::vector<std::pair<uint64_t, std::string>> emits;
+    std::vector<std::string> rejects;
+    std::ifstream in(path);
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream ls(line);
+        std::vector<std::string> w;
+        for (std::string s; ls >> s;) w.push_back(s);
+        if (w.empty() || w[0] == "#") continue;
+        auto hex = [&](size_t k) { return std::stoull(w.at(k), nullptr, 16); };
+        auto after = [&](size_t words) {  // the line after its first words
+            size_t at = 0;
+            for (size_t k = 0; k < words; k++) at = line.find_first_not_of(" \t", line.find(w[k], at) + w[k].size());
+            return std::string(rc::strip(line.substr(at)));
+        };
+        if (w[0] == "symbol") {
+            rc::Symbol s;
+            s.name = w.at(1), s.value = hex(2), s.shndx = 1;
+            m.symbols.push_back(s);
+        } else if (w[0] == "end") {
+            m.text[1] = hex(1) - 0x1000;
+        } else if (w[0] == "word") {
+            for (size_t k = 2; k < w.size(); k++) put32(m.image, hex(1) + 4 * (k - 2), uint32_t(hex(k)));
+        } else if (w[0] == "rule") {
+            rules += after(1) + "\n";
+        } else if (w[0] == "emits") {
+            emits.push_back({hex(1), after(2)});
+        } else if (w[0] == "rejects") {
+            rejects.push_back(after(1));
+        } else {
+            put32(m.image, hex(0), uint32_t(hex(1)));
+        }
+    }
+    rc::Analysis an;
+    rc::analyze(m, an, [](const std::string&) {});
+    const std::map<uint64_t, std::string> code = emit_all(an, rules);
+    for (auto& [a, want] : emits) {
+        bool ok = false;
+        std::istringstream text(code.at(an.function_at(a)->start));
+        for (std::string ln; std::getline(text, ln);) ok |= rc::starts_with(rc::strip(ln), want);
+        check(ok, "frame-rate rule at " + list({a}) + ": " + want);
+    }
+    for (const std::string& line : rejects) {
+        const size_t sep = line.find(" : ");
+        const std::string rule = rc::replace_all(line.substr(0, sep), ";", "\n"), want = line.substr(sep + 3);
+        std::string got = "no error";
+        try {
+            emit_all(an, rule);
+        } catch (const std::runtime_error& e) {
+            got = e.what();
+        }
+        check(got.find(want) != std::string::npos, "frame-rate rule " + rule + ": " + got);
+    }
+}
+
+// Hooks-file addresses named after a state or a vtable (states.h), on made-up machines and vtables
+void state_anchors() {
+    rc::StateMachine fish, bird, other;
+    fish.states[0] = {"State::cWait", 0, {{0x100, 0}, {0x110, 0}, {0, 0}}};
+    fish.states[1] = {"State::cEscape", 0, {{0, 0}, {0x120, 0}, {0, 0}}};
+    bird.states[0] = {"State::cWait", 0, {{0x200, 0}, {0x210, 0}, {0, 0}}};
+    bird.states[1] = {"State::cFly", 0, {{0, 0}, {0x40, 1}, {0, 0}}};  // a virtual update: no function to name
+    other = fish;  // another machine of the same class: the same functions
+    const std::vector<rc::Vtable> vtables = {{0x5000, {0x300, 0x310, 0x320}, {"InsectFly"}},
+                                            {0x5100, {0x300, 0x410, 0x420}, {"InsectBee", "InsectBase"}},
+                                            {0x5200, {0x300, 0x510}, {"InsectBase"}}};
+    int asked = 0, vasked = 0;
+    const auto resolve = [&](const std::string& text) {
+        try {
+            return rc::resolve_names(
+                text, nullptr,
+                [&](uint64_t init, uint64_t name) {
+                    asked++;
+                    check(init == 0x10 && name == 0x20, "the states line says where initialize and setName are");
+                    return std::vector<rc::StateMachine>{fish, bird, other};
+                },
+                [&] { return vasked++, vtables; });
+        } catch (const std::runtime_error& e) {
+            return std::string("error: ") + e.what();
+        }
+    };
+    const std::string plain = "1000 frames 30\n";
+    check(resolve(plain) == plain && asked == 0, "a list naming no state is left as it is");
+    check(resolve("states 10 20\n" + plain) == "# states 10 20\n" + plain && asked == 0, "no state named: none asked for");
+    std::string got = resolve("states 10 20\n@State::cEscape.update+1c frames 30  # c\n@State::cFly/State::cWait.enter step\n");
+    check(got == "# states 10 20\n13c frames 30  # c\n200 step\n" && asked == 1, "anchors resolved: " + got);
+    got = resolve("states 10 20\n@State::cWait.update frames\n");
+    check(rc::contains(got, "2 functions (110, 210): name another state of its machine"), "an ambiguous state: " + got);
+    got = resolve("states 10 20\n@State::cFly.update frames\n");
+    check(rc::contains(got, "no machine has a state State::cFly with a direct update"), "a virtual function: " + got);
+    got = resolve("@State::cWait.update frames\n");
+    check(rc::contains(got, "no `states <initialize> <setName>` line"), "no states line: " + got);
+    got = resolve("states 10 20\n@State::cWait.run frames\n");
+    check(rc::contains(got, "not `@[other/]state.enter|update|exit[+offset]`"), "a role that is none: " + got);
+    got = resolve("%InsectBee.2+8 frames\n%InsectBase.0 step\n");
+    check(got == "428 frames\n300 step\n" && vasked == 1 && asked == 4, "vtable slots resolved, no states asked: " + got);
+    std::vector<std::pair<std::string, uint64_t>> named;
+    rc::resolve_names("%InsectBee.2+8\n1000\n", nullptr, nullptr, [&] { return vtables; }, &named);
+    check(named == std::vector<std::pair<std::string, uint64_t>>{{"%InsectBee.2+8", 0x428}}, "each name and its offset for the runtime");
+    got = resolve("%InsectBase.1 frames\n");
+    check(rc::contains(got, "2 functions (410, 510) in slot 1 of the vtables named InsectBase"), "an ambiguous slot: " + got);
+    got = resolve("%InsectFly.3 frames\n");
+    check(rc::contains(got, "no vtable named InsectFly has a slot 3"), "a slot past the end: " + got);
+    got = resolve("%InsectFly frames\n");
+    check(rc::contains(got, "not `%class.slot[+offset]`"), "no slot: " + got);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
-        std::fprintf(stderr, "usage: recomp_test <jump_tables.txt>\n");
+    if (argc != 3) {
+        std::fprintf(stderr, "usage: recomp_test <jump_tables.txt> <fps_rules.txt>\n");
         return 2;
     }
     jump_tables(argv[1]);
+    fps_rules(argv[2]);
+    state_anchors();
     clobbers();
+    liveness();
+    own_registers();
     mod_hooks();
     rc::Module m = overlapping_jump_table();
     rc::Analysis an;
@@ -299,6 +595,7 @@ int main(int argc, char** argv) {
     for (const rc::Function& f : an.functions) case0_entry |= f.start == 0x04;
     check(case0_entry, "the target before mid is an entry (tail-called from mid's copy of the switch)");
     check(an.unresolved_br.empty(), "no unresolved br");
+    unknown_goto();
     if (failures) {
         std::printf("%d failed\n", failures);
         return 1;

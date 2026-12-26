@@ -22,6 +22,7 @@
 
 #include <nx/runtime.h>
 
+#include "../config.h"
 #include "../nvn/nvn.h"
 #include "../platform.h"
 #include "nxn_bridge.h"
@@ -97,9 +98,9 @@ bool active() {
         setenv("DM_NVN_SHMAP", (root + "/dm/shader_map.tsv").c_str(), 0);
         setenv("DM_SAVE", (root + "/save").c_str(), 0);
         setenv("DM_ROOT", root.c_str(), 0);
-        // frame_rate = 60 (SpeedFix): the game logic runs 60 updates a second but still sets present interval 2; Vulkan presents every vsync
-        // (NX_PRESENT_INTERVAL=1), so nxnative presents one frame per 60 Hz tick too, or the game runs at half speed
-        if (const char* pi = std::getenv("NX_PRESENT_INTERVAL"); pi && std::string(pi) == "1") setenv("DM_PRESENT_INTERVAL", "display", 0);
+        // Above 30 fps (acnh/fps.cpp) the game still sets present interval 2: nxnative presents one frame per 60 Hz
+        // tick, or it would draw 30 frames of two updates. Read once: a rate chosen later needs a restart.
+        if (config_get_int("video.frame_rate", 30) > 30) setenv("DM_PRESENT_INTERVAL", "display", 0);
         // metal/env.txt: nxnative's own settings (KEY=VALUE a line, # comments), as NX2Apple's settings screen sets
         // them, e.g. DM_NVN_TEX_MIP_SKIP=1 (its "Texture quality: Recommended"). The environment wins.
         // Read from metal/env.txt and metal/dm/env.txt (where NX2Apple keeps its own).

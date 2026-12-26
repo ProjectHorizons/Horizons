@@ -11,7 +11,7 @@ bool nx_detour(nx::CPU& c, uint64_t pc);
 namespace {
 
 constexpr uint64_t kBase = 0x40000000;
-uint8_t t_hooked[2];
+uint8_t t_hooked[3];
 
 #define CHECK(x) ((x) ? void() : (std::printf("failed: %s, line %d\n", #x, __LINE__), std::exit(1)))
 
@@ -26,7 +26,19 @@ void t_00000020(nx::CPU& c) {  // calls itself while x1 is not 0
     if (c.x[1]) c.x[1]--, t_00000020(c);
 }
 
-const nx::FuncEntry kFuncs[] = {{0x10, t_00000010}, {0x20, t_00000020}};
+bool g_gated = false;
+void t_00000030(nx::CPU& c) {  // main+30, whose gate runs it itself the first time
+    if (t_hooked[2] && nx_detour(c, kBase + 0x30ull)) [[unlikely]] return;
+    if (!g_gated) {
+        g_gated = true;
+        nx::call_past_gate(c, kBase + 0x30);
+        g_gated = false;
+        return;
+    }
+    c.x[0] += 1;
+}
+
+const nx::FuncEntry kFuncs[] = {{0x10, t_00000010}, {0x20, t_00000020}, {0x30, t_00000030}};
 nx::ModuleInfo g_info{};
 nx::LoadedModule g_module{&g_info, kBase, 0x100};
 
@@ -53,11 +65,13 @@ const nx::LoadedModule* nx::module_at(uint64_t address) {
     return address - g_module.base < g_module.size ? &g_module : nullptr;
 }
 
-int main() {
-    g_info.funcs = kFuncs, g_info.func_count = 2, g_info.hooked = t_hooked;
-    CHECK(run(t_00000010) == 1);
+void nx::call(CPU& c, uint64_t) { t_00000030(c); }
 
-    CHECK(!nx::set_detour(kBase + 0x14, around, 0) && !nx::set_detour(kBase + 0x30, around, 0));  // no function starts there
+int main() {
+    g_info.funcs = kFuncs, g_info.func_count = 3, g_info.hooked = t_hooked;
+    CHECK(run(t_00000010) == 1 && run(t_00000030) == 1);
+
+    CHECK(!nx::set_detour(kBase + 0x14, around, 0) && !nx::set_detour(kBase + 0x40, around, 0));  // no function starts there
     CHECK(!nx::set_detour(kBase + 0x1000, around, 0));                                            // no module
     CHECK(!t_hooked[0] && !t_hooked[1]);
 
@@ -68,6 +82,10 @@ int main() {
 
     CHECK(nx::set_detour(kBase + 0x20, around, 4));
     CHECK(run(t_00000020, 2) == 3030 && g_calls == 3 && g_slot == 4);  // also the calls the original makes to itself
+
+    CHECK(nx::set_detour(kBase + 0x30, around, 6));
+    CHECK(run(t_00000030) == 1001 && g_calls == 1);  // not again for the call its gate makes
+    CHECK(run(t_00000030) == 1001 && g_calls == 1);
 
     CHECK(nx::set_detour(kBase + 0x20, instead, 5));  // a mod loaded again
     CHECK(run(t_00000020, 2) == 7 && run(t_00000010) == 1001);

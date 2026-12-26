@@ -5,6 +5,8 @@
 #                                next entry, or here)
 #   <address>: <word> [x<n>] ..  an instruction, n times
 #   bytes | half <address> ..    read-only data: a table's entries, (target - anchor) / 4
+#   fde <start> <end>            the one function with unwind information
+#   pointers <address> <to> ..   relocated 64-bit pointers there (0: an empty slot)
 #   functions <addresses>        the functions there must be, and no others
 #   clobbers <function> ..       the registers of x19-x29 and sp that the function may leave changed (none: it keeps all)
 #   expect <br> table ..         the table is known and these are its targets, exactly
@@ -710,3 +712,38 @@ end 1018
 functions 1000 1008
 expect 1004 call
 expect 1014 unresolved
+
+module pointer_table
+# A computed goto as in Dr. Mario on the Game Boy item (main+351bf5c): a table of relocated pointers into the function,
+# with an empty slot for an index that never occurs, and another function's table right after it. An unrelated
+# instruction stands between the load and the br. g is a tail call.
+symbol f 1000
+symbol g 1048
+fde 1000 1048
+end 1050
+1000: a9be7bfd  f: stp x29, x30, [sp, #-0x20]!
+1004: f9000bf3  str x19, [sp, #0x10]
+1008: aa0003f3  mov x19, x0
+100c: 39400008  ldrb w8, [x0]
+1010: 340000e8  cbz w8, c0
+1014: b000000a  adrp x10, 0x2000
+1018: 9100814a  add x10, x10, #0x20
+101c: 52800209  mov w9, #0x10
+1020: f8687948  ldr x8, [x10, x8, lsl #3]
+1024: 8b090274  add x20, x19, x9
+1028: d61f0100  br: br x8
+102c: 52800000  c0: mov w0, #0
+1030: 14000003  b out
+1034: 52800020  c1: mov w0, #1
+1038: 11000400  c4: add w0, w0, #1
+103c: f9400bf3  out: ldr x19, [sp, #0x10]
+1040: a8c27bfd  ldp x29, x30, [sp], #0x20
+1044: d65f03c0  ret
+1048: f9400001  g: ldr x1, [x0]
+104c: d61f0020  br2: br x1
+pointers 2018 1048
+pointers 2020 102c 1034 0 0 1038 1034
+pointers 2050 1048 1040
+functions 1000 102c 1034 1038 1040 1048
+expect 1028 table 102c 1034 1038
+expect 104c call

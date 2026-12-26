@@ -2,6 +2,7 @@
 // registers live in the context (regcache.cpp moves them into locals), branches inside the function are gotos, jump
 // tables switches, calls direct when the target is known and through nx::call otherwise; an instruction the emitter
 // does not handle becomes an nx::unimpl trap and is counted.
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 
@@ -68,6 +69,11 @@ int Reg::bits() const {
 }
 
 std::string Reg::r() const {
+    if (!wrap.empty()) {  // a frame-rate rule's source (emit_fps.cpp)
+        uses->push_back(name);
+        Reg plain(name.c_str());
+        return replace_first(wrap, "{}", plain.r());
+    }
     if (zr()) return bits() == 64 ? "0ull" : "0u";
     if (bits() == 64) return cat("c.x[", dec(n), "]");
     return cat("uint32_t(c.x[", dec(n), "])");
@@ -98,6 +104,7 @@ Emitter::Emitter(const Analysis& a, std::string pfx) : an(a), m(*a.module), pref
 
 std::string Emitter::shifted(const Insn& i, const Op& o, int bits) {
     if (o.type == ARM64_OP_IMM) {
+        if (!rule_imm.empty()) return cat(u(bits), "(", rule_imm, ")");
         // Python: (imm << shift) & mask, with arbitrary precision
         uint64_t v = uint64_t(o.imm);
         if (o.shift.type == ARM64_SFT_LSL) v = o.shift.value >= 64 ? 0 : v << o.shift.value;
@@ -177,10 +184,23 @@ std::pair<std::string, std::string> Emitter::address(const Insn& i, const Op& me
     return {a, ""};
 }
 
+// A store of nothing but callee-saved registers' values from the entry, which nobody reads (liveness.h)
+bool Emitter::dead_save(const Function& f, const Insn& i) const {
+    if (!saves || !live || i.writeback || i.mnemonic[0] != 's') return false;
+    const auto it = saves->find(i.address);
+    const auto l = live->find(f.start);
+    if (it == saves->end() || l == live->end() || it->second & ~l->second.private_) return false;
+    size_t regs = 0;
+    for (const Op& o : i.operands) regs += o.type == ARM64_OP_REG;
+    return regs == size_t(std::popcount(it->second));
+}
+
 std::string Emitter::function(const Function& f) {
     labels.clear();
     called.clear();
     setjmp_sites.clear();
+    rule_spans.clear(), rule_skip.clear();
+    expand_function_rules(f);
     std::vector<std::pair<uint64_t, std::string>> body;
     std::vector<uint8_t> code(m.image.begin() + long(f.start), m.image.begin() + long(f.end));
     bool last_term = false;
@@ -195,14 +215,24 @@ std::string Emitter::function(const Function& f) {
         }
         std::string stmt;
         try {
-            stmt = insn(f, i);
+            if (rules.count(a))
+                stmt = rule_stmt(f, i);
+            else if (rule_skip.count(a))
+                stmt = "/* in the division above */";
+            else if (dead_save(f, i))
+                stmt = "/* its caller's, in a local there */";
+            else
+                stmt = insn(f, i);
             handled++;
         } catch (const Unhandled& e) {
             unhandled[i.mnemonic]++;
             std::string txt = replace_all(i.mnemonic + " " + i.op_str, "\"", "'");
             stmt = cat("nx::unimpl(c, ", B, " + ", hxu(a), "ull, \"", txt, "\"); // ", e.what);
         }
-        if (hooks.count(a)) stmt = cat("nx_hook(c, ", B, " + ", hxu(a), "ull); ", stmt);
+        if (a == f.start && hooks.count(a))  // a hook on the first instruction may also return (NX_GATE, runtime.h)
+            stmt = cat("{ bool run_ = true; nx_hook_entry(c, ", B, " + ", hxu(a), "ull, run_); if (!run_) return; } ", stmt);
+        else if (hooks.count(a))
+            stmt = cat("nx_hook(c, ", B, " + ", hxu(a), "ull); ", stmt);
         if (trace_sp.count(f.start)) {
             std::string first = i.op_str.substr(0, i.op_str.find(','));
             if (contains(first, "sp") || (contains(i.op_str, "[sp") && i.writeback))
@@ -214,10 +244,11 @@ std::string Emitter::function(const Function& f) {
     }
     std::vector<std::string> out = {cat("void ", fn(f.start), "(nx::CPU& NX_RESTRICT c) {")};
     for (uint64_t h : hooks)
-        if (f.start <= h && h < f.end) {
+        if (f.start < h && h < f.end) {
             out.push_back("    void nx_hook(nx::CPU&, uint64_t);");
             break;
         }
+    if (hooks.count(f.start)) out.push_back("    void nx_hook_entry(nx::CPU&, uint64_t, bool&);");
     const auto& sj = setjmp_sites;
     if (!sj.empty()) {
         // functions that call setjmp run inside a try: a longjmp on one of their buffers resumes after the call
@@ -244,7 +275,8 @@ std::string Emitter::function(const Function& f) {
         out.push_back("    } }");
     }
     out.push_back("}");
-    out = regcache_apply(std::move(out), 0, clobbers);
+    rule_check_spans();
+    out = regcache_apply(std::move(out), 0, clobbers, live, f.start);
     if (!called.empty()) {
         std::vector<std::string> decls;
         for (uint64_t t : called) decls.push_back(fn(t) + "(nx::CPU&)");
@@ -480,6 +512,11 @@ std::string Emitter::ldst(const Insn& i, const Ops& ops, int size, bool signed_,
     auto [a, wb] = address(i, *mo.mem, mo.after);
     std::vector<std::string> parts = {cat("uint64_t a = ", a, ";")};
     if (store) {
+        const std::string base = i.reg_name(mo.mem->mem.base);
+        if (probe_fstores && sz == 4 && !rs[0].gp() && base != "sp" && base != "x29")  // not a stack slot
+            for (size_t k = 0; k < rs.size(); k++)
+                parts.push_back(cat("nx_probe_fstore(", hx(int64_t(i.address)), "ull, a + ", dec(int64_t(k) * sz), ", c.v[",
+                                    dec(rs[k].n), "].u32[0]);"));
         for (size_t k = 0; k < rs.size(); k++) parts.push_back(store_from(rs[k], k ? cat("a + ", dec(int64_t(k) * sz)) : "a", sz));
         parts.push_back(wb);
     } else if (pair) {

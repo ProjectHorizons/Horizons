@@ -134,8 +134,9 @@ uint64_t get(const Clobbers& c, uint64_t a) {
 
 // The mask f may leave changed; refs: the functions it calls or branches to
 uint64_t flow(const Analysis& an, const Function& f, const std::vector<uint32_t>& words, uint64_t t0, const Clobbers& clob,
-              std::unordered_set<uint64_t>& refs) {
+              std::unordered_set<uint64_t>& refs, Saves& saves) {
     uint64_t out = 0;
+    Saves stores, others, loads;  // of each address: values from the entry stored, others stored on some path; reloads
     std::unordered_map<uint64_t, State> seen;
     std::vector<std::pair<uint64_t, State>> work;
     work.push_back({f.start, State{0, std::nullopt, 0, {}}});
@@ -233,10 +234,12 @@ uint64_t flow(const Analysis& an, const Function& f, const std::vector<uint32_t>
                     uint64_t bit = reg(acc->regs[j], v);
                     if (load) {
                         const State::Slot* q = at ? s.slot(*at + j * acc->size, acc->size) : nullptr;
-                        if (bit && acc->size >= 8 && q && q->bit == bit) s.ch &= ~bit;
+                        if (bit && acc->size >= 8 && q && q->bit == bit) s.ch &= ~bit, loads[a] |= bit;
                         else s.ch |= bit;
                         if (bit == FP) s.fp.reset();
                     } else if (at) {
+                        const bool saves_it = bit && acc->size >= 8 && !(s.ch & bit) && *at + j * acc->size < 0;
+                        (saves_it ? stores : others)[a] |= bit;
                         int64_t lo = *at + j * acc->size, hi = lo + acc->size;
                         if (bit && acc->size >= 8 && !(s.ch & bit)) {
                             const State::Slot* q = s.slot(lo, acc->size);
@@ -280,16 +283,19 @@ uint64_t flow(const Analysis& an, const Function& f, const std::vector<uint32_t>
             a += 4;
         }
     }
+    for (auto& [a, mask] : stores) saves[a] = mask & ~get(others, a);
+    for (auto& [a, mask] : loads) saves[a] = mask;
     return out & KEPT;
 }
 
 }  // namespace
 
-Clobbers analyze_clobbers(const Analysis& an, const Clobbers& extra) {
+Clobbers analyze_clobbers(const Analysis& an, Saves* saves) {
     uint64_t t0 = an.module->text[0];
     std::vector<uint32_t> words(an.module->text[1] / 4);
     std::memcpy(words.data(), an.module->image.data() + t0, words.size() * 4);
-    Clobbers own, clob = extra;
+    Clobbers own, clob;
+    Saves kept;
     std::unordered_map<uint64_t, std::set<uint64_t>> callers;
     std::map<uint64_t, const Function*> by_start;
     for (const Function& f : an.functions)
@@ -300,7 +306,7 @@ Clobbers analyze_clobbers(const Analysis& an, const Clobbers& extra) {
         std::set<uint64_t> again;
         for (uint64_t s : todo) {
             std::unordered_set<uint64_t> refs;
-            uint64_t m = flow(an, *by_start[s], words, t0, clob, refs);
+            uint64_t m = flow(an, *by_start[s], words, t0, clob, refs, kept);
             for (uint64_t t : refs) callers[t].insert(s);
             if (m & ~get(clob, s)) {
                 clob[s] |= m;
@@ -310,6 +316,7 @@ Clobbers analyze_clobbers(const Analysis& an, const Clobbers& extra) {
         }
         todo = std::move(again);
     }
+    if (saves) *saves = std::move(kept);
     return own;
 }
 

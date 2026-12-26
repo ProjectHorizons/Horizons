@@ -66,6 +66,20 @@ union alignas(16) V128 {
     int64_t s64[2];
     float f32[4];
     double f64[2];
+
+    // Copied as one vector: clang splits the union's own copy into lane 0 and 12 bytes, and spills those bytes at every
+    // call in the generated functions.
+    V128() = default;
+    V128(const V128& o) { *this = o; }
+    V128& operator=(const V128& o) {
+#if defined(__clang__) || defined(__GNUC__)
+        typedef float F4 __attribute__((vector_size(16), may_alias));
+        *reinterpret_cast<F4*>(this) = *reinterpret_cast<const F4*>(&o);
+#else
+        std::memcpy(this, &o, sizeof o);
+#endif
+        return *this;
+    }
 };
 
 struct CPU {
@@ -336,14 +350,11 @@ NX_INLINE uint64_t get_nzcv(const S& c) {
 
 template <typename F, class S>
 NX_INLINE void fcmp(S& c, F a, F b) {
-    if (std::isnan(a) || std::isnan(b))
-        set_nzcv(c, 0b0011);
-    else if (a == b)
-        set_nzcv(c, 0b0110);
-    else if (a < b)
-        set_nzcv(c, 0b1000);
-    else
-        set_nzcv(c, 0b0010);
+    c.nf = a < b;
+    c.zf = a == b;
+    c.cf = !(a < b);
+    c.vf = std::isunordered(a, b);
+    set_lt(c, !(a >= b));
 }
 
 // ---- integer helpers ----------------------------------------------------------------------------------------
@@ -596,6 +607,20 @@ inline F frecps(F a, F b) {
 }
 
 // ---- vector helpers -----------------------------------------------------------------------------------------
+
+inline V128 vzero();
+// tbl with one table: the first n (8 or 16) bytes of idx look up t, an index past it gives 0
+NX_INLINE V128 tbl1(const V128& t, const V128& idx, int n) {
+    V128 r = vzero();
+#if defined(__SSSE3__)
+    __m128i at = _mm_adds_epu8(_mm_load_si128(reinterpret_cast<const __m128i*>(&idx)), _mm_set1_epi8(0x70));
+    _mm_store_si128(reinterpret_cast<__m128i*>(&r), _mm_shuffle_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(&t)), at));
+    if (n == 8) r.u64[1] = 0;
+#else
+    for (int k = 0; k < n; k++) r.u8[k] = idx.u8[k] < 16 ? t.u8[idx.u8[k]] : 0;
+#endif
+    return r;
+}
 
 inline V128 vzero() {
     V128 r;

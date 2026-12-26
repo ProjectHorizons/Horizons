@@ -1,6 +1,7 @@
 // The frame pacing's decisions: the cap over the frame rate vsync gives (nvn_frame_cap.h), what goes into the log
-// about slow presents (nvn_slow_presents.h), and the display's vblanks (vblank_rate.h). Standalone:
-//   c++ -std=c++20 -Iruntime/src -Iruntime/src/nvn tests/pacing_test.cpp
+// about slow presents (nvn_slow_presents.h), the display's vblanks (vblank_rate.h), and the game's updates per drawn
+// frame (update_pace.h). Standalone:
+//   c++ -std=c++20 -Iruntime/src -Iruntime/src/nvn -Iacnh tests/pacing_test.cpp
 // or through CMake (-DNX_TESTS=ON, ctest). Exit code 0: every case passed.
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,7 @@
 
 #include "nvn_frame_cap.h"
 #include "nvn_slow_presents.h"
+#include "update_pace.h"
 #include "vblank_rate.h"
 
 using nx::VblankMeasure;
@@ -381,6 +383,159 @@ void vblanks_measured_again() {
     }
 }
 
+void whole_refreshes() {
+    using nx::nvn::whole_refreshes;
+    auto fps_on = [](double fps, double hz) { return whole_refreshes(hz / fps); };
+    for (double hz : {60.0, 59.94, 120.0, 240.0}) EXPECT(fps_on(30, hz) && fps_on(60, hz));
+    EXPECT(fps_on(120, 120) && fps_on(120, 240) && !fps_on(120, 144) && !fps_on(120, 60));
+    EXPECT(fps_on(90, 90) && fps_on(30, 90) && !fps_on(60, 90));
+    for (double hz : {60.0, 120.0, 144.0, 240.0}) EXPECT(!fps_on(90, hz));
+    EXPECT(!fps_on(120, 180) && fps_on(90, 180));  // vblank_hold too: 1.5 vblanks held as 2 made 120 fps 90
+}
+
+// Frames at a display a little off the rate, with some noise: one update each, and the game follows the display.
+void updates_even() {
+    for (int k : {2, 3, 4})
+        for (double off : {0.999, 1.0, 1.001}) {
+            nx::UpdateClock clock;
+            std::mt19937 rng(7);
+            std::normal_distribution<> noise(0, 0.5e6);
+            const int64_t period = 1'000'000'000 / (30 * k);
+            int uneven = 0;
+            for (int n = 0; n < 100000; n++)
+                uneven += clock.frame(uint64_t(1e9 + n * double(period) * off + noise(rng)), period) != 1;
+            EXPECT(uneven == 0);
+        }
+}
+
+// A flight planned for n console steps, as the game does (main+230ed28), and flown in k n steps
+void flights_land() {
+    for (float g : {0.4f, 1.1f, 2.0f})
+        for (int n : {1, 7, 24})
+            for (float sign : {-1.0f, 1.0f}) {
+                auto fly = [&](uint32_t k, float most) {
+                    float sum = 0, v = 0;
+                    for (int i = 0; i < n; i++) v = std::max(v - g, most), sum += v;
+                    sum = most > -1e6f ? nx::planned_fall(sum, float(n), k, g, most) : nx::planned_sum(sum, float(n), k, sign);
+                    double speed = (10 - double(sum)) / n, y = 0;
+                    for (int i = 0; i < n * int(k); i++) {
+                        const double before = speed;
+                        speed -= double(g) / k;
+                        y += (sign < 0 ? speed : before) / k;
+                    }
+                    return y;
+                };
+                for (uint32_t k : {2, 3, 4}) EXPECT(std::fabs(fly(k, -1e9f) - fly(1, -1e9f)) < 1e-3);
+                if (sign < 0)
+                    for (uint32_t k : {1, 2, 3, 4}) EXPECT(std::fabs(fly(k, -1000) - 10) < 1e-3);
+            }
+    EXPECT(nx::planned_fall(0, 10, 2, 1, -2) > -20.5f && nx::planned_fall(0, 10, 2, 1, -2) < -17);  // held to its most
+}
+
+// Steps of 1/k reach every length, no later than the console and never past it
+void counts_end() {
+    for (uint32_t k : {1, 2, 3, 4})
+        for (int length = 1; length < 60; length++) {
+            float count = 0;
+            uint32_t steps = 0;
+            while (count != float(length) && steps < 1000) count = nx::reached(count + 1.0f / float(k), float(length), k), steps++;
+            EXPECT(steps == k * uint32_t(length));
+        }
+    EXPECT(nx::reached(9.5f, 8, 3) == 8);
+    // an event at 5 console updates, run where the count equals it before the update counts: once, whenever k changes
+    for (uint32_t was : {1, 2, 3, 4})
+        for (uint32_t k : {1, 2, 3, 4})
+            for (uint32_t at = 0; at < 30; at++) {
+                int events = 0;
+                uint32_t count = 0;
+                while (count < at) events += count++ == 5 * was;
+                count = nx::recounted(count, was, k);
+                for (int i = 0; i < 40; i++) events += count++ == 5 * k;
+                EXPECT(events == 1);
+            }
+}
+
+// A machine whose frame takes `frame` ms and `update` ms for each update, no faster than the rate. Returns the frames a
+// second it ends up drawing and how fast the game runs.
+struct Machine {
+    nx::HeldRate held;
+    nx::UpdateClock clock;
+    double now = 1e9;
+    uint32_t k = 1, changes = 0;
+    std::pair<double, double> run(uint32_t asked, double frame, double update, double seconds) {
+        const double from = now;
+        double last_s = now, time = 0;
+        int frames = 0, last_frames = 0;
+        double last_time = 0;
+        while (now < from + seconds * 1e9) {
+            const uint32_t was = std::exchange(k, held.frame(uint64_t(now), asked, uint64_t(update * 1e6)));
+            if (k != was) clock.restart(), changes++;
+            const int64_t period = 1'000'000'000 / (30 * k);
+            const int n = k == 1 ? 1 : clock.frame(uint64_t(now), period);
+            now += std::max((frame + n * update) * 1e6, double(period));
+            frames++, time += n * double(period);
+            if (now < from + seconds * 1e9 - 5e9) last_s = now, last_frames = frames, last_time = time;  // the last 5 s
+        }
+        return {(frames - last_frames) * 1e9 / (now - last_s), (time - last_time) / (now - last_s)};
+    }
+};
+
+void rate_held() {
+    {  // holds it: never changed
+        Machine m;
+        auto [fps, speed] = m.run(4, 1, 6, 600);
+        EXPECT(fps > 119 && speed > 0.99 && m.k == 4 && m.changes == 1);
+    }
+    {  // 14 ms for a frame of one update: 28 frames a second at 120 with catching up, 60 at 60
+        Machine m;
+        auto [fps, speed] = m.run(4, 7, 7, 12);
+        EXPECT(fps > 59 && speed > 0.98 && m.k == 2);
+        const uint32_t then = m.changes;
+        m.run(4, 7, 7, 3600);
+        EXPECT(m.k == 2 && m.changes - then < 30);  // it tries 90 (7 ms an update may do), less and less often
+        m.run(4, 0.5, 6, 1400);
+        EXPECT(m.k == 4);  // the heavy part is over
+    }
+    {  // near the rate: kept, at the game's speed
+        Machine m;
+        auto [fps, speed] = m.run(4, 2.8, 6, 60);
+        EXPECT(m.k == 4 && fps > 95 && speed > 0.98);
+    }
+    {  // it would draw 80 at 120: an even 90
+        Machine m;
+        auto [fps, speed] = m.run(4, 3.5, 6, 60);
+        EXPECT(m.k == 3 && fps > 89 && speed > 0.98);
+    }
+    {  // 17 ms an update: from 120 to 60 at once, with no 3 s at 90 on the way
+        Machine m;
+        m.run(4, 0, 17, 5);
+        EXPECT(m.k == 2 && m.changes == 2);
+    }
+    {  // too slow for 60: the console's rate
+        Machine m;
+        auto [fps, speed] = m.run(2, 20, 16, 60);
+        EXPECT(m.k == 1 && fps > 27);
+    }
+    {  // ... and up again once the heavy part is over
+        Machine m;
+        m.run(2, 20, 16, 60);
+        EXPECT(m.k == 1);
+        m.run(2, 1, 6, 700);
+        EXPECT(m.k == 2);
+    }
+    {  // a load (10 frames a second) is no reason
+        Machine m;
+        m.run(4, 1, 6, 10);
+        m.run(4, 94, 6, 8);
+        EXPECT(m.k == 4);
+    }
+    {  // never more than 12 frames a second (a slow phone): the console's rate, not a quarter of the speed for good
+        Machine m;
+        auto [fps, speed] = m.run(4, 20, 32, 60);
+        EXPECT(m.k == 1 && fps > 19 && speed > 0.6);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -394,6 +549,11 @@ int main() {
     slow_presents();
     vblanks_as_before();
     vblanks_measured_again();
+    whole_refreshes();
+    updates_even();
+    rate_held();
+    flights_land();
+    counts_end();
     if (!g_failed) std::printf("pacing_test: ok\n");
     return g_failed != 0;
 }

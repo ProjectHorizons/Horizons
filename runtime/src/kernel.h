@@ -31,7 +31,8 @@ struct KThread : KObject {
     int prio = 44, core = 0;
     bool started = false, exited = false, cancel = false;
     // wait state (under the kernel lock)
-    bool wake = false;
+    std::atomic<bool> wake{false};
+    bool watching = false;  // block() still looks at `wake`: no notify needed
     uint32_t wait_result = 0;
     uint64_t wait_mutex = 0, wait_key = 0, wait_addr = 0;
     uint32_t wait_tag = 0;
