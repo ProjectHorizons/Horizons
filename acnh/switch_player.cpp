@@ -16,14 +16,13 @@ namespace nx {
 
 namespace {
 
-constexpr uint64_t kAccountUsers = 0x4ba9180;      // AccountUsers*
-constexpr uint64_t kOpenUser = 0x3f03410;          // nn::account::OpenUser(UserHandle*, const Uid&)
-constexpr uint64_t kCloseUser = 0x3f033f0;         // nn::account::CloseUser(const UserHandle&)
-constexpr uint64_t kChangeScene = 0x3db77f0;       // RequestChangeSceneByName(const sead::SafeString&, 0)
-constexpr uint64_t kSafeStringVtable = 0x4ab2020;  // GOT entry: sead::SafeStringBase<char>'s vtable symbol (+0x10)
-constexpr uint64_t kSceneBoot = 0x3fa02a8;         // "SceneBoot"
-constexpr uint64_t kSceneMgr = 0x59ed670;          // SceneMgr*
-constexpr uint64_t kSaveProc = 0x54a1b78;          // SaveProc*
+constexpr uint64_t kAccountUsers = 0x4ba9180;   // AccountUsers*
+constexpr uint64_t kOpenUser = 0x3f03410;       // nn::account::OpenUser(UserHandle*, const Uid&)
+constexpr uint64_t kCloseUser = 0x3f033f0;      // nn::account::CloseUser(const UserHandle&)
+constexpr uint64_t kChangeScene = 0x3db77f0;    // RequestChangeSceneByName(const sead::SafeString&, 0)
+constexpr uint64_t kSceneBoot = 0x3fa02a8;      // "SceneBoot"
+constexpr uint64_t kSceneMgr = 0x59ed670;       // SceneMgr*
+constexpr uint64_t kSaveProc = 0x54a1b78;       // SaveProc*
 
 struct Uid {
     uint64_t lo, hi;
@@ -106,7 +105,7 @@ void switch_user(CPU& c, AccountUsers* users, const std::string& stage) {
     users->booted = args->uid;
     user_opened(u.lo, u.hi);
 
-    args->scene = {as<void>(*as<uint64_t>(g_main + kSafeStringVtable) + 0x10), as<char>(g_main + kSceneBoot)};
+    args->scene = safe_string(g_main, as<char>(g_main + kSceneBoot));
     guest_call(c, g_main + kChangeScene, {uint64_t(&args->scene), 0});
     log("switch_player: playing as %s from %s: back to the boot scene", u.nickname.c_str(), stage.c_str());
 }

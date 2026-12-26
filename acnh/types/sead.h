@@ -61,6 +61,23 @@ struct SafeString {
 };
 static_assert(sizeof(SafeString) == 0x10);
 
+template <typename T>
+struct Buffer {
+    uint32_t count;
+    T* data;
+};
+static_assert(sizeof(Buffer<uint8_t>) == 0x10);
+
+struct DirectResource {
+    const void* vtable;
+    const uint8_t* raw_data;
+    uint32_t raw_size;
+    uint32_t buffer_size;
+    uint32_t setting_flag;
+};
+static_assert(offsetof(DirectResource, raw_data) == 0x8);
+static_assert(sizeof(DirectResource) == 0x20);
+
 // A string in a buffer of its own (sead::FixedSafeStringBase)
 template <typename Char, int N>
 struct FixedSafeString {
