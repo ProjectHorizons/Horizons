@@ -1658,6 +1658,9 @@ void apply_texel_writes(VkCommandBuffer cb, Texture& t, GpuImage& img) {
                               w.level, layer, is3d ? 1 : std::min(w.d, img.layers - layer)};
         r.imageOffset = {int32_t(w.x), int32_t(w.y), is3d ? int32_t(w.z) : 0};
         r.imageExtent = {w.w, w.h, is3d ? w.d : 1};
+        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};  // over what an earlier write left there
+        mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        p_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
         p_vkCmdCopyBufferToImage(cb, u.buffer, img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
     }
     if (back != VK_IMAGE_LAYOUT_UNDEFINED) transition(cb, img, back);

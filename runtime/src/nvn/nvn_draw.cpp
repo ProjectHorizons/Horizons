@@ -1243,7 +1243,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         for (uint32_t i = 0; i < tt.color_count; i++) colour |= tt.colors[i] && ((*g_state).mask.mask[i] & 0xF);
         // In order only: a worker's draws are left out (NX_PARALLEL_REPLAY), and the depth stays whole then.
         if (!*t_parallel_worker && temporal_depth_draw(di, (*g_state).depth.depth_write, colour)) {
-            if (pass_open_on(tt)) draw_end_rendering(cb, 5);
+            draw_end_rendering(cb, 5);
             temporal_keep_depth(cb, *di);
         }
         if ((*g_state).depth.depth_write) temporal_note_depth(di);
