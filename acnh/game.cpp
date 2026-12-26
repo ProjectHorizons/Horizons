@@ -20,6 +20,7 @@
 namespace nx {
 
 void resource_sizes_install(const LoadedModule& main);  // resource_sizes.cpp
+void added_icons_install(uint64_t main);       // added_icons.cpp
 void play_report_wait_install(uint64_t main);  // play_report_wait.cpp
 void font_swap_install(uint64_t main);         // font_swap.cpp
 void edit_mouse_install(uint64_t main);        // edit_mouse.cpp
@@ -142,6 +143,8 @@ void game::after_init() {
     if (b) smaa_install(main_base());
     if (b) metal_render_rows(main_base());
     resource_sizes_install(*module_at(main_base()));
+    if (b) added_icons_install(main_base());
+    else log("acnh: main is not 3.0.3's: icons that mods add do not show");
     if (b) online_install(main_base());
     else log("acnh: main is not 3.0.3's: joining and opening the gate from Discord are off");
     if (b) audio_mute_install(main_base());

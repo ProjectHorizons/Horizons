@@ -3,6 +3,7 @@
 #pragma once
 
 #include "types/agl.h"
+#include "types/bcsv.h"
 #include "types/font.h"
 #include "types/game.h"
 #include "types/lp.h"
