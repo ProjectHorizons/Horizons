@@ -35,12 +35,10 @@ std::string Emitter::fr(const Reg& r) {
 std::string Emitter::fw(const Reg& r, const std::string& expr) {
     if (r.kind == "h")
         return cat("{ uint16_t h_ = nx::f32_to_f16(float(", expr,
-                   ")); nx::V128 t_ = nx::vzero(); t_.u16[0] = h_; c.v[", dec(r.n), "] = t_; }");
+                   ")); nx::V128 t_{}; t_.u16[0] = h_; c.v[", dec(r.n), "] = t_; }");
     std::string field = r.kind == "s" ? "f32" : r.kind == "d" ? "f64" : "";
     if (field.empty()) throw Unhandled{"fp write " + r.name};
-    std::string ty = r.kind == "s" ? "float" : "double";
-    return cat("{ ", ty, " r_ = ", ty, "(", expr, "); nx::V128 t_ = nx::vzero(); t_.", field, "[0] = r_; c.v[",
-               dec(r.n), "] = t_; }");
+    return cat("{ nx::V128 t_{}; t_.", field, "[0] = ", expr, "; c.v[", dec(r.n), "] = t_; }");
 }
 
 bool Emitter::is_vec(const Insn& i, const Op& o) {
@@ -142,11 +140,11 @@ RC_DEF(i_frintn) { return fun(i, ops, "nx::round_even(a)"); }
 
 RC_DEF(i_fcmp) {
     Reg n = regop(i, ops.at(0));
-    std::string b = ops.at(1).type == ARM64_OP_FP || ops[1].type == ARM64_OP_IMM ? std::string("0.0")
+    std::string b = ops.at(1).type == ARM64_OP_FP || ops[1].type == ARM64_OP_IMM ? std::string("0")
                                                                                  : fr(regop(i, ops[1]));
     std::string ty = n.kind == "s" || n.kind == "h" ? "float" : "double";
     std::string N = fr(n);
-    return cat("nx::fcmp<", ty, ">(c, ", N, ", ", ty, "(", b, "));");
+    return cat("nx::fcmp<", ty, ">(c, ", N, ", ", b, ");");
 }
 
 RC_DEF(i_fccmp) {
@@ -176,7 +174,7 @@ RC_DEF(i_fmov) {
         if (is_vec(i, ops[0])) {
             auto [bits, lanes] = VAS().at(ops[0].vas);
             std::string t = bits == 32 ? "f32" : "f64";
-            return cat("{ nx::V128 r = nx::vzero(); for (int k = 0; k < ", dec(lanes), "; k++) r.", t,
+            return cat("{ nx::V128 r{}; for (int k = 0; k < ", dec(lanes), "; k++) r.", t,
                        "[k] = ", pyfloat(o.fp), "; c.v[", dec(d.n), "] = r; }");
         }
         return fw(d, pyfloat(o.fp));
@@ -187,9 +185,9 @@ RC_DEF(i_fmov) {
             return d.w(cat("c.v[", dec(n.n), "].u64[", dec(o.vector_index), "]"));
         if (d.gp() && !n.gp()) return d.w(cat("c.v[", dec(n.n), "].u", dec(d.bits()), "[0]"));
         if (!d.gp() && n.gp())
-            return cat("{ nx::V128 t_ = nx::vzero(); t_.u", dec(d.bits()), "[0] = ", u(d.bits()), "(", n.r(),
+            return cat("{ nx::V128 t_{}; t_.u", dec(d.bits()), "[0] = ", u(d.bits()), "(", n.r(),
                        "); c.v[", dec(d.n), "] = t_; }");
-        return cat("{ nx::V128 t_ = nx::vzero(); t_.u", dec(d.bits()), "[0] = c.v[", dec(n.n), "].u", dec(d.bits()),
+        return cat("{ nx::V128 t_{}; t_.u", dec(d.bits()), "[0] = c.v[", dec(n.n), "].u", dec(d.bits()),
                    "[0]; c.v[", dec(d.n), "] = t_; }");
     }
     if (o.type == ARM64_OP_IMM) return fw(d, "0.0");  // fmov s0, #0? capstone sometimes gives imm
@@ -217,7 +215,7 @@ std::string Emitter::cvt_to_int(const Insn& i, const Ops& ops, char rnd, bool si
     }
     std::string t = signed_ ? s(d.bits()) : u(d.bits());
     if (!d.gp())  // fcvtzs s0, s1: the integer stays in the SIMD register
-        return cat("{ nx::V128 t_ = nx::vzero(); t_.u", dec(d.bits()), "[0] = ", u(d.bits()), "(nx::fcvt_sat<", t,
+        return cat("{ nx::V128 t_{}; t_.u", dec(d.bits()), "[0] = ", u(d.bits()), "(nx::fcvt_sat<", t,
                    ">(", v, ")); ", "c.v[", dec(d.n), "] = t_; }");
     return d.w(cat(u(d.bits()), "(nx::fcvt_sat<", t, ">(", v, "))"));
 }

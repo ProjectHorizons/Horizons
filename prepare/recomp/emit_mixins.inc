@@ -107,6 +107,7 @@ std::pair<int, int> vinfo(const Op& o);
 std::string lane_t(int bits, const std::string& kind);
 std::string v_src(const Insn& i, const Op& o, int bits, const std::string& kind, const std::string& k);
 std::string v_whole(const Reg& d, int bits, int n, const std::string& expr);
+std::string v_fma(const Insn& i, const Ops& ops, const std::string& sign);
 std::string v_shuffle(const Insn& i, const Ops& ops, const std::function<std::pair<int, int>(int, int)>& pick);
 // The keyword arguments of v_bin / v_un (lanes, fp_from_int: nullptr for None; v_bin's unused acc left out)
 struct VOpt {

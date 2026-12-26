@@ -231,6 +231,12 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(pacing_test tests/pacing_test.cpp)
     target_include_directories(pacing_test PRIVATE runtime/src runtime/src/nvn acnh)
     add_test(NAME pacing COMMAND pacing_test)
+    add_executable(copy_table_test tests/copy_table_test.cpp)
+    target_include_directories(copy_table_test PRIVATE runtime/src/nvn)
+    add_test(NAME copy_table COMMAND copy_table_test)
+    add_executable(write_back_test tests/write_back_test.cpp)
+    target_include_directories(write_back_test PRIVATE runtime/src/nvn)
+    add_test(NAME write_back COMMAND write_back_test)
     add_executable(memory_test tests/memory_test.cpp runtime/src/memory.cpp)
     target_include_directories(memory_test PRIVATE runtime/src runtime/include)
     add_test(NAME memory COMMAND memory_test)
@@ -412,6 +418,10 @@ if(NX_TESTS AND NOT ANDROID)
         target_link_libraries(astc_gpu_test PRIVATE Vulkan::Vulkan)
         add_test(NAME astc_gpu COMMAND astc_gpu_test)
         set_tests_properties(astc_gpu PROPERTIES SKIP_RETURN_CODE 77)
+        add_executable(nan_coords_test tests/nan_coords_test.cpp runtime/src/nvn/nvn_spirv_nan.cpp)
+        target_include_directories(nan_coords_test PRIVATE runtime/src runtime/src/nvn runtime/include)
+        target_link_libraries(nan_coords_test PRIVATE Vulkan::Vulkan)
+        add_test(NAME nan_coords COMMAND nan_coords_test)
     endif()
     add_executable(shader_cache_test tests/shader_cache_test.cpp runtime/src/nvn/nvn_shaders.cpp
                    runtime/src/nvn/nvn_spirv_reflect.cpp)
@@ -435,6 +445,11 @@ if(NX_TESTS AND NOT ANDROID)
         target_include_directories(soft_fma_test PRIVATE runtime/src prepare/gamelib)
         target_compile_options(soft_fma_test PRIVATE -ffp-contract=off)
         add_test(NAME soft_fma COMMAND soft_fma_test)
+    endif()
+    if(CMAKE_CXX_COMPILER_ID MATCHES Clang)  # its vector types
+        add_executable(vector_test tests/vector_test.cpp)
+        target_include_directories(vector_test PRIVATE runtime/include)
+        add_test(NAME vector COMMAND vector_test)
     endif()
     if(WIN32)
         add_executable(memguard_test tests/memguard_test.cpp)
@@ -527,13 +542,27 @@ endfunction()
 # What the player and libacnh_game must agree on (the CPU context, the module tables, the runtime's calls): a game
 # library built from other headers is refused at start, asking for the game folder to be prepared again. Computed
 # before the game's targets and the preparation (prepare/prepare.cmake), which compiles the game folder's libraries
-# with it. The lines from "// ios-only {" to "// ios-only }" (code under NX_IOS alone) are part of iOS's ABI only
-# (NX_GAME_ABI_IOS): changing them does not ask the other platforms' players to prepare their game folders again.
+# with it. All that library includes of the runtime's is here (prepare.cmake gives it no other header), and comments do
+# not count (nx_abi_text_code). The lines from "// ios-only {" to "// ios-only }" (code under NX_IOS alone) are part of
+# iOS's ABI only (NX_GAME_ABI_IOS): changing them does not ask the other platforms' players to prepare their game
+# folders again.
+include(runtime/abi_text.cmake)
 set(NX_ABI_TEXT "")
-foreach(h cpu.h module.h runtime.h fps.h)
-    file(READ "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}" t)
+set(NX_ABI_TEXT_IOS "")
+foreach(h include/nx/cpu.h include/nx/module.h include/nx/fps.h src/game_abi.cpp)
+    file(READ "${CMAKE_SOURCE_DIR}/runtime/${h}" t)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/${h}")
+    nx_abi_text_code("//" "${t}" ios)
+    string(APPEND NX_ABI_TEXT_IOS "${ios}")
+    nx_abi_text_without_ios("${t}" t)
+    nx_abi_text_code("//" "${t}" t)
     string(APPEND NX_ABI_TEXT "${t}")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/include/nx/${h}")
+    if(NX_IOS_BUILD)
+        set(t "${ios}")
+    endif()
+    # The headers the generated code is compiled with here (game_<module>), rewritten only when their code changes
+    file(WRITE "${CMAKE_BINARY_DIR}/game_abi/${h}.tmp" "${t}")
+    configure_file("${CMAKE_BINARY_DIR}/game_abi/${h}.tmp" "${CMAKE_BINARY_DIR}/game_abi/${h}" COPYONLY)
 endforeach()
 # The hooks and frame-rate rules compiled into the game's code: a library built from another list would hook or scale
 # what this player does not expect (a value moved between a rule and a hook gets scaled twice or not at all)
@@ -541,13 +570,13 @@ file(GLOB _hook_lists "${NX_GAME_DIR}/hooks*.txt")
 list(SORT _hook_lists)
 foreach(h ${_hook_lists})
     file(READ "${h}" t)
+    nx_abi_text_code("#" "${t}" t)
     string(APPEND NX_ABI_TEXT "${t}")
+    string(APPEND NX_ABI_TEXT_IOS "${t}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${h}")
 endforeach()
-string(SHA1 NX_GAME_ABI_IOS "${NX_ABI_TEXT}")
+string(SHA1 NX_GAME_ABI_IOS "${NX_ABI_TEXT_IOS}")
 string(SUBSTRING "${NX_GAME_ABI_IOS}" 0 12 NX_GAME_ABI_IOS)
-include(runtime/abi_text.cmake)
-nx_abi_text_without_ios("${NX_ABI_TEXT}" NX_ABI_TEXT)
 string(SHA1 NX_GAME_ABI "${NX_ABI_TEXT}")
 string(SUBSTRING "${NX_GAME_ABI}" 0 12 NX_GAME_ABI)
 if(NX_IOS_BUILD)
@@ -598,8 +627,14 @@ foreach(mod ${NX_MODULES})
     list(APPEND NX_GAME_LIBS game_${mod})
     file(GLOB src CONFIGURE_DEPENDS "${NX_GEN_DIR}/${mod}/*.cpp")
     add_library(game_${mod} STATIC ${src})
-    target_include_directories(game_${mod} PRIVATE runtime/include "${NX_GEN_DIR}/${mod}")
+    target_include_directories(game_${mod} PRIVATE "${CMAKE_BINARY_DIR}/game_abi/include" "${NX_GEN_DIR}/${mod}")
     nx_use_soft_fma(game_${mod})
+    # A guest loop may go on for ever: C++ lets the compiler assume that one that writes nothing ends (prepare/gamelib too)
+    if(NOT MSVC)
+        target_compile_options(game_${mod} PRIVATE -fno-finite-loops)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(game_${mod} PRIVATE /clang:-fno-finite-loops)
+    endif()
     # Every generated file starts with #include "funcs.h" (the module's load address + nx/cpu.h): parsed once into a
     # precompiled header instead of once per file (~1000 files). The code it compiles is the same.
     if(EXISTS "${NX_GEN_DIR}/${mod}/funcs.h")
@@ -612,12 +647,12 @@ foreach(mod ${NX_MODULES})
         # Hidden visibility: calls between recompiled functions are direct, not through the PLT.
         # armv8.2-a+crypto: cpu.h's AES/SHA paths need __ARM_FEATURE_AES/SHA2 (the NDK default armv8-a has neither).
         target_compile_options(game_${mod} PRIVATE -O2 -fPIC -fvisibility=hidden -fno-semantic-interposition
-                               -march=armv8.2-a+crypto)
+                               -march=armv8.2-a+crypto -ffp-contract=off)
         # The module's table (nx_module_<name>) is what the app looks up in libacnh_game.so.
         set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                     PROPERTIES COMPILE_OPTIONS -fvisibility=default)
     elseif(APPLE)
-        target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden)
+        target_compile_options(game_${mod} PRIVATE -O2 -fvisibility=hidden -ffp-contract=off)
         if(NX_GAME_FROM_FOLDER)  # the module's table is what the player looks up in libacnh_game.dylib
             set_source_files_properties("${NX_GEN_DIR}/${mod}/table.cpp" TARGET_DIRECTORY game_${mod}
                                         PROPERTIES COMPILE_OPTIONS -fvisibility=default)
@@ -632,8 +667,8 @@ foreach(mod ${NX_MODULES})
         endif()
     elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # Windows, clang-cl: /arch:AVX2 comes from above (x86-64-v2: -march here); no FMA contraction either (clang
-        # fuses within a statement by default). -O2 as the players' prepared build (prepare/gamelib): measured ~2% more
-        # fps than -O1 on the island for an 8% longer clean build.
+        # fuses within a statement by default). -O2 for every file (the players' build, prepare/gamelib: the hot list's
+        # only): measured ~2% more fps than -O1 on the island for an 8% longer clean build.
         target_compile_options(game_${mod} PRIVATE /clang:-O2 /clang:-ffp-contract=off)
         if(NX_X86_LEVEL STREQUAL "v2")
             target_compile_options(game_${mod} PRIVATE /clang:-march=${NX_X86_MARCH})
@@ -1031,6 +1066,26 @@ else()
         # Keep host allocations low so the guest ranges (0x40_0000_0000..0x70_0000_0000) are always free; a big
         # main-thread stack (recompiled calls nest deeply); a link map for tools/symbolize.py.
         target_link_options(acnh PRIVATE /STACK:67108864 /HIGHENTROPYVA:NO /MAP)
+    endif()
+endif()
+
+# ThinLTO on Windows and Linux too (Android: above): a replayed frame runs through small functions of many files.
+# Windows, island at 120 fps: replay 4.72 -> 4.41 ms. Needs lld: without it the player is built as before.
+if(CMAKE_BUILD_TYPE STREQUAL "Release" AND (WIN32 OR UNIX) AND NOT APPLE AND NOT ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    include(CheckCXXSourceCompiles)
+    if(WIN32)
+        set(NX_LTO_LINK /opt:lldlto=3)
+    else()
+        set(NX_LTO_LINK -flto=thin -fuse-ld=lld -Wl,--lto-O3)
+    endif()
+    set(CMAKE_REQUIRED_FLAGS -flto=thin)
+    set(CMAKE_REQUIRED_LINK_OPTIONS ${NX_LTO_LINK})
+    check_cxx_source_compiles("int main() { return 0; }" NX_LTO)
+    unset(CMAKE_REQUIRED_FLAGS)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(NX_LTO)
+        target_compile_options(acnh PRIVATE -flto=thin)
+        target_link_options(acnh PRIVATE ${NX_LTO_LINK})
     endif()
 endif()
 

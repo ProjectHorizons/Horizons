@@ -14,6 +14,10 @@ states 3dbac90 3dbaf40   # StateMachine::initialize, setName
 145d650  # FieldUnitMapDrawer draw (main+145d560): bl to its list's sort, the list built (an update that adds to the map)
 3b3e8b0  # SceneMgr calc entry: its state, which counts scene changes (where the map changes layer)
 386d4d0  # agl::lyr layer draw job entry: none on an update that is not shown (the map's when it adds)
+14c6978  # the water's waves: str w0, which of its textures is the newest, moved on with each update
+14c9550  # the water's wave step: fmov s1, w8, the 60 its interval is divided by
+14b9b18  # a particle at a river, turned to the current: fdiv s0, s9, s0, its most turn (degrees) by 180
+14b9080  # rain's rings on the water: fmul s9, s0, s9, their number per update
 38b2b44  # gsys model group animation update (main+38b2b10): fmul s8, s1, s0, the step
 39b6e70  # cloud shadows (main+39b6e60, every update): fmov s8, s0, the step of their scroll, turn and sway
 3a09414  # VfxMgr::calc (main+3a09210): the call to nn::vfx::System::Calculate, s0 its frame rate
@@ -57,6 +61,8 @@ a6bf78  # villagers cheering at the pinata, its waits counted down, entry
 2131350  # Kapp'n's boat: the wait to its next rock counted down, entry
 %FishFieldActorMgr.13  # field fish manager: the wait to the next fish on Kapp'n's islands, entry
 3ae7370  # effects and sounds held by being asked for again: their life counted down, entry
+3025a44  # a rolling number (Bells, Miles, totals), entry: its step, with a coin's sound each
+3026c70  # a slider's sound, entry: w1 = 1 as it moves
 3a2df70  # a layout's one-time capture pane drawn into its texture, entry
 147cab0  # GameCaptureMgr draw entry: a photo copied into the capture buffer
 1520e54  # OekakiMgr draw entry: a finished handwriting drawn for its encoding
@@ -82,6 +88,9 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 1f78fe4  # a villager led by an event: sub w8, w8, #1, how long it stops
 1f7978c  # same: add w9, w9, #1, how long it has been stuck
 1f7a6c4  # same
+374f568  # an animation state's updates (+0xc8): add w9, w9, #1, the frame its sounds and effects start and stop at
+3740474  # the same read: str w8, [x20, #0x18]
+3b57540  # the same of a state machine (+0xc) read: ret, x8 = the machine
 %InsectActionFieldAnt.14  # InsectAction calc (vtable +0x70) entry: the insects' state machine, and the move of some
 %InsectActionFieldAnt.15  # InsectAction calc2 (vtable +0x78) entry, the base: the move of the others (fps.cpp)
 %InsectActionFieldButterfly.15  # a kind's own InsectAction calc2 entry
@@ -130,6 +139,10 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 23b4e10  # fishing lure target: str w8, its x (player +0x1900)
 23b4e2c  # fishing lure target: strh w8, its y (player +0x1904)
 23b4e34  # fishing lure target: stur w8, its z (player +0x1906)
+23b5b80  # fishing lure target on a waterfall (rodFall): fmov s6, w8, the 0.2 of the water flow it drifts by
+23b5bf0  # same: str w8, its x
+23b5c0c  # same: strh w8, its y
+23b5c14  # same: str w8, its z
 15d85b0  # sit-down (main+15d82fc): fcvtzu w8, s4, an animation's length made a count (scaled unless at 30 Hz)
 15d90c0  # chair/stump stand-up: the same
 15d97ac  # the same
@@ -234,6 +247,8 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 1410f30 tick 1               # add w26,w26,#0x1: updates pushing into a chair, event +0x44 (1410b7c), the chair sits at 8 after it
 14172d8 tick_last 1          # add w9,w9,#0x1: updates pushing into a seat +0x274, sits at 10, read by cmp before it (1415e80)
 2aefb18 frames 6             # cmp w8,#0x6: input context cooldown counter +0x24 (2aeef0c)
+373ecd4 tick 1               # add w8,w8,#0x1: an action's own count (+0x18), the frame its sounds and effects start and stop at
+3b56c78 tick 1               # the same, in menus
 
 # Player state frames (+0x1c04, counted up by each state's exec wrapper, 228f188-22b4788). Every compare of the
 # counter with a constant, in the player's state code (counter_rules); below, the limits it is compared with that
@@ -310,7 +325,6 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 
 # Environment (water, light flicker, cloud shadows, clouds, the sea's surface, stars, furniture in the wind, boats)
 14b9d5c seconds 0.033333335  # movk w8,#0x3d08, LSL #16: environment integrator 14b947c
-14c954c divisor 60.0         # mov w8,#0x42700000: environment water waves interval /60 (14c8d90)
 14eb6ec step 3.1415927       # movk w8,#0x4049, LSL #16: environment point light flicker 14eb250 (phase += pi*cycle per tick)
 14e3b24 step s8              # sky clouds drawer 14e2610 (ParkVR_m, id 0 once per update): fadd s0,s8,s0, tex_srt0 x += wind
 14e3b5c step s0              # fmadd s3,s0,s2,s1: tex_srt0 y += wind z scroll (param +0x1200) * 0.01
@@ -494,7 +508,6 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 2fbfce0 tick_last 1          # sub w8,w8,#0x1: UI fade countdown +0x3f8 (2fbfcb0), alpha = count x +0x3fc
 2fc4844 tick_last 1          # sub w9,w8,#0x1: UI fade countdown +0x21c from 8 (2fc47d8), alpha from the count
 312dd80 frames 200           # mov w8,#0xc8: UI counters NookPhone badge cycle (str +0x328)
-3353b5c divisor 15.0         # fmov s1,0x41700000: UI counters number roll 3353b14 (fdiv 3353b7c)
 3c891c0 step                 # ldr s0,[x20,#0x18], 1.0: UIMgr tempo (+0x428) beat phase +0x14 += step x a/(60 N) (3c890b4)
 
 # Remote players' steering (2316248)
@@ -791,8 +804,6 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 13ce498 step s0              # fadd s0, s0, s3: decorating cursor x
 13ce4ac step s1              # fadd s0, s1, s2: decorating cursor z
 13cbf00 frames               # ldr w8, [x0]: stick turn to the next wall: held at the clamp
-13c56fc tick 1               # subs w9, w9, #1: mode change
-13c5708 tick 1               # sub w8, w8, #1: mode change delay
 # - room camera
 7b28ac step s0               # fmul s0, s0, s1: room camera yaw
 7b2884 decay 0.8             # movk w8, #0x3f4c, lsl #16: yaw speed
@@ -1218,7 +1229,6 @@ b9155c frames w9             # cmp w9, w8: the present bag put away
 2bc713c tick 1               # sub w8, w8, #1: an event's wait for the UI
 # - creatures, the weather
 10c8f74 tick 1               # sub w8, w8, #1: a watered plant's next sparkle
-14b90e4 step s9              # fmadd s9, s9, s11, s10: rain's rings on the water, their number per update
 21331d8 step s1              # fadd s0, s0, s1: the wind on Kapp'n's boat, +0x470
 214cfec chase 0.5            # fmov s1, #0.5: a gyroid's motion slowing to a stop, +0x810
 214cff4 step 0.05            # movk w9, #0x3d4c, lsl #16: the most of it
@@ -1354,3 +1364,73 @@ bc4140 frames 450            # mov w8, #0x1c2
 171501c step                 # scvtf s1, s1: in
 1714980 frames 1             # cmp w8, #1: the last of it, for the next insect's wait
 27bb824 tick_last 1          # sub w8,w8,#0x1: host wait before a shared save +0x108 (0-149), read by cbz before it (27bb820)
+# - decorating: the wait before the view turns to or from the walls, then the camera's move, both counted in updates
+13c3bd8 frames               # ldrb w20, [x0]
+13c3e80 frames               # ldrb w20, [x0]
+13d366c frames               # ldrb w21, [x0]
+13d37d4 frames               # ldrb w21, [x0]
+# - parts of a room's walls shown again: the count their fade in starts from
+1681560 frames s0            # fmul s0, s9, s0
+# - a balloon on its string: the wind's push on the string's points
+165494c seconds 0.033333335  # movk w22, #0x3d08, lsl #16
+# - Kapp'n's boat trip: how far its sky and its shower are, in two counts
+988680 tick 1                # add w10, w8, #1
+988684 tick 1                # add w8, w11, #1
+9886cc tick 1                # add w10, w8, #1
+9886d0 tick 1                # add w8, w11, #1
+9887dc tick 1                # add w8, w8, #1
+9887e0 tick 1                # add w9, w9, #1
+# - Kapp'n's boat: how far it rose and rolled in 1/30 s, for its creaks and splashes
+2131240 frames s0            # fneg s0, s0
+2131248 frames s1            # fsub s0, s1, s4
+2131248 frames s4
+# - food put out goes cold: its time in updates, on the furniture and on an item on show
+133314c tick 1               # add w9, w9, #1
+691d40 tick 1                # add w9, w9, #1
+# - furniture and a door's decoration taken away: their shrink
+13ab6f0 frames s0            # fdiv s0, s1, s0
+29ec434 frames s0            # fdiv s0, s8, s0
+# - furniture put down: the wait for its leaf
+13aaf54 frames s8            # fcmp s8, s0
+# - furniture held and turned: the length of a quarter turn
+13782fc frames s0            # fdiv s0, s8, s0
+# - the item preview's own turn, in the catalogue and with a custom design
+1938400 step s0              # fmul s0, s0, s1
+1938454 step s0              # fmul s0, s0, s1
+# - a knock, then the door's sound
+2a2e92c frames 30            # cmp w9, #0x1e
+# - a fish that flees: its shadow's shrink
+12aff88 frames               # ldr s0, [x0]
+# - the camera's way behind a face cutout or to a reaction indoors: updates more for the angle
+7dc014 divisor 30.0          # fmov s2, #30.0
+# - glints on the river: the camera's speed they thin out by
+14ad100 frames s1            # fmul s2, s1, s1
+14ad108 frames s0            # fmadd s0, s0, s0, s2
+14ad10c frames s1            # fmadd s0, s1, s1, s0
+# - a script keeps the main menu shut
+2dfc91c tick 1               # subs w8, w8, #1
+# - the player's speed handed to the villagers and the photo camera
+220fedc frames               # ldr s0, [x8, #0x294]
+220fee0 frames               # ldr s1, [x8, #0x29c]
+# - the audio player closes after loop or shuffle
+2ae8d98 frames 900           # cmp w8, #0x384: loop
+2ae8e64 frames 11            # cmp w8, #0xb: same
+2ae9654 frames 900           # cmp w8, #0x384: shuffle
+2ae9720 frames 11            # cmp w8, #0xb: same
+# - no controller: the wait before the system's screen
+8b3da0 frames 150            # mov w8, #0x96
+# - a stick that is ignored until it has rested: for how long, each direction of both
+8cf060 frames 5              # mov w12, #5
+8cf0f4 frames 5
+8cf188 frames 5
+8cf21c frames 5
+8cf2b0 frames 5
+8cf344 frames 5
+8cf3d8 frames 5
+8cf460 frames 5              # mov w9, #5
+# - updates with nothing pressed, after which the time played stops counting
+8b4888 tick 1                # add w8, w8, #1
+8b437c tick 1                # add w8, w8, #1
+# - the character maker's camera between its tabs: the length of its move
+32cf23c frames w25           # cmp w24, w25
+32cf2e8 frames               # ucvtf s1, w25

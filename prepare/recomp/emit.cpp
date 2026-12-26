@@ -13,13 +13,14 @@ namespace rc {
 
 const char* const B = "NXB";
 
+// c.lt: only the local copy of the flags has it (nx::Flags)
 const std::map<int, std::string>& CC() {
     static const std::map<int, std::string> m = {
         {ARM64_CC_EQ, "c.zf"}, {ARM64_CC_NE, "!c.zf"}, {ARM64_CC_HS, "c.cf"}, {ARM64_CC_LO, "!c.cf"},
         {ARM64_CC_MI, "c.nf"}, {ARM64_CC_PL, "!c.nf"}, {ARM64_CC_VS, "c.vf"}, {ARM64_CC_VC, "!c.vf"},
-        {ARM64_CC_HI, "(c.cf && !c.zf)"}, {ARM64_CC_LS, "(!c.cf || c.zf)"}, {ARM64_CC_GE, "(c.nf == c.vf)"},
-        {ARM64_CC_LT, "(c.nf != c.vf)"}, {ARM64_CC_GT, "(!c.zf && c.nf == c.vf)"},
-        {ARM64_CC_LE, "(c.zf || c.nf != c.vf)"}, {ARM64_CC_AL, "true"}, {ARM64_CC_NV, "true"}};
+        {ARM64_CC_HI, "(c.cf && !c.zf)"}, {ARM64_CC_LS, "(!c.cf || c.zf)"}, {ARM64_CC_GE, "!c.lt"},
+        {ARM64_CC_LT, "c.lt"}, {ARM64_CC_GT, "(!c.zf && !c.lt)"},
+        {ARM64_CC_LE, "(c.zf || c.lt)"}, {ARM64_CC_AL, "true"}, {ARM64_CC_NV, "true"}};
     return m;
 }
 
@@ -79,9 +80,11 @@ std::string Reg::r() const {
     return cat("uint32_t(c.x[", dec(n), "])");
 }
 
-std::string Reg::w(const std::string& expr) const {
+std::string Reg::raw() const { return !wrap.empty() || zr() ? r() : cat("c.x[", dec(n), "]"); }
+
+std::string Reg::w(const std::string& expr, bool typed) const {
     if (zr()) return cat("(void)(", expr, ");");
-    if (bits() == 64) return cat("c.x[", dec(n), "] = uint64_t(", expr, ");");
+    if (bits() == 64 || typed) return cat("c.x[", dec(n), "] = ", expr, ";");
     return cat("c.x[", dec(n), "] = uint32_t(", expr, ");");
 }
 
@@ -102,6 +105,8 @@ Emitter::Emitter(const Analysis& a, std::string pfx) : an(a), m(*a.module), pref
     }
 }
 
+// An instruction's last operand, ready to follow an operator whose left side is unsigned of `bits` bits. (By itself an
+// immediate, an extended register or one shifted by asr may be a signed int.)
 std::string Emitter::shifted(const Insn& i, const Op& o, int bits) {
     if (o.type == ARM64_OP_IMM) {
         if (!rule_imm.empty()) return cat(u(bits), "(", rule_imm, ")");
@@ -109,10 +114,9 @@ std::string Emitter::shifted(const Insn& i, const Op& o, int bits) {
         uint64_t v = uint64_t(o.imm);
         if (o.shift.type == ARM64_SFT_LSL) v = o.shift.value >= 64 ? 0 : v << o.shift.value;
         uint64_t mask = bits >= 64 ? ~0ull : (1ull << bits) - 1;
-        return cat(u(bits), "(", hxu(v & mask), "ull)");
+        return hxu(v & mask);
     }
     Reg r = regop(i, o);
-    std::string v = r.r();
     if (o.ext) {
         const char* src;
         switch (o.ext) {
@@ -126,20 +130,34 @@ std::string Emitter::shifted(const Insn& i, const Op& o, int bits) {
         case ARM64_EXT_SXTX: src = "int64_t"; break;
         default: throw std::runtime_error("shifted: extend");  // Python: KeyError
         }
-        v = cat(u(bits), "(", starts_with(src, "int") ? s(bits) : u(bits), "(", src, "(", v, ")))");
-        if (o.shift.type == ARM64_SFT_LSL && o.shift.value) v = cat(u(bits), "(", v, " << ", dec(o.shift.value), ")");
+        std::string v = r.bits() == 64 && ends_with(src, "64_t") ? bits == 64 ? r.r() : cat("uint32_t(", r.r(), ")")
+                                                                 : cat(src, "(", r.raw(), ")");
+        if (o.shift.type == ARM64_SFT_LSL && o.shift.value) v = cat("(", u(bits), "(", v, ") << ", dec(o.shift.value), ")");
         return v;
     }
     if (o.shift.type && o.shift.value) {
         std::string n = dec(o.shift.value);
         int t = o.shift.type;
-        if (t == ARM64_SFT_LSL) return cat(u(bits), "(", u(bits), "(", v, ") << ", n, ")");
-        if (t == ARM64_SFT_LSR) return cat(u(bits), "(", u(bits), "(", v, ") >> ", n, ")");
-        if (t == ARM64_SFT_ASR) return cat(u(bits), "(", s(bits), "(", v, ") >> ", n, ")");
-        if (t == ARM64_SFT_ROR) return cat("nx::ror", dec(bits), "(", v, ", ", n, ")");
+        if (t == ARM64_SFT_LSL) return cat("(", r.r(), " << ", n, ")");
+        if (t == ARM64_SFT_LSR) return cat("(", r.r(), " >> ", n, ")");
+        if (t == ARM64_SFT_ASR) return cat("(", s(bits), "(", r.raw(), ") >> ", n, ")");
+        if (t == ARM64_SFT_ROR) return cat("nx::ror", dec(bits), "(", r.r(), ", ", n, ")");
         throw Unhandled{"shift"};
     }
-    return cat(u(bits), "(", v, ")");
+    return r.r();
+}
+
+// d = a op b and the flags of nx::<fn>(c, a, b): statements of their own, for regcache.cpp to keep only the flags read.
+// The result first: the other way round clang makes slower loops of `subs x9, x9, #1`. One statement when an operand is
+// a call (a frame-rate rule's).
+std::string Emitter::with_flags(const Reg& d, const std::string& fn, const std::string& a, const std::string& op,
+                                const std::string& b) {
+    const std::string flags = cat("nx::", fn, dec(d.bits()), "(c, ", a, ", ", b, fn == "adds" ? ", 0" : "", ")");
+    if (d.zr()) return flags + ";";
+    if (contains(a, "nx::") || contains(b, "nx::")) return d.w(flags, true);
+    const std::string r = cat(a, " ", op, " ", b), reg = cat("c.x[", dec(d.n), "]");
+    if (!contains(r, reg)) return cat(d.w(r, true), " ", flags, ";");
+    return cat("{ ", u(d.bits()), " r = ", r, "; ", flags, "; ", reg, " = r; }");
 }
 
 std::string Emitter::cond(const Insn& i) const {
@@ -151,10 +169,15 @@ std::string Emitter::cond(const Insn& i) const {
 std::string Emitter::goto_or_tail(const Function& f, uint64_t t) {
     if (f.start <= t && t < f.end) {
         labels.insert(t);
+        if (t <= here) loops.insert(t);
         return cat("goto L_", hX(t), ";");
     }
     if (entries.count(t)) return cat("{ ", call_fn(t), " return; }");
     return cat("{ nx::call(c, ", B, " + ", hxu(t), "ull); return; }");
+}
+
+static std::string offset(const std::string& expr, int64_t d) {
+    return d ? cat(expr, d < 0 ? " - " : " + ", hxu(d < 0 ? 0 - uint64_t(d) : uint64_t(d))) : expr;
 }
 
 std::pair<std::string, std::string> Emitter::address(const Insn& i, const Op& memo, const Op* after) {
@@ -163,12 +186,10 @@ std::pair<std::string, std::string> Emitter::address(const Insn& i, const Op& me
     std::string idx;
     if (memo.mem.index) {
         Reg ir(i.reg_name(memo.mem.index));
-        std::string iv = ir.r();
-        if (memo.ext == ARM64_EXT_SXTW) iv = cat("uint64_t(int64_t(int32_t(", iv, ")))");
-        else if (memo.ext == ARM64_EXT_UXTW) iv = cat("uint64_t(uint32_t(", iv, "))");
-        else if (memo.ext == ARM64_EXT_SXTX) iv = cat("uint64_t(", iv, ")");
-        if (memo.shift.type == ARM64_SFT_LSL && memo.shift.value) iv = cat("(uint64_t(", iv, ") << ", dec(memo.shift.value), ")");
-        idx = cat(" + uint64_t(", iv, ")");
+        std::string iv = memo.ext == ARM64_EXT_SXTW ? cat("int32_t(", ir.raw(), ")") : ir.r();
+        if (memo.shift.type == ARM64_SFT_LSL && memo.shift.value)
+            iv = cat("(", ir.bits() == 32 ? cat("uint64_t(", iv, ")") : iv, " << ", dec(memo.shift.value), ")");
+        idx = cat(" + ", iv);
     }
     int64_t disp = memo.mem.disp;
     std::string post;
@@ -179,7 +200,7 @@ std::pair<std::string, std::string> Emitter::address(const Insn& i, const Op& me
     }
     if (has_post)  // post-index (Capstone does not always flag writeback for structured ld/st)
         return {bexpr + idx, cat("c.x[", dec(base.n), "] += ", post, ";")};
-    std::string a = disp ? cat(bexpr, idx, " + ", hxu(uint64_t(disp)), "ull") : bexpr + idx;
+    std::string a = offset(bexpr + idx, disp);
     if (i.writeback) return {a, cat("c.x[", dec(base.n), "] = a;")};
     return {a, ""};
 }
@@ -196,7 +217,7 @@ bool Emitter::dead_save(const Function& f, const Insn& i) const {
 }
 
 std::string Emitter::function(const Function& f) {
-    labels.clear();
+    labels.clear(), loops.clear();
     called.clear();
     setjmp_sites.clear();
     rule_spans.clear(), rule_skip.clear();
@@ -206,6 +227,7 @@ std::string Emitter::function(const Function& f) {
     bool last_term = false;
     Insn i;
     for (uint64_t a = f.start; a < f.end; a += 4) {
+        here = a;
         if (!cs.one(code.data() + (a - f.start), a, i)) {
             uint32_t word;
             std::memcpy(&word, code.data() + (a - f.start), 4);
@@ -218,9 +240,9 @@ std::string Emitter::function(const Function& f) {
             if (rules.count(a))
                 stmt = rule_stmt(f, i);
             else if (rule_skip.count(a))
-                stmt = "/* in the division above */";
+                stmt = comments ? "/* in the division above */" : ";";
             else if (dead_save(f, i))
-                stmt = "/* its caller's, in a local there */";
+                stmt = comments ? "/* its caller's, in a local there */" : ";";
             else
                 stmt = insn(f, i);
             handled++;
@@ -238,7 +260,7 @@ std::string Emitter::function(const Function& f) {
             if (contains(first, "sp") || (contains(i.op_str, "[sp") && i.writeback))
                 stmt += cat(" nx::trace_sp(c, ", B, " + ", hxu(a), "ull);");
         }
-        body.push_back({a, cat(stmt, " // ", i.mnemonic, " ", i.op_str)});
+        body.push_back({a, comments ? cat(stmt, " // ", i.mnemonic, " ", i.op_str) : stmt});
         const std::string& mn = i.mnemonic;
         last_term = mn == "b" || mn == "br" || mn == "ret" || mn == "udf" || mn == "brk" || ends_with(stmt, "return; }");
     }
@@ -260,7 +282,8 @@ std::string Emitter::function(const Function& f) {
     }
     for (auto& [a, stmt] : body) {
         if (labels.count(a)) out.push_back(cat("L_", hX(a), ":;"));
-        out.push_back("    " + stmt);
+        if (loops.count(a)) out.push_back("    NX_LOOP;");  // recomp.cpp, funcs.h
+        if (stmt != ";") out.push_back("    " + stmt);
     }
     if (!last_term)  // falls off the end: continue into whatever follows
         out.push_back("    { " + (entries.count(f.end) ? call_fn(f.end) : cat("nx::call(c, ", B, " + ", hxu(f.end), "ull);")) +
@@ -276,16 +299,24 @@ std::string Emitter::function(const Function& f) {
     }
     out.push_back("}");
     rule_check_spans();
-    out = regcache_apply(std::move(out), 0, clobbers, live, f.start);
+    out = regcache_apply(std::move(out), clobbers, live, f.start);
+    if (!comments) std::erase(out, "    ;");
     if (!called.empty()) {
         std::vector<std::string> decls;
         for (uint64_t t : called) decls.push_back(fn(t) + "(nx::CPU&)");
         out.insert(out.begin() + 1, cat("    void ", join(decls, ", "), ";"));
     }
     // a mod's hook on this function (detours.cpp): before the registers are copied to locals
-    out.insert(out.begin() + 1, cat("    if (", prefix, "_hooked[", dec(int64_t(index.at(f.start))), "] && nx_detour(c, ", B, " + ",
-                                    hxu(f.start), "ull)) [[unlikely]] return;"));
+    out.insert(out.begin() + 1, cat("    if (", prefix, "_hooked_", dec(int64_t(f.start / HOOKED_BLOCK)), "[", dec(int64_t(index.at(f.start))),
+                                    "] && nx_detour(c, ", B, " + ", hxu(f.start), "ull)) [[unlikely]] return;"));
     return join(out, "\n");
+}
+
+std::map<uint64_t, size_t> hooked_places(const std::vector<uint64_t>& starts, uint64_t end, std::vector<size_t>& sizes) {
+    std::map<uint64_t, size_t> places;
+    sizes.assign(size_t(end / HOOKED_BLOCK) + 1, 0);
+    for (uint64_t a : starts) places[a] = sizes.at(size_t(a / HOOKED_BLOCK))++;
+    return places;
 }
 
 // unroll (emit_neon.py): the loops over up to four lanes written out. LANE_LOOP:
@@ -352,7 +383,7 @@ std::string Emitter::i_bl(const Function&, const Insn& i, const Ops& ops) {
         // setjmp: remember the callee-saved state; a later longjmp on this buffer lands at the next label
         size_t k = setjmp_sites.size();
         setjmp_sites.push_back(i.address + 4);
-        labels.insert(i.address + 4);
+        labels.insert(i.address + 4), loops.insert(i.address + 4);
         return cat("js_[", dec(int64_t(k)), "].save(c); c.x[0] = 0;");
     }
     std::string call = entries.count(t) ? call_fn(t) : cat("nx::call(c, ", B, " + ", hxu(t), "ull);");
@@ -361,7 +392,8 @@ std::string Emitter::i_bl(const Function&, const Insn& i, const Ops& ops) {
 
 std::string Emitter::i_blr(const Function&, const Insn& i, const Ops& ops) {
     Reg r = regop(i, ops.at(0));
-    return cat("{ uint64_t t = ", r.r(), "; c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; nx::call(c, t); }");
+    if (r.n == 30) return cat("{ uint64_t t = ", r.r(), "; c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; nx::call(c, t); }");
+    return cat("c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; nx::call(c, ", r.r(), ");");
 }
 
 std::string Emitter::i_br(const Function& f, const Insn& i, const Ops& ops) {
@@ -372,7 +404,7 @@ std::string Emitter::i_br(const Function& f, const Insn& i, const Ops& ops) {
         // the module, so the labels stay constants where NXB is read at run time (iOS, nx/cpu.h).
         std::vector<std::string> cases;
         for (uint64_t t : targets) cases.push_back(cat("case ", hxu(t), "ull: ", goto_or_tail(f, t)));
-        return cat("switch (uint64_t(", r.r(), " - ", B, ")) { ", join(cases, " "), " default: nx::call(c, ", r.r(),
+        return cat("switch (", r.r(), " - ", B, ") { ", join(cases, " "), " default: nx::call(c, ", r.r(),
                    "); return; }");
     }
     return cat("{ nx::call(c, ", r.r(), "); return; }");
@@ -384,16 +416,16 @@ std::string Emitter::i_ret(const Function&, const Insn& i, const Ops& ops) {
 }
 
 std::string Emitter::i_cbz(const Function& f, const Insn& i, const Ops& ops) {
-    return cat("if (", regop(i, ops.at(0)).r(), " == 0) ", goto_or_tail(f, target(ops.at(1))));
+    return cat("if (!", regop(i, ops.at(0)).r(), ") ", goto_or_tail(f, target(ops.at(1))));
 }
 std::string Emitter::i_cbnz(const Function& f, const Insn& i, const Ops& ops) {
-    return cat("if (", regop(i, ops.at(0)).r(), " != 0) ", goto_or_tail(f, target(ops.at(1))));
+    return cat("if (", regop(i, ops.at(0)).r(), ") ", goto_or_tail(f, target(ops.at(1))));
 }
 std::string Emitter::i_tbz(const Function& f, const Insn& i, const Ops& ops) {
-    return cat("if (((", regop(i, ops.at(0)).r(), " >> ", dec(ops.at(1).imm), ") & 1) == 0) ", goto_or_tail(f, target(ops.at(2))));
+    return cat("if (!(", regop(i, ops.at(0)).r(), " & ", hxu(1ull << ops.at(1).imm), ")) ", goto_or_tail(f, target(ops.at(2))));
 }
 std::string Emitter::i_tbnz(const Function& f, const Insn& i, const Ops& ops) {
-    return cat("if (((", regop(i, ops.at(0)).r(), " >> ", dec(ops.at(1).imm), ") & 1) != 0) ", goto_or_tail(f, target(ops.at(2))));
+    return cat("if (", regop(i, ops.at(0)).r(), " & ", hxu(1ull << ops.at(1).imm), ") ", goto_or_tail(f, target(ops.at(2))));
 }
 
 // ---- misc ----
@@ -482,19 +514,21 @@ Emitter::MemOps Emitter::mem_ops(const Ops& ops) const {
     return r;
 }
 
+// Guest memory at addr, with the types funcs.h names
+std::string Emitter::mem(const std::string& addr, int size, bool signed_) const {
+    return cat("*(", signed_ ? "S" : "M", dec(size * 8), "*)(", addr, ")");
+}
+
 std::string Emitter::load_into(const Reg& r, const std::string& addr, int size, bool signed_) {
-    if (r.gp()) {
-        if (signed_) return r.w(cat(u(r.bits()), "(", s(r.bits()), "(nx::ld<", s(size * 8), ">(", addr, ")))"));
-        return r.w(cat("nx::ld<", u(size * 8), ">(", addr, ")"));
-    }
+    if (r.gp()) return r.w(mem(addr, size, signed_), !signed_);
     if (size == 16) return cat("c.v[", dec(r.n), "] = nx::ld<nx::V128>(", addr, ");");
-    return cat("{ nx::V128 t_ = nx::vzero(); t_.u", dec(size * 8), "[0] = nx::ld<", u(size * 8), ">(", addr, "); c.v[", dec(r.n), "] = t_; }");
+    return cat("{ nx::V128 t_{}; t_.u", dec(size * 8), "[0] = ", mem(addr, size), "; c.v[", dec(r.n), "] = t_; }");
 }
 
 std::string Emitter::store_from(const Reg& r, const std::string& addr, int size) {
-    if (r.gp()) return cat("nx::st<", u(size * 8), ">(", addr, ", ", u(size * 8), "(", r.r(), "));");
+    if (r.gp()) return cat(mem(addr, size), " = ", r.zr() ? "0" : r.raw(), ";");
     if (size == 16) return cat("nx::st<nx::V128>(", addr, ", c.v[", dec(r.n), "]);");
-    return cat("nx::st<", u(size * 8), ">(", addr, ", c.v[", dec(r.n), "].u", dec(size * 8), "[0]);");
+    return cat(mem(addr, size), " = c.v[", dec(r.n), "].u", dec(size * 8), "[0];");
 }
 
 std::string Emitter::ldst(const Insn& i, const Ops& ops, int size, bool signed_, bool store, bool pair) {
@@ -508,39 +542,34 @@ std::string Emitter::ldst(const Insn& i, const Ops& ops, int size, bool signed_,
     }
     std::vector<Reg> rs;
     for (const Op& o : mo.regs) rs.push_back(regop(i, o));
-    int sz = size ? size : rs.at(0).bits() / 8;
-    auto [a, wb] = address(i, *mo.mem, mo.after);
-    std::vector<std::string> parts = {cat("uint64_t a = ", a, ";")};
-    if (store) {
-        const std::string base = i.reg_name(mo.mem->mem.base);
-        if (probe_fstores && sz == 4 && !rs[0].gp() && base != "sp" && base != "x29")  // not a stack slot
-            for (size_t k = 0; k < rs.size(); k++)
-                parts.push_back(cat("nx_probe_fstore(", hx(int64_t(i.address)), "ull, a + ", dec(int64_t(k) * sz), ", c.v[",
-                                    dec(rs[k].n), "].u32[0]);"));
-        for (size_t k = 0; k < rs.size(); k++) parts.push_back(store_from(rs[k], k ? cat("a + ", dec(int64_t(k) * sz)) : "a", sz));
-        parts.push_back(wb);
-    } else if (pair) {
-        // load everything first, so base-register overlap cannot corrupt the address
-        for (size_t k = 0; k < rs.size(); k++)
-            parts.push_back(cat("auto v", dec(int64_t(k)), " = nx::ld<", sz == 16 ? "nx::V128" : (signed_ ? s(sz * 8) : u(sz * 8)),
-                                ">(a + ", dec(int64_t(k) * sz), ");"));
-        parts.push_back(wb);
-        for (size_t k = 0; k < rs.size(); k++) {
-            const Reg& r = rs[k];
-            std::string vk = "v" + dec(int64_t(k));
-            if (r.gp()) parts.push_back(r.w(signed_ ? cat(u(r.bits()), "(", s(r.bits()), "(", vk, "))") : vk));
-            else if (sz == 16) parts.push_back(cat("c.v[", dec(r.n), "] = ", vk, ";"));
-            else parts.push_back(cat("{ nx::V128 t_ = nx::vzero(); t_.u", dec(sz * 8), "[0] = ", vk, "; c.v[", dec(r.n), "] = t_; }"));
-        }
-    } else {
-        parts.push_back(wb);
-        parts.push_back(load_into(rs.at(0), "a", sz, signed_));
-        if (!wb.empty() && rs[0].gp() && rs[0].n == Reg(i.reg_name(mo.mem->mem.base)).n) throw Unhandled{"load writeback to base"};
+    const int sz = size ? size : rs.at(0).bits() / 8;
+    const Reg base(i.reg_name(mo.mem->mem.base));
+    const auto [a, wb] = address(i, *mo.mem, mo.after);
+    const bool pre = !wb.empty() && !mo.after;
+    // Does the writeback change what is stored, or a load the base the writeback changes?
+    bool over = false;
+    for (const Reg& r : rs) over |= !wb.empty() && r.gp() && r.n == base.n;
+    if (over && !store && !pair) throw Unhandled{"load writeback to base"};
+    over &= pre || !store;  // then the address has a name, a
+    const int64_t disp = wb.empty() ? mo.mem->mem.disp : 0;
+    auto where = [&](size_t k) {
+        const int64_t at = int64_t(k) * sz;
+        return over ? offset("a", at) : k || pre ? offset(cat("c.x[", dec(base.n), "]"), disp + at) : a;
+    };
+    std::vector<std::string> parts;
+    if (over) parts.push_back(cat("{ uint64_t a = ", a, ";"));
+    else if (pre) parts.push_back(replace_first(wb, "= a;", cat("= ", a, ";")));
+    if (over && !store) parts.push_back(wb);  // a register loaded over the base wins
+    for (size_t j = 0; j < rs.size(); j++) {
+        // a pair's register that is its base: loaded last
+        const size_t k = pair && !over && rs[0].gp() && rs[0].n == base.n ? rs.size() - 1 - j : j;
+        if (store && probe_fstores && sz == 4 && !rs[0].gp() && base.n != 31 && base.n != 29)  // not a stack slot
+            parts.push_back(cat("nx_probe_fstore(", hx(int64_t(i.address)), "ull, ", where(k), ", c.v[", dec(rs[k].n), "].u32[0]);"));
+        parts.push_back(store ? store_from(rs[k], where(k), sz) : load_into(rs[k], where(k), sz, signed_));
     }
-    std::vector<std::string> keep;
-    for (auto& p : parts)
-        if (!p.empty()) keep.push_back(p);
-    return "{ " + join(keep, " ") + " }";
+    if (!wb.empty() && (over ? store : !pre)) parts.push_back(wb);
+    if (over) parts.push_back("}");
+    return join(parts, " ");
 }
 
 std::string Emitter::i_ldr(const Function&, const Insn& i, const Ops& ops) { return ldst(i, ops); }
@@ -561,13 +590,13 @@ std::string Emitter::acq(const Insn& i, const Ops& ops, int size) {
     MemOps mo = mem_ops(ops);
     Reg d = regop(i, mo.regs.at(0));
     int sz = size ? size : d.bits() / 8;
-    return d.w(cat("nx::ld_acq<", u(sz * 8), ">(c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "])"));
+    return d.w(cat("nx::ld_acq<", u(sz * 8), ">(c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "])"), true);
 }
 std::string Emitter::rel(const Insn& i, const Ops& ops, int size) {
     MemOps mo = mem_ops(ops);
     Reg r = regop(i, mo.regs.at(0));
     int sz = size ? size : r.bits() / 8;
-    return cat("nx::st_rel<", u(sz * 8), ">(c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "], ", u(sz * 8), "(", r.r(), "));");
+    return cat("nx::st_rel<", u(sz * 8), ">(c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "], ", r.raw(), ");");
 }
 std::string Emitter::i_ldar(const Function&, const Insn& i, const Ops& ops) { return acq(i, ops, 0); }
 std::string Emitter::i_ldarb(const Function&, const Insn& i, const Ops& ops) { return acq(i, ops, 1); }
@@ -580,13 +609,13 @@ std::string Emitter::ldx(const Insn& i, const Ops& ops, int size) {
     MemOps mo = mem_ops(ops);
     Reg d = regop(i, mo.regs.at(0));
     int sz = size ? size : d.bits() / 8;
-    return d.w(cat("nx::ldxr<", u(sz * 8), ">(c, c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "])"));
+    return d.w(cat("nx::ldxr<", u(sz * 8), ">(c, c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "])"), true);
 }
 std::string Emitter::stx(const Insn& i, const Ops& ops, int size) {
     MemOps mo = mem_ops(ops);
     Reg st = regop(i, mo.regs.at(0)), r = regop(i, mo.regs.at(1));
     int sz = size ? size : r.bits() / 8;
-    return st.w(cat("nx::stxr<", u(sz * 8), ">(c, c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "], ", u(sz * 8), "(", r.r(), "))"));
+    return st.w(cat("nx::stxr<", u(sz * 8), ">(c, c.x[", dec(Reg(i.reg_name(mo.mem->mem.base)).n), "], ", r.raw(), ")"), true);
 }
 std::string Emitter::i_ldaxr(const Function&, const Insn& i, const Ops& ops) { return ldx(i, ops, 0); }
 std::string Emitter::i_ldaxrb(const Function&, const Insn& i, const Ops& ops) { return ldx(i, ops, 1); }

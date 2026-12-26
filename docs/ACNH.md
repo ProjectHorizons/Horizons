@@ -32,9 +32,9 @@ nn::crypto 22, nn::friends 16, nn::bcat 16, nn::sf 13, nn::image 12, nn::nfp 12 
 
 | Module | Functions | Jump tables | Instructions | Time | Generated |
 |---|---|---|---|---|---|
-| main | 178,127 | 4,190 | 16,445,201 | ~7 min, ~3 GB RAM | 1,321 files, 1.4 GB |
-| sdk | 40,491 | 610 | 1,674,143 | 40 s | 138 files |
-| subsdk0 | 13,954 | 334 | 900,179 | 20 s | 73 files |
+| main | 178,201 | 4,215 | 16,445,207 | ~25 s on 8 cores | 1,370 files, 670 MB |
+| sdk | 40,492 | 611 | 1,675,538 | 3 s | 140 files |
+| subsdk0 | 13,955 | 334 | 900,180 | 1 s | 73 files |
 
 All with **0 unhandled instructions**. Instructions added for SDK 20 / ACNH (`prepare/recomp/emit_sdk20.cpp`), each checked
 against Unicorn when it was added:

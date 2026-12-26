@@ -1,9 +1,12 @@
 // The pack writers' output file and progress (pak.h).
 #include "pak.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <deque>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <system_error>
 #include <vector>
@@ -49,16 +52,6 @@ bool PakOut::write(const void* data, size_t n, std::string& error) {
     return true;
 }
 
-bool PakOut::zeros(uint64_t n, std::string& error) {
-    static const uint8_t z[4096] = {};
-    while (n) {
-        const size_t k = n < sizeof z ? size_t(n) : sizeof z;
-        if (!write(z, k, error)) return false;
-        n -= k;
-    }
-    return true;
-}
-
 bool PakOut::finish(std::string& error) {
     bool ok = std::fflush(f_) == 0;
 #ifdef _WIN32
@@ -77,26 +70,64 @@ bool PakOut::finish(std::string& error) {
     return true;
 }
 
-bool copy_file_into(const std::string& src, uint64_t size, PakOut& out, const std::atomic<bool>* cancel,
-                    const std::function<void(uint64_t)>& tick, bool& cancelled, std::string& error) {
-    FILE* f = open_file(u8(src), "rb");
-    if (!f) return error = os_error("cannot open", src), false;
-    std::unique_ptr<FILE, int (*)(FILE*)> hold(f, std::fclose);
-    static thread_local std::vector<uint8_t> buf(1 << 20);
-    uint64_t left = size;
-    while (left) {
-        if (cancel && cancel->load(std::memory_order_relaxed)) return cancelled = true, false;
-        const size_t want = left < buf.size() ? size_t(left) : buf.size();
-        const size_t n = std::fread(buf.data(), 1, want, f);
-        if (n != want) {
-            if (std::ferror(f)) return error = os_error("cannot read", src), false;
-            return error = src + ": shorter than when the folder was listed (it changed while being packed)", false;
+namespace {
+
+constexpr uint64_t kPiece = 8u << 20;
+constexpr size_t kReaders = 8;
+
+struct Piece {
+    std::vector<uint8_t> data;
+    std::string error;
+};
+
+// The pack's bytes from `at`, up to `end`: `k` is the first file that goes on past `at`.
+Piece read_piece(const std::function<PakSource(size_t)>& file, size_t files, size_t k, uint64_t at, uint64_t end) {
+    Piece p;
+    p.data.resize(size_t(end - at));
+    for (; k < files; k++) {
+        const PakSource s = file(k);
+        if (s.offset >= end) break;
+        std::unique_ptr<FILE, int (*)(FILE*)> f(open_file(u8(s.path), "rb"), std::fclose);
+        if (!f) return p.error = os_error("cannot open", s.path), p;
+        const uint64_t from = std::max(at, s.offset), to = std::min(end, s.offset + s.size);
+#ifdef _WIN32
+        const bool sought = from == s.offset || _fseeki64(f.get(), int64_t(from - s.offset), SEEK_SET) == 0;
+#else
+        const bool sought = from == s.offset || fseeko(f.get(), off_t(from - s.offset), SEEK_SET) == 0;
+#endif
+        const size_t n = size_t(to - from);
+        if (!sought || std::fread(p.data.data() + (from - at), 1, n, f.get()) != n) {
+            if (std::ferror(f.get()) || !sought) return p.error = os_error("cannot read", s.path), p;
+            return p.error = s.path + ": shorter than when the folder was listed (it changed while being packed)", p;
         }
-        if (!out.write(buf.data(), n, error)) return false;
-        left -= n;
-        if (tick) tick(n);
+        if (to == s.offset + s.size && std::fgetc(f.get()) != EOF)
+            return p.error = s.path + ": longer than when the folder was listed (it changed while being packed)", p;
     }
-    if (std::fgetc(f) != EOF) return error = src + ": longer than when the folder was listed (it changed while being packed)", false;
+    return p;
+}
+
+}  // namespace
+
+bool write_files(const std::function<PakSource(size_t)>& file, size_t files, uint64_t end, PakOut& out,
+                 const PakOptions& opt, bool& cancelled, std::string& error) {
+    ProgressPacer pace(opt, files, end);
+    std::deque<std::future<Piece>> ahead;
+    size_t k = 0;     // the first file with bytes after `at` (an empty one: at it)
+    size_t done = 0;  // the files wholly written
+    for (uint64_t at = out.written(); at < end || !ahead.empty();) {
+        for (; at < end && ahead.size() < kReaders; at = std::min(at + kPiece, end)) {
+            while (k < files && (file(k).size ? file(k).offset + file(k).size <= at : file(k).offset < at)) k++;
+            ahead.push_back(std::async(std::launch::async, read_piece, std::cref(file), files, k, at, std::min(at + kPiece, end)));
+        }
+        if (opt.cancel && opt.cancel->load()) return cancelled = true, false;
+        const Piece p = ahead.front().get();
+        ahead.pop_front();
+        if (!p.error.empty()) return error = p.error, false;
+        if (!out.write(p.data.data(), p.data.size(), error)) return false;
+        while (done < files && file(done).offset + file(done).size <= out.written()) done++;
+        pace.update(done, out.written());
+    }
+    pace.update(files, end, true);
     return true;
 }
 

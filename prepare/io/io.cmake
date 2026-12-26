@@ -9,11 +9,12 @@ file(READ "${CMAKE_SOURCE_DIR}/acnh/versions.txt" NX_PREPARE_VERSIONS)
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/prepare_io/prepare_versions.inc"
      CONTENT "static const char kVersionsTxt[] = R\"nxv(@NX_PREPARE_VERSIONS@)nxv\";\n" @ONLY)
 
+find_package(Threads REQUIRED)
 add_library(nx_prepare_io STATIC
     prepare/io/nso.cpp prepare/io/inputs.cpp prepare/io/pak.cpp prepare/io/romfs_pak.cpp prepare/io/spirv_pak.cpp
     prepare/io/archive.cpp prepare/io/package.cpp)
 target_include_directories(nx_prepare_io PUBLIC prepare/io PRIVATE runtime/src "${CMAKE_BINARY_DIR}/prepare_io")
-target_link_libraries(nx_prepare_io PRIVATE libzstd_static mbedcrypto)  # NX and NUP files; NSP and XCI (archive.h)
+target_link_libraries(nx_prepare_io PUBLIC Threads::Threads PRIVATE libzstd_static mbedcrypto)  # NX and NUP files; NSP and XCI (archive.h)
 target_compile_features(nx_prepare_io PUBLIC cxx_std_20)
 if(MSVC)
     target_compile_options(nx_prepare_io PRIVATE /utf-8)

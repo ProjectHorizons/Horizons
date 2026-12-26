@@ -128,8 +128,11 @@ std::map<uint64_t, std::pair<uint64_t, uint64_t>> g_regions;  // start -> (end, 
 plat::FastMutex g_handles_lock;
 // Hashed (only found, inserted and erased by handle): a tree of tens of thousands of live lists cost each submit's
 // lookups a walk of cache misses.
-std::unordered_map<uint64_t, HandleEntry> g_handles = [] {
-    std::unordered_map<uint64_t, HandleEntry> m;
+struct InOrder {  // handles count up: lists recorded together lie together, where std::hash spreads them on Windows
+    size_t operator()(uint64_t handle) const { return size_t(handle); }
+};
+std::unordered_map<uint64_t, HandleEntry, InOrder> g_handles = [] {
+    std::unordered_map<uint64_t, HandleEntry, InOrder> m;
     m.reserve(1 << 15);
     return m;
 }();

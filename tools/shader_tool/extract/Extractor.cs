@@ -77,7 +77,7 @@ namespace SpirvHarness.Extract
 
             // Containers without shaders leave an empty folder (or none): drop them and their logs.
             foreach (string p in Directory.GetDirectories(o))
-                if (!Directory.EnumerateFileSystemEntries(p).Any(x => Path.GetFileName(x) != "manifest.tsv"))
+                if (!HasBlocks(p))
                     try { Directory.Delete(p, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             foreach (string f in Directory.GetFiles(o))
                 if (f.EndsWith(".log", StringComparison.Ordinal) && !Directory.Exists(f[..^4])) File.Delete(f);
@@ -106,10 +106,30 @@ namespace SpirvHarness.Extract
             WriteCompute(o);
 
             int ngroups = Directory.GetDirectories(o).Length;
-            int nblocks = Directory.EnumerateFiles(o, "*", SearchOption.AllDirectories).Select(Path.GetFileName)
+            int nblocks = (Blocks?.Keys ?? Directory.EnumerateFiles(o, "*", SearchOption.AllDirectories)).Select(Path.GetFileName)
                 .Count(f => f.EndsWith(".code.bin", StringComparison.Ordinal) || (f.StartsWith("code_", StringComparison.Ordinal) && f.EndsWith(".bin", StringComparison.Ordinal)));
             Console.WriteLine($"groups: {ngroups}  blocks: {nblocks}");
             return 0;
+        }
+
+        // --prepare: the blocks by their path, in memory: 23,000 files less, which the translation would read back and the
+        // preparation delete. null (--extract): files.
+        public static ConcurrentDictionary<string, byte[]> Blocks;
+
+        public static void WriteBlock(string dir, string name, byte[] data)
+        {
+            string path = Path.Combine(dir, name);
+            if (Blocks != null) Blocks[Path.GetFullPath(path)] = data;
+            else File.WriteAllBytes(path, data);
+        }
+
+        public static byte[] ReadBlock(string path) => Blocks != null ? Blocks[Path.GetFullPath(path)] : File.ReadAllBytes(path);
+
+        static bool HasBlocks(string dir)
+        {
+            if (Blocks == null) return Directory.EnumerateFileSystemEntries(dir).Any(x => Path.GetFileName(x) != "manifest.tsv");
+            string manifest = Path.Combine(dir, "manifest.tsv");
+            return File.Exists(manifest) && File.ReadLines(manifest).Skip(1).Any();
         }
 
         static int Guard(Func<int> f, StringBuilder log)
@@ -164,7 +184,7 @@ namespace SpirvHarness.Extract
                 {
                     string[] f = line.Split('\t');
                     if (f.Length < 13 || f[1] != "compute") continue;
-                    byte[] c = File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(m), f[12]));
+                    byte[] c = ReadBlock(Path.Combine(Path.GetDirectoryName(m), f[12]));
                     if (c.Length < 0x758) continue;
                     string v = $"{Py.U32(c, 0x748)}\t{Py.U32(c, 0x74C)}\t{Py.U32(c, 0x750)}\t{Py.U32(c, 0x754)}";
                     if (!found.TryGetValue(f[10], out var vs)) found[f[10]] = vs = new HashSet<string>();
@@ -330,8 +350,8 @@ namespace SpirvHarness.Extract
                     var x => throw new PyError($"KeyError: {x}")
                 };
                 string cf = $"ctrl_{Sha1.Hex16(ctrl)}.bin";
-                File.WriteAllBytes(Path.Combine(out_, $"code_{h}.bin"), code);
-                File.WriteAllBytes(Path.Combine(out_, cf), ctrl);
+                WriteBlock(out_, $"code_{h}.bin", code);
+                WriteBlock(out_, cf, ctrl);
                 m.Append($"main/{Py.H(p)}/{stage}\t{stage}\t{Py.H(p)}\t{Py.H(s)}\t{Py.H(c)}\t{Py.H(0x880)}\t{Py.H(U32(d, c + 0x708))}\t" +
                          $"{Py.H(U32(d, c + 0x6f8))}\t{Py.H(U32(d, c + 0x700))}\t{Py.H(U32(d, c + 0x6fc))}\t{h}\tcode_{h}.bin\t{cf}\n");
             }
@@ -391,8 +411,8 @@ namespace SpirvHarness.Extract
                     {
                         if (!written.Add(s.Hash)) continue;
                         string ctrlFile = $"ctrl_{Sha1.Hex16(ctrl)}.bin";
-                        File.WriteAllBytes(Path.Combine(outDir, $"code_{s.Hash}.bin"), code);
-                        File.WriteAllBytes(Path.Combine(outDir, ctrlFile), ctrl);
+                        WriteBlock(outDir, $"code_{s.Hash}.bin", code);
+                        WriteBlock(outDir, ctrlFile, ctrl);
                         int slash = s.Id.IndexOf('/');
                         string sid = Path.GetFileName(files[c0 + i]) + "/" + (slash >= 0 ? s.Id[(slash + 1)..] : s.Id);
                         m.Append(ContainerParser.ManifestLine(sid, s, ctrlFile));

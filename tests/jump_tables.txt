@@ -717,6 +717,7 @@ module pointer_table
 # A computed goto as in Dr. Mario on the Game Boy item (main+351bf5c): a table of relocated pointers into the function,
 # with an empty slot for an index that never occurs, and another function's table right after it. An unrelated
 # instruction stands between the load and the br. g is a tail call.
+# The table's targets are no functions; 1040, a pointer to which no br here jumps, is one.
 symbol f 1000
 symbol g 1048
 fde 1000 1048
@@ -744,6 +745,6 @@ end 1050
 pointers 2018 1048
 pointers 2020 102c 1034 0 0 1038 1034
 pointers 2050 1048 1040
-functions 1000 102c 1034 1038 1040 1048
+functions 1000 1040 1048
 expect 1028 table 102c 1034 1038
 expect 104c call

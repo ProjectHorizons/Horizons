@@ -43,7 +43,6 @@ public:
 
     bool open(std::string& error);
     bool write(const void* data, size_t n, std::string& error);
-    bool zeros(uint64_t n, std::string& error);
     bool finish(std::string& error);  // flush, sync, close, rename
     uint64_t written() const { return written_; }
 
@@ -54,10 +53,17 @@ private:
     uint64_t written_ = 0;
 };
 
-// Copies `size` bytes of the file `src` into `out` in 1 MiB pieces, calling `tick(bytes)` after each; false (and why)
-// when the file cannot be read, is not `size` bytes long any more, or `cancel` was set.
-bool copy_file_into(const std::string& src, uint64_t size, PakOut& out, const std::atomic<bool>* cancel,
-                    const std::function<void(uint64_t)>& tick, bool& cancelled, std::string& error);
+struct PakSource {
+    const std::string& path;
+    uint64_t offset, size;  // in the pack
+};
+
+// The files `file(0)` to `file(files - 1)`, in the order of their offsets, into `out` up to the pack's `end`, zeros
+// between them. They are read several at a time: opening 100,000 small files takes longer than their bytes, more so with
+// an antivirus that looks at each. false (and why) when one cannot be read, is not `size` bytes long any more, or
+// opt.cancel was set.
+bool write_files(const std::function<PakSource(size_t)>& file, size_t files, uint64_t end, PakOut& out,
+                 const PakOptions& opt, bool& cancelled, std::string& error);
 
 // Calls `progress` at most every 16 MiB or 256 files (and always when `last`).
 class ProgressPacer {

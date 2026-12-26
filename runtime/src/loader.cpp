@@ -17,6 +17,7 @@
 
 #include <nx/runtime.h>
 
+#include "kernel.h"
 #include "platform.h"
 
 namespace nx {
@@ -218,7 +219,7 @@ bool libc_on() {
 bool is_leaf(HleFn fn) {
     for (const LibcFn& l : kLibc)
         if (l.fn == fn) return true;
-    return false;
+    return fn == hle_lock_mutex || fn == hle_unlock_mutex;
 }
 }  // namespace
 

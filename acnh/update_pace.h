@@ -117,4 +117,14 @@ inline uint32_t recounted(uint32_t count, uint32_t was, uint32_t k) {
     return uint32_t((uint64_t(count) * k + was - 1) / was);
 }
 
+// The updates an animation state has run, its first left out as the console does, which time its sounds and effects:
+// kept in 1/12 of a console update (whole for every k), that first one included, so that it never goes back when k
+// changes: a trigger would come again
+constexpr uint32_t kStateCountUnits = 12;
+inline uint32_t state_count_next(uint32_t count, uint32_t k) {
+    const uint32_t update = kStateCountUnits / k;
+    return (count ? count : update) + update;
+}
+inline uint32_t state_count_frame(uint32_t count) { return std::max(count / kStateCountUnits, 1u) - 1; }
+
 }  // namespace nx

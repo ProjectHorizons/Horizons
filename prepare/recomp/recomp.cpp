@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -15,13 +16,15 @@
 #include <tuple>
 
 #include "emitter.h"
+#include "parallel.h"
 #include "states.h"
 
 namespace rc {
 
 namespace {
 
-constexpr uint64_t FILE_SIZE = 12000 * 4;
+constexpr uint64_t FILE_SIZE = HOOKED_BLOCK;
+constexpr uint64_t HOT_FILES = 16;  // the hot functions are few: one file for this many ranges
 constexpr uint64_t REF_BASE = 0x4000000000ull;  // where --base addresses are measured from
 
 // open_if_changed: writes the file unless it already holds exactly this text
@@ -56,6 +59,19 @@ std::string fmt_s(double s) {  // f"{s:.0f}"
 
 }  // namespace
 
+std::map<std::string, std::vector<size_t>> translation_units(const std::vector<uint64_t>& starts, const std::vector<uint64_t>& hot) {
+    const std::set<uint64_t> h(hot.begin(), hot.end());
+    std::map<std::string, std::vector<size_t>> files;
+    for (size_t k = 0; k < starts.size(); k++) {
+        const uint64_t i = starts[k] / FILE_SIZE;
+        char nm[32];
+        if (h.count(starts[k])) std::snprintf(nm, sizeof nm, "hot_%03u.cpp", unsigned(i / HOT_FILES));
+        else std::snprintf(nm, sizeof nm, "code_%03u.cpp", unsigned(i));
+        files[nm].push_back(k);
+    }
+    return files;
+}
+
 RecompResult recompile(const RecompOptions& opt) {
     auto log = [&](const std::string& s) {
         if (opt.log) opt.log(s);
@@ -80,6 +96,8 @@ RecompResult recompile(const RecompOptions& opt) {
         notes.push_back(cat("  ", name, "+", hxu(a).substr(2), " (function ", hxu(f->start).substr(2), "-", hxu(f->end).substr(2), "): ", note));
     }
     for (size_t k = 0; k < notes.size() && k < 200; k++) log(notes[k]);
+    Saves saves;
+    std::future<Clobbers> changed = std::async(std::launch::async, [&] { return analyze_clobbers(an, &saves); });
     std::filesystem::create_directories(upath(opt.out_dir));
     std::set<uint64_t> hooks;
     std::map<uint64_t, std::vector<Rule>> rules;
@@ -111,10 +129,9 @@ RecompResult recompile(const RecompOptions& opt) {
         log("  " + std::to_string(hooks.size()) + " hooks and " + std::to_string(rules.size()) + " frame-rate rules from " +
             (opt.hooks.empty() ? std::string("the game's list") : opt.hooks));
     }
-    Saves saves;
-    Clobbers clobbers = analyze_clobbers(an, &saves);
+    const Clobbers clobbers = changed.get();
     log("  " + std::to_string(clobbers.size()) + " functions may change callee-saved registers (" + fmt_s(since()) + "s)");
-    Liveness live = analyze_liveness(an, clobbers, saves);
+    Liveness live = analyze_liveness(an, clobbers, saves, opt.jobs);
     log("  what calls and returns read is known (" + fmt_s(since()) + "s)");
     std::vector<Function> funcs = an.functions;
     if (!opt.only.empty()) {
@@ -125,47 +142,45 @@ RecompResult recompile(const RecompOptions& opt) {
     std::vector<uint64_t> starts;
     for (auto& f : an.functions) starts.push_back(f.start);
     std::sort(starts.begin(), starts.end());
-    std::map<uint64_t, size_t> index;
-    for (size_t k = 0; k < starts.size(); k++) index[starts[k]] = k;
+    std::vector<size_t> hooked;  // the functions in each block
+    const std::map<uint64_t, size_t> index = hooked_places(starts, m.text[0] + m.text[1], hooked);
+    auto hooked_name = [&](size_t block) { return cat(name, "_hooked_", dec(int64_t(block))); };
 
     {
-        std::string h = cat("#pragma once\n#include <nx/cpu.h>\n",
-                            rules.empty() ? "" : "#include <nx/fps.h>\n",  // the frame-rate rules' helpers
-                            "\n#undef NXB\n#define NXB (NX_BASE + ", hx(int64_t(opt.base - REF_BASE)), "ull)\n\n");
-        h += cat("extern uint8_t ", name, "_hooked[];\nbool nx_detour(nx::CPU& c, uint64_t pc);\n\n");
+        std::string h = cat("#pragma once\n#include <nx/cpu.h>\n\n#undef NXB\n#define NXB (NX_BASE + ",
+                            hx(int64_t(opt.base - REF_BASE)), "ull)\n\n");
+        // guest memory: at any alignment, of any type
+        for (const char* bits : {"8", "16", "32", "64"})
+            h += cat("typedef uint", bits, "_t __attribute__((may_alias, aligned(1))) M", bits, ";\n",
+                     "typedef int", bits, "_t __attribute__((may_alias, aligned(1))) S", bits, ";\n");
+        // At the head of every loop: each round reads memory again, as on the Switch. C++ lets a compiler read a flag that
+        // another thread sets only once, or drop the loop that waits for it (main+0x3872a64): it would spin forever, or
+        // not wait. Costs no instruction.
+        h += "\n#define NX_LOOP __atomic_signal_fence(__ATOMIC_SEQ_CST)\n";
+        h += "\n";
+        // hidden: read where it is, not through a pointer the linker fills in
+        for (size_t b = 0; b < hooked.size(); b++) h += cat("extern __attribute__((visibility(\"hidden\"))) uint8_t ", hooked_name(b), "[];\n");
+        h += "bool nx_detour(nx::CPU& c, uint64_t pc);\n\n";
         if (opt.probe_fstores) h += "void nx_probe_fstore(uint64_t pc, uint64_t a, uint32_t v);\n\n";
         write_if_changed(opt.out_dir + "/funcs.h", h);
     }
 
     // translation units by address, so a rerun rewrites only the files whose code changed, whatever the number of jobs
     // and even when a function appears, goes or moves its bounds
-    struct Chunk {
-        size_t i, lo, hi;
-    };
-    std::vector<Chunk> chunks;
-    std::set<std::string> files;
-    auto file_name = [](size_t i) {
-        char nm[32];
-        std::snprintf(nm, sizeof nm, "code_%03zu.cpp", i);
-        return std::string(nm);
-    };
-    for (size_t k = 0, first = 0; k < funcs.size(); k++) {
-        size_t i = funcs[k].start / FILE_SIZE;
-        if (k == funcs.size() - 1 || funcs[k + 1].start / FILE_SIZE != i) {
-            chunks.push_back({i, first, k + 1});
-            files.insert(file_name(i));
-            first = k + 1;
-        }
-    }
+    std::vector<uint64_t> emitted;
+    for (const Function& f : funcs) emitted.push_back(f.start);
+    const auto files = translation_units(emitted, opt.hot);
+    const std::vector<std::pair<std::string, std::vector<size_t>>> chunks(files.begin(), files.end());
     for (const auto& old : std::filesystem::directory_iterator(upath(opt.out_dir))) {
         std::string nm = old.path().filename().string();
-        bool code = starts_with(nm, "code_") && ends_with(nm, ".cpp") && nm.size() > 9;
-        for (size_t k = 5; code && k < nm.size() - 4; k++) code = nm[k] >= '0' && nm[k] <= '9';
+        const size_t digits = starts_with(nm, "hot_") ? 4 : 5;
+        bool code = (digits == 4 || starts_with(nm, "code_")) && ends_with(nm, ".cpp") && nm.size() > digits + 4;
+        for (size_t k = digits; code && k < nm.size() - 4; k++) code = nm[k] >= '0' && nm[k] <= '9';
         code |= nm == "code_variant.cpp";  // an older recompiler's
         std::error_code ec;
         if (code && !files.count(nm)) std::filesystem::remove(old.path(), ec);
     }
-    unsigned jobs = opt.jobs ? opt.jobs : std::max(1u, std::thread::hardware_concurrency());
+    unsigned jobs = threads_of(opt.jobs);
     jobs = std::max<unsigned>(1, std::min<size_t>(jobs, chunks.size()));
     log("  emitting " + std::to_string(funcs.size()) + " functions into " + std::to_string(chunks.size()) + " files with " +
         std::to_string(jobs) + " jobs");
@@ -181,6 +196,7 @@ RecompResult recompile(const RecompOptions& opt) {
         try {
             Emitter e(an, name);
             e.hooks = hooks, e.index = index;
+            e.comments = opt.comments;
             e.probe_fstores = opt.probe_fstores;
             e.rules = rules;
             e.clobbers = &clobbers;
@@ -190,16 +206,19 @@ RecompResult recompile(const RecompOptions& opt) {
                 if (opt.cancel && opt.cancel->load()) return;
                 size_t c = next++;
                 if (c >= chunks.size()) return;
-                const Chunk& ch = chunks[c];
+                const auto& [file, members] = chunks[c];
                 e.handled = 0, e.unhandled.clear(), e.auto_rules.clear();
                 std::vector<std::string> code;
-                for (size_t k = ch.lo; k < ch.hi; k++) code.push_back(e.function(funcs[k]));
-                write_if_changed(opt.out_dir + "/" + file_name(ch.i), "#include \"funcs.h\"\n\n" + join(code, "\n\n") + "\n");
+                for (size_t k : members) code.push_back(e.function(funcs[k]));
+                const std::string text = join(code, "\n\n");
+                // the frame-rate rules' helpers in the few files that use them: a change there leaves the others' objects
+                const char* fps = text.find("nx::fps::") != std::string::npos ? "#include <nx/fps.h>\n" : "";
+                write_if_changed(opt.out_dir + "/" + file, cat("#include \"funcs.h\"\n", fps, "\n", text, "\n"));
                 std::lock_guard<std::mutex> l(mx);
                 handled += e.handled;
                 for (auto& [k, v] : e.unhandled) unhandled[k] += v;
                 auto_rules.insert(auto_rules.end(), e.auto_rules.begin(), e.auto_rules.end());
-                size_t count = ch.hi - ch.lo;
+                size_t count = members.size();
                 done += count;
                 if (done / 8000 != (done - count) / 8000)
                     log("  emitted " + std::to_string(done) + "/" + std::to_string(funcs.size()) + " functions (" + fmt_s(since()) + "s)");
@@ -230,7 +249,12 @@ RecompResult recompile(const RecompOptions& opt) {
         o += "\nstatic const nx::FuncEntry funcs[] = {\n";
         for (uint64_t a : starts) o += cat("    {", hxu(a), ", ", e0.fn(a), "},\n");
         o += "};\n\n";
-        o += cat("uint8_t ", name, "_hooked[", dec(int64_t(starts.size())), "];\n\n");
+        std::vector<std::string> blocks;
+        for (size_t b = 0; b < hooked.size(); b++) {
+            o += cat("uint8_t ", hooked_name(b), "[", dec(int64_t(std::max<size_t>(1, hooked[b]))), "];\n");
+            blocks.push_back(hooked_name(b));
+        }
+        o += cat("static uint8_t* const hooked[] = {", join(blocks, ", "), "};\n\n");
         o += "static const nx::Reloc relocs[] = {\n";
         for (const Reloc& r : m.relocs) o += cat("    {", hxu(r.offset), ", ", dec(r.type), ", ", dec(r.sym), ", ", dec(r.addend), "ll},\n");
         o += "};\n\n";
@@ -259,7 +283,7 @@ RecompResult recompile(const RecompOptions& opt) {
         o += cat("    relocs, ", dec(int64_t(m.relocs.size())), ",\n");
         o += cat("    symbols, ", dec(int64_t(m.symbols.size())), ",\n");
         o += cat("    init_array, ", dec(int64_t(m.init_array.size())), ", fini_array, ", dec(int64_t(m.fini_array.size())), ",\n");
-        o += cat("    ", name, "_hooked,\n");
+        o += cat("    hooked, ", dec(int64_t(HOOKED_BLOCK)), ",\n");
         o += named.empty() ? "    nullptr, 0,\n" : cat("    names, ", dec(int64_t(named.size())), ",\n");
         o += "};\n";
         write_if_changed(opt.out_dir + "/table.cpp", o);

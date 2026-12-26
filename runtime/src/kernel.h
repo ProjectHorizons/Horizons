@@ -5,10 +5,38 @@
 #include <memory>
 #include <vector>
 #include <string>
+#include <thread>
 
 #include <nx/runtime.h>
 
+#include "platform.h"
+
 namespace nx {
+
+// Whether a thread may watch for something for a moment before it sleeps. Not on phones: it costs battery.
+inline bool cores_to_spare() {
+#if defined(__ANDROID__) || NX_IOS
+    return false;
+#else
+    static const bool spare = std::thread::hardware_concurrency() >= 6;
+    return spare;
+#endif
+}
+
+// Watches for up to `ns`. False once `holds` ends.
+template <class F>
+bool spin_while(F holds, uint64_t ns = 5'000) {
+    const uint64_t end = plat::monotonic_ns() + ns;
+    for (int k = 1; holds(); k++) {
+#if defined(__x86_64__) || defined(_M_X64)
+        __builtin_ia32_pause();
+#elif defined(__aarch64__)
+        asm volatile("yield" ::: "memory");
+#endif
+        if (k % 16 == 0 && plat::monotonic_ns() > end) return holds();
+    }
+    return false;
+}
 
 struct KObject {
     virtual ~KObject() = default;
@@ -59,6 +87,9 @@ struct KSharedMemory : KObject {
 struct KTransferMemory : KObject {
     uint64_t addr = 0, size = 0;
 };
+
+void hle_lock_mutex(CPU& c);  // nn::os::LockMutex
+void hle_unlock_mutex(CPU& c);
 
 uint32_t handle_add(std::shared_ptr<KObject> o);
 std::shared_ptr<KObject> handle_get(uint32_t h);

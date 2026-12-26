@@ -331,8 +331,33 @@ struct Actor {
     uint8_t _unk_8[0x58];
     ActorLook* look;
     ActorBody* body;
+    uint8_t _unk_70[0x1dc];
+    int32_t group;  // by its kind; the actors are updated a group after the other
 };
-static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68);
+static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68 && offsetof(Actor, group) == 0x24c);
+
+// Where the threads of a stage of the actors' update meet; the last one lets the others go
+struct StageEnd {
+    uint32_t arrived;
+    uint8_t _unk_4[0x34];
+    uint32_t threads;
+    uint8_t _unk_3c[0xc];
+};
+static_assert(offsetof(StageEnd, threads) == 0x38 && sizeof(StageEnd) == 0x48);
+
+// The actors' update: stages 0, 2 and 3 on three threads, which take the next actor of the list in turn
+struct ActorManager {
+    uint8_t _unk_0[0x274];
+    int32_t next_actor;
+    int32_t actor_count;
+    int32_t actor_capacity;
+    Actor** actors;  // by group
+    uint32_t stage;
+    uint8_t _unk_28c[0xbc];
+    StageEnd stage_ends[4];
+};
+static_assert(offsetof(ActorManager, next_actor) == 0x274 && offsetof(ActorManager, actors) == 0x280);
+static_assert(offsetof(ActorManager, stage) == 0x288 && offsetof(ActorManager, stage_ends) == 0x348);
 
 // A part of an actor with stages of its own (its state machine, its ground check, a museum fish's action)
 struct ActorComponent {
@@ -401,11 +426,14 @@ struct StateMachine {
         uint64_t actor;
         uint64_t enter[2], update[2], exit[2];  // pointers to member (pointer, adjustment)
     };
-    uint8_t _unk_0[0x28];
+    uint8_t _unk_0[0xc];
+    uint32_t frames;  // updates its state has run
+    uint8_t _unk_10[0x18];
     uint32_t count;
     State* states;
 };
 static_assert(sizeof(StateMachine::State) == 0x40 && offsetof(StateMachine::State, update) == 0x20);
+static_assert(offsetof(StateMachine, frames) == 0xc);
 static_assert(offsetof(StateMachine, count) == 0x28 && offsetof(StateMachine, states) == 0x30);
 // An actor's component with one (+0x70 of the player; its update main+66acfc)
 struct StateComponent {
@@ -698,6 +726,31 @@ static_assert(offsetof(MapUnit, flags) == 0xa);
 static_assert(offsetof(MapUnitList, units) == 0x28 && offsetof(MapUnitList, count) == 0x3c);
 static_assert(offsetof(MapDrawInfo, units) == 0x3e8);
 
+// The water's surface: its waves step from the last two textures into the next
+struct WaterWaves {
+    uint8_t _unk_0[0x848];
+    uint32_t newest_texture;
+};
+static_assert(offsetof(WaterWaves, newest_texture) == 0x848);
+
+// The game's framework: how many refreshes each frame is shown for
+struct GameFramework {
+    uint8_t _unk_0[0xa0];
+    uint32_t present_interval;
+};
+static_assert(offsetof(GameFramework, present_interval) == 0xa0);
+
+// A number that rolls to a new value, and a slider
+struct RollingNumber {
+    uint8_t _unk_0[0x2a0];
+    uint8_t finished;  // in this update
+};
+struct SliderBar {
+    uint8_t _unk_0[0x369];
+    uint8_t continuous;  // else it moves by whole steps
+};
+static_assert(offsetof(RollingNumber, finished) == 0x2a0 && offsetof(SliderBar, continuous) == 0x369);
+
 // The scene manager task (made at main+5c8bd0, its calc main+3b3e8b0): 0 while it makes the next scene, 1 and 2 while
 // that scene runs (it ends in 2), 3 as it is destroyed; the scene is made again at the same address
 struct SceneMgr {
@@ -724,11 +777,25 @@ static_assert(offsetof(SoundObjectArgs, user) == 0x8 && offsetof(SoundObjectArgs
 
 // A player's or villager's sound object (update main+36c06b0) and what its body asks it to play. Each update the actor
 // sets the animation events anew (main+15e4038) and drops the named requests of the update before (main+16345f8).
+struct NamedRequest {
+    uint8_t _unk_0[0x71];
+    uint8_t held;      // asked for again as long as it lasts, else a one-shot
+    uint8_t stays[2];  // kept until it is taken back by name
+    uint8_t _unk_74[0x4];
+    uint8_t in_use;
+    uint8_t _unk_79[0x3];
+    int32_t update;  // the one it is played in, by the game's count
+};
 struct HumanBody {
     uint8_t _unk_0[0x5c71];
     uint8_t animation_events[3];  // any, sounds, effects: a bit each for PickUp, SitJump, ... (main+4ab4a48)
     uint8_t _unk_5c74[0x4];
-    uint8_t named_requests[4][0x80];
+    NamedRequest named_requests[4];
+};
+// The object that counts the game's updates
+struct UpdateCount {
+    uint8_t _unk_0[0x508];
+    int32_t updates;
 };
 struct HumanSound {
     uint8_t _unk_0[0x220];
@@ -736,6 +803,24 @@ struct HumanSound {
 };
 static_assert(offsetof(HumanBody, animation_events) == 0x5c71 && offsetof(HumanBody, named_requests) == 0x5c78);
 static_assert(offsetof(HumanSound, body) == 0x220);
+static_assert(sizeof(NamedRequest) == 0x80 && offsetof(NamedRequest, held) == 0x71);
+static_assert(offsetof(NamedRequest, in_use) == 0x78 && offsetof(NamedRequest, update) == 0x7c);
+static_assert(offsetof(UpdateCount, updates) == 0x508);
+
+// A villager's sound input: what it asks for in one update only, cleared as it is filled. The player's has other fields
+// at these offsets.
+struct VillagerSoundInput {
+    uint8_t _unk_0[0x68];
+    uint8_t talk_started;  // it hums the island's tune
+    uint8_t _unk_69[0x3];
+    uint8_t hum_tune;
+    uint8_t _unk_6d[0x7];
+    uint8_t hum_song;  // one of the ready-made tunes: song
+    uint8_t _unk_75[0x3];
+    int32_t song;
+};
+static_assert(offsetof(VillagerSoundInput, talk_started) == 0x68 && offsetof(VillagerSoundInput, hum_tune) == 0x6c);
+static_assert(offsetof(VillagerSoundInput, hum_song) == 0x74 && offsetof(VillagerSoundInput, song) == 0x78);
 
 // A furniture piece's sound input (filled by main+68ced0 from the actor at +0x988): restart is bit 0x20 of the
 // furniture action's +0x2c0 (main+1333014), which TriggerRestart (main+1366798) and the musical instruments

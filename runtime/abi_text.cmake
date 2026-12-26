@@ -1,6 +1,15 @@
-# The text of the game library ABI headers (nx/cpu.h, module.h, runtime.h, fps.h) as the platforms other than iOS hash it
-# (NX_GAME_ABI, the top CMakeLists.txt): each line from "// ios-only {" to the next "// ios-only }" left out, those
-# lines included. A mark must start its line. Included by the top CMakeLists.txt, and by tests/abi_text_test.cmake.
+# What of a text the game's code is made from counts for it: the text without its comments, from `mark` ("//" in a
+# header, "#" in a hooks list) to the line's end, the blanks before them and the empty lines. A /* */ comment stays.
+function(nx_abi_text_code mark text out)
+    string(REGEX REPLACE "[ \t\r]*(${mark}[^\n]*)?\n" "\n" text "${text}\n")
+    string(REGEX REPLACE "\n\n+" "\n" text "\n${text}")
+    string(SUBSTRING "${text}" 1 -1 text)
+    set(${out} "${text}" PARENT_SCOPE)
+endfunction()
+
+# The text of the game library ABI headers (nx/cpu.h, ..., the top CMakeLists.txt) as the platforms other than iOS hash
+# it (NX_GAME_ABI): each line from "// ios-only {" to the next "// ios-only }" left out, those lines included. A mark
+# must start its line. Included by the top CMakeLists.txt, and by tests/abi_text_test.cmake.
 function(nx_abi_text_without_ios text out)
     set(begin_mark "// ios-only {")
     set(end_mark "// ios-only }")

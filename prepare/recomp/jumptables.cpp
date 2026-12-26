@@ -415,6 +415,8 @@ TableTargets resolve_tables(const Analysis& an, const Function& f, const std::ve
                             const std::vector<uint32_t>& words, uint64_t t0) {
     TableTargets out;
     auto word = [&](uint64_t a) { return words[size_t((a - t0) >> 2)]; };
+    // most functions with a br have no table: joins, below, only rule one out
+    if (std::none_of(brs.begin(), brs.end(), [&](uint64_t br) { return table_of(br, f, words, t0, {}).has_value(); })) return out;
     roots.insert(f.start);
     std::set<uint64_t> joins = roots, branches;
     for (uint64_t a = f.start; a < f.end; a += 4)

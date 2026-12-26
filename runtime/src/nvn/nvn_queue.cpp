@@ -394,14 +394,6 @@ void QueuePresentTexture(CPU& c) {
     }
     plat::perf_hint_thread();
     if (work_from) plat::perf_hint_frame(int64_t(t_in - work_from));
-    // The thermal governor's view of the game thread: its CPU time since the last present, not the time passed, which
-    // also counts its waits for the replay and the GPU: frames late because of the GPU would look like a busy CPU and
-    // keep the big cores at their top clock for nothing, heating the phone until it throttles the GPU.
-    static uint64_t cpu_from = 0;
-    if (const uint64_t cpu = plat::thread_cpu_ns(); cpu) {
-        if (cpu_from && cpu >= cpu_from) plat::thermal_main_work(int64_t(cpu - cpu_from));
-        cpu_from = cpu;
-    }
     if (auto* w = get<Window>(c.x[1])) {
         // Above 30 updates a second the game presents each one it draws: 1 tick at 60, 1/2 at 120
         const double interval = fps::k() > 1 ? 2.0 / fps::k() : double(w->interval);

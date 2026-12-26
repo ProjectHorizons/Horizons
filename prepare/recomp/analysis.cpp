@@ -4,64 +4,45 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
-#include <exception>
 #include <optional>
 #include <stdexcept>
-#include <thread>
 
 #include "analysis.h"
 #include "insn.h"
 #include "jumptables.h"
+#include "parallel.h"
 #include "pyfmt.h"
 
 namespace rc {
 
-void Insns::init(uint64_t start, uint64_t size) {
-    t0 = start, n = size / 4;
-    mn_.assign(n, 0);
-    op_.assign(n, 0);
+void Insns::init(const Module& m) {
+    t0_ = m.text[0], n_ = m.text[1] / 4;
+    code_ = m.image.data() + t0_;
+    known_ = std::vector<std::atomic<uint8_t>>(n_);
 }
 
-void Insns::add(uint64_t a, const char* mn, const char* op) {
-    auto it = mn_ids_.find(mn);
-    uint16_t k;
-    if (it == mn_ids_.end()) {
-        k = uint16_t(names_.size());
-        names_.emplace_back(mn);
-        mn_ids_.emplace(mn, k);
-    } else {
-        k = it->second;
-    }
-    auto jt = op_ids_.find(op);
-    uint32_t o;
-    if (jt == op_ids_.end()) {
-        o = uint32_t(ops_.size());
-        ops_.emplace_back(op);
-        op_ids_.emplace(op, o);
-    } else {
-        o = jt->second;
-    }
-    size_t i = size_t((a - t0) >> 2);
-    mn_[i] = k;
-    op_[i] = o;
+static const cs_insn* disassemble(const uint8_t* code, uint64_t a) {
+    static thread_local Disasm cs(false);
+    return cs.lite(code, a);
 }
 
-void Insns::merge(const Insns& part) {
-    std::vector<uint16_t> mn(part.names_.size());
-    std::vector<uint32_t> op(part.ops_.size());
-    for (size_t k = 1; k < mn.size(); k++) {  // 0: no instruction
-        auto [it, fresh] = mn_ids_.emplace(part.names_[k], uint16_t(names_.size()));
-        if (fresh) names_.push_back(part.names_[k]);
-        mn[k] = it->second;
+bool Insns::contains(uint64_t a) const {
+    if (a < t0_ || ((a - t0_) & 3) || (a - t0_) / 4 >= n_) return false;
+    std::atomic<uint8_t>& known = known_[(a - t0_) / 4];
+    uint8_t k = known.load(std::memory_order_relaxed);
+    if (!k) known.store(k = disassemble(code_ + (a - t0_), a) ? 2 : 1, std::memory_order_relaxed);
+    return k == 2;
+}
+
+const Insns::Text& Insns::get(uint64_t a) const {
+    static const Text none;
+    if (!contains(a)) return none;
+    auto [it, fresh] = text_.try_emplace(a);
+    if (fresh) {
+        const cs_insn* i = disassemble(code_ + (a - t0_), a);
+        it->second = {i->mnemonic, i->op_str};
     }
-    for (size_t k = 0; k < op.size(); k++) {
-        auto [it, fresh] = op_ids_.emplace(part.ops_[k], uint32_t(ops_.size()));
-        if (fresh) ops_.push_back(part.ops_[k]);
-        op[k] = it->second;
-    }
-    size_t at = size_t((part.t0 - t0) >> 2);
-    for (size_t i = 0; i < part.n; i++)
-        if (part.mn_[i]) mn_[at + i] = mn[part.mn_[i]], op_[at + i] = op[part.op_[i]];
+    return it->second;
 }
 
 std::vector<uint64_t> Analysis::br_targets(const Function& f, uint64_t a) const {
@@ -164,19 +145,10 @@ std::vector<std::string> split_ops(std::string_view op) {
     return out;
 }
 
-const std::set<std::string> BRANCH_OUT = {"b", "bl", "cbz", "cbnz", "tbz", "tbnz"};
 const std::set<std::string> NO_DEST = {
     "str", "strb", "strh", "stur", "sturb", "sturh", "stp", "stlr", "stlrb", "stlrh", "st1", "st2", "st3", "st4",
     "cmp", "cmn", "tst", "fcmp", "fcmpe", "ccmp", "ccmn", "fccmp", "b", "bl", "br", "blr", "ret", "cbz", "cbnz",
     "tbz", "tbnz", "prfm", "nop", "udf", "brk", "svc", "msr", "dmb", "dsb", "isb", "clrex", "hint"};
-
-// COND_B = r"^b\.(\w+)$"
-bool cond_b(const std::string& mn) {
-    if (mn.size() < 3 || mn[0] != 'b' || mn[1] != '.') return false;
-    for (size_t k = 2; k < mn.size(); k++)
-        if (!is_word(mn[k])) return false;
-    return true;
-}
 
 struct Def {
     uint64_t a;
@@ -188,7 +160,7 @@ struct Def {
 std::optional<Def> find_def(const Analysis& an, const Function& f, uint64_t before, const std::string& reg) {
     int64_t a = int64_t(before) - 4;
     while (a >= int64_t(f.start)) {
-        auto [mn, op] = an.insns.get(uint64_t(a));
+        const auto& [mn, op] = an.insns.get(uint64_t(a));
         if (!mn.empty() && !NO_DEST.count(mn)) {
             auto ops = split_ops(op);
             if (!ops.empty() && regno(ops[0]) == reg) return Def{uint64_t(a), mn, ops};
@@ -225,7 +197,7 @@ std::optional<int64_t> bound(const Analysis& an, const Function& f, uint64_t bef
     int64_t a = int64_t(before) - 4;
     int64_t lo = std::max<int64_t>(int64_t(f.start), int64_t(before) - 4 * 40);
     while (a >= lo) {
-        auto [mn, op] = an.insns.get(uint64_t(a));
+        const auto& [mn, op] = an.insns.get(uint64_t(a));
         auto ops = split_ops(op);
         bool copy = ops.size() >= 2 && !ops[1].empty() && (ops[1][0] == 'x' || ops[1][0] == 'w') &&
                     (mn == "mov" || mn == "uxtw" || mn == "sxtw" ||
@@ -288,7 +260,7 @@ std::optional<std::vector<uint64_t>> pointer_table(const Analysis& an, const Fun
 // _jump_table: the targets of a compressed clang jump table ending at br, or nothing
 std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Function& f, uint64_t br) {
     const Module& m = *an.module;
-    std::string reg = regno(an.insns.op_str(br));
+    std::string reg = regno(an.insns.get(br).second);
     auto d = find_def(an, f, br, reg);
     if (d && d->mn == "ldr") return pointer_table(an, f, *d);
     if (!d || d->mn != "add" || d->ops.size() < 3) return std::nullopt;
@@ -354,7 +326,7 @@ std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Functi
     if (!count) return std::nullopt;
     std::vector<int64_t> candidates;
     for (uint64_t a = f.start; a < f.end; a += 4) {
-        auto [mn, op] = an.insns.get(a);
+        const auto& [mn, op] = an.insns.get(a);
         auto o = split_ops(op);
         if ((mn == "adrp" || mn == "adr" || mn == "add") && !o.empty() && regno(o[0]) == base_reg) {
             auto c = const_of(an, f, a + 4, base_reg);
@@ -374,7 +346,7 @@ std::optional<std::vector<uint64_t>> jump_table(const Analysis& an, const Functi
 
 bool looks_like_code_pointer(const Analysis& an, uint64_t a) {
     for (int k = 1; k < 4; k++) {
-        auto [mn, op] = an.insns.get(a + 4 * uint64_t(k));
+        const auto& [mn, op] = an.insns.get(a + 4 * uint64_t(k));
         if (mn == "add" && contains(op, "lsl #2")) return false;
     }
     return true;
@@ -449,16 +421,18 @@ void fixpoint(Analysis& an, std::set<uint64_t>& entries, const Fdes& fdes, const
         for (const Function& f : an.functions) {
             if (an.plt.count(f.start)) continue;
             for (uint64_t a = f.start; a < f.end; a += 4) {
-                const std::string* mnp = insns.mnemonic(a);
-                if (!mnp) continue;
-                const std::string& mn = *mnp;
-                if (mn[0] != 'b' && mn[0] != 'c' && mn[0] != 't') continue;  // no branch
-                if (BRANCH_OUT.count(mn) || cond_b(mn)) {
-                    if (mn == "bl") continue;
-                    auto all = imms(insns.op_str(a));
-                    uint64_t t = uint64_t(imm_of(all.back()));
+                const uint32_t w = insns.word(a);
+                const bool br = (w & 0xFFFFFC1F) == 0xD61F0000;
+                int64_t disp = 0;  // of a direct branch, in instructions
+                if (w >> 26 == 0x05) disp = int32_t(w << 6) >> 6;                        // b
+                else if ((w & 0xFF000010) == 0x54000000) disp = int32_t(w << 8) >> 13;  // b.cond
+                else if ((w & 0x7E000000) == 0x34000000) disp = int32_t(w << 8) >> 13;  // cbz, cbnz
+                else if ((w & 0x7E000000) == 0x36000000) disp = int32_t(w << 13) >> 18;  // tbz, tbnz
+                else if (!br) continue;
+                if (!br) {
+                    const uint64_t t = a + uint64_t(disp * 4);
                     if (!(f.start <= t && t < f.end) && insns.contains(t) && !entries.count(t)) fresh.insert(t);
-                } else if (mn == "br") {
+                } else {
                     auto tg = jump_table(an, f, a);
                     if (tg) {
                         // Keep every function's view: the table is cut to each function's bounds, and a function
@@ -482,7 +456,7 @@ void fixpoint(Analysis& an, std::set<uint64_t>& entries, const Fdes& fdes, const
 
 // _more_targets: what jumptables.cpp finds for the functions as they are, into an.jump_tables (and extra, for the next
 // fixpoint) and an.jump_windows; how many targets are new
-size_t more_targets(Analysis& an, Targets& extra, const std::vector<uint32_t>& words) {
+size_t more_targets(Analysis& an, Targets& extra, const std::vector<uint32_t>& words, unsigned jobs) {
     uint64_t t0 = an.module->text[0];
     size_t fresh = 0;
     auto add = [&](Targets& into, const std::map<uint64_t, std::set<uint64_t>>& got) {
@@ -500,13 +474,16 @@ size_t more_targets(Analysis& an, Targets& extra, const std::vector<uint32_t>& w
     std::vector<uint64_t> brs;
     for (size_t k = 0; k < words.size(); k++)
         if ((words[k] & 0xFFFFFC1F) == 0xD61F0000) brs.push_back(t0 + 4 * k);
-    for (size_t k = 0; k < an.functions.size(); k++) {
+    std::vector<TableTargets> got(an.functions.size());
+    parallel(got.size(), jobs, [&](size_t k, unsigned) {
         const Function& f = an.functions[k];
         auto lo = std::lower_bound(brs.begin(), brs.end(), f.start), hi = std::lower_bound(lo, brs.end(), f.end);
-        if (lo == hi || an.plt.count(f.start) || f.end > t0 + 4 * words.size()) continue;
+        if (lo == hi || an.plt.count(f.start) || f.end > t0 + 4 * words.size()) return;
         std::set<uint64_t> roots;
         for (size_t j = k + 1; j < an.functions.size() && an.functions[j].start < f.end; j++) roots.insert(an.functions[j].start);
-        TableTargets r = resolve_tables(an, f, {lo, hi}, std::move(roots), words, t0);
+        got[k] = resolve_tables(an, f, {lo, hi}, std::move(roots), words, t0);
+    });
+    for (const TableTargets& r : got) {
         for (auto& [a, n] : r.wide)
             an.jump_notes[a] = "its jump table's address is not known (" + std::to_string(n) + " targets possible): some may be missing";
         for (auto& [a, ts] : r.windows)
@@ -522,37 +499,7 @@ size_t more_targets(Analysis& an, Targets& extra, const std::vector<uint32_t>& w
 void analyze(const Module& m, Analysis& an, const std::function<void(const std::string&)>& log, unsigned jobs) {
     uint64_t t0 = m.text[0], tn = m.text[1];
     an.module = &m;
-    an.insns.init(t0, tn);
-    {
-        const uint64_t step = 1 << 16;
-        if (!jobs) jobs = std::max(1u, std::thread::hardware_concurrency());
-        const uint64_t per = (tn / step / jobs + 1) * step;  // whole steps, so the pieces are the same with any jobs
-        std::vector<Insns> parts(size_t((tn + per - 1) / per));
-        std::vector<std::exception_ptr> errors(parts.size());
-        std::vector<std::thread> pool;
-        for (size_t k = 0; k < parts.size(); k++)
-            pool.emplace_back([&, k] {
-                try {
-                    uint64_t lo = t0 + k * per, hi = std::min(lo + per, t0 + tn);
-                    parts[k].init(lo, hi - lo);
-                    Disasm cs(false, true);
-                    for (uint64_t s = lo; s < hi; s += step)
-                        cs.lite(m.image.data() + s, std::min(step, hi - s), s, [&](uint64_t a, const char* mn, const char* op) {
-                            if (std::strcmp(mn, ".byte") != 0) parts[k].add(a, mn, op);
-                        });
-                } catch (...) {
-                    errors[k] = std::current_exception();
-                }
-            });
-        for (auto& t : pool) t.join();
-        for (auto& e : errors)
-            if (e) std::rethrow_exception(e);
-        for (Insns& p : parts) {
-            an.insns.merge(p);
-            p = Insns();
-        }
-    }
-    an.insns.done();
+    an.insns.init(m);
     const Insns& insns = an.insns;
     uint64_t text_end = t0 + tn;
 
@@ -569,18 +516,16 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
         if (!s.name.empty() && !s.imported() && m.in_text(s.value)) an.names[s.value] = s.name;
 
     // PLT stubs: adrp x16, page / ldr x17, [x16, #off] / add x16, x16, #off / br x17
-    insns.each([&](uint64_t a, const std::string& mn, const std::string& op) {
-        if (mn == "adrp" && starts_with(op, "x16,")) {
-            auto n1 = insns.get(a + 4), n3 = insns.get(a + 12);
-            if (n1.first == "ldr" && starts_with(n1.second, "x17, [x16") && n3.first == "br" && n3.second == "x17") {
-                int64_t page = *first_imm(op);
-                auto off = first_imm(n1.second);
-                uint64_t got = uint64_t(page + (off ? *off : 0));
-                auto gi = an.got_imports.find(got);
-                an.plt[a] = gi != an.got_imports.end() ? gi->second : "got_" + hxu(got).substr(2);
-                auto gl = an.got_local.find(got);
-                if (gl != an.got_local.end()) an.plt_local[a] = gl->second;
-            }
+    insns.each(0x9F00001F, 0x90000010, [&](uint64_t a, uint32_t) {  // adrp x16
+        const auto &n0 = insns.get(a), &n1 = insns.get(a + 4), &n3 = insns.get(a + 12);
+        if (n1.first == "ldr" && starts_with(n1.second, "x17, [x16") && n3.first == "br" && n3.second == "x17") {
+            int64_t page = *first_imm(n0.second);
+            auto off = first_imm(n1.second);
+            uint64_t got = uint64_t(page + (off ? *off : 0));
+            auto gi = an.got_imports.find(got);
+            an.plt[a] = gi != an.got_imports.end() ? gi->second : "got_" + hxu(got).substr(2);
+            auto gl = an.got_local.find(got);
+            if (gl != an.got_local.end()) an.plt_local[a] = gl->second;
         }
     });
 
@@ -588,7 +533,13 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     Fdes fdes;
     for (const Fde& f : parse_ehframe(m))
         if (t0 <= f.start && f.start < text_end) fdes.push_back(f);
-    std::set<uint64_t> entries;
+    std::map<uint64_t, uint64_t> fde_bounds;
+    for (auto& f : fdes) fde_bounds[f.start] = f.start + f.size;  // a later FDE of the same start wins, as a dict does
+    std::set<uint64_t> entries, inside;  // inside: pointers into a function
+    auto pointer = [&](uint64_t t) {
+        auto f = fde_bounds.lower_bound(t);  // the last FDE that starts before t
+        (f != fde_bounds.begin() && t < std::prev(f)->second ? inside : entries).insert(t);
+    };
     for (auto& f : fdes) entries.insert(f.start);
     for (auto& [a, _] : an.plt) entries.insert(a);
     for (auto& [a, _] : an.names) entries.insert(a);
@@ -599,20 +550,15 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     for (const Reloc& r : m.relocs)
         if (r.type == R_AARCH64_RELATIVE && int64_t(t0) <= r.addend && r.addend < int64_t(text_end) &&
             insns.contains(uint64_t(r.addend))) {
-            entries.insert(uint64_t(r.addend));
+            pointer(uint64_t(r.addend));
             an.code_pointers[r.offset] = uint64_t(r.addend);
         }
-    insns.each([&](uint64_t a, const std::string& mn, const std::string& op) {
-        if (mn == "bl") {
-            entries.insert(uint64_t(*first_imm(op)));
-        } else if (mn == "adr") {
-            uint64_t t = uint64_t(*first_imm(op));
-            if (t0 <= t && t < text_end && insns.contains(t) && looks_like_code_pointer(an, a)) entries.insert(t);
-        }
+    insns.each(0xFC000000, 0x94000000, [&](uint64_t a, uint32_t w) { entries.insert(a + uint64_t(int64_t(int32_t(w << 6) >> 6) * 4)); });  // bl
+    insns.each(0x9F000000, 0x10000000, [&](uint64_t a, uint32_t) {  // adr
+        uint64_t t = uint64_t(*first_imm(insns.get(a).second));
+        if (t0 <= t && t < text_end && insns.contains(t) && looks_like_code_pointer(an, a)) pointer(t);
     });
     if (insns.contains(t0)) entries.insert(t0);
-    std::map<uint64_t, uint64_t> fde_bounds;
-    for (auto& f : fdes) fde_bounds[f.start] = f.start + f.size;  // a later FDE of the same start wins, as a dict does
     log("  seeds: " + std::to_string(fdes.size()) + " FDE, " + std::to_string(an.plt.size()) + " PLT stubs, " +
         std::to_string(entries.size()) + " entries");
 
@@ -622,14 +568,21 @@ void analyze(const Module& m, Analysis& an, const std::function<void(const std::
     std::memcpy(words.data(), m.image.data() + t0, words.size() * 4);
     for (;;) {
         fixpoint(an, entries, fdes, fde_bounds, extra, log);
-        while (const size_t more = more_targets(an, extra, words))
+        while (const size_t more = more_targets(an, extra, words, threads_of(jobs)))
             log("  jump tables: +" + std::to_string(more) + " targets, " + std::to_string(an.jump_notes.size()) +
                 " with an unknown address");
-        if (outside(an, entries).empty()) break;
+        if (!outside(an, entries).empty()) continue;
+        // A pointer into a function is a label of its own jump tables: no function starts there, and one made to would
+        // hold the rest of the function once more, as would one for each place it jumps back to. Any other may be called.
+        for (auto& [_, ts] : an.jump_tables)
+            for (uint64_t t : ts) inside.erase(t);
+        if (inside.empty()) break;
+        entries.insert(inside.begin(), inside.end());
+        inside.clear();
     }
 
-    insns.each([&](uint64_t a, const std::string& mn, const std::string&) {
-        if (mn == "br" && !an.jump_tables.count(a) && !an.jump_windows.count(a) && !in_plt(an, a)) an.unresolved_br.push_back(a);
+    insns.each(0xFFFFFC1F, 0xD61F0000, [&](uint64_t a, uint32_t) {  // br
+        if (!an.jump_tables.count(a) && !an.jump_windows.count(a) && !in_plt(an, a)) an.unresolved_br.push_back(a);
     });
     for (uint64_t a : an.unresolved_br) {
         const Function* f = an.function_at(a);

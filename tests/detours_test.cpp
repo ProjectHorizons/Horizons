@@ -11,24 +11,30 @@ bool nx_detour(nx::CPU& c, uint64_t pc);
 namespace {
 
 constexpr uint64_t kBase = 0x40000000;
-uint8_t t_hooked[3];
+uint8_t t_hooked_0[1], t_hooked_1[3];
+uint8_t* const t_hooked[] = {t_hooked_0, t_hooked_1};
 
 #define CHECK(x) ((x) ? void() : (std::printf("failed: %s, line %d\n", #x, __LINE__), std::exit(1)))
 
 // Their first line is the one prepare/recomp/recomp_test.cpp checks
 void t_00000010(nx::CPU& c) {
-    if (t_hooked[0] && nx_detour(c, kBase + 0x10ull)) [[unlikely]] return;
+    if (t_hooked_0[0] && nx_detour(c, kBase + 0x10ull)) [[unlikely]] return;
     c.x[0] += 1;
 }
 void t_00000020(nx::CPU& c) {  // calls itself while x1 is not 0
-    if (t_hooked[1] && nx_detour(c, kBase + 0x20ull)) [[unlikely]] return;
+    if (t_hooked_1[0] && nx_detour(c, kBase + 0x20ull)) [[unlikely]] return;
     c.x[0] += 10;
     if (c.x[1]) c.x[1]--, t_00000020(c);
 }
 
+void t_00000028(nx::CPU& c) {
+    if (t_hooked_1[1] && nx_detour(c, kBase + 0x28ull)) [[unlikely]] return;
+    c.x[0] += 100;
+}
+
 bool g_gated = false;
 void t_00000030(nx::CPU& c) {  // main+30, whose gate runs it itself the first time
-    if (t_hooked[2] && nx_detour(c, kBase + 0x30ull)) [[unlikely]] return;
+    if (t_hooked_1[2] && nx_detour(c, kBase + 0x30ull)) [[unlikely]] return;
     if (!g_gated) {
         g_gated = true;
         nx::call_past_gate(c, kBase + 0x30);
@@ -38,7 +44,8 @@ void t_00000030(nx::CPU& c) {  // main+30, whose gate runs it itself the first t
     c.x[0] += 1;
 }
 
-const nx::FuncEntry kFuncs[] = {{0x10, t_00000010}, {0x20, t_00000020}, {0x30, t_00000030}};
+const nx::FuncEntry kFuncs[] = {
+    {0x10, t_00000010}, {0x20, t_00000020}, {0x28, t_00000028}, {0x30, t_00000030}};
 nx::ModuleInfo g_info{};
 nx::LoadedModule g_module{&g_info, kBase, 0x100};
 
@@ -68,14 +75,14 @@ const nx::LoadedModule* nx::module_at(uint64_t address) {
 void nx::call(CPU& c, uint64_t) { t_00000030(c); }
 
 int main() {
-    g_info.funcs = kFuncs, g_info.func_count = 3, g_info.hooked = t_hooked;
+    g_info.funcs = kFuncs, g_info.func_count = 4, g_info.hooked = t_hooked, g_info.hooked_block = 0x20;
     CHECK(run(t_00000010) == 1 && run(t_00000030) == 1);
 
     CHECK(!nx::set_detour(kBase + 0x14, around, 0) && !nx::set_detour(kBase + 0x40, around, 0));  // no function starts there
     CHECK(!nx::set_detour(kBase + 0x1000, around, 0));                                            // no module
-    CHECK(!t_hooked[0] && !t_hooked[1]);
+    CHECK(!t_hooked_0[0] && !t_hooked_1[0]);
 
-    CHECK(nx::set_detour(kBase + 0x10, around, 3) && t_hooked[0] && !t_hooked[1]);
+    CHECK(nx::set_detour(kBase + 0x10, around, 3) && t_hooked_0[0] && !t_hooked_1[0]);
     CHECK(run(t_00000010) == 1001 && g_calls == 1 && g_slot == 3);
     CHECK(run(t_00000010) == 1001 && g_calls == 1);  // the next call is hooked again
     CHECK(run(t_00000020) == 10 && g_calls == 0);
@@ -89,5 +96,6 @@ int main() {
 
     CHECK(nx::set_detour(kBase + 0x20, instead, 5));  // a mod loaded again
     CHECK(run(t_00000020, 2) == 7 && run(t_00000010) == 1001);
+    CHECK(run(t_00000028) == 100 && nx::set_detour(kBase + 0x28, around, 7) && run(t_00000028) == 1100 && g_slot == 7);
     std::puts("ok");
 }

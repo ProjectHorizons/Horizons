@@ -172,11 +172,11 @@ end 1360
 124c: b9404008  ldr w8, [x0, #0x40]   (a counter: field 40)
 1250: 7100151f  cmp w8, #5
 1254: 7a431900  ccmp w8, #3, #0, ne
-1258: 71001d3f  cmp w9, #7
+1258: 7a471920  ccmp w9, #7, #0, ne
 125c: b9404408  ldr w8, [x0, #0x44]
-1260: 7100191f  cmp w8, #6
+1260: 7a461900  ccmp w8, #6, #0, ne
 1264: b940400a  ldr w10, [x0, #0x40]
-1268: 14000002  b 0x1270
+1268: 54000041  b.ne 0x1270
 126c: d65f03c0  ret
 1270: 7100095f  cmp w10, #2   (reached by the branch only)
 1274: d65f03c0  ret
@@ -271,53 +271,53 @@ rule 12e8 anim_length 14 12e9
 emits 1008 x8 = uint32_t(std::bit_cast<uint32_t>(nx::fps::step(0.03333333507180214f)));
 emits 1010 nx::subs32(fl_, uint32_t(x9), uint32_t(nx::fps::frames(4u)));
 emits 1014 x10 = uint32_t(nx::fps::frames(900u));
-emits 1018 { float r_ = float(nx::fps::chase(0.25f));
-emits 101c { float r_ = float((20.0f * float(nx::fps::k())));
-emits 1020 { float r_ = float(nx::fps::decay(0.8999999761581421f));
-emits 102c x12 = uint64_t(uint32_t(x9) / nx::fps::frames(10u));
+emits 1018 { nx::V128 t_{}; t_.f32[0] = nx::fps::chase(0.25f); vr1 = t_; }
+emits 101c { nx::V128 t_{}; t_.f32[0] = (20.0f * float(nx::fps::k())); vr2 = t_; }
+emits 1020 { nx::V128 t_{}; t_.f32[0] = nx::fps::decay(0.8999999761581421f); vr3 = t_; }
+emits 102c x12 = uint32_t(x9) / nx::fps::frames(10u);
 emits 1030 /* in the division above */
 emits 1034 x13 = uint32_t(nx::fps::frames(30u));
-emits 1038 x14 = uint32_t(uint32_t(uint32_t(x9)) - uint32_t(uint32_t(int32_t(0x2u) / nx::fps::k())));
+emits 1038 x14 = uint32_t(x9) - uint32_t(uint32_t(int32_t(0x2u) / nx::fps::k()));
 emits 103c if (!fl_.zf) nx::subs32(fl_, uint32_t(x9), uint32_t(nx::fps::frames(5u))); else nx::set_nzcv(fl_, 0);
-emits 1040 x15 = uint32_t((fl_.zf || fl_.lt) ? uint32_t(nx::fps::frames(uint32_t(x16))) : uint32_t(uint32_t(int32_t(uint32_t(x17)) / nx::fps::k()) + 1));
-emits 1044 { float r_ = float((vr5.f32[0]) * (nx::fps::step(vr6.f32[0])));
-emits 1048 { uint64_t a = x0 + 0x20ull; x18 = uint32_t(nx::ld<uint16_t>(a)); } x18 = uint32_t(nx::fps::frames(uint32_t(x18)));
+emits 1040 x15 = (fl_.zf || fl_.lt) ? nx::fps::frames(uint32_t(x16)) : uint32_t(int32_t(uint32_t(x17)) / nx::fps::k()) + 1;
+emits 1044 { nx::V128 t_{}; t_.f32[0] = (vr5.f32[0]) * (nx::fps::step(vr6.f32[0])); vr4 = t_; }
+emits 1048 x18 = *(M16*)(x0 + 0x20); x18 = uint32_t(nx::fps::frames(uint32_t(x18)));
 emits 104c x19 = uint32_t(uint32_t(nx::fcvt_sat<uint32_t>(std::trunc(vr7.f32[0])))); x19 = uint32_t(nx::fps::frames(uint32_t(x19)));
 emits 1054 x20 = uint32_t(uint32_t(int32_t(0xb60b5fu) / nx::fps::k()));
-emits 1068 { bool run_ = true; { nx_hook_entry(c, NXB + 0x1068ull, run_); x0 = c.x[0]; x23 = c.x[23]; } if (!run_) { c.x[23] = x23; return; } }
-emits 1078 x24 = uint32_t(uint32_t(uint32_t(x24)) + uint32_t((nx::fps::first_tick() ? 1u : 0u)));
-emits 105c x22 = uint32_t(uint32_t(uint32_t(x21)) + uint32_t((nx::fps::last_tick() ? 1u : 0u)));
-emits 1080 x25 = uint64_t(uint64_t(nx::fps::frames(4u)) << 32 | nx::fps::frames(10u));
-emits 1084 x26 = uint64_t(uint64_t(nx::fps::frames(6u)) << 32 | nx::fps::frames(6u));
-emits 1060 x21 = uint32_t((uint32_t(x21) & 0xffffull) | 0x40000000ull);
+emits 1068 { bool run_ = true; nx_hook_entry(c, NXB + 0x1068ull, run_); x0 = c.x[0]; if (!run_) return; } x23 = 0x1;
+emits 1078 x24 = uint32_t(x24) + uint32_t((nx::fps::first_tick() ? 1u : 0u));
+emits 105c x22 = uint32_t(x21) + uint32_t((nx::fps::last_tick() ? 1u : 0u));
+emits 1080 x25 = uint64_t(nx::fps::frames(4u)) << 32 | nx::fps::frames(10u);
+emits 1084 x26 = uint64_t(nx::fps::frames(6u)) << 32 | nx::fps::frames(6u);
+emits 1060 x21 = (uint32_t(x21) & 0xffff) | 0x40000000;
 emits 109c x12 = uint32_t(uint32_t(int32_t(0xb60b5fu) / nx::fps::k()));
-emits 10a0 x11 = uint32_t(uint32_t(uint32_t(x9)) + uint32_t(uint32_t(int32_t(uint32_t(x20)) / nx::fps::k())));
-emits 10cc { float r_ = float((vr0.f32[0]) * (nx::fps::chase(vr1.f32[0])));
-emits 10d8 x11 = uint32_t((!fl_.zf && !fl_.lt) ? uint32_t(int32_t(uint32_t(x12)) / nx::fps::k()) : uint32_t(int32_t(uint32_t(x11)) / nx::fps::k()));
-emits 10dc x10 = uint32_t((fl_.zf || fl_.lt) ? uint32_t(uint32_t(int32_t(uint32_t(x10)) / nx::fps::k())) : uint32_t(uint32_t(int32_t(uint32_t(x20)) / nx::fps::k()) + 1));
-emits 110c x11 = uint32_t(uint32_t(uint32_t(x9)) + uint32_t(uint32_t(int32_t(uint32_t(x20)) / nx::fps::k())));
-emits 1154 x11 = uint32_t((!fl_.zf && !fl_.lt) ? uint32_t(int32_t(uint32_t(x12)) / nx::fps::k()) : uint32_t(int32_t(uint32_t(x11)) / nx::fps::k()));
-emits 1178 { float r_ = float((nx::fps::chase(vr3.f32[0])) * (vr2.f32[0]));
-emits 1188 x10 = uint32_t((!fl_.zf && !fl_.lt) ? 0u : uint32_t(int32_t(uint32_t(x10)) / nx::fps::k()));
-emits 132c { float r_ = float((vr0.f32[0]) * (nx::fps::chase(vr1.f32[0])));
-emits 11f0 { float r_ = float((vr2.f32[0]) * (nx::fps::chase(vr7.f32[0])));
-emits 11f4 nx::fcmp<float>(fl_, vr2.f32[0], float(vr5.f32[0]));
-emits 1208 { float r_ = float((vr3.f32[0]) * (nx::fps::chase(vr7.f32[0])));
-emits 1210 { float r_ = float((vr4.f32[0]) * (nx::fps::chase(vr7.f32[0])));
-emits 1214 nx::fcmp<float>(fl_, vr2.f32[0], float(nx::fps::step(vr3.f32[0])));
-emits 1228 nx::fcmp<float>(fl_, vr2.f32[0], float(nx::fps::step(vr3.f32[0])));
-emits 1234 { float r_ = float((nx::fps::step(vr3.f32[0])) / (vr2.f32[0]));
-emits 11c8 nx::fcmp<float>(fl_, vr2.f32[0], float(vr5.f32[0]));
+emits 10a0 x11 = uint32_t(x9) + uint32_t(int32_t(uint32_t(x20)) / nx::fps::k());
+emits 10cc { nx::V128 t_{}; t_.f32[0] = (vr0.f32[0]) * (nx::fps::chase(vr1.f32[0])); vr0 = t_; }
+emits 10d8 x11 = (!fl_.zf && !fl_.lt) ? uint32_t(int32_t(uint32_t(x12)) / nx::fps::k()) : uint32_t(int32_t(uint32_t(x11)) / nx::fps::k());
+emits 10dc x10 = (fl_.zf || fl_.lt) ? uint32_t(int32_t(uint32_t(x10)) / nx::fps::k()) : uint32_t(int32_t(uint32_t(x20)) / nx::fps::k()) + 1;
+emits 110c x11 = uint32_t(x9) + uint32_t(int32_t(uint32_t(x20)) / nx::fps::k());
+emits 1154 x11 = (!fl_.zf && !fl_.lt) ? uint32_t(int32_t(uint32_t(x12)) / nx::fps::k()) : uint32_t(int32_t(uint32_t(x11)) / nx::fps::k());
+emits 1178 { nx::V128 t_{}; t_.f32[0] = (nx::fps::chase(vr3.f32[0])) * (vr2.f32[0]); vr2 = t_; }
+emits 1188 x10 = (!fl_.zf && !fl_.lt) ? 0u : uint32_t(int32_t(uint32_t(x10)) / nx::fps::k());
+emits 132c { nx::V128 t_{}; t_.f32[0] = (vr0.f32[0]) * (nx::fps::chase(vr1.f32[0])); vr0 = t_; }
+emits 11f0 { nx::V128 t_{}; t_.f32[0] = (vr2.f32[0]) * (nx::fps::chase(vr7.f32[0])); vr2 = t_; }
+emits 11f4 fl_.lt = !(vr2.f32[0] >= vr5.f32[0]);
+emits 1208 { nx::V128 t_{}; t_.f32[0] = (vr3.f32[0]) * (nx::fps::chase(vr7.f32[0])); vr1 = t_; }
+emits 1210 { nx::V128 t_{}; t_.f32[0] = (vr4.f32[0]) * (nx::fps::chase(vr7.f32[0])); vr0 = t_; }
+emits 1214 nx::fcmp<float>(fl_, vr2.f32[0], nx::fps::step(vr3.f32[0]));
+emits 1228 nx::fcmp<float>(fl_, vr2.f32[0], nx::fps::step(vr3.f32[0]));
+emits 1234 { nx::V128 t_{}; t_.f32[0] = (nx::fps::step(vr3.f32[0])) / (vr2.f32[0]); vr2 = t_; }
+emits 11c8 nx::fcmp<float>(fl_, vr2.f32[0], vr5.f32[0]);
 emits 1250 nx::subs32(fl_, uint32_t(x8), uint32_t(nx::fps::frames(5u)));
-emits 1254 if (!fl_.zf) nx::subs32(fl_, uint32_t(x8), uint32_t(nx::fps::frames(3u))); else nx::set_nzcv(fl_, 0);
-emits 1258 nx::subs32(fl_, uint32_t(x9), uint32_t(0x7ull));
-emits 1260 nx::subs32(fl_, uint32_t(x8), uint32_t(0x6ull));
+emits 1254 if (!fl_.zf) nx::subs32(fl_, uint32_t(x8), uint32_t(nx::fps::frames(3u))); else { fl_.zf = 0; }
+emits 1258 if (!fl_.zf) { fl_.zf = uint32_t(x9) == 0x7; } else { fl_.zf = 0; }
+emits 1260 if (!fl_.zf) nx::subs32(fl_, uint32_t(x8), 0x6); else nx::set_nzcv(fl_, 0);
 emits 1270 nx::subs32(fl_, uint32_t(x10), uint32_t(nx::fps::frames(2u)));
-emits 1290 x9 = uint64_t(uint64_t(nx::fps::frames(3u)) << 32 | nx::fps::frames(7u));
-emits 12ac x9 = uint64_t(uint64_t(nx::fps::frames(4u)) << 32 | nx::fps::frames(10u));
-emits 12b8 x9 = uint64_t(uint64_t(nx::fps::frames(2u)) << 32 | nx::fps::frames(7u));
-emits 12d0 x8 = uint32_t(uint32_t(uint32_t(x8)) + uint32_t((nx::fps::last_tick() ? 1u : 0u)));
-emits 12dc x9 = uint32_t(uint32_t(uint32_t(x9)) - uint32_t(0x1ull));
+emits 1290 x9 = uint64_t(nx::fps::frames(3u)) << 32 | nx::fps::frames(7u);
+emits 12ac x9 = uint64_t(nx::fps::frames(4u)) << 32 | nx::fps::frames(10u);
+emits 12b8 x9 = uint64_t(nx::fps::frames(2u)) << 32 | nx::fps::frames(7u);
+emits 12d0 x8 = uint32_t(x8) + uint32_t((nx::fps::last_tick() ? 1u : 0u));
+emits 12dc x9 = uint32_t(x9) - 0x1;
 emits 12f4 x8 = uint32_t(uint32_t(nx::fcvt_sat<uint32_t>(std::trunc(vr0.f32[0])))); x8 = uint32_t(nx::fps::frames(uint32_t(x8)));
 emits 1308 x9 = uint32_t(uint32_t(nx::fcvt_sat<uint32_t>(std::trunc(vr3.f32[0])))); // fcvtzu w9, s3
 rejects 1060 step : what sets the rest of w21 is not right before it

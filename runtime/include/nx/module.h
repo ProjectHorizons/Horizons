@@ -49,7 +49,8 @@ struct ModuleInfo {
     size_t init_count;
     const uint64_t* fini_array;
     size_t fini_count;
-    uint8_t* hooked;  // one per function of funcs: nx_detour is called first (detours.cpp)
+    uint8_t* const* hooked;  // a flag per function, on: nx_detour is called first (detours.cpp). An array of them for each
+    uint64_t hooked_block;   // hooked_block bytes of the module: the functions that start there, in order
     const NamedOffset* names;  // the names its hooks file gave addresses, for NX_HOOK and NX_GATE by name
     size_t name_count;
 };

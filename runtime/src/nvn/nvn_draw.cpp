@@ -377,8 +377,8 @@ void vertex_read_barrier(VkCommandBuffer cb, const ShaderInfo* vs) {
 // NX_DRAW_TIMING=1: where a draw's CPU time goes, by part (the timer register, ~40 ns ticks on Apple silicon; averaged
 // over thousands of draws), logged every 300 submits as microseconds per submit.
 const char* const kDrawParts[] = {"textures", "build_sets", "inputs", "pass+key+pipeline", "bind", "draw+after",
-                                  "bs:buffers", "bs:textures", "bind:resolve", "bind:update", "tex:gather"};
-constexpr int kDrawPartCount = 11;
+                                  "bs:buffers", "bs:textures", "bind:resolve", "tex:gather"};
+constexpr int kDrawPartCount = 10;
 uint64_t g_draw_part[kDrawPartCount] = {}, g_draw_mark = 0, g_draw_timed = 0;
 std::map<std::string, uint64_t> g_draws_by_target;
 bool draw_timing() {

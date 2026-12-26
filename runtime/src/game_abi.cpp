@@ -4,7 +4,6 @@
 #include <nx/cpu.h>
 #ifdef _WIN32
 #include <nx/fps.h>
-#include <nx/runtime.h>
 #endif
 
 #ifdef _WIN32
@@ -15,7 +14,7 @@
 #define NX_GAME_EXPORT __attribute__((visibility("default")))
 #endif
 
-// The headers this library was built from (CMakeLists.txt: a hash of nx/cpu.h, module.h, runtime.h, fps.h, hooks*.txt): the
+// What this library was built from (CMakeLists.txt: a hash of nx/cpu.h, module.h, fps.h, this file, hooks*.txt): the
 // player refuses a library built from other ones.
 extern "C" NX_GAME_EXPORT const char* nx_game_abi() { return NX_GAME_ABI; }
 

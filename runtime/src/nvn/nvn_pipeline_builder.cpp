@@ -72,9 +72,9 @@ std::vector<std::vector<std::string>> read_tsv(const std::string& path) {  // ro
 
 // What the modules are made from besides the shaders: the settings that change them (video.hdr: the HDR replacements;
 // video.temporal: object motion) and the switches the module code reads (nvn_spirv*.cpp, nvn_shaders.cpp). The rest
-// of config.ini (volume, language, mods, the window) builds nothing.
+// of config.ini (volume, language, mods, the window) builds nothing. patches: one more when that code writes something else.
 std::string module_settings() {
-    std::string out = "hdr=" + config_get("video.hdr") + " temporal=" + config_get("video.temporal");
+    std::string out = "patches=2 hdr=" + config_get("video.hdr") + " temporal=" + config_get("video.temporal");
     for (const char* e : {"NX_HDR", "NX_TEMPORAL", "NX_CLIP_Z_PATCH", "NX_ZERO_VS_OUTPUTS", "NX_DEPTH_PASS_COLOUR",
                           "NX_INT_ATTRIBS", "NX_INVARIANT", "NX_NO_CONTRACTION", "NX_FLOAT_CONTROLS", "NX_DYNAMIC_UBO",
                           "NX_NAN_COORDS", "NX_R11G11B10_RAW", "NX_TAA_MIP_BIAS", "NX_SPIRV_OPT"})

@@ -1,10 +1,11 @@
 #include "liveness.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
-#include <map>
-#include <unordered_set>
 #include <vector>
+
+#include "parallel.h"
 
 namespace rc {
 
@@ -81,9 +82,17 @@ Effect effect(uint32_t w) {
     return {};
 }
 
+// The state of a function while analyze_liveness runs: any thread may add to it
+struct Shared {
+    std::atomic<uint64_t> in{0}, out{0}, call{0}, private_{0};
+    uint64_t changed = 0;
+    std::atomic<bool> queued{true};
+};
+
 }  // namespace
 
-Liveness analyze_liveness(const Analysis& an, const Clobbers& clobbers, const Saves& saves) {
+Liveness analyze_liveness(const Analysis& an, const Clobbers& clobbers, const Saves& saves, unsigned jobs) {
+    jobs = threads_of(jobs);
     const uint64_t t0 = an.module->text[0];
     std::vector<uint32_t> words(an.module->text[1] / 4);
     std::memcpy(words.data(), an.module->image.data() + t0, words.size() * 4);
@@ -93,47 +102,59 @@ Liveness analyze_liveness(const Analysis& an, const Clobbers& clobbers, const Sa
                                        [](const Reloc& r) { return r.type == R_AARCH64_TLSDESC; });
     const uint64_t kept = resolvers ? TRACKED : OWN;
 
-    Liveness live;
-    std::map<uint64_t, const Function*> by_start;
-    std::vector<uint64_t> todo;
-    for (const Function& f : an.functions) {
-        by_start[f.start] = &f, todo.push_back(f.start);
-        Live& l = live[f.start];
-        const auto it = clobbers.find(f.start);
-        l.changed = it == clobbers.end() ? 0 : it->second & OWN;
-        l.private_ = OWN & ~l.changed;
+    // Functions by their place in an.functions; starting[w]: the one that starts at word w, plus one
+    const std::vector<Function>& functions = an.functions;
+    std::vector<Shared> live(functions.size());
+    std::vector<uint32_t> starting(words.size() + 1), todo(functions.size());
+    for (uint32_t k = 0; k < functions.size(); k++) {
+        const auto it = clobbers.find(functions[k].start);
+        live[k].changed = it == clobbers.end() ? 0 : it->second & OWN;
+        live[k].private_ = OWN & ~live[k].changed;
+        starting[(functions[k].start - t0) / 4] = k + 1;
+        todo[k] = uint32_t(functions.size()) - 1 - k;  // backwards: callees tend to come first
     }
-    std::unordered_map<uint64_t, std::unordered_set<uint64_t>> callers;
-    std::unordered_set<uint64_t> queued(todo.begin(), todo.end());
-    std::vector<uint64_t> at;  // what is live before each instruction of the function
-    auto enqueue = [&](uint64_t a) {
-        if (queued.insert(a).second) todo.push_back(a);
+    // What each thread leaves to do, and the calls it saw the first time: callee, caller and the callee's `in` then
+    struct Call {
+        uint32_t callee, caller;
+        uint64_t in;
     };
-    // Every value only grows, so the order does not change the result. Backwards: callees tend to come first.
-    while (!todo.empty()) {
-        const uint64_t start = todo.back();
-        todo.pop_back(), queued.erase(start);
-        const Function& f = *by_start.at(start);
+    struct Thread {
+        std::vector<uint32_t> todo;
+        std::vector<Call> calls;
+        std::vector<uint64_t> at;  // what is live before each instruction of the function
+    };
+    std::vector<Thread> threads(jobs);
+    std::vector<uint32_t> callers, first_caller(functions.size() + 1);  // of k: callers[first_caller[k]...[k + 1])
+    bool first = true;
+
+    auto visit = [&](uint32_t self, Thread& th) {
+        auto enqueue = [&](uint32_t k) {
+            if (!live[k].queued.exchange(true)) th.todo.push_back(k);
+        };
+        live[self].queued = false;  // before anything is read: a change from here on queues it again
+        const Function& f = functions[self];
         const size_t n = (f.end - f.start) / 4;
         // Returning: what direct callers read, and the callee-saved registers they find changed
-        const uint64_t changed = live[start].changed, out = live[start].out | changed;
-        uint64_t call = 0, private_ = live[start].private_;
-        auto demand = [&](uint64_t callee, uint64_t mask) {
-            Live& l = live[callee];
+        const uint64_t out = live[self].out | live[self].changed;
+        uint64_t call = 0, private_ = live[self].private_;
+        auto demand = [&](uint32_t callee, uint64_t mask) {
             mask &= SCRATCH;
-            if (mask & ~l.out) l.out |= mask, enqueue(callee);
+            if (mask & ~live[callee].out.fetch_or(mask)) enqueue(callee);
         };
         // Control goes to t, outside the function, and `after` is live once that returns.
         auto enter = [&](uint64_t t, uint64_t after) -> uint64_t {
             if (an.plt.count(t)) return X8 | (after & OWN);
-            if (by_start.count(t)) {
-                callers[t].insert(start);
-                demand(t, after);
-                const Live& l = live[t];
-                return l.in | (after & OWN & ~l.changed);
+            const uint32_t to = t >= t0 && (t - t0) / 4 < starting.size() && !(t & 3) ? starting[(t - t0) / 4] : 0;
+            if (to) {
+                demand(to - 1, after);
+                const uint64_t in = live[to - 1].in;
+                if (first) th.calls.push_back({to - 1, self, in});
+                return in | (after & OWN & ~live[to - 1].changed);
             }
-            auto it = by_start.upper_bound(t);  // into the middle of a function, or nowhere known
-            if (it != by_start.begin()) demand(std::prev(it)->first, after);
+            const auto it = std::upper_bound(functions.begin(), functions.end(), t,
+                                             [](uint64_t x, const Function& g) { return x < g.start; });
+            // into the middle of a function, or nowhere known
+            if (it != functions.begin()) demand(uint32_t(it - functions.begin()) - 1, after);
             call = TRACKED;
             return TRACKED;
         };
@@ -142,9 +163,12 @@ Liveness analyze_liveness(const Analysis& an, const Clobbers& clobbers, const Sa
         const bool jumps = last >> 26 == 0x05 || (last & 0xFF9FFC1F) == 0xD61F0000 || last >> 16 == 0 || last >> 21 == 0x6A1;
         const bool called = last >> 26 == 0x25 || (last & 0xFFFFFC1F) == 0xD63F0000;
         const bool runs_on = !jumps && !(f.fde && called);
+        std::vector<uint64_t>& at = th.at;
         at.assign(n + 1, 0);
+        const size_t seen = th.calls.size();
         for (bool again = true; again;) {
             again = false;
+            th.calls.resize(seen);  // the last round's stay
             if (runs_on) at[n] = enter(f.end, out);
             for (size_t k = n; k-- > 0;) {
                 const uint64_t a = f.start + k * 4, after = at[k + 1];
@@ -192,15 +216,40 @@ Liveness analyze_liveness(const Analysis& an, const Clobbers& clobbers, const Sa
                 if (now & ~at[k]) at[k] |= now, again = true;
             }
         }
-        Live& l = live[start];
-        l.call |= call;
-        l.private_ = private_;
-        if (at[0] & ~l.in) {
-            l.in |= at[0];
-            for (uint64_t c : callers[start]) enqueue(c);
+        live[self].call |= call;
+        live[self].private_ &= private_;
+        if (at[0] & ~live[self].in.fetch_or(at[0]) && !first)
+            for (uint32_t c = first_caller[self]; c < first_caller[self + 1]; c++) enqueue(callers[c]);
+    };
+    // Every value only grows (private_ only shrinks), so neither the order nor the number of threads changes the result.
+    while (!todo.empty()) {
+        parallel(todo.size(), jobs, [&](size_t k, unsigned t) { visit(todo[k], threads[t]); });
+        todo.clear();
+        if (first) {
+            for (const Thread& t : threads)
+                for (const Call& c : t.calls) first_caller[c.callee + 1]++;
+            for (size_t k = 0; k < functions.size(); k++) first_caller[k + 1] += first_caller[k];
+            callers.resize(first_caller.back());
+            std::vector<uint32_t> at(first_caller.begin(), first_caller.end() - 1);
+            for (Thread& t : threads) {
+                for (const Call& c : t.calls) {
+                    callers[at[c.callee]++] = c.caller;
+                    if (live[c.callee].in & ~c.in && !live[c.caller].queued.exchange(true)) t.todo.push_back(c.caller);
+                }
+                t.calls = {};
+            }
+            first = false;
+        }
+        for (Thread& t : threads) {
+            todo.insert(todo.end(), t.todo.begin(), t.todo.end());
+            t.todo.clear();
         }
     }
-    return live;
+    Liveness r;
+    r.reserve(functions.size());
+    for (size_t k = 0; k < functions.size(); k++)
+        r[functions[k].start] = {live[k].in, live[k].out, live[k].call, live[k].changed, live[k].private_};
+    return r;
 }
 
 }  // namespace rc

@@ -1,5 +1,5 @@
 // AArch64 -> C++ instruction emitter (ACNHRecomp's recomp/emit.py and its mixins emit_*.py, ported). Every method
-// keeps the Python name and builds the same text: the generated code must be byte for byte what Python writes.
+// keeps the Python name.
 //   emit.cpp            the Emitter core (emit.py): registers, operands, addressing, the function body, branches,
 //                       loads/stores, system instructions
 //   emit_*.cpp          the mixins (emit_int.py, emit_fp.py, ...), declared in emit_mixins.inc
@@ -41,8 +41,10 @@ struct Reg {
     bool gp() const { return kind == "x" || kind == "w" || kind == "zr64" || kind == "zr32"; }
     int bits() const;
     bool zr() const { return kind.rfind("zr", 0) == 0; }
-    std::string r() const;                      // read as unsigned of its width
-    std::string w(const std::string& expr) const;  // the statement writing expr
+    std::string r() const;    // read as unsigned of its width
+    std::string raw() const;  // read as whatever holds it: only its low bits() count
+    // The statement writing expr. typed: expr is unsigned and no wider than the register (no cast is needed).
+    std::string w(const std::string& expr, bool typed = false) const;
     // A frame-rate rule's source register (emit_fps.cpp's ReadReg): reads are wrap with "{}" the plain read, each
     // noted in *uses.
     std::string wrap;
@@ -62,6 +64,13 @@ extern const char* const B;  // "NXB"
 const std::map<int, std::string>& CC();
 const std::map<int, std::pair<int, int>>& VAS();  // arrangement -> (element bits, lanes)
 
+// The hooked flags are an array for each block of the module's text (<name>_hooked_<block>[], by function): a function
+// more or less in one block leaves the text of every other block's functions, and so their objects, as they were.
+constexpr uint64_t HOOKED_BLOCK = 12000 * 4;
+// Each function's place in its block's array, as set_detour (runtime/src/detours.cpp) counts it: the functions of the
+// block before it. sizes: how many each block has, up to `end`. starts: in order.
+std::map<uint64_t, size_t> hooked_places(const std::vector<uint64_t>& starts, uint64_t end, std::vector<size_t>& sizes);
+
 class Emitter {
 public:
     Emitter(const Analysis& an, std::string prefix);
@@ -72,8 +81,9 @@ public:
     std::string prefix;
     std::set<uint64_t> trace_sp;  // NX_TRACE_SP (debug)
     std::set<uint64_t> hooks;
+    bool comments = false;       // each statement with its instruction
     bool probe_fstores = false;  // each 32-bit float store calls nx_probe_fstore first (debug)
-    std::map<uint64_t, size_t> index;  // function start -> its place in table.cpp's funcs (and in the hooked flags)
+    std::map<uint64_t, size_t> index;  // function start -> its hooked flag's place in its block's (HOOKED_BLOCK)
     // Frame-rate rules (emit_fps.cpp); while one instruction is emitted, the immediate operand / the source register
     // it rewrites
     std::map<uint64_t, std::vector<Rule>> rules;
@@ -89,6 +99,8 @@ public:
 
     // per function
     std::set<uint64_t> labels, called;
+    std::set<uint64_t> loops;  // the labels a branch goes back to: every loop passes one
+    uint64_t here = 0;         // the instruction being emitted
     std::vector<uint64_t> setjmp_sites;
     struct RuleSpan {
         uint64_t start, end;
@@ -112,6 +124,8 @@ public:
         return fn(t) + "(c);";
     }
     std::string shifted(const Insn& i, const Op& o, int bits);
+    std::string with_flags(const Reg& d, const std::string& fn, const std::string& a, const std::string& op,
+                           const std::string& b);
     std::string cond(const Insn& i) const;
     uint64_t target(const Op& o) const { return uint64_t(o.imm); }
     std::string goto_or_tail(const Function& f, uint64_t t);
@@ -126,6 +140,7 @@ public:
         const Op* after = nullptr;
     };
     MemOps mem_ops(const Ops& ops) const;
+    std::string mem(const std::string& addr, int size, bool signed_ = false) const;
     std::string load_into(const Reg& r, const std::string& addr, int size, bool signed_);
     std::string store_from(const Reg& r, const std::string& addr, int size);
     std::string ldst(const Insn& i, const Ops& ops, int size = 0, bool signed_ = false, bool store = false,

@@ -82,6 +82,8 @@ const char* kUsage =
     "  --zig-lib DIR       zig's lib folder, when it is not beside the executable\n"
     "  --shader-tool PATH  spirv_harness (default: tools/shaders/spirv_harness beside acnh_prepare)\n"
     "  --cache DIR         zig's cache (default: <out>/.import/zig-cache, removed when done)\n"
+    "  --drop-objects      do not keep the compiled objects (<out>/.import/objects, about 100 MB a platform) that make\n"
+    "                      the next preparation compile only what changed, and delete those there\n"
     "  --jobs N            compile jobs (default: the cores, as many as the memory holds)\n"
     "  --x86-level v2|v3   the level of the x86-64 platforms' code: v3 (AVX2, FMA: Intel Haswell, AMD Zen and newer)\n"
     "                      or v2 (SSE4.2: older processors); default: this computer's processor's\n"
@@ -264,6 +266,8 @@ int main(int argc_, char** argv_) {
             o.shader_tool = value();
         } else if (a == "--cache") {
             o.cache = value();
+        } else if (a == "--drop-objects") {
+            o.keep_objects = false;
         } else if (a == "--jobs") {
             const int n = std::atoi(value().c_str());
             if (n < 1 || n > 1024) usage_error("--jobs takes 1 to 1024");

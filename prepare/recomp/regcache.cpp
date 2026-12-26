@@ -1,29 +1,15 @@
-// ACNHRecomp's recomp/regcache.py, ported. The Python works on the emitted text with regular expressions; each one is
-// matched here by hand with the same semantics (word boundaries, the look-behind of CALL, the order of alternatives),
-// so the rewritten text is the same. The Python's environment switches are gone: calls count on the registers being
-// locals (liveness.h).
-//   REG         \bc\.x\[(\d+)\]
-//   WRITE       \bx(\d+)\s*(?:[-+|&^]?=(?!=)|\+\+|--)
-//   GOTO        \bgoto L_([0-9A-F]+);
-//   LABEL       ^L_([0-9A-F]+):;$
-//   CALL        (?<![\w.>])((?:js_\[\w+\]\.)?[A-Za-z_][\w:]*)(<[^<>()]*>)?\(c([,)])
-//   FLAG        \bc\.([nzcv]f)\b
-//   FLAG_HELPER \b(nx::(?:subs|adds|logic)(?:32|64)|nx::set_nzcv|nx::get_nzcv|nx::fcmpe?)(<[^<>()]*>)?\(c([,)])
-//   FLAG_WRITE  \bnx::(?:subs|adds|logic)(?:32|64)\(fl_|\bnx::set_nzcv\(fl_|\bnx::fcmpe?(?:<[^<>()]*>)?\(fl_|\bfl_\.[nzcv]f\s*=(?!=)
-//   VREG        \bc\.v\[(\d+)\]
-//   VWRITE      \bvr(\d+)(?:\.\w+\[[^\]]*\])?\s*(?:[-+*/|&^]?=(?!=)|\+\+|--)|memcpy\(&vr(\d+)\b
+// Works on the emitted text: each line is split once into steps (roughly its statements) with the registers and flags
+// they read and write, the dirty and the live ones follow from the steps, and the lines are written again from both.
 #include "regcache.h"
 
 #include <algorithm>
-#include <bitset>
 #include <cctype>
 #include <cstdlib>
-#include <map>
+#include <cstring>
+#include <iterator>
 #include <optional>
-#include <set>
 #include <stdexcept>
 #include <string_view>
-#include <tuple>
 
 #include "pyfmt.h"
 
@@ -33,599 +19,615 @@ namespace {
 
 using sv = std::string_view;
 
+enum : uint8_t { NF = 1, ZF = 2, CF = 4, VF = 8, LT = 16, CONTEXT_FLAGS = 15, ALL_FLAGS = 31 };  // LT: nx::Flags::lt
+
+// Registers (as clobbers.h's masks: bit n for xn, 32 + n for vn) and flags
+struct Set {
+    uint64_t regs = 0;
+    uint8_t flags = 0;
+    Set operator|(Set o) const { return {regs | o.regs, uint8_t(flags | o.flags)}; }
+    Set operator-(Set o) const { return {regs & ~o.regs, uint8_t(flags & ~o.flags)}; }
+    bool operator==(const Set&) const = default;
+};
+constexpr Set EVERYTHING{~0ull, ALL_FLAGS};
+
+// A register or flag in the text: c.x[8], c.v[0], c.zf. A flag helper's context, the "c" of "(c,", is a CONTEXT.
+struct Ref {
+    enum Kind : uint8_t { X, V, FLAG, CONTEXT } kind;
+    uint8_t n;  // the register's number, the flag's bit
+    uint32_t pos, end;
+};
+
+// What runs one after the other in a line. A call that sees the context, or a return, is a step of its own; the
+// writes of any other come after its reads.
+struct Step {
+    enum Kind : uint8_t { PLAIN, CALL, TAIL_CALL, RETURN } kind = PLAIN;
+    Set reads, writes;
+    Set kills;                  // written whole, whatever happens
+    uint32_t pos = 0, end = 0;  // of the call or the return
+    uint32_t stop = 0;          // where its text ends
+    Set spill, late;            // what the context gets before it, and after a tail call
+    bool value = false;         // `x = ...;` and no more: not written when nobody reads x
+    bool cond = false;          // may do nothing: `if (...) ...`, a switch
+};
+
+struct Line {
+    std::string text;
+    uint32_t cut = 0;       // where the comment starts
+    uint32_t ref = 0, step = 0;  // its first ones; the next line's end them
+    bool restores = false;  // where a longjmp lands: the context is right, no local is
+    std::vector<uint32_t> next;
+};
+
+constexpr sv RESTORE = "js_[jr_].restore(c);";
+
 bool w(char ch) { return is_word(ch); }
 bool dig(char ch) { return ch >= '0' && ch <= '9'; }
-bool bnd_before(sv s, size_t i) { return i == 0 || !w(s[i - 1]); }  // \b before a word character at i
-size_t digits_end(sv s, size_t i) {
-    while (i < s.size() && dig(s[i])) i++;
+bool at(sv s, size_t i, sv t) { return s.compare(i, t.size(), t) == 0; }
+size_t skip_space(sv s, size_t i) {
+    while (i < s.size() && s[i] == ' ') i++;
     return i;
 }
-bool at(sv s, size_t i, sv t) { return s.substr(i, t.size()) == t; }
-
-// REG / VREG: "c.x[" or "c.v[" (tag) + digits + "]" at a word boundary; fn(start, end, number)
-template <class Fn>
-void each_ctx_reg(sv s, char tag, Fn&& fn) {
-    size_t i = 0;
-    while (i + 4 < s.size()) {
-        if (s[i] == 'c' && s[i + 1] == '.' && s[i + 2] == tag && s[i + 3] == '[' && bnd_before(s, i)) {
-            size_t e = digits_end(s, i + 4);
-            if (e > i + 4 && e < s.size() && s[e] == ']') {
-                fn(i, e + 1, std::atoi(std::string(s.substr(i + 4, e - i - 4)).c_str()));
-                i = e + 1;
-                continue;
-            }
-        }
-        i++;
-    }
+bool plain_assign(sv s, size_t i) { return i < s.size() && s[i] == '=' && !(i + 1 < s.size() && s[i + 1] == '='); }
+bool compound_assign(sv s, size_t i) {
+    return i < s.size() && ((std::strchr("+-*/|&^", s[i]) && plain_assign(s, i + 1)) || at(s, i, "++") || at(s, i, "--"));
+}
+// Does a statement start at i, one that runs whenever its block does?
+bool at_statement(sv s, size_t i) {
+    while (i > 0 && s[i - 1] == ' ') i--;
+    return i == 0 || s[i - 1] == ';' || s[i - 1] == '{' || s[i - 1] == '}';
 }
 
-// FLAG: c.[nzcv]f with word boundaries on both sides; fn(start, end, "nf")
-template <class Fn>
-void each_flag(sv s, Fn&& fn) {
-    size_t i = 0;
-    while (i + 4 <= s.size()) {
-        if (s[i] == 'c' && s[i + 1] == '.' && std::strchr("nzcv", s[i + 2]) && s[i + 2] && s[i + 3] == 'f' &&
-            bnd_before(s, i) && (i + 4 == s.size() || !w(s[i + 4]))) {
-            fn(i, i + 4, s.substr(i + 2, 2));
-            i += 4;
-            continue;
-        }
-        i++;
-    }
-}
-
-// [<...>] at i: the end of a '<' [^<>()]* '>' group, or i when there is none
-size_t angle_group(sv s, size_t i) {
-    if (i < s.size() && s[i] == '<') {
-        size_t k = i + 1;
-        while (k < s.size() && s[k] != '<' && s[k] != '>' && s[k] != '(' && s[k] != ')') k++;
-        if (k < s.size() && s[k] == '>') return k + 1;
-    }
-    return i;
-}
-
-// the name alternatives of FLAG_HELPER / FLAG_WRITE at i: the end of the name, or 0
-size_t flag_fn_name(sv s, size_t i, bool fcmp_too) {
-    if (!at(s, i, "nx::")) return 0;
-    size_t k = i + 4;
-    for (sv a : {sv("subs"), sv("adds"), sv("logic")})
-        if (at(s, k, a) && (at(s, k + a.size(), "32") || at(s, k + a.size(), "64"))) return k + a.size() + 2;
-    if (at(s, k, "set_nzcv")) return k + 8;
-    if (fcmp_too && at(s, k, "get_nzcv")) return k + 8;
-    if (at(s, k, "fcmp")) return at(s, k + 4, "e") ? k + 5 : k + 4;
-    return 0;
-}
-
-// FLAG_HELPER: fn(start, name_end, group2_end, after "(c") where the match ends after [,)]
-template <class Fn>
-void each_flag_helper(sv s, Fn&& fn) {
-    size_t i = 0;
-    while (i < s.size()) {
-        if (s[i] == 'n' && bnd_before(s, i)) {
-            size_t ne = flag_fn_name(s, i, true);
-            if (ne) {
-                // fcmpe? : with the 'e' first, then without (the second can only match when the first fails)
-                for (int pass = 0; pass < 2; pass++) {
-                    size_t name_end = ne;
-                    if (pass == 1) {
-                        if (!(at(s, i, "nx::fcmpe") && ne == i + 9)) break;
-                        name_end = i + 8;
-                    }
-                    size_t g2 = angle_group(s, name_end);
-                    if (at(s, g2, "(c") && g2 + 2 < s.size() && (s[g2 + 2] == ',' || s[g2 + 2] == ')')) {
-                        fn(i, name_end, g2);
-                        i = g2 + 3;
-                        goto next;
-                    }
-                }
-            }
-        }
-        i++;
-    next:;
-    }
-}
-
-// The match starts of FLAG_WRITE, in order (finditer)
-std::vector<size_t> flag_writes(sv s) {
-    std::vector<size_t> out;
-    size_t i = 0;
-    while (i < s.size()) {
-        size_t end = 0;
-        if (bnd_before(s, i) && s[i] == 'n') {
-            size_t k = i + 4;
-            if (at(s, i, "nx::")) {
-                for (sv a : {sv("subs"), sv("adds"), sv("logic")})
-                    if (!end && at(s, k, a) && (at(s, k + a.size(), "32") || at(s, k + a.size(), "64")) &&
-                        at(s, k + a.size() + 2, "(fl_"))
-                        end = k + a.size() + 6;
-                if (!end && at(s, k, "set_nzcv(fl_")) end = k + 12;
-                if (!end && at(s, k, "fcmp")) {
-                    for (size_t ne : {k + 5, k + 4}) {  // fcmpe? with the 'e' first
-                        if (ne == k + 5 && !at(s, k + 4, "e")) continue;
-                        size_t g = angle_group(s, ne);
-                        if (at(s, g, "(fl_")) {
-                            end = g + 4;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if (!end && bnd_before(s, i) && at(s, i, "fl_.") && i + 6 <= s.size() && std::strchr("nzcv", s[i + 4]) && s[i + 4] &&
-            s[i + 5] == 'f') {
-            size_t k = i + 6;
-            while (k < s.size() && std::isspace(uint8_t(s[k]))) k++;
-            if (k < s.size() && s[k] == '=' && !(k + 1 < s.size() && s[k + 1] == '=')) end = k + 1;
-        }
-        if (end) {
-            out.push_back(i);
-            i = end;
-        } else {
-            i++;
-        }
-    }
-    return out;
-}
-
-// the assignment operator of WRITE / VWRITE at i (after \s*): its end, or 0. ops: the optional character class.
-size_t assign_op(sv s, size_t i, sv ops) {
-    while (i < s.size() && std::isspace(uint8_t(s[i]))) i++;
-    if (i >= s.size()) return 0;
-    auto eq_at = [&](size_t k) { return k < s.size() && s[k] == '=' && !(k + 1 < s.size() && s[k + 1] == '='); };
-    if (ops.find(s[i]) != sv::npos && eq_at(i + 1)) return i + 2;
-    if (eq_at(i)) return i + 1;
-    if (at(s, i, "++") || at(s, i, "--")) return i + 2;
-    return 0;
-}
-
-// WRITE: (start, register) of every match
-std::vector<std::pair<size_t, int>> writes(sv s) {
-    std::vector<std::pair<size_t, int>> out;
-    size_t i = 0;
-    while (i < s.size()) {
-        if (s[i] == 'x' && bnd_before(s, i)) {
-            size_t e = digits_end(s, i + 1);
-            if (e > i + 1) {
-                size_t end = assign_op(s, e, "-+|&^");
-                if (end) {
-                    out.push_back({i, std::atoi(std::string(s.substr(i + 1, e - i - 1)).c_str())});
-                    i = end;
-                    continue;
-                }
-            }
-        }
-        i++;
-    }
-    return out;
-}
-
-// VWRITE: (start, vector register) of every match
-std::vector<std::pair<size_t, int>> vwrites(sv s) {
-    std::vector<std::pair<size_t, int>> out;
-    size_t i = 0;
-    while (i < s.size()) {
-        size_t end = 0;
-        int reg = 0;
-        if (at(s, i, "vr") && bnd_before(s, i)) {
-            size_t e = digits_end(s, i + 2);
-            if (e > i + 2) {
-                // (?:\.\w+\[[^\]]*\])? first, then without it
-                size_t g = e;
-                if (g < s.size() && s[g] == '.') {
-                    size_t k = g + 1;
-                    while (k < s.size() && w(s[k])) k++;
-                    if (k > g + 1 && k < s.size() && s[k] == '[') {
-                        size_t c = s.find(']', k + 1);
-                        if (c != sv::npos) g = c + 1;
-                    }
-                }
-                end = assign_op(s, g, "-+*/|&^");
-                if (!end && g != e) end = assign_op(s, e, "-+*/|&^");
-                if (end) reg = std::atoi(std::string(s.substr(i + 2, e - i - 2)).c_str());
-            }
-        }
-        if (!end && at(s, i, "memcpy(&vr")) {
-            size_t e = digits_end(s, i + 10);
-            if (e > i + 10 && (e == s.size() || !w(s[e]))) {
-                end = e;
-                reg = std::atoi(std::string(s.substr(i + 10, e - i - 10)).c_str());
-            }
-        }
-        if (end) {
-            out.push_back({i, reg});
-            i = end;
-        } else {
-            i++;
-        }
-    }
-    return out;
-}
-
-// GOTO: the label names of every "goto L_XXX;"
-std::vector<std::string> gotos(sv s) {
-    std::vector<std::string> out;
-    size_t i = 0;
-    while ((i = s.find("goto L_", i)) != sv::npos) {
-        if (bnd_before(s, i)) {
-            size_t k = i + 7, e = k;
-            while (e < s.size() && (dig(s[e]) || (s[e] >= 'A' && s[e] <= 'F'))) e++;
-            if (e > k && e < s.size() && s[e] == ';') {
-                out.emplace_back(s.substr(k, e - k));
-                i = e + 1;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    return out;
-}
-
-// LABEL on a stripped line
-bool label_of(sv ln, std::string& name) {
-    ln = strip(ln);
-    if (!at(ln, 0, "L_") || ln.size() < 5 || !ends_with(ln, ":;")) return false;
-    sv h = ln.substr(2, ln.size() - 4);
-    if (h.empty()) return false;
-    for (char ch : h)
-        if (!(dig(ch) || (ch >= 'A' && ch <= 'F'))) return false;
-    name = std::string(h);
-    return true;
-}
-
-const std::set<std::string, std::less<>> PURE = {
-    "nx::subs32", "nx::subs64", "nx::adds32", "nx::adds64", "nx::logic32", "nx::logic64", "nx::set_nzcv",
-    "nx::get_nzcv", "nx::clrex", "nx::ldxr", "nx::stxr", "nx::ldxp", "nx::stxp", "nx::fcmp", "nx::fcmpe",
-    "nx::mrs", "nx::msr"};
-const char* RESTORE = "js_[jr_].restore(c);";
-
-// _call_end: just past the ');' that closes the call whose '(' is at start
-size_t call_end(sv s, size_t start) {
+// just past the ')' of the '(' at i
+size_t close_paren(sv s, size_t i) {
     int depth = 0;
-    size_t k = start;
-    while (k < s.size()) {
-        char ch = s[k];
-        if (ch == '(') {
+    for (; i < s.size(); i++) {
+        if (s[i] == '(') {
             depth++;
-        } else if (ch == ')') {
-            depth--;
-            if (depth == 0) {
-                k++;
-                break;
-            }
-        } else if (ch == '"') {
-            size_t q = s.find('"', k + 1);
-            if (q == sv::npos) throw std::runtime_error("regcache: unterminated string");
-            k = q;
+        } else if (s[i] == ')') {
+            if (--depth == 0) return i + 1;
+        } else if (s[i] == '"') {
+            i = s.find('"', i + 1);
+            if (i == sv::npos) break;
         }
-        k++;
     }
-    if (k < s.size() && s[k] == ';') k++;
-    return k;
+    throw std::runtime_error("regcache: unbalanced: " + std::string(s));
 }
 
-// _calls: (start, end) of the context-escaping calls of a statement
-std::vector<std::pair<size_t, size_t>> calls(sv line) {
-    std::vector<std::pair<size_t, size_t>> res;
-    size_t pos = 0, i = 0;
-    while (i < line.size()) {
-        bool lb = i == 0 || !(w(line[i - 1]) || line[i - 1] == '.' || line[i - 1] == '>');
-        size_t g1_end = 0, g2_end = 0;
-        if (lb) {
-            for (int pass = 0; pass < 2 && !g1_end; pass++) {
-                size_t k = i;
-                if (pass == 0) {  // (?:js_\[\w+\]\.)
-                    if (!at(line, k, "js_[")) continue;
-                    size_t e = k + 4;
-                    while (e < line.size() && w(line[e])) e++;
-                    if (e == k + 4 || !at(line, e, "].")) continue;
-                    k = e + 2;
-                }
-                if (k >= line.size() || !(std::isalpha(uint8_t(line[k])) || line[k] == '_')) continue;
-                size_t e = k + 1;
-                while (e < line.size() && (w(line[e]) || line[e] == ':')) e++;
-                size_t g2 = angle_group(line, e);
-                if (at(line, g2, "(c") && g2 + 2 < line.size() && (line[g2 + 2] == ',' || line[g2 + 2] == ')')) {
-                    g1_end = e, g2_end = g2;
-                }
-            }
-        }
-        if (!g1_end) {
-            i++;
-            continue;
-        }
-        size_t mstart = i, mend = g2_end + 3;
-        sv g1 = line.substr(i, g1_end - i);
-        if (!(mstart < pos || PURE.count(g1))) {
-            size_t paren = g2_end;  // m.start() + len(group 1) + len(group 2)
-            size_t end = call_end(line, paren);
-            if (line[end - 1] != ';') throw std::runtime_error("regcache: call inside an expression: " + std::string(strip(line)));
-            res.push_back({mstart, end});
-            pos = end;
-        }
-        i = mend;
-    }
-    return res;
+uint64_t hex(sv s) {
+    uint64_t v = 0;
+    for (char ch : s) v = v << 4 | uint64_t(dig(ch) ? ch - '0' : ch - 'A' + 10);
+    return v;
 }
 
-// _terminal: the statement never falls through to the next line
-bool terminal(sv stmt) {
-    size_t c = stmt.find(" // ");
-    sv s = strip(stmt.substr(0, c));
-    return at(s, 0, "goto ") || s == "return;" || at(s, 0, "throw") ||
-           (at(s, 0, "{") && ends_with(s, "return; }") && !at(s, 0, "{ if")) ||
-           (at(s, 0, "switch (") && contains(s, "default: nx::call")) || at(s, 0, "nx::unimpl(");
+// "L_<address>:;"
+std::optional<uint64_t> label_of(sv s) {
+    s = strip(s);
+    if (!starts_with(s, "L_") || !ends_with(s, ":;")) return std::nullopt;
+    return hex(s.substr(2, s.size() - 4));
 }
 
-constexpr int FL = 32, VB = 33;
+// The address in a recompiled function's symbol (main_0200B350), nothing when it is not one
+std::optional<uint64_t> direct_address(sv name) {
+    const size_t us = name.rfind('_');
+    if (us == sv::npos || us == 0 || name.size() - us - 1 < 8 || name.find(':') != sv::npos) return std::nullopt;
+    const sv digits = name.substr(us + 1);
+    for (char ch : digits)
+        if (!dig(ch) && !(ch >= 'A' && ch <= 'F')) return std::nullopt;
+    return hex(digits);
+}
 
 sv callee(sv call) { return call.substr(0, call.find_first_of("(<")); }
 
-// DIRECT (\w+_([0-9A-F]{8,})): the address in a recompiled function's symbol, nothing when it is not one.
-std::optional<uint64_t> direct_address(sv name) {
-    size_t us = name.rfind('_');
-    if (us == sv::npos || us == 0 || name.size() - us - 1 < 8) return std::nullopt;
-    for (size_t k = 0; k < us; k++)
-        if (!w(name[k])) return std::nullopt;
-    uint64_t addr = 0;
-    for (char ch : name.substr(us + 1)) {
-        if (!(dig(ch) || (ch >= 'A' && ch <= 'F'))) return std::nullopt;
-        addr = addr << 4 | uint64_t(dig(ch) ? ch - '0' : ch - 'A' + 10);
+// What a flag helper of nx/cpu.h computes, a flag at a time; empty when it is not known here. a and b are read more than
+// once: no calls.
+std::string flag_value(sv fn, uint8_t flag, const std::string& a, const std::string& b, const std::string& carry) {
+    const bool wide = ends_with(fn, "64");
+    const std::string sign = wide ? "63" : "31", s = wide ? "int64_t(" : "int32_t(";
+    if (fn == "nx::subs32" || fn == "nx::subs64") switch (flag) {
+        case NF: return cat("(", a, " - ", b, ") >> ", sign);
+        case ZF: return cat(a, " == ", b);
+        case CF: return cat(a, " >= ", b);
+        case LT: return cat(s, a, ") < ", s, b, ")");
+        }
+    if ((fn == "nx::adds32" || fn == "nx::adds64") && carry == "0") switch (flag) {
+        case NF: return cat("(", a, " + ", b, ") >> ", sign);
+        case ZF: return cat(a, " + ", b, " == 0");
+        case CF: return cat(a, " + ", b, " < ", a);
+        }
+    if (fn == "nx::set_nzcv" && a.size() <= 2 && dig(a[0]) && dig(a.back())) {
+        const int v = std::atoi(a.c_str()), nf = v >> 3 & 1, vf = v & 1;
+        return dec(flag == NF ? nf : flag == ZF ? v >> 2 & 1 : flag == CF ? v >> 1 & 1 : flag == VF ? vf : nf != vf);
     }
-    return addr;
+    if (fn == "nx::logic32" || fn == "nx::logic64") switch (flag) {
+        case NF: case LT: return cat("(", a, ") >> ", sign);
+        case ZF: return cat("(", a, ") == 0");
+        case CF: case VF: return "0";
+        }
+    if (starts_with(fn, "nx::fcmp")) switch (flag) {
+        case NF: return cat(a, " < ", b);
+        case ZF: return cat(a, " == ", b);
+        case CF: return cat("!(", a, " < ", b, ")");
+        case LT: return cat("!(", a, " >= ", b, ")");
+        }
+    return "";
 }
 
-// _kept: the registers (a clobbers mask) still equal to their locals after a call, nothing: none. Never the flags.
-// hook_keeps: what a hook leaves (it may run guest code, which uses the context's OWN registers as its own).
-std::optional<uint64_t> kept_after(sv call, const Clobbers* clobbers, uint64_t hook_keeps) {
-    if (callee(call) == "nx::call") return KEPT;
-    if (callee(call) == "nx_hook" || callee(call) == "nx_hook_entry") return hook_keeps;
-    const auto addr = clobbers ? direct_address(callee(call)) : std::nullopt;
-    if (!addr) return std::nullopt;
-    auto it = clobbers->find(*addr);
-    return KEPT & ~(it == clobbers->end() ? 0 : it->second);
-}
+constexpr const char* FLAG_NAME[] = {"nf", "zf", "cf", "vf", "lt"};
+
+class Cache {
+public:
+    Cache(std::vector<std::string> source, const Clobbers* c, const Liveness* l, uint64_t start) : clobbers(c), live(l) {
+        if (live)
+            if (auto it = live->find(start); it != live->end()) own = &it->second;
+        lines.resize(source.size());
+        steps.reserve(2 * source.size()), refs.reserve(4 * source.size());
+        for (size_t k = 0; k < lines.size(); k++) {
+            lines[k].text = std::move(source[k]);
+            lines[k].ref = uint32_t(refs.size()), lines[k].step = uint32_t(steps.size());
+            scan(lines[k]);
+        }
+        lines.push_back({.ref = uint32_t(refs.size()), .step = uint32_t(steps.size())});
+        locals = used;
+        if (own) {  // the callee-saved registers its callees, its caller or it take from one another: locals here too
+            uint64_t shared = own->in | own->changed;
+            for (const uint64_t a : direct)
+                if (auto it = live->find(a); it != live->end()) shared |= it->second.in | it->second.changed;
+            locals.regs |= shared & OWN;
+        }
+    }
+
+    std::vector<std::string> run() {
+        if (locals == Set{}) {
+            std::vector<std::string> out;
+            for (size_t k = 0; k + 1 < lines.size(); k++) out.push_back(std::move(lines[k].text));
+            return out;
+        }
+        link();
+        find_spills();
+        find_live();
+        std::vector<std::string> out(2);  // the header, and the locals once it is known which
+        out[0] = lines[0].text;
+        for (size_t k = 1; k + 1 < lines.size(); k++) out.push_back(write(k));
+        const Set entry = live_in[1];
+        mentioned = mentioned | entry;
+        // Does the entry's value count? An OWN register's the function only saves and restores is its caller's, not here.
+        const uint64_t given = own ? ~OWN | own->in : ~0ull;
+        auto declare = [&](const char* type, int first, const char* local, const char* context, const char* none) {
+            std::string d;
+            for (int r = 0; r < 32; r++) {
+                const uint64_t bit = 1ull << (first + r);
+                if (!(mentioned.regs & bit)) continue;
+                d += cat(d.empty() ? "" : ", ", local, dec(r));
+                if (entry.regs & bit) d += given & bit ? cat(" = ", context, dec(r), "]") : none;
+            }
+            if (!d.empty()) out[1] += cat(out[1].empty() ? "" : "\n", "    ", type, " ", d, ";");
+        };
+        declare("uint64_t", 0, "x", "c.x[", " = 0");
+        if (mentioned.flags) out[1] += cat(out[1].empty() ? "" : "\n", "    nx::Flags fl_", entry.flags ? "{c.nf, c.zf, c.cf, c.vf, uint8_t(c.nf != c.vf)}" : "", ";");
+        declare("nx::V128", 32, "vr", "c.v[", "{}");
+        return out;
+    }
+
+private:
+    const Clobbers* clobbers;
+    const Liveness* live;
+    const Live* own = nullptr;  // the function's
+    std::vector<Line> lines;    // and one past the end
+    std::vector<Ref> refs;
+    std::vector<Step> steps;
+    std::vector<uint64_t> direct;  // the functions it calls
+    Set used;                      // what the text names
+    Set locals;                    // what has a local
+    Set mentioned;                 // what the output names
+    std::vector<Set> live_in;
+
+    // The refs and steps of a line
+    void scan(Line& ln) {
+        const sv all = ln.text;
+        ln.cut = uint32_t(std::min(all.find(" // "), all.size()));
+        const sv s = all.substr(0, ln.cut);
+        if (contains(s, RESTORE)) return void(ln.restores = true);
+        const sv code = strip(s);
+        const sv own_code = past_hook(code);
+        const bool cond = starts_with(own_code, "if ") || starts_with(own_code, "switch");
+        Step now;
+        auto finish = [&](size_t stop) {
+            now.cond = cond || (now.kind != Step::PLAIN && !at_statement(s, now.pos));  // `if (!run_) return;` after a call
+            if (now.cond) now.kills.regs = 0;
+            now.stop = uint32_t(stop);
+            steps.push_back(now);
+            now = {};
+        };
+        size_t call_end = 0, start = 0;
+        for (size_t i = 0; i < s.size();) {
+            const char ch = s[i];
+            if (ch == '"') {
+                i = s.find('"', i + 1);
+                if (i == sv::npos) throw std::runtime_error("regcache: unterminated string");
+                i++;
+            } else if (dig(ch)) {
+                while (i < s.size() && w(s[i])) i++;
+            } else if (ch == ';') {
+                i++;
+                if (at(s, i, " else ")) continue;  // both arms write the flags (ccmp)
+                const sv st = s.substr(start, i - start);  // (nx::ld_acq, nx::ldxr: loads that do more than give a value)
+                now.value = !cond && now.kills.regs && now.kills == now.writes && starts_with(strip(st), "c.x[") &&
+                            st.find_first_of("{}\"") == sv::npos && !contains(st, "(c,") && !contains(st, "nx::ld");
+                start = i;
+                finish(i);
+            } else if (!w(ch)) {
+                i++;
+            } else {
+                size_t e = i + 1;
+                while (e < s.size() && (w(s[e]) || s[e] == ':')) e++;
+                const sv name = s.substr(i, e - i);
+                const bool member = i > 0 && (s[i - 1] == '.' || s[i - 1] == '>');
+                if (name == "c" && !member && e < s.size() && s[e] == '.') {
+                    i = context(s, i, now);
+                } else if (name == "return" && s[skip_space(s, e)] == ';' && e < s.size() && s[e] == ';' && call_end + 1 != i) {
+                    now.kind = Step::RETURN, now.pos = uint32_t(i), now.end = uint32_t(e + 1);
+                    i = e;
+                } else {
+                    i = member ? e : call(s, i, e, now, call_end);
+                }
+            }
+        }
+        if (!(now.reads == Set{} && now.writes == Set{})) finish(s.size());
+    }
+
+    // "c." at i: a register, a flag or another field; where it ends
+    size_t context(sv s, size_t i, Step& now) {
+        const char f = i + 2 < s.size() ? s[i + 2] : ' ';
+        if ((f == 'x' || f == 'v') && at(s, i + 3, "[") && dig(s[i + 4])) {
+            int n = 0;
+            size_t e = i + 4;
+            for (; dig(s[e]); e++) n = n * 10 + (s[e] - '0');
+            if (s[e] != ']') return e;  // an index that is no number: k
+            e++;
+            refs.push_back({f == 'x' ? Ref::X : Ref::V, uint8_t(n), uint32_t(i), uint32_t(e)});
+            const Set bit{1ull << (f == 'x' ? n : 32 + n), 0};
+            used = used | bit;
+            size_t to = skip_space(s, e);
+            if (plain_assign(s, to)) {
+                now.writes = now.writes | bit;
+                if (at_statement(s, i)) now.kills = now.kills | bit;
+                else now.reads = now.reads | bit;
+                return e;
+            }
+            if (f == 'v' && s[e] == '.') {  // a lane: c.v[0].u32[1] =
+                size_t k = e + 1;
+                while (k < s.size() && w(s[k])) k++;
+                if (at(s, k, "["))
+                    if (const size_t end = s.find(']', k); end != sv::npos) to = skip_space(s, end + 1);
+            }
+            if (plain_assign(s, to) || compound_assign(s, to) || (i >= 8 && at(s, i - 8, "memcpy(&"))) now.writes = now.writes | bit;
+            now.reads = now.reads | bit;
+            return e;
+        }
+        for (int k = 0; k < 5; k++)
+            if (at(s, i + 2, FLAG_NAME[k]) && !(i + 4 < s.size() && w(s[i + 4]))) {
+                const Set bit{0, uint8_t(1 << k)};
+                refs.push_back({Ref::FLAG, bit.flags, uint32_t(i), uint32_t(i + 4)});
+                used = used | bit;
+                if (plain_assign(s, skip_space(s, i + 4))) now.writes = now.writes | bit;
+                else now.reads = now.reads | bit;
+                return i + 4;
+            }
+        return i + 2;
+    }
+
+    // The name [i, e): a flag helper's, a call's that sees the context, a goto or any other; where to go on
+    size_t call(sv s, size_t i, size_t e, Step& now, size_t& call_end) {
+        sv name = s.substr(i, e - i);
+        size_t open = e;
+        if (name == "js_" && at(s, e, "[")) {  // js_[0].save(c)
+            open = s.find("].", e);
+            if (open == sv::npos) return e;
+            open += 2;
+            while (open < s.size() && w(s[open])) open++;
+        } else if (open < s.size() && s[open] == '<') {
+            while (open < s.size() && !std::strchr("<>()", s[++open])) {}
+            if (at(s, open, ">")) open++;
+        }
+        if (!at(s, open, "(c") || open + 2 >= s.size() || (s[open + 2] != ',' && s[open + 2] != ')')) return e;
+        auto one_of = [&](std::initializer_list<sv> l) { return std::find(l.begin(), l.end(), name) != l.end(); };
+        const bool get = name == "nx::get_nzcv";
+        if (get || one_of({"nx::subs32", "nx::subs64", "nx::adds32", "nx::adds64", "nx::logic32", "nx::logic64", "nx::set_nzcv",
+                           "nx::fcmp", "nx::fcmpe"})) {
+            refs.push_back({Ref::CONTEXT, 0, uint32_t(open + 1), uint32_t(open + 2)});
+            used.flags |= ALL_FLAGS;
+            if (get) now.reads.flags |= CONTEXT_FLAGS;
+            else now.writes.flags = now.kills.flags = ALL_FLAGS;
+            return open + 2;
+        }
+        if (one_of({"nx::clrex", "nx::ldxr", "nx::stxr", "nx::ldxp", "nx::stxp", "nx::mrs", "nx::msr"})) return open + 2;  // no register
+        size_t end = close_paren(s, open);
+        if (!at(s, end, ";")) throw std::runtime_error("regcache: call inside an expression: " + std::string(strip(s)));
+        call_end = ++end;
+        now.kind = at(s, end, " return;") ? Step::TAIL_CALL : Step::CALL;
+        now.pos = uint32_t(i), now.end = uint32_t(end);
+        if (own && live)
+            if (const auto a = direct_address(name)) direct.push_back(*a);
+        return open + 2;
+    }
+
+    // The instruction's own statement, behind the call of its hook
+    static sv past_hook(sv s) {
+        if (starts_with(s, "nx_hook(")) return strip(s.substr(s.find(';') + 1));
+        if (starts_with(s, "{ bool run_")) return strip(s.substr(s.find("return; }") + 9));
+        return s;
+    }
+
+    // Does the line never go on to the next?
+    static bool terminal(sv s) {
+        s = past_hook(strip(s));
+        return starts_with(s, "goto ") || s == "return;" || starts_with(s, "throw") ||
+               (starts_with(s, "{") && ends_with(s, "return; }") && !starts_with(s, "{ if")) ||
+               (starts_with(s, "switch (") && contains(s, "default: nx::call")) || starts_with(s, "nx::unimpl(");
+    }
+
+    void link() {
+        std::vector<std::pair<uint64_t, uint32_t>> labels;  // sorted: the lines are in the order of their addresses
+        for (uint32_t k = 0; k + 1 < lines.size(); k++)
+            if (const auto a = label_of(lines[k].text)) labels.push_back({*a, k});
+        std::sort(labels.begin(), labels.end());
+        for (uint32_t k = 0; k + 1 < lines.size(); k++) {
+            Line& ln = lines[k];
+            const sv s = sv(ln.text).substr(0, ln.cut);
+            if (k > 0 && !ln.restores) {
+                for (size_t i = 0; (i = s.find("goto L_", i)) != sv::npos;) {
+                    const size_t e = s.find(';', i += 7);
+                    const uint64_t a = hex(s.substr(i, e - i));
+                    auto it = std::lower_bound(labels.begin(), labels.end(), std::pair(a, 0u));
+                    if (it != labels.end() && it->first == a) ln.next.push_back(it->second);
+                }
+                if (terminal(s)) continue;
+            }
+            if (k + 2 < lines.size()) ln.next.push_back(k + 1);
+        }
+    }
+
+    const Live* live_of(sv name) const {
+        const auto a = own ? direct_address(name) : std::nullopt;
+        if (!a) return nullptr;
+        const auto it = live->find(*a);
+        return it == live->end() ? nullptr : &it->second;
+    }
+    // what a call reads or passes on, as a liveness mask
+    uint64_t read_by(sv call, bool blr) const {
+        if (!own) return ~0ull;
+        if (callee(call) == "nx::call")  // x8 says where a result goes, unless blr took its target from it
+            return ~TRACKED | (blr && ends_with(call, " c.x[8]);") ? 0 : 1ull << 8) | own->call;
+        const Live* l = live_of(callee(call));
+        return l ? ~TRACKED | l->in : ~0ull;
+    }
+    // The context's OWN registers are anybody's: whatever this function last wrote there may be gone, so each one
+    // wanted is written again.
+    uint64_t rewritten() const { return own ? OWN : 0; }
+    // The registers still equal to their locals after a call (never the flags: an outlined callee may have set them).
+    // A hook may run guest code, which uses the context's OWN registers as its own.
+    uint64_t kept_by(sv call) const {
+        const sv name = callee(call);
+        if (name == "nx::call") return KEPT;
+        if (name == "nx_hook" || name == "nx_hook_entry") return rewritten();
+        const auto a = clobbers ? direct_address(name) : std::nullopt;
+        if (!a) return 0;
+        const auto it = clobbers->find(*a);
+        return KEPT & ~(it == clobbers->end() ? 0 : it->second);
+    }
+    sv text(const Line& ln, const Step& s) const { return sv(ln.text).substr(s.pos, s.end - s.pos); }
+
+    // What each call and return writes to the context: the locals that may differ from it (dirty) and are wanted there
+    void find_spills() {
+        const size_t n = lines.size() - 1;
+        std::vector<Set> dirty(n);
+        auto after = [&](size_t k, Set d) {
+            for (uint32_t q = lines[k].step; q < lines[k + 1].step; q++) {
+                d = d | steps[q].writes;
+                if (steps[q].kind != Step::PLAIN && steps[q].kind != Step::RETURN && !steps[q].cond) d = {};
+            }
+            return d;
+        };
+        for (bool again = true; again;) {
+            again = false;
+            for (size_t k = 0; k < n; k++) {
+                const Set o = lines[k].restores ? Set{} : after(k, dirty[k]);
+                for (uint32_t to : lines[k].next)
+                    if (const Set d = dirty[to] | o; !(d == dirty[to])) dirty[to] = d, again = true;
+            }
+        }
+        for (size_t k = 0; k < n; k++) {
+            Set d = dirty[k];
+            for (uint32_t q = lines[k].step; q < lines[k + 1].step; q++) {
+                Step& s = steps[q];
+                if (s.kind == Step::PLAIN) {
+                    d = d | s.writes;
+                    continue;
+                }
+                const Line& ln = lines[k];
+                const uint64_t wanted = s.kind != Step::RETURN ? read_by(text(ln, s), s.kind == Step::CALL)
+                                        : own                  ? ~TRACKED | own->out | own->changed
+                                                               : ~0ull;
+                s.spill.regs = (d.regs | rewritten()) & (wanted | NZCV) & locals.regs;  // here the bit is x18, always wanted
+                if (d.flags && wanted & NZCV) s.spill.flags = CONTEXT_FLAGS;
+                if (s.kind == Step::TAIL_CALL && own) {  // OWN registers its caller finds changed: the callee may have used the context for others
+                    const Live* l = live_of(callee(text(ln, s)));
+                    s.late.regs = own->changed & ~(l ? l->changed : 0) & OWN & locals.regs;
+                }
+                s.reads = s.reads | s.spill | s.late;
+                if (s.kind != Step::RETURN && !s.cond) d = {};
+                d = d | s.writes;
+            }
+        }
+    }
+
+    // What is read before s, when `after` is after it. Its call gives new values to all that is live and not kept.
+    Set before(const Line& ln, const Step& s, Set after) const {
+        if (!s.cond) {
+            if (s.kind == Step::CALL) after = after - Set{~kept_by(text(ln, s)), ALL_FLAGS};
+            else if (s.kind != Step::PLAIN) after = {};
+        }
+        if (s.value && (after.regs & s.kills.regs) == 0) return after;
+        return (after - s.kills) | s.reads;
+    }
+
+    void find_live() {
+        const size_t n = lines.size() - 1;
+        live_in.assign(n + 1, {});
+        for (bool again = true; again;) {
+            again = false;
+            for (size_t k = n; k-- > 0;) {
+                Set in;
+                for (uint32_t to : lines[k].next) in = in | live_in[to];
+                for (uint32_t q = lines[k + 1].step; q-- > lines[k].step;) in = before(lines[k], steps[q], in);
+                if (lines[k].restores) in = {};
+                if (!(in == live_in[k])) live_in[k] = in, again = true;
+            }
+        }
+    }
+
+    std::string stores(Set s) {
+        mentioned = mentioned | s;
+        std::string o;
+        for (int r = 0; r < 32; r++)
+            if (s.regs >> r & 1) o += cat("c.x[", dec(r), "] = x", dec(r), "; ");
+        for (int r = 0; r < 32; r++)
+            if (s.regs >> (32 + r) & 1) o += cat("c.v[", dec(r), "] = vr", dec(r), "; ");
+        if (s.flags) o += "c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; ";
+        return o;
+    }
+    std::string loads(Set s) {
+        s.regs &= locals.regs;
+        mentioned = mentioned | s;
+        std::string o;
+        for (int r = 0; r < 32; r++)
+            if (s.regs >> r & 1) o += cat(" x", dec(r), " = c.x[", dec(r), "];");
+        for (int r = 0; r < 32; r++)
+            if (s.regs >> (32 + r) & 1) o += cat(" vr", dec(r), " = c.v[", dec(r), "];");
+        for (int f = 0; f < 4; f++)
+            if (s.flags >> f & 1) o += cat(" fl_.", FLAG_NAME[f], " = c.", FLAG_NAME[f], ";");
+        if (s.flags & LT) o += " fl_.lt = c.nf != c.vf;";
+        return o;
+    }
+
+    // [from, to) of the line with the locals in place of the context's registers; r: the next ref, moved past them
+    void locals_in(std::string& o, const Line& ln, size_t from, size_t to, uint32_t& r, uint32_t end) {
+        for (; r < end && refs[r].pos < to; r++) {
+            const Ref& f = refs[r];
+            o.append(ln.text, from, f.pos - from);
+            from = f.end;
+            switch (f.kind) {
+            case Ref::X: o += cat("x", dec(f.n)), mentioned.regs |= 1ull << f.n; break;
+            case Ref::V: o += cat("vr", dec(f.n)), mentioned.regs |= 1ull << (32 + f.n); break;
+            case Ref::FLAG: o += "fl_", o.append(ln.text, f.pos + 1, 3), mentioned.flags |= f.n; break;
+            case Ref::CONTEXT: o += "fl_", mentioned.flags = ALL_FLAGS; break;
+            }
+        }
+        o.append(ln.text, from, to - from);
+    }
+
+    // The flag helper's statement whose context is refs[r], with only the flags in `live` computed: into o, where it
+    // starts at `start`. Where the text goes on; 0 when the whole helper is needed.
+    size_t narrow(std::string& o, const Line& ln, size_t start, uint32_t& r, uint32_t end, uint8_t live_flags) {
+        const sv s = sv(ln.text).substr(0, ln.cut), fn = s.substr(start, refs[r].pos - 1 - start);
+        const size_t open = refs[r].pos - 1, close = close_paren(s, open);
+        if (!at(s, close, ";") || s[open + 2] != ',') return 0;
+        std::vector<std::pair<size_t, size_t>> args;
+        for (size_t k = open + 3, from = k, depth = 0; k < close; k++) {
+            if (s[k] == '(') depth++;
+            if ((s[k] == ',' && !depth) || k == close - 1) args.push_back({skip_space(s, from), k}), from = k + 1;
+            if (s[k] == ')' && depth) depth--;
+        }
+        const sv operands = s.substr(open, close - open);
+        if (live_flags && (contains(operands, "nx::") || contains(operands, "std::") || args.empty())) return 0;
+        uint32_t q = r + 1;
+        std::string a, b, carry;
+        const Set was = mentioned;
+        locals_in(a, ln, args[0].first, args[0].second, q, end);
+        if (args.size() > 1) locals_in(b, ln, args[1].first, args[1].second, q, end);
+        if (args.size() > 2) carry = s.substr(args[2].first, args[2].second - args[2].first);
+        std::string sum;
+        int count = 0;
+        for (int f = 0; f < 5; f++) {
+            if (!(live_flags >> f & 1)) continue;
+            const std::string v = flag_value(fn, uint8_t(1 << f), a, b, carry);
+            if (v.empty() || ++count > 3) return mentioned = was, 0;
+            sum += cat(count > 1 ? " " : "", "fl_.", FLAG_NAME[f], " = ", v, ";");
+        }
+        if (!live_flags) mentioned = was;
+        mentioned.flags |= live_flags;
+        while (q < end && refs[q].pos < close) q++;
+        r = q;
+        const bool alone = at_statement(s, start);
+        o += alone && count ? sum : alone ? "" : cat("{ ", sum, " }");
+        return close + 1;
+    }
+
+    std::string write(size_t k) {
+        const Line& ln = lines[k];
+        const uint32_t first = ln.step, last = lines[k + 1].step, end = lines[k + 1].ref;
+        if (ln.restores) return ln.text + loads(EVERYTHING);
+        Set after;
+        for (uint32_t to : ln.next) after = after | live_in[to];
+        std::vector<Set> live_after(last - first);
+        for (uint32_t q = last; q-- > first;) live_after[q - first] = after, after = before(ln, steps[q], after);
+        std::string o;
+        size_t from = 0;
+        uint32_t r = ln.ref;
+        const sv s = sv(ln.text).substr(0, ln.cut);
+        // up to `to`, the flag helpers' statements on the way narrowed
+        auto copy = [&](size_t to) {
+            uint32_t q = first;
+            for (uint32_t h = r; h < end && refs[h].pos < to; h++) {
+                if (refs[h].kind != Ref::CONTEXT) continue;
+                while (steps[q].stop <= refs[h].pos) q++;
+                size_t start = refs[h].pos - 1;
+                if (s[start - 1] == '>') start = s.rfind('<', start);
+                while (start > 0 && (w(s[start - 1]) || s[start - 1] == ':')) start--;
+                const size_t p = start;
+                if (!at_statement(s, start) && !at(s, p - 2, ") ") && !(p >= 5 && at(s, p - 5, "else "))) continue;
+                locals_in(o, ln, from, start, r, h);
+                r = h;
+                if (const size_t go = narrow(o, ln, start, r, end, live_after[q - first].flags)) from = go, h = r - 1;
+                else from = start;
+            }
+            locals_in(o, ln, from, to, r, end);
+            from = to;
+        };
+        for (uint32_t q = first; q < last; q++) {
+            const Step& st = steps[q];
+            if (st.value && (live_after[q - first].regs & st.kills.regs) == 0) {
+                const size_t start = q == first ? 0 : steps[q - 1].stop;
+                copy(start);
+                while (r < end && refs[r].pos < st.stop) r++;
+                from = st.stop;
+            }
+            if (st.kind == Step::PLAIN) continue;
+            copy(st.pos);
+            const bool alone = at_statement(s, st.pos);
+            const std::string sp = stores(st.spill);
+            std::string back = st.kind == Step::CALL ? loads(live_after[q - first] - Set{kept_by(text(ln, st)), 0}) : "";
+            if (st.kind == Step::TAIL_CALL && st.late.regs) back = " " + stores(st.late), back.pop_back();
+            const bool braces = !alone && !(sp.empty() && back.empty());
+            if (braces) o += "{ ";
+            o += sp;
+            copy(st.end);
+            o += back;
+            if (braces) o += " }";
+        }
+        copy(s.size());
+        if (starts_with(strip(o), "if (") && ends_with(o, ") {  } else {  }")) o = "    ;";  // a ccmp nobody reads
+        if (o.empty()) o = "    ;";
+        return o.append(ln.text, ln.cut, std::string::npos);
+    }
+};
 
 }  // namespace
 
-std::vector<std::string> regcache_apply(std::vector<std::string> lines, size_t header_index, const Clobbers* clobbers,
-                                        const Liveness* live, uint64_t start) {
-    std::set<int> used_set, v_set;
-    bool flags = false;
-    for (const auto& ln : lines) {
-        each_ctx_reg(ln, 'x', [&](size_t, size_t, int n) { used_set.insert(n); });
-        each_ctx_reg(ln, 'v', [&](size_t, size_t, int n) { v_set.insert(n); });
-        if (!flags) {
-            each_flag(ln, [&](size_t, size_t, sv) { flags = true; });
-            if (!flags) each_flag_helper(ln, [&](size_t, size_t, size_t) { flags = true; });
-        }
-    }
-    const Live* own = nullptr;
-    if (live)
-        if (auto it = live->find(start); it != live->end()) own = &it->second;
-    const auto callee_live = [&](sv call) -> const Live* {
-        const auto addr = own ? direct_address(callee(call)) : std::nullopt;
-        const auto it = addr ? live->find(*addr) : Liveness::const_iterator{};
-        return addr && it != live->end() ? &it->second : nullptr;
-    };
-    if (own) {  // the callee-saved registers its callees, its caller or it take from one another: locals here too
-        uint64_t shared = own->in | own->changed;
-        for (const auto& ln : lines)
-            for (auto [s0, e0] : calls(sv(ln).substr(0, ln.find(" // "))))
-                if (const Live* l = callee_live(sv(ln).substr(s0, e0 - s0))) shared |= l->in | l->changed;
-        for (int r = 19; r <= 28; r++)
-            if (shared & OWN & 1ull << r) used_set.insert(r);
-        for (int r = 8; r <= 15; r++)
-            if (shared & OWN & 1ull << (32 + r)) v_set.insert(r);
-    }
-    std::vector<int> used(used_set.begin(), used_set.end()), vused(v_set.begin(), v_set.end());
-    if (used.empty() && !flags && vused.empty()) return lines;
-    const std::string flags_init = "{c.nf, c.zf, c.cf, c.vf, uint8_t(c.nf != c.vf)}";
-    auto fill = [&](std::optional<uint64_t> kept) {
-        uint64_t k = kept.value_or(0);
-        std::string s;
-        for (int r : used)
-            if (!(k >> r & 1)) s += cat(" x", dec(r), " = c.x[", dec(r), "];");
-        for (int r : vused)
-            if (!(k >> (32 + r) & 1)) s += cat(" vr", dec(r), " = c.v[", dec(r), "];");
-        if (flags) s += cat(" fl_ = ", flags_init, ";");  // always: an outlined callee may have set them
-        return s;
-    };
-
-    auto rewrite = [&](const std::string& ln) -> std::string {
-        if (contains(ln, RESTORE)) return ln;
-        std::string o;
-        size_t p = 0;
-        each_ctx_reg(ln, 'x', [&](size_t a, size_t e, int n) {
-            o.append(ln, p, a - p);
-            o += cat("x", dec(n));
-            p = e;
-        });
-        o.append(ln, p, std::string::npos);
-        if (!vused.empty()) {
-            std::string v;
-            p = 0;
-            each_ctx_reg(o, 'v', [&](size_t a, size_t e, int n) {
-                v.append(o, p, a - p);
-                v += cat("vr", dec(n));
-                p = e;
-            });
-            v.append(o, p, std::string::npos);
-            o = std::move(v);
-        }
-        if (flags) {
-            std::string v;
-            p = 0;
-            each_flag(o, [&](size_t a, size_t e, sv name) {
-                v.append(o, p, a - p);
-                v += cat("fl_.", name);
-                p = e;
-            });
-            v.append(o, p, std::string::npos);
-            o = replace_all(replace_all(v, "fl_.nf == fl_.vf", "!fl_.lt"), "fl_.nf != fl_.vf", "fl_.lt");
-            v.clear();
-            p = 0;
-            each_flag_helper(o, [&](size_t a, size_t, size_t g2) {
-                v.append(o, p, a - p);
-                v.append(o, a, g2 - a);  // the name and its <...>
-                v += "(fl_";
-                p = g2 + 2;  // the [,)] stays
-            });
-            v.append(o, p, std::string::npos);
-            o = std::move(v);
-        }
-        return o;
-    };
-    for (auto& ln : lines) ln = rewrite(ln);
-    size_t n = lines.size();
-
-    struct Ev {
-        size_t pos;
-        int kind;  // 0 sync, 1 write, 2 tail: a call the function returns right after
-        size_t val;
-        bool operator<(const Ev& o) const { return std::tie(pos, kind, val) < std::tie(o.pos, o.kind, o.val); }
-    };
-    struct Info {
-        std::vector<Ev> ev;
-        bool cond = false;
-        std::vector<size_t> succ;
-    };
-    std::vector<Info> info(n);
-    std::map<std::string, size_t> labels;
-    for (size_t k = 0; k < n; k++) {
-        std::string name;
-        if (label_of(lines[k], name)) labels[name] = k;
-    }
-    for (size_t k = 0; k < n; k++) {
-        const std::string& ln = lines[k];
-        if (k == header_index || contains(ln, RESTORE)) {
-            if (k + 1 < n) info[k].succ.push_back(k + 1);
-            continue;
-        }
-        sv code = sv(ln).substr(0, ln.find(" // "));
-        auto& ev = info[k].ev;
-        for (auto [p, r] : writes(code)) ev.push_back({p, 1, size_t(r)});
-        for (size_t p : flag_writes(code)) ev.push_back({p, 1, size_t(FL)});
-        for (auto [p, r] : vwrites(code)) ev.push_back({p, 1, size_t(VB + r)});
-        for (auto [s0, e0] : calls(code)) ev.push_back({s0, at(code, e0, " return;") ? 2 : 0, e0});
-        std::sort(ev.begin(), ev.end());
-        sv cs = strip(code);
-        info[k].cond = at(cs, 0, "if ") || at(cs, 0, "if(") || at(cs, 0, "switch");
-        for (auto& t : gotos(code)) {
-            auto it = labels.find(t);
-            if (it != labels.end()) info[k].succ.push_back(it->second);
-        }
-        if (!terminal(code) && k + 1 < n) info[k].succ.push_back(k + 1);
-    }
-
-    // forward may-dirty dataflow (bit masks: x0..x31, flags at 32, v0..v31 from 33), to a fixed point
-    using Mask = std::bitset<VB + 32>;
-    std::vector<Mask> din(n);
-    auto transfer = [&](size_t k, Mask d) {
-        for (const Ev& e : info[k].ev) {
-            if (e.kind == 1) d.set(e.val);
-            else if (!info[k].cond) d.reset();
-        }
-        return d;
-    };
-    for (bool changed = true; changed;) {
-        changed = false;
-        for (size_t k = 0; k < n; k++) {
-            Mask o = transfer(k, din[k]);
-            for (size_t sk : info[k].succ) {
-                Mask nd = din[sk] | o;
-                if (nd != din[sk]) din[sk] = nd, changed = true;
-            }
-        }
-    }
-    // what a call reads or passes on, as a liveness mask
-    auto read_by = [&](sv call, sv stmt) {
-        if (!own) return ~0ull;
-        if (callee(call) == "nx::call")  // x8 says where a result goes, unless blr took its target from it
-            return ~TRACKED | (contains(stmt, "{ uint64_t t = x8;") ? 0 : 1ull << 8) | own->call;
-        const Live* l = callee_live(call);
-        return l ? ~TRACKED | l->in : ~0ull;
-    };
-    // The context's OWN registers are anybody's: whatever this function last wrote there may be gone, so each one
-    // wanted is written again.
-    const uint64_t rewritten = own ? OWN : 0;
-    auto spill_of = [&](const Mask& mask, uint64_t wanted) {
-        std::string sp;
-        for (int r : used)
-            if ((mask.test(size_t(r)) || rewritten >> r & 1) && wanted >> r & 1) sp += cat("c.x[", dec(r), "] = x", dec(r), "; ");
-        for (int r : vused)
-            if ((mask.test(size_t(VB + r)) || rewritten >> (32 + r) & 1) && wanted >> (32 + r) & 1) sp += cat("c.v[", dec(r), "] = vr", dec(r), "; ");
-        if (flags && mask.test(FL) && wanted & NZCV) sp += "c.nf = fl_.nf; c.zf = fl_.zf; c.cf = fl_.cf; c.vf = fl_.vf; ";
-        return sp;
-    };
-
-    // Does the entry's value count? An OWN register's the function only saves and restores is its caller's, not here.
-    auto given = [&](int bit) { return !own || !(OWN >> bit & 1) || own->in >> bit & 1; };
-
-    std::vector<std::string> res;
-    res.reserve(n + 3);
-    for (size_t k = 0; k < n; k++) {
-        const std::string& ln = lines[k];
-        if (k == header_index) {
-            res.push_back(ln);
-            if (!used.empty()) {
-                std::vector<std::string> d;
-                for (int r : used) d.push_back(cat("x", dec(r), given(r) ? cat(" = c.x[", dec(r), "]") : " = 0"));
-                res.push_back("    uint64_t " + join(d, ", ") + ";");
-            }
-            if (flags) res.push_back(cat("    nx::Flags fl_", flags_init, ";"));
-            if (!vused.empty()) {
-                std::vector<std::string> d;
-                for (int r : vused) d.push_back(cat("vr", dec(r), given(32 + r) ? cat(" = c.v[", dec(r), "]") : "{}"));
-                res.push_back("    nx::V128 " + join(d, ", ") + ";");
-            }
-            continue;
-        }
-        if (contains(ln, RESTORE)) {
-            res.push_back(ln + fill(std::nullopt));
-            continue;
-        }
-        size_t cut = ln.find(" // ");
-        std::string code = ln.substr(0, cut), rest = cut == std::string::npos ? "" : ln.substr(cut);
-        Mask d = din[k];
-        std::string out;
-        size_t pos = 0;
-        bool tail = false;
-        for (const Ev& e : info[k].ev) {
-            if (e.kind == 1) {
-                d.set(e.val);
-                continue;
-            }
-            std::string call = code.substr(e.pos, e.val - e.pos);
-            out.append(code, pos, e.pos - pos);
-            pos = e.val;
-            if (e.kind == 2) {  // nothing is read after it
-                // OWN registers its caller finds changed: the callee may have used the context for others
-                const Live* l = callee_live(call);
-                out += cat("{ ", spill_of(d, read_by(call, code)), call,
-                           own ? " " + spill_of({}, own->changed & ~(l ? l->changed : 0)) : " ", "}");
-                tail = true;
-                continue;
-            }
-            out += cat("{ ", spill_of(d, read_by(call, code)), call, fill(kept_after(call, clobbers, rewritten)), " }");
-            if (!info[k].cond) d.reset();
-        }
-        out.append(code, pos, std::string::npos);
-        if (!tail && contains(out, "return;")) {  // re.sub(r"\breturn;", "{ <spill>return; }", code)
-            std::string rep = cat("{ ", spill_of(d, own ? ~TRACKED | own->out | own->changed : ~0ull), "return; }"), o2;
-            size_t i = 0;
-            while (i < out.size()) {
-                if (at(out, i, "return;") && bnd_before(out, i)) {
-                    o2 += rep;
-                    i += 7;
-                } else {
-                    o2 += out[i++];
-                }
-            }
-            out = std::move(o2);
-        }
-        res.push_back(out + rest);
-    }
-    return res;
+std::vector<std::string> regcache_apply(std::vector<std::string> lines, const Clobbers* clobbers, const Liveness* live,
+                                        uint64_t start) {
+    return Cache(std::move(lines), clobbers, live, start).run();
 }
 
 }  // namespace rc
