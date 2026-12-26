@@ -218,6 +218,9 @@ GpuImage* image_of(uint64_t guest) {
             if (auto shared = it->second.lock(); shared && shared->image && !shared->alpha_from_r) {
                 static uint64_t shares = 0;
                 if (++shares % 1000 == 1) log("nvn/vk: %llu textures shared an image with another", (unsigned long long)shares);
+                // Uploaded for the texture that had this memory before: the game may have put another picture there since
+                // (a custom design's slot after a reload). A render target's was cleared, not uploaded.
+                if (shared->uploaded && !shared->rendered && !shared->texels && !(t->flags & 8)) t->mark_dirty(0, UINT64_MAX);
                 t->image = shared;
                 return shared.get();
             }
