@@ -288,6 +288,7 @@ uint64_t frame_upload_used();
 uint64_t frame_ring_size();  // the slots' upload ring (0: synchronous submits, no ring)
 void write_back_before_read(const uint8_t* p, uint64_t size, const char* why = "");  // nvn_frames.cpp: a late write-back's bytes
 bool late_pending(const uint8_t* p, uint64_t size);
+bool late_copies_early();  // late_copy runs before this part of the submit: a render pass may stay open
 void late_prepare(const uint8_t* p, uint64_t size);  // nvn_frames.cpp: before a storage copy reads guest bytes
 bool late_copy(VkCommandBuffer cb, const uint8_t* p, uint64_t size, VkBuffer to, uint64_t to_offset);
 bool ab_b(const char* name);  // nvn_vk.cpp: NX_AB=<name>, the B half of an in-run A/B test
@@ -359,7 +360,7 @@ void draw_end_rendering(VkCommandBuffer cb, int reason = 0);  // before transfer
 void draw_clear(VkCommandBuffer cb, const Targets& targets, const Cmd& c);  // nvn_clears.cpp
 // nvn_clears.cpp: clears pending as the next pass's loadOps; nvn_draw.cpp: the open pass, for it.
 bool clears_pending_image(const GpuImage* img);
-bool clears_pending_other(const Targets& t);
+void clears_flush_for(VkCommandBuffer cb, const Targets& t);  // before a pass on t: clears of its images it does not take
 uint32_t clears_apply(const Targets& t, VkRenderingAttachmentInfo* colors, VkRenderingAttachmentInfo& depth,
                       VkRenderingAttachmentInfo& stencil);
 void clears_flush(VkCommandBuffer cb);  // outside a pass: the pending clears in a pass of their own

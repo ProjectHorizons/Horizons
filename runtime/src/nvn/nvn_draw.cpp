@@ -184,7 +184,7 @@ void clear_window_sides(VkCommandBuffer cb, const Targets& t, VkExtent2D extent,
 
 void begin_rendering(VkCommandBuffer cb, const Targets& t) {
     if ((*t_bail)) return;
-    if (clears_pending_other(t)) clears_flush(cb);  // other targets' clears first, in order
+    clears_flush_for(cb, t);  // clears of these images under other targets first, in order
     // An image never written (layout UNDEFINED) has nothing to load: loadOp CLEAR to zero, not a LOAD of whatever
     // the memory held; a pending clear still wins (clears_apply). Env: bisecting.
     static const bool load_undefined = std::getenv("NX_UNDEFINED_LOAD") != nullptr;
@@ -1279,13 +1279,13 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     }
     if (wi) (*g_uw) = {true, wi->sx, wi->sy};
     bool need_break = gathered & kNeedBreak;
-    if (gathered & kSampledPending) clears_flush(cb);  // cleared (and stored) before it is sampled
     static const bool bytes = std::getenv("NX_TARGETS_MEMCMP") != nullptr;  // bisecting
     bool targets_changed = !(*g_rendering) || (bytes ? std::memcmp(&(*g_pass), &tt, sizeof tt) != 0 : !targets_same((*g_pass), tt));
     if ((*g_rendering) && (need_break || targets_changed)) {
         (targets_changed ? (*g_stats).breaks_targets : (*g_stats).breaks_textures)++;
-        draw_end_rendering(cb, 1);
+        pass_end_only(cb, 1);
     }
+    if (gathered & kSampledPending) clears_flush(cb);  // cleared (and stored) before it is sampled
 
     if (GpuImage* sampled = sampled_bound_depth(tt)) {
         if (worker_bail("sampled depth target")) return false;

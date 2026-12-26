@@ -412,6 +412,10 @@ const uint32_t kOverlayFragment[] = {
     0x00000225, 0x0003003e, 0x00000179, 0x00000182, 0x000100fd, 0x00010038,
 };
 
+struct EasuPush {
+    float a[4], b[4], c[4], d[4];
+};
+
 struct Pass {
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkRenderPass render_pass = VK_NULL_HANDLE;
@@ -433,6 +437,10 @@ struct Pass {
     VkImageView inter_view = VK_NULL_HANDLE;
     VkFramebuffer inter_fb = VK_NULL_HANDLE;
     uint32_t inter_w = 0, inter_h = 0;
+    // What `inter` holds: a frame presented again (VSync, a display faster than the game) is not upscaled again.
+    VkImageView inter_src = VK_NULL_HANDLE;
+    uint64_t inter_present = 0;
+    EasuPush inter_push{};
     bool fsr_logged = false, fsr_failed = false;
     // FXAA (video.antialiasing = fxaa, NX_AA=fxaa): the main pass with tools/shaders/aa/fxaa.frag; not with FSR.
     VkPipeline fxaa = VK_NULL_HANDLE;
@@ -525,7 +533,7 @@ bool fsr_inter(uint32_t w, uint32_t h) {
         p_vkDestroyImage(d, g.inter, nullptr);
         p_vkFreeMemory(d, g.inter_memory, nullptr);
         g.inter = VK_NULL_HANDLE, g.inter_view = VK_NULL_HANDLE, g.inter_fb = VK_NULL_HANDLE;
-        g.inter_memory = VK_NULL_HANDLE;
+        g.inter_memory = VK_NULL_HANDLE, g.inter_src = VK_NULL_HANDLE;
     }
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ci.imageType = VK_IMAGE_TYPE_2D, ci.format = VK_FORMAT_R16G16B16A16_SFLOAT, ci.extent = {w, h, 1};
@@ -569,7 +577,7 @@ void destroy_targets() {
     if (g.inter) p_vkDestroyImage(d, g.inter, nullptr);
     if (g.inter_memory) p_vkFreeMemory(d, g.inter_memory, nullptr);
     g.inter_fb = VK_NULL_HANDLE, g.inter_view = VK_NULL_HANDLE, g.inter = VK_NULL_HANDLE;
-    g.inter_memory = VK_NULL_HANDLE, g.inter_w = g.inter_h = 0;
+    g.inter_memory = VK_NULL_HANDLE, g.inter_src = VK_NULL_HANDLE, g.inter_w = g.inter_h = 0;
 }
 
 // A full-target triangle drawn with the fragment shader `code` in render pass `pass` (g.layout).
@@ -892,22 +900,25 @@ bool present_pass_record(VkCommandBuffer cb, GpuImage& src, const int32_t* crop,
         if (!g.fsr_logged)
             log("nvn/vk: FSR 1: %.0fx%.0f -> %ux%u (sharpness %.2f stops)", cw, ch, out_w, out_h, fsr_sharpness()),
                 g.fsr_logged = true;
-        struct { float a[4], b[4], c[4], d[4]; } e{};
+        EasuPush e{};
         e.a[0] = cw / float(out_w), e.a[1] = ch / float(out_h);
         e.a[2] = 0.5f * e.a[0] - 0.5f, e.a[3] = 0.5f * e.a[1] - 0.5f;
         e.b[0] = cx, e.b[1] = cy, e.b[2] = cw, e.b[3] = ch;
-        VkRenderPassBeginInfo eb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        eb.renderPass = g.easu_pass, eb.framebuffer = g.inter_fb, eb.renderArea = {{0, 0}, {out_w, out_h}};
-        p_vkCmdBeginRenderPass(cb, &eb, VK_SUBPASS_CONTENTS_INLINE);
-        VkViewport ev{0, 0, float(out_w), float(out_h), 0, 1};
-        VkRect2D es{{0, 0}, {out_w, out_h}};
-        p_vkCmdSetViewport(cb, 0, 1, &ev);
-        p_vkCmdSetScissor(cb, 0, 1, &es);
-        p_vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.easu);
-        p_vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 1, &set, 0, nullptr);
-        p_vkCmdPushConstants(cb, g.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof e, &e);
-        p_vkCmdDraw(cb, 3, 1, 0, 0);
-        p_vkCmdEndRenderPass(cb);
+        if (g.inter_src != src.view || g.inter_present != g_replay_presents || std::memcmp(&g.inter_push, &e, sizeof e)) {
+            VkRenderPassBeginInfo eb{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            eb.renderPass = g.easu_pass, eb.framebuffer = g.inter_fb, eb.renderArea = {{0, 0}, {out_w, out_h}};
+            p_vkCmdBeginRenderPass(cb, &eb, VK_SUBPASS_CONTENTS_INLINE);
+            VkViewport ev{0, 0, float(out_w), float(out_h), 0, 1};
+            VkRect2D es{{0, 0}, {out_w, out_h}};
+            p_vkCmdSetViewport(cb, 0, 1, &ev);
+            p_vkCmdSetScissor(cb, 0, 1, &es);
+            p_vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.easu);
+            p_vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g.layout, 0, 1, &set, 0, nullptr);
+            p_vkCmdPushConstants(cb, g.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof e, &e);
+            p_vkCmdDraw(cb, 3, 1, 0, 0);
+            p_vkCmdEndRenderPass(cb);
+            g.inter_src = src.view, g.inter_present = g_replay_presents, g.inter_push = e;
+        }
         rcas_set = descriptor_set(g.set_layout);
         VkDescriptorImageInfo ri{g.sampler, g.inter_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet rw[2] = {w[0], w[1]};

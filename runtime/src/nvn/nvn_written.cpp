@@ -172,7 +172,7 @@ bool written_read(VkCommandBuffer cb, const uint8_t* p, uint64_t size, uint64_t 
             out = at(it, uint64_t(p - it->first));
             return true;
         }
-        draw_end_rendering(cb, 2);
+        if (!regions.empty() || !late_copies_early()) draw_end_rendering(cb, 2);
         out = upload_alloc(std::max(padded, size), std::max<uint64_t>(align, 16));
         late_prepare(p, size);
         std::memcpy(out.ptr, p, size);

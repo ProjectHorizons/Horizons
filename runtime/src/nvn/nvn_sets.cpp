@@ -863,7 +863,7 @@ uint32_t gather_textures(const std::vector<const ShaderInfo*>& shaders) {
         for (const ShaderInfo* s : shaders)
             for (const DescriptorBinding& b : s->refl.bindings) {
                 if (b.set == 2) t.bindings.push_back({s, &b});
-                if (b.set == 3) out |= kNeedBreak;  // storage images change layout
+                if (b.set == 3) out |= kNeedBreak | kSampledPending;  // storage images change layout
             }
         last_shaders = shaders, last_out = out;
     }
