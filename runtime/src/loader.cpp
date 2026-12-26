@@ -20,6 +20,7 @@
 
 #include "kernel.h"
 #include "platform.h"
+#include "sincosf.h"
 
 namespace nx {
 
@@ -202,12 +203,30 @@ void hle_memcmp(CPU& c) {
 }
 void hle_strlen(CPU& c) { c.x[0] = std::strlen(reinterpret_cast<const char*>(c.x[0])); }
 
+#if defined(__FMA__) || defined(__aarch64__)  // without the instruction std::fma is not exact everywhere
+#define NX_HOST_SINCOSF 1
+template <int kQuarter>
+void hle_sincosf(CPU& c) {
+    if (const float x = c.v[0].f32[0]; sincosf::covers(x)) [[likely]] {
+        c.v[0] = {};
+        c.v[0].f32[0] = sincosf::compute(x, kQuarter);
+        return;
+    }
+    static const uint64_t sdk = find_symbol(kQuarter ? "cosf" : "sinf");
+    call(c, sdk);
+}
+#endif
+
 struct LibcFn {
     const char* name;
     HleFn fn;
 };
 constexpr LibcFn kLibc[] = {{"memcpy", hle_memmove}, {"memmove", hle_memmove}, {"memset", hle_memset},
-                            {"memcmp", hle_memcmp},  {"strlen", hle_strlen}};
+                            {"memcmp", hle_memcmp},  {"strlen", hle_strlen},
+#if NX_HOST_SINCOSF
+                            {"sinf", hle_sincosf<0>}, {"cosf", hle_sincosf<1>},
+#endif
+};
 
 bool libc_on() {
     static const bool on = [] {
@@ -236,12 +255,17 @@ HleFn hle_lookup(const char* name) {
 // Registered at static init, read-only afterwards: the generated code asks for every hooked instruction it runs.
 
 namespace {
-std::unordered_map<uint64_t, HleFn>& hooks() {
-    static std::unordered_map<uint64_t, HleFn> h;
+struct OffsetHash {  // MSVC's std::hash takes a number byte by byte: half of a lookup
+    size_t operator()(uint64_t offset) const { return size_t(offset * 0x9E3779B97F4A7C15ull >> 32); }
+};
+template <typename Fn>
+using ByOffset = std::unordered_map<uint64_t, Fn, OffsetHash>;
+ByOffset<HleFn>& hooks() {
+    static ByOffset<HleFn> h;
     return h;
 }
-std::unordered_map<uint64_t, GateFn>& gates() {
-    static std::unordered_map<uint64_t, GateFn> g;
+ByOffset<GateFn>& gates() {
+    static ByOffset<GateFn> g;
     return g;
 }
 // Hooks and gates by name, until main is loaded (bind_named_hooks)

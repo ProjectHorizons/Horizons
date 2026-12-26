@@ -163,15 +163,25 @@ void notify_all() {
 // about 9 us until it runs again. An update on the island at 120, by logical CPUs the game may use: 16: 5.36 -> 5.13 ms,
 // 6: 6.6 -> 6.35, 4: no change, 3: fewer frames (101 -> 80 a second). Not on phones: not measured there, and it costs
 // battery.
+//
+// A timeout under 100 us is watched out as well, 20 us at least: Windows rounds a condition variable's up to a timer
+// tick, over 1 ms for each 1 us that the game's sound and effect loader waits between two looks at its jobs.
 static bool block(std::unique_lock<std::recursive_mutex>& lk, KThread* self, int64_t timeout_ns, bool brief) {
+#ifdef _WIN32
+    const bool momentary = timeout_ns > 0 && timeout_ns < 100'000 && cores_to_spare();
+#else
+    constexpr bool momentary = false;
+#endif
     if (t_wakes) t_wakes->flush();
-    if (brief && cores_to_spare()) {
+    if (momentary || (brief && cores_to_spare())) {
         self->watching = true;
         lk.unlock();
-        spin_while([&] { return !self->wake.load(std::memory_order_acquire); }, 30'000);
+        spin_while([&] { return !self->wake.load(std::memory_order_acquire); },
+                   momentary ? std::max<int64_t>(timeout_ns, 20'000) : 30'000);
         lk.lock();
         self->watching = false;
         if (self->wake) return true;
+        if (momentary) return false;
     }
     if (timeout_ns < 0) {
         self->cv.wait(lk, [&] { return self->wake.load(); });

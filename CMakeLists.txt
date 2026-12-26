@@ -446,6 +446,11 @@ if(NX_TESTS AND NOT ANDROID)
         target_compile_options(soft_fma_test PRIVATE -ffp-contract=off)
         add_test(NAME soft_fma COMMAND soft_fma_test)
     endif()
+    if(NX_X86_LEVEL STREQUAL "v3")  # the player leaves both to the SDK on a CPU without fma
+        add_executable(sincosf_test tests/sincosf_test.cpp)
+        target_include_directories(sincosf_test PRIVATE runtime/src)
+        add_test(NAME sincosf COMMAND sincosf_test)
+    endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES Clang)  # its vector types
         add_executable(vector_test tests/vector_test.cpp)
         target_include_directories(vector_test PRIVATE runtime/include)
