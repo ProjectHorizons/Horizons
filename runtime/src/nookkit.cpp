@@ -18,8 +18,8 @@
 // Message: a patch file holds one patch or an array of them (NookKit's nookkit-formats/src/msbt/patch.rs):
 //   { "file": "Version", "archive": "LayoutMsg", "messages": [
 //       { "label": "0001", "text": { "default": "NookKit + Ver.", "EUru": "..." }, "attributes": { "like": "0002" } } ] }
-// "file" is the msbt's name in its archive, without ".msbt"; "archive" is optional (the archive that holds the file is
-// looked up then). "text" is keyed by locale (USen, EUru, JPja, ...) or "default", with NookKit's {{...}} tags.
+// "file" is the msbt's name, without its folder in the archive and ".msbt"; "archive" is optional (the archive that
+// holds the file is looked up then). "text" is keyed by locale (USen, EUru, JPja, ...) or "default", with NookKit's {{...}} tags.
 // "attributes": {"like": "<label>"} copies another label's ATR1 entry, {"hex": "..."} is the entry itself; a new
 // label without them gets zeros.
 //
@@ -531,6 +531,9 @@ std::string yaz0(const std::string& in, const std::string& header) {
 
 using zip::crc32;
 
+// An msbt's name without its folder in the archive: what the game looks it up by (main+0x3c545f0) and patches name.
+std::string without_folder(const std::string& name) { return name.substr(name.rfind('/') + 1); }
+
 bool decode_patch(const std::string& source, const Json& p, std::string& file, FilePatch& out, std::string& error) {
     if (p.kind != Json::Object) return error = "a patch isn't an object", false;
     for (auto& [k, v] : p.obj)
@@ -541,7 +544,7 @@ bool decode_patch(const std::string& source, const Json& p, std::string& file, F
     if (!f || f->kind != Json::String) return error = "missing \"file\"", false;
     if (!msgs || msgs->kind != Json::Array) return error = file + ": missing \"messages\"", false;
     if (a && a->kind != Json::String) return error = "\"archive\" isn't a string", false;
-    file = f->str;
+    file = without_folder(f->str);
     if (a) out.archive = a->str;
     for (const Json& m : msgs->arr) {
         if (m.kind != Json::Object) return error = file + ": a message isn't an object", false;
@@ -887,7 +890,7 @@ std::string patch_archive(const std::string& sarc_zs, const std::string& locale,
     std::map<std::string, std::string> repl;
     for (auto& f : files) {
         if (f.name.size() < 5 || f.name.compare(f.name.size() - 5, 5, ".msbt") != 0) continue;
-        std::string file = f.name.substr(0, f.name.size() - 5);
+        std::string file = without_folder(f.name.substr(0, f.name.size() - 5));
         auto it = patches.find(file);
         if (it == patches.end()) continue;
         Msbt m;
@@ -998,7 +1001,7 @@ std::u16string message_text(const std::string& sarc_zs, const std::string& file,
     if (!unzstd(sarc_zs, raw) || !sarc_files(raw, files, data_off)) return {};
     for (auto& f : files) {
         Msbt m;
-        if (f.name != file + ".msbt" || !m.parse(raw.substr(f.start, f.end - f.start))) continue;
+        if (without_folder(f.name) != file + ".msbt" || !m.parse(raw.substr(f.start, f.end - f.start))) continue;
         const uint32_t* idx = m.index(label);
         if (!idx || *idx >= m.texts.size()) return {};
         std::u16string out;
@@ -1295,8 +1298,9 @@ void install_messages(std::map<std::string, int64_t>& growth) {
             for (const char* locale : kLocales)
                 if (!(zs = read_game_file(std::string("Message/") + archive + "_" + locale + ".sarc.zs")).empty()) break;
             for (const std::string& name : archive_files(zs)) {
-                auto it = std::find(unplaced.begin(), unplaced.end(), name.substr(0, name.size() - 5));
-                if (name.size() > 5 && it != unplaced.end()) {
+                if (name.size() <= 5) continue;
+                auto it = std::find(unplaced.begin(), unplaced.end(), without_folder(name.substr(0, name.size() - 5)));
+                if (it != unplaced.end()) {
                     by_archive[archive][*it] = &patches.files[*it];
                     unplaced.erase(it);
                 }

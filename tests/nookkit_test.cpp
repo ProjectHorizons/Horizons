@@ -1,12 +1,14 @@
 // NookKit JSON patches (runtime/src/nookkit.cpp) on the game's own files:
 //   nookkit_test <romfs> [<bcsv> <byml>]   (the RomFS with the update applied, e.g. <data root>/extract/romfs)
-// Every msbt of the USen archives rebuilds to its own bytes; a message patch replaces a message and adds one; a bcsv
-// patch replaces and adds rows; a pack patch replaces a BYML; bad patches fail. <bcsv> and <byml>, NookKit's own
-// output for the same patches (its nookkit-formats crate), are compared byte for byte when given.
+// Every msbt of the USen archives rebuilds to its own bytes; a message patch replaces a message and adds one, also in
+// an msbt that is in a folder of its archive; a bcsv patch replaces and adds rows; a pack patch replaces a BYML; bad
+// patches fail. <bcsv> and <byml>, NookKit's own output for the same patches (its nookkit-formats crate), are compared
+// byte for byte when given.
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 
@@ -20,7 +22,7 @@ void log(const char* fmt, ...) {
     va_end(a);
     std::printf("\n");
 }
-// The glue's (install) dependencies, unused here.
+// The glue's (install) dependencies.
 std::string g_root;
 std::string read_file(const std::string& path) {
     std::string s;
@@ -33,8 +35,10 @@ std::string read_file(const std::string& path) {
     return s;
 }
 std::string read_game_file(const std::string& rel) { return read_file(g_root + "/" + rel); }
-void add_virtual_file(const std::string&, std::string) {}
-std::vector<std::string> romfs_mod_roots() { return {}; }
+std::map<std::string, std::string> g_served;
+void add_virtual_file(const std::string& path, std::string data) { g_served[path] = std::move(data); }
+std::string g_mod;
+std::vector<std::string> romfs_mod_roots() { return {g_mod}; }
 }  // namespace nx
 
 using namespace nx;
@@ -122,6 +126,26 @@ static int verify(const std::string& romfs, const std::string& nookkit, const st
     return failures != 0;
 }
 
+// The game looks an msbt up by its name without its folder in the archive (main+0x3c545f0), and so do patches: with or
+// without "archive", and with the folder written too.
+static void messages_in_folders() {
+    namespace fs = std::filesystem;
+    const fs::path mod = fs::temp_directory_path() / "nookkit_test_mod", dir = mod / "NookKit" / "Message";
+    fs::remove_all(mod);
+    fs::create_directories(dir);
+    std::ofstream(dir / "names.json") << R"([
+        { "file": "STR_NNpcName", "archive": "String", "messages": [ { "label": "cat23", "text": { "USen": "A" } } ] },
+        { "file": "Npc/STR_NNpcName", "archive": "String", "messages": [ { "label": "cat22", "text": { "USen": "B" } } ] },
+        { "file": "MAIL_BO_BirthDayN", "messages": [ { "label": "Brand_New", "text": { "USen": "C" } } ] } ])";
+    g_mod = mod.string();
+    nookkit_install();
+    fs::remove_all(mod);
+    const std::string names = g_served["Message/String_USen.sarc.zs"], mail = g_served["Message/Mail_USen.sarc.zs"];
+    CHECK((nookkit::message_text(names, "STR_NNpcName", "cat23") == std::u16string{u'A', 0}));
+    CHECK((nookkit::message_text(names, "STR_NNpcName", "cat22") == std::u16string{u'B', 0}));
+    CHECK((nookkit::message_text(mail, "MAIL_BO_BirthDayN", "Brand_New") == std::u16string{u'C', 0}));
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: nookkit_test <romfs> [<bcsv> <byml>]\n"
@@ -163,6 +187,8 @@ int main(int argc, char** argv) {
         CHECK((nookkit::message_text(out, "Version", "Brand_New") == std::u16string{0x0E, 0, 3, 2, 3, u'H', u'i', u'{', u'{', 0}));
         CHECK(nookkit::roundtrip_failures(out) == 0);
     }
+
+    messages_in_folders();
 
     // Bcsv: a row replaced by its UniqueID, one added and patched again; hashes, a negative number, a float.
     nookkit::BcsvPatches b;
