@@ -85,6 +85,11 @@ struct HotList {
 const HotList kHotLists[] = {
 #include "gamelib_hot.inc"
     {nullptr, nullptr}};
+// The function each indirect call of main was seen to call most: "<call> <function>" lines, offsets in hex
+// (prepare/gamelib/calls/<build id>.txt; tools/hot_calls.py makes them).
+const HotList kCallLists[] = {
+#include "gamelib_calls.inc"
+    {nullptr, nullptr}};
 
 // One argument of a response file: quoted, forward slashes (Windows takes them; a backslash is an escape there).
 std::string rsp_quote(std::string a) {
@@ -598,6 +603,18 @@ std::vector<uint64_t> hot_functions(std::string build_id, const std::string& mod
             if (m == module) v.push_back(std::strtoull(off.c_str(), nullptr, 16));
     }
     return v;
+}
+
+std::map<uint64_t, uint64_t> likely_calls(std::string build_id) {
+    for (char& ch : build_id) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    std::map<uint64_t, uint64_t> calls;
+    if (std::getenv("NX_GL_COUNT")) return calls;  // a library to count them with (tools/hot_calls.py)
+    for (const HotList* l = kCallLists; l->build_id; l++) {
+        if (build_id != l->build_id) continue;
+        std::istringstream in(l->text);
+        for (uint64_t call, function; in >> std::hex >> call >> function;) calls[call] = function;
+    }
+    return calls;
 }
 
 // The hot list's branch counts as a profile (branch_profile.h). A function whose recompiled code has another control flow

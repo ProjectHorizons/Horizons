@@ -118,6 +118,7 @@ std::optional<uint64_t> direct_address(sv name) {
 }
 
 sv callee(sv call) { return call.substr(0, call.find_first_of("(<")); }
+bool indirect(sv name) { return name == "nx::call" || name == "nx_likely"; }
 
 // What a flag helper of nx/cpu.h computes, a flag at a time; empty when it is not known here. a and b are read more than
 // once: no calls.
@@ -397,7 +398,7 @@ private:
     // what a call reads or passes on, as a liveness mask
     uint64_t read_by(sv call, bool blr) const {
         if (!own) return ~0ull;
-        if (callee(call) == "nx::call")  // x8 says where a result goes, unless blr took its target from it
+        if (indirect(callee(call)))  // x8 says where a result goes, unless blr took its target from it
             return ~TRACKED | (blr && ends_with(call, " c.x[8]);") ? 0 : 1ull << 8) | own->call;
         const Live* l = live_of(callee(call));
         return l ? ~TRACKED | l->in : ~0ull;
@@ -409,7 +410,7 @@ private:
     // A hook may run guest code, which uses the context's OWN registers as its own.
     uint64_t kept_by(sv call) const {
         const sv name = callee(call);
-        if (name == "nx::call") return KEPT;
+        if (indirect(name)) return KEPT;
         if (name == "nx_hook" || name == "nx_hook_entry") return rewritten();
         const auto a = clobbers ? direct_address(name) : std::nullopt;
         if (!a) return 0;

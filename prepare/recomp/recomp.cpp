@@ -161,6 +161,12 @@ RecompResult recompile(const RecompOptions& opt) {
         // hidden: read where it is, not through a pointer the linker fills in
         for (size_t b = 0; b < hooked.size(); b++) h += cat("extern __attribute__((visibility(\"hidden\"))) uint8_t ", hooked_name(b), "[];\n");
         h += "bool nx_detour(nx::CPU& c, uint64_t pc);\n\n";
+        // An indirect call that mostly goes to one function: a branch the processor predicts instead of a table lookup.
+        // An inline function, so that the caller's control flow, which the branch counts go by, stays the same.
+        // Guarded: a precompiled header zig kept from another folder is not this file to #pragma once.
+        h += "#ifndef NX_LIKELY\n#define NX_LIKELY\n"
+             "template <nx::Fn F>\nNX_INLINE void nx_likely(nx::CPU& c, uint64_t likely, uint64_t target) {\n"
+             "    if (target == likely) [[likely]] F(c);\n    else nx::call(c, target);\n}\n#endif\n\n";
         if (opt.probe_fstores) h += "void nx_probe_fstore(uint64_t pc, uint64_t a, uint32_t v);\n\n";
         write_if_changed(opt.out_dir + "/funcs.h", h);
     }
@@ -185,6 +191,19 @@ RecompResult recompile(const RecompOptions& opt) {
     log("  emitting " + std::to_string(funcs.size()) + " functions into " + std::to_string(chunks.size()) + " files with " +
         std::to_string(jobs) + " jobs");
 
+    auto named_function = [&](uint64_t a) { return NamedFunction{e0.fn(a), opt.base - REF_BASE + a}; };
+    Exports exports;
+    for (const Symbol& s : m.symbols)
+        if (!s.imported() && s.bind && index.count(s.value)) exports.emplace(s.name, named_function(s.value));
+    std::map<uint64_t, NamedFunction> likely;
+    for (const auto& [at, target] : opt.likely)
+        if (index.count(target)) likely[at] = named_function(target);
+    Exports known = opt.imports;
+    known.insert(exports.begin(), exports.end());
+    for (const auto* stubs : {&an.plt, &an.plt_local})
+        for (const auto& [a, symbol] : *stubs)
+            if (const auto f = known.find(symbol); f != known.end()) likely[a + 12] = f->second;  // the stub's br
+
     std::mutex mx;
     std::atomic<size_t> next{0};
     uint64_t handled = 0;
@@ -202,6 +221,7 @@ RecompResult recompile(const RecompOptions& opt) {
             e.clobbers = &clobbers;
             e.live = &live;
             e.saves = &saves;
+            e.likely = likely;
             for (;;) {
                 if (opt.cancel && opt.cancel->load()) return;
                 size_t c = next++;
@@ -313,7 +333,7 @@ RecompResult recompile(const RecompOptions& opt) {
         std::snprintf(b, sizeof b, "  %7llu ", (unsigned long long)mc[k].second);
         log(b + mc[k].first);
     }
-    return {funcs.size(), chunks.size(), handled, total_unhandled};
+    return {funcs.size(), chunks.size(), handled, total_unhandled, std::move(exports)};
 }
 
 }  // namespace rc

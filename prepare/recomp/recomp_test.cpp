@@ -370,6 +370,35 @@ void own_registers() {
           "passes loads x19 and hands it on");
     check(stmt(0x60, "t_00000040(c)").find("t_00000040(c); c.x[20] = x20;") != std::string::npos,
           "changes writes x20 after its tail call: " + stmt(0x60, "t_00000040(c)"));
+
+    // a call that mostly goes to reads19: by name, with the same registers around it
+    std::string likely = stmt(0x00, "nx::call(c");
+    const std::string any = "nx::call(c, ";
+    likely.replace(likely.find(any), any.size(), "nx_likely<t_00000040>(c, NX_BASE + 0x40ull, ");
+    e.likely[0x14] = {"t_00000040", 0x40};
+    out[0x00] = e.function(an.functions[0]);
+    check(stmt(0x00, "nx_likely<") == likely && has(0x00, "t_00000040(nx::CPU&)"), "a likely target: " + stmt(0x00, "nx_likely<"));
+}
+
+// A PLT stub calls what it reaches in another module by name too, when it is known
+void stubs() {
+    rc::Module m;
+    m.image.resize(16);
+    size_t at = 0;
+    for (uint32_t word : {0x90000010, 0xf9400611, 0x91002210, 0xd61f0220})  // adrp x16, 0; ldr x17, [x16, #8]; add x16, x16, #8; br x17
+        put32(m.image, at, word), at += 4;
+    m.text[1] = 16;
+    rc::Analysis an;
+    an.module = &m;
+    an.functions = {{0, 16, true, ""}};
+    rc::Emitter e(an, "t");
+    e.index[0] = 0;
+    check(e.function(an.functions[0]).find(" nx::call(c, x17); return; }") != std::string::npos, "a stub");
+    e.likely[0xc] = {"sdk_00001000", 0x10001000};
+    const std::string text = e.function(an.functions[0]);
+    check(text.find("void sdk_00001000(nx::CPU&);") != std::string::npos &&
+              text.find(" nx_likely<sdk_00001000>(c, NX_BASE + 0x10001000ull, x17); return; }") != std::string::npos,
+          "a stub of a known function: " + text);
 }
 
 // Every loop reads memory again each round (NX_LOOP, recomp.cpp): one may wait for another thread
@@ -715,6 +744,7 @@ int main(int argc, char** argv) {
     liveness();
     own_registers();
     mod_hooks();
+    stubs();
     loops();
     vectors();
     rc::Module m = overlapping_jump_table();

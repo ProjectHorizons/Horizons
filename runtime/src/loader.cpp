@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <thread>
@@ -457,7 +458,56 @@ inline void call_thunk(CPU& c, const Thunk& th) {
     t_missing_name = prev;
 }
 
+// NX_CALL_COUNTS=<file>: which functions each indirect call of the game went to and how often, for tools/hot_calls.py:
+// "<return address> <function> <calls>" lines, written every 10 s. The call cache is off then, so call_slow sees them all.
+const char* const g_counts_file = std::getenv("NX_CALL_COUNTS");
+struct CallCount {
+    std::atomic<uint64_t> key{0}, calls{0};  // key: both addresses, from NX_BASE in words
+};
+std::vector<CallCount> g_call_counts(g_counts_file ? 1u << 18 : 0);
+
+class CountedCall {
+public:
+    CountedCall(const CPU& c, uint64_t to) {
+        if (!g_counts_file) return;
+        const std::pair here(c.x[30], c.x[31]);
+        if (here != t_running) count(here.first, to);  // the same: the function called from there goes on in another
+        before = std::exchange(t_running, here);
+    }
+    ~CountedCall() {
+        if (g_counts_file) t_running = before;
+    }
+
+private:
+    static inline thread_local std::pair<uint64_t, uint64_t> t_running;
+    std::pair<uint64_t, uint64_t> before;
+
+    static void count(uint64_t from, uint64_t to) {
+        const uint64_t key = ((from - NX_BASE) >> 2) << 32 | uint32_t((to - NX_BASE) >> 2);
+        for (size_t k = (key * 0x9E3779B97F4A7C15ull) >> 46;; k = (k + 1) % g_call_counts.size()) {
+            uint64_t have = 0;
+            if (g_call_counts[k].key.compare_exchange_strong(have, key, std::memory_order_relaxed) || have == key)
+                return void(g_call_counts[k].calls.fetch_add(1, std::memory_order_relaxed));
+        }
+    }
+};
+
+void write_call_counts() {
+    for (const std::string part = std::string(g_counts_file) + ".part";;) {
+        std::this_thread::sleep_for(std::chrono::seconds(10));
+        std::ofstream f(part);
+        for (const CallCount& e : g_call_counts)
+            if (const uint64_t key = e.key.load(std::memory_order_relaxed))
+                f << std::hex << NX_BASE + (key >> 32) * 4 << ' ' << NX_BASE + uint64_t(uint32_t(key)) * 4 << ' ' << std::dec
+                  << e.calls.load(std::memory_order_relaxed) << '\n';
+        f.close();
+        std::error_code ec;
+        std::filesystem::rename(part, g_counts_file, ec);
+    }
+}
+
 [[gnu::noinline]] void call_slow(CPU& c, uint64_t t) {
+    const CountedCall counted(c, t);
     if (uint64_t thunk = t - kThunkBase; thunk < kThunkSize && thunk / 16 < g_thunks.size()) {  // call() takes them first
         call_thunk(c, g_thunks[thunk / 16]);
         return;
@@ -576,7 +626,7 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
         {  // the call cache covers every module while they all fit 2^34 bytes (keys are 32-bit words)
             static const bool cache = [] {
                 const char* e = std::getenv("NX_CALL_CACHE");
-                return !(e && e[0] == '0');
+                return !(e && e[0] == '0') && !g_counts_file;
             }();
             uint64_t lo = ~0ull, hi = 0;
             for (size_t k = 0; k < g_fast_count; k++)
@@ -632,6 +682,7 @@ void load_modules(const ModuleInfo* const* mods, size_t count, const std::string
             *slot = target + uint64_t(r.addend);
         }
     }
+    if (g_counts_file) std::thread(write_call_counts).detach();
     log("linked: %zu to HLE, %zu across modules, %zu unresolved", hle, linked, missing);
     register_hle_call_overrides();
     for (auto& lm : g_modules)

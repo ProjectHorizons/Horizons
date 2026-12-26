@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,10 @@ uint64_t memory_budget();
 // code is depends on it, never what it does: a function it misses is compiled at "cold", an address that is no function
 // is ignored.
 std::vector<uint64_t> hot_functions(std::string build_id, const std::string& module);
+
+// The function each indirect call of main mostly calls (rc::RecompOptions::likely), from prepare/gamelib/calls/<main's
+// build id>.txt; none without such a list. As above, only how fast the code is depends on it.
+std::map<uint64_t, uint64_t> likely_calls(std::string build_id);
 
 // 0 when the library is in place; else the reason is in error (cancelled: 4).
 int build(const Options& o, std::string& error);

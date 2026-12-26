@@ -846,6 +846,7 @@ private:
             const char* name;
             uint64_t base;
         } mods[] = {{"sdk", 0x4010000000ull}, {"subsdk0", 0x4018000000ull}, {"main", 0x4000000000ull}};
+        rc::Exports exports;
         const double weight[] = {0.08, 0.04, 0.88};  // main is ~90% of the functions
         double before = 0;
         try {
@@ -860,14 +861,15 @@ private:
                 ro.base = m.base;
                 ro.cancel = &cancel_;
                 const bool main = std::string(m.name) == "main";
-                if (main) ro.hooks_text = hooks_text;
+                if (main) ro.hooks_text = hooks_text, ro.likely = gl::likely_calls(build_id_);
                 ro.hot = gl::hot_functions(build_id_, m.name);
                 ro.log = [](const std::string& s) { log(s, Stage::Recompile); };
                 ro.progress = [before, w = weight[k], name = m.name](uint64_t done, uint64_t total) {
                     progress(before + w * (total ? double(done) / double(total) : 1.0), name, Stage::Recompile);
                 };
                 progress(before, m.name);
-                rc::recompile(ro);
+                ro.imports = exports;
+                exports.merge(rc::recompile(ro).exports);
                 const std::string profile = main && !hooks_path.empty() ? "--hooks " + hooks_path : "none";
                 write_text_atomic(gen_ / m.name / "profile.txt", profile + "\n");
                 before += weight[k];

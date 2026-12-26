@@ -95,6 +95,8 @@ built "cold" (`opt_flags()`), quicker to compile. A function the list misses onl
 After its offset a line can carry how often each of the function's branches was taken, which clang lays the code out by
 (`gamelib/branch_profile.h`): `tools/hot_profile.py` writes them from play with a library prepared with `NX_GL_COUNT=1`.
 One count serves every platform; a function whose control flow a recompiler change altered is built as one without.
+An indirect call that mostly goes to one function calls it by name when that is the target (`nx_likely`), and any other
+through `nx::call` as before: `gamelib/calls/<build id>.txt` lists them, made by `tools/hot_calls.py` from play.
 From the Importer's `src/gamelib/` (its runtime copies were identical to `runtime/`), without its package repair:
 `check_toolchain()` compares the zig folder with the `sizes.txt` `tools/fetch_zig.py` writes.
 
@@ -145,7 +147,7 @@ build of the generated code (`NX_GEN_PROBE`), and always on Android (`libacnh_pr
 
 `recomp/SOURCE` names the recompiler's version: the preparation writes it as `gen/recomp_source.txt`, and code made
 by another version (an ACNHRecomp-Importer folder, an earlier preparation) is only reused when it matches. Change it
-whenever a change here, or a new hot list (`gamelib/hot/`), changes the generated files.
+whenever a change here, or a new list (`gamelib/hot/`, `gamelib/calls/`), changes the generated files.
 
 ## Tests
 

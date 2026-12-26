@@ -16,6 +16,13 @@
 
 namespace rc {
 
+// A recompiled function: its name in the generated code and its address, from the first module's
+struct NamedFunction {
+    std::string name;
+    uint64_t address = 0;
+};
+using Exports = std::map<std::string, NamedFunction>;  // by symbol
+
 // The paths are UTF-8 on every platform (prepare.cpp's; acnh_recomp reads its command line so on Windows).
 struct RecompOptions {
     std::string nso;        // the module (exefs/main, sdk, subsdk0)
@@ -28,6 +35,10 @@ struct RecompOptions {
     std::vector<uint64_t> only;  // debug: only these functions
     bool comments = false;       // each statement with its instruction, to read (the compiler takes longer)
     std::vector<uint64_t> hot;   // functions (module offsets) that go in hot_NNN.cpp files; what is no function is ignored
+    // An indirect call (blr) -> the function of this module it mostly calls: called by name when it is the target, as any
+    // other is when it is not. What is no function is ignored. The same for the PLT stubs of what other modules export.
+    std::map<uint64_t, uint64_t> likely;
+    Exports imports;  // RecompResult::exports of the modules before
     bool probe_fstores = false;  // debug: each 32-bit float store calls nx_probe_fstore first (acnh/fps_probe.cpp)
     std::atomic<bool>* cancel = nullptr;
     std::function<void(const std::string&)> log;                  // its progress lines
@@ -37,6 +48,7 @@ struct RecompOptions {
 struct RecompResult {
     size_t functions = 0, files = 0;
     uint64_t handled = 0, unhandled = 0;
+    Exports exports;
 };
 
 // Functions (their starts) by the file they go in: code_NNN.cpp, or hot_NNN.cpp for those of hot. By address, so one that

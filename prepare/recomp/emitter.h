@@ -20,6 +20,7 @@
 #include "liveness.h"
 #include "insn.h"
 #include "pyfmt.h"
+#include "recomp.h"
 
 namespace rc {
 
@@ -93,12 +94,14 @@ public:
     const Clobbers* clobbers = nullptr;  // analyze_clobbers(): what direct calls may change (null: not analyzed, anything)
     const Liveness* live = nullptr;     // analyze_liveness(): what calls and returns read (null: not analyzed, all)
     const Saves* saves = nullptr;       // analyze_clobbers()'s
+    std::map<uint64_t, NamedFunction> likely;  // blr or br -> the function it mostly goes to
     std::map<std::string, uint64_t> unhandled;
     uint64_t handled = 0;
     Disasm cs{true};
 
     // per function
-    std::set<uint64_t> labels, called;
+    std::set<uint64_t> labels;
+    std::set<std::string> called;
     std::set<uint64_t> loops;  // the labels a branch goes back to: every loop passes one
     uint64_t here = 0;         // the instruction being emitted
     std::vector<uint64_t> setjmp_sites;
@@ -120,9 +123,10 @@ public:
     }
     std::string fn(uint64_t addr) const { return prefix + "_" + hx8(addr); }
     std::string call_fn(uint64_t t) {  // a direct call: its function is declared in the function being emitted
-        called.insert(t);
+        called.insert(fn(t));
         return fn(t) + "(c);";
     }
+    std::string call_indirect(uint64_t at, const std::string& target);
     std::string shifted(const Insn& i, const Op& o, int bits);
     std::string with_flags(const Reg& d, const std::string& fn, const std::string& a, const std::string& op,
                            const std::string& b);

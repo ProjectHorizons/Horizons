@@ -303,7 +303,7 @@ std::string Emitter::function(const Function& f) {
     if (!comments) std::erase(out, "    ;");
     if (!called.empty()) {
         std::vector<std::string> decls;
-        for (uint64_t t : called) decls.push_back(fn(t) + "(nx::CPU&)");
+        for (const std::string& f : called) decls.push_back(f + "(nx::CPU&)");
         out.insert(out.begin() + 1, cat("    void ", join(decls, ", "), ";"));
     }
     // a mod's hook on this function (detours.cpp): before the registers are copied to locals
@@ -390,10 +390,17 @@ std::string Emitter::i_bl(const Function&, const Insn& i, const Ops& ops) {
     return cat("c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; ", call);
 }
 
+std::string Emitter::call_indirect(uint64_t at, const std::string& target) {
+    const auto k = likely.find(at);
+    if (k == likely.end()) return cat("nx::call(c, ", target, ");");
+    called.insert(k->second.name);
+    return cat("nx_likely<", k->second.name, ">(c, NX_BASE + ", hxu(k->second.address), "ull, ", target, ");");
+}
+
 std::string Emitter::i_blr(const Function&, const Insn& i, const Ops& ops) {
     Reg r = regop(i, ops.at(0));
-    if (r.n == 30) return cat("{ uint64_t t = ", r.r(), "; c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; nx::call(c, t); }");
-    return cat("c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; nx::call(c, ", r.r(), ");");
+    if (r.n == 30) return cat("{ uint64_t t = ", r.r(), "; c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; ", call_indirect(i.address, "t"), " }");
+    return cat("c.x[30] = ", B, " + ", hxu(i.address + 4), "ull; ", call_indirect(i.address, r.r()));
 }
 
 std::string Emitter::i_br(const Function& f, const Insn& i, const Ops& ops) {
@@ -407,7 +414,7 @@ std::string Emitter::i_br(const Function& f, const Insn& i, const Ops& ops) {
         return cat("switch (", r.r(), " - ", B, ") { ", join(cases, " "), " default: nx::call(c, ", r.r(),
                    "); return; }");
     }
-    return cat("{ nx::call(c, ", r.r(), "); return; }");
+    return cat("{ ", call_indirect(i.address, r.r()), " return; }");
 }
 
 std::string Emitter::i_ret(const Function&, const Insn& i, const Ops& ops) {
