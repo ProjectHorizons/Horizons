@@ -193,20 +193,41 @@ void text_small(const char* text, ImU32 color) {
 }
 
 // A title as the settings screen's section headings: blue, dashes under it.
-void title_line(const char* title) {
+bool title_line(const char* title, const HeadingEnd& end) {
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
     const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale * (kPhone ? 0.68f : 0.94f), w = ImGui::GetContentRegionAvail().x;
-    const ImVec2 p = ImGui::GetCursorScreenPos(), ts = measure(f, fs, title, w);
-    ImGui::GetWindowDrawList()->AddText(f, fs, p, nx::ui::kHzTabSel, title, nullptr, w);
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    bool pressed = false, under = false;  // under: a text too long for the title's line
+    const float end_w = end.button ? button_width(end.button) + S(12) : 0;
+    const ImVec2 ts = measure(f, fs, title, w - end_w);
+    const float down = end.button ? std::max(0.0f, button_height() - ts.y) * 0.5f : 0;  // centres the title on the button
+    if (end.button) {
+        const ImVec2 at = p;
+        ImGui::SetCursorScreenPos(ImVec2(p.x + w - end_w + S(12), p.y));
+        pressed = button(end.button, kWhite, end.enabled);
+        ImGui::SetCursorScreenPos(at);
+        p.y += down;
+    } else if (!end.text.empty()) {
+        const float room = w - ts.x - S(16), wide = measure(f, fs * 0.8f, end.text.c_str(), -1).x;
+        const float fit = std::min(room / wide, 1.0f), efs = fs * 0.8f * fit;
+        under = fit < 0.75f;
+        if (!under)
+            ImGui::GetWindowDrawList()->AddText(f, efs, ImVec2(p.x + w - wide * fit, p.y + text_middle(f, fs) - text_middle(f, efs)),
+                                                kInkSoft, end.text.c_str());
+    }
+    ImGui::GetWindowDrawList()->AddText(f, fs, p, nx::ui::kHzTabSel, title, nullptr, w - end_w);
+    p.y += down;  // the button's part under the title
     // as the settings screen's: the dashes half a row inset past the text on either side
     nx::ui::hz_dashes(ImGui::GetWindowDrawList(), ImVec2(p.x - S(13.33f), p.y + ts.y + S(4)), w + S(26.67f), g_scale);
-    ImGui::Dummy(ImVec2(w, ts.y + S(12)));
+    ImGui::Dummy(ImVec2(w, ts.y + 2 * down + S(12)));
+    if (under) text_small(end.text.c_str());
+    return pressed;
 }
 
 // A heading as the settings screen's sections; apart from what comes before it.
-void section_line(const char* title) {
+bool section_line(const char* title, const HeadingEnd& end) {
     if (ImGui::GetCursorPosY() > S(60)) ImGui::Dummy(ImVec2(0, S(26)));
-    title_line(title);
+    return title_line(title, end);
 }
 
 static void banner() {

@@ -1012,6 +1012,8 @@ void draw_settings(SettingsPage page, const std::function<void(const Setting&)>&
         switch (s.kind) {
             case SettingKind::Section:
                 if (std::strcmp(s.key, "online.section.room") == 0) space(26);  // its first row says it
+                else if (kPhone && std::strcmp(s.key, "online.section.rustendo") == 0) break;  // online_server_rows
+                else if (kPhone && std::strcmp(s.key, "launcher.section") == 0) section_line(tr(s.key), {current_version()});
                 else if (std::strcmp(s.key, "tab.online") != 0) section_line(tr(s.key));  // the open tab does
                 break;
             case SettingKind::Choice:
@@ -1083,8 +1085,7 @@ void launcher_rows() {
     if (kPhone) {
         bool quick = quick_play_on();
         if (on_off_row(tr("launcher.quick_play"), tr("launcher.quick_play.desc"), &quick)) save_game_ini("launcher.quick_play", quick ? "1" : "0");
-        space(6);
-        return text_small(trf("launcher.version", current_version()).c_str());
+        return;
     }
     // Read by play(), not by the game: the builder runs before it (shader_popup).
     bool precompile = g_game_ini.get("video.precompile_shaders", "1") != "0";
@@ -1325,6 +1326,13 @@ void online_server_rows() {
     static double account_read = -1.0;  // the account file again once a second (a sign-in elsewhere shows up)
     if (const double now = ImGui::GetTime(); account_read < 0.0 || now - account_read >= 1.0)
         account_read = now, nx::rustendo::load_account();
+    if (kPhone) {  // the account at the heading's right
+        const auto account = nx::rustendo::account();
+        HeadingEnd end;
+        if (account.signed_in) end.text = account.username;
+        else if (nx::rustendo::version_ok_for_online()) end.button = tr("launcher.online.sign_in"), end.enabled = !nx::rustendo::sign_in_busy();
+        if (section_line(tr("online.section.rustendo"), end)) nx::rustendo::sign_in_start();
+    }
     if (!nx::rustendo::version_ok_for_online()) {
         text_small(tr("online.rustendo.need_303"));
         return;
@@ -1356,8 +1364,13 @@ void online_server_rows() {
     std::string desc = requirements;
     if (!error.empty()) desc += "\n" + error;
     const bool busy = nx::rustendo::sign_in_busy();
-    if (button_row(account, desc.c_str(), tr(busy ? "online.rustendo.signing_in" : "online.rustendo.sign_in"), !busy))
+    if (kPhone) {
+        if (!error.empty()) words(error.c_str(), kDanger);
+        text_small(busy ? tr("online.rustendo.signing_in") : requirements);
+        space(8);
+    } else if (button_row(account, desc.c_str(), tr(busy ? "online.rustendo.signing_in" : "online.rustendo.sign_in"), !busy)) {
         nx::rustendo::sign_in_start();
+    }
     if (on_off_row(tr("online.rustendo.custom"), tr("online.rustendo.custom.desc"), &custom))
         save_game_ini("online.rustendo.custom", custom ? "1" : "0");
     if (!custom) return;
@@ -2167,7 +2180,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     static const char* scroll = std::getenv("NX_LAUNCHER_SCROLL");  // tests: 0..1 of the page's scroll range
     if (scroll) ImGui::SetScrollY(ImGui::GetScrollMaxY() * float(std::atof(scroll)));
     if (kPhone) {
-        space(10);
+        space(16);
         phone_scroll();
     }
     {  // against the page's height without `grow`: else growing would undo itself the next frame

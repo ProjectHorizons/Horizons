@@ -91,7 +91,7 @@ void save_game_settings() {
 
 // A script's settings, as the game's own screen shows them (runtime/src/ui/settings.cpp page_mods)
 void mod_setting(const mods::ModSetting& s) {
-    if (s.kind == "heading") return section_line(s.name.c_str());
+    if (s.kind == "heading") return void(section_line(s.name.c_str()));
     ImGui::PushID(s.key.c_str());
     const char* info = s.info.empty() ? nullptr : s.info.c_str();
     const std::string now = g_game_ini.get(s.key, s.initial);
@@ -268,6 +268,10 @@ std::string island_of(const profiles::ProfileInfo& p) {
     return p.has_save && !p.island_name.empty() ? p.island_name : tr("launcher.profiles.empty");
 }
 
+std::string last_saved(const profiles::ProfileInfo& p) {
+    return p.has_save && !p.last_modified.empty() ? trf("launcher.profiles.last_saved", p.last_modified) : "";
+}
+
 std::string save_folder(const std::string& id) {
     const std::string base = g_build.data + "/user/profiles/" + id, save = base + "/device_save";
     return is_dir(save) ? save : base;
@@ -441,7 +445,9 @@ void page_save() {
     if (it == g_save_profiles.end()) return open_page(Page::Saves);
     const profiles::ProfileInfo save = *it;
     page_title(island_of(save).c_str());
-    if (save.has_save && !save.last_modified.empty()) words(trf("launcher.profiles.last_saved", save.last_modified).c_str());
+    const std::string saved = last_saved(save);
+    if (kPhone && save.id == g_save_profile_active) section_line(tr("saves.backups"), {saved});
+    else if (!saved.empty()) words(saved.c_str());
     space(6);
     if (save.id == g_save_profile_active) {
         ImGui::BeginDisabled(!save.has_save);

@@ -86,8 +86,13 @@ float text_middle(ImFont* font, float size);
 std::string clock_text(double seconds);
 void text_small(const char* text, ImU32 color = kInkSoft);
 void centered(const char* text, ImFont* font, float size_mul, ImU32 color);
-void title_line(const char* title);
-void section_line(const char* title);
+struct HeadingEnd {  // at the right of a heading, over its dashes: a button, or a short text
+    std::string text;
+    const char* button = nullptr;
+    bool enabled = true;
+};
+bool title_line(const char* title, const HeadingEnd& end = {});  // true when its button is pressed
+bool section_line(const char* title, const HeadingEnd& end = {});
 void heading(const char* title, const char* text);
 void page_title(const char* title);  // and the error of the page (g_banner)
 void popup_title(const char* title);
