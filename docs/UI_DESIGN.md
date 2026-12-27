@@ -182,6 +182,16 @@ bars reach 26.7 px past the text, as F1's).
   Stop and Show details, which holds the log and the time. When it fails: what went wrong, the log's end and its path, and
   Try again as the teal button.
 
+**The launcher on a phone** (`kPhone` in `launcher/touch.h`; the frame in `launcher/phone.cpp`): the same pages, 480 px
+across upright and 480 px high sideways.
+
+- Four tabs, Home, Mods, Saves and Settings, at the bottom upright and at the left sideways, clear of the gesture bar
+  and the camera; the open one's icon in a `kHzStrip` pill. A page opened from another has its name and an arrow back in
+  the header, and Settings lists the pages that are tabs on a computer. The preparation's pages have no tabs.
+- No footer and no key guides: a row's explanation opens from the "?" after its name. No focus bar follows a finger.
+- A page scrolls by dragging anywhere, and a press that became a drag presses nothing; a field being typed in stays
+  above the keyboard.
+
 **Row** (`row` in `settings.cpp`; the catalogue's row): 53.3 px apart.
 
 - The name at the left, 26.7 px in, `kHzText`, wrapped when it is long.

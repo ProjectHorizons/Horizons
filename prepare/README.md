@@ -115,15 +115,12 @@ From the Importer's `src/gamelib/` (its runtime copies were identical to `runtim
   (in ProjectHorizons.app: `Contents/Resources/tools/shaders/`; Android: `linux-bionic-arm64`, `libspirv_harness.so` in the
   APK). `tools/package_release_*.sh` put both there.
 
-## On Android (`prepare_jni.cpp`)
+## On Android
 
-The app prepares the game folder on the phone itself: `libacnh_prepare.so` (`nx_prepare_jni`, apart from the
-player's `libacnh.so`) gives `android/java/io/github/projecthorizons/PrepareNative.java` the probe, `prep::start`,
-`status` (with the log lines numbered, so the screen and the notification both read them) and `cancel`, as UTF-8
-requests and JSON answers. `Prepare.java` is the screen (the check translated, the game folder, the add-on, the
-stages), `PrepareService.java` the foreground service that runs it (wake lock, notification, the tools made ready);
-`tools/android/build_android.sh` builds the library and carries the tools. The log goes to `.import/prepare.log` in the game
-folder once it ends.
+The app prepares the game folder on the phone itself, from the launcher's pages: `libacnh_launcher.so` links
+`nx_prepare`, as the computer's launcher does. `android/java/io/github/projecthorizons/PrepareService.java` is the
+foreground service it runs in (wake lock, notification, the tools made ready); `tools/android/build_android.sh` builds
+the library and carries the tools. The log goes to `prepare.log` in the app's folder on the storage.
 
 ## recomp/
 
@@ -141,7 +138,7 @@ C++, taken from its v1.0.7.
   text, so another Capstone version can change it.
 
 `recomp/recomp.cmake` and `prepare.cmake` build them; the top `CMakeLists.txt` includes them on desktop, except in a
-build of the generated code (`NX_GEN_PROBE`), and always on Android (`libacnh_prepare.so`). `io/`, `gamelib/` and `prepare.cpp` are plain C++20 too.
+build of the generated code (`NX_GEN_PROBE`), and always on Android (`libacnh_launcher.so`). `io/`, `gamelib/` and `prepare.cpp` are plain C++20 too.
 
 ## The recompiler's version
 

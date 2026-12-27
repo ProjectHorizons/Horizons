@@ -9,8 +9,9 @@ The app holds **nothing of the game**: it is the runtime and the tools that prep
 for everyone, and the releases of this repository carry it ready to install. The game itself comes from **your own
 copy**: the ExeFS and RomFS you extract from it with your emulator, or its NX, NUP, NSP or XCI files, from which the phone (or a computer) recompiles
 the game and prepares a *game folder*: the recompiled code as `game/android-arm64/libacnh_game.so`, the RomFS as
-`romfs.pak`, the shaders as `spirv.pak`. When the app opens it asks for that folder, checks it and starts the game;
-next time it starts right away. That folder (and the `libacnh_game.so` in it) must not be shared. NSP and XCI files
+`romfs.pak`, the shaders as `spirv.pak`. The app opens on the launcher, the computer's in four tabs (Home, Mods, Saves and
+Settings), which asks for that folder once and starts the game with *Play*; with *Quick play* (Settings > Game) the
+app opens straight into the game. That folder (and the `libacnh_game.so` in it) must not be shared. NSP and XCI files
 are read with the keys you dumped from your own Switch (Lockpick_RCM's `prod.keys`, and `title.keys` when a file has
 no ticket); nothing is downloaded.
 
@@ -23,21 +24,19 @@ no ticket); nothing is downloaded.
    XCI files of the game and its update 3.0.3 (and the add-on), are prepared as they are.
 2. Copy that folder (or those files) to the phone (about 11 GB; e.g. to `ACNH` on the memory card).
 3. Install `ProjectHorizons-<version>-android.apk` from the
-   [releases](https://github.com/ProjectHorizons/Horizons/releases), open **Project Horizons**, choose *Choose the game folder*
-   and pick that folder, or *Choose game files* and pick the files, several at once (the app asks once for access to
-   all files).
-4. The app opens *Prepare the game*: for NSP and XCI files, *Choose your keys* first (`prod.keys`, and `title.keys`;
-   copied into the app's own folder); then the files' check (version 3.0.3, the RomFS whole, what
-   is wrong said there), the game folder it writes (`Project Horizons Game` beside the extracted one, another one
-   chosen, or the extracted folder itself, which saves the RomFS's 10 GB copy) and the add-on's folder.
-   *Start*.
+   [releases](https://github.com/ProjectHorizons/Horizons/releases), open **Project Horizons** and
+   choose that folder, or the files, several at once (the app asks once for access to all files).
+4. *Prepare your game* opens: for NSP and XCI files, *Your keys* first (`prod.keys`, and `title.keys`; copied into the
+   app's own folder); then the files' check (version 3.0.3, the RomFS whole, what is wrong said there), the add-on, the
+   *Game folder* it writes (`Project Horizons Game` beside the extracted one, another one chosen, or the extracted
+   folder itself with *Use the extracted folder*, which saves the RomFS's 10 GB copy). *Prepare*.
 5. The preparation runs in the background with a notification (it has its own *Cancel*): it recompiles the game's
    code, converts the shaders, packs the RomFS and compiles the game's library for the phone with the zig the app
    carries. On a phone it **takes long**: often an hour or more, most of it compiling, with the phone warm; keep it
    charging. It needs about 15 GB free (about 5 GB with the extracted folder itself as the game folder). Stopped half
-   way (cancelled, the phone restarted), *Start* again goes on from what is done. Then *Play*; next time the app opens
-   into the game. The extracted ExeFS and RomFS are not needed any more (except the `romfs` the game folder itself
-   holds, when it is the extracted folder).
+   way (cancelled, the phone restarted), *Prepare* again goes on from what is done. Then *Play*. The extracted
+   ExeFS and RomFS are not needed any more (except the `romfs` the game folder itself holds, when it is the extracted
+   folder).
 
 **A computer does it much faster**: Project Horizons's launcher, or `acnh_prepare GAME --out DIR --platforms
 android-arm64` (prepare/README.md), prepares a folder for Android; copy it to the phone and choose it in step 3.
@@ -93,19 +92,21 @@ script stops and says so when it is missing (or put a `spirv_harness` built else
 
 ### Opening the app
 
-The first time, **Project Horizons** shows its home screen:
+The first time, **Project Horizons** offers the folder `android_install.sh` copied into the app's own folder, when there
+is one, or asks for another: a prepared game folder (e.g. one copied by USB to `ACNH` on the memory card), or one with
+the extracted `exefs/` and `romfs/`, which the app prepares (above). The app then asks for access to all files once:
+Android needs it to read a folder outside the app's own.
 
-- *Use the game found*: the folder `android_install.sh` copied into the app's own folder.
-- *Choose the game folder*: any other folder with the prepared game (e.g. one copied by USB to `ACNH` on the memory
-  card), or one with the extracted `exefs/` and `romfs/`, which the app prepares (above). The app then asks for
-  access to all files once: Android needs it to read a folder outside the app's own.
+*Play* starts the game (the first time a few seconds more: `libacnh_game.so` is copied into the app). To pick another
+folder later: Settings > Game files, or long press on the app icon > *Change game folder*.
 
-The game starts as soon as the folder checks out (the first time a few seconds more: `libacnh_game.so` is copied
-into the app). To pick another folder later: long press on the app icon > *Change game folder*.
+If the app was updated and the folder was prepared by an older version, Home says so and offers *Prepare game again*
+(where it is, from its own files: only the game's library is built again), or run `tools/android/android_install.sh`
+again (it rebuilds `libacnh_game.so` for the new app).
 
-If the app was updated and the folder was prepared by an older version, the home screen says so and offers
-*Prepare it again on this phone* (where it is, from its own files: only the game's library is built again), or run
-`tools/android/android_install.sh` again (it rebuilds `libacnh_game.so` for the new app).
+The launcher is the computer's (`launcher/`, SDL and Dear ImGui) built as `libacnh_launcher.so`; `Launcher.java` is its
+activity. `build_android.sh` downloads SDL's Android library once, into `private/third_party/`. To look at its phone
+pages on a computer, build the launcher with `NX_LAUNCHER_PHONE` defined.
 
 The pt-BR translation: install it on the computer as for the desktop version (the setup installs a
 `*ptbr*.zip` found in the game folder, `private/translations/` or `assets/mods/`); `push_android.sh` sends `mods/` with it.
@@ -236,10 +237,10 @@ the game for lack of memory can look like a driver that ends it; the game's own 
 
 - **Black screen or the app closes at start**: `adb shell cat <data folder>/nx.log | tail -50` and open an issue
   with it. `adb logcat -s acnh` shows the same log live.
-- **The home screen says the folder has no prepared game**: it lacks `libacnh_game.so` or `analysis/main.bin`, and
+- **The launcher says the folder has no prepared game**: it lacks `libacnh_game.so` or `analysis/main.bin`, and
   the extracted `exefs/` and `romfs/` too: pick the folder that has them, or run `tools/android/push_android.sh` again.
-- **The preparation on the phone stopped**: its screen says why; the whole log is `.import/prepare.log` in the game
-  folder (or `Android/data/io.github.projecthorizons/files/prepare.log`), and `adb logcat -s acnh_prepare` shows it live.
+- **The preparation on the phone stopped**: its page says why, with the end of the log; the whole log is
+  `Android/data/io.github.projecthorizons/files/prepare.log`.
 - **The game freezes and closes with "GPU hang" in `nx.log`**: put `NX_GPU_CHECKPOINTS=1` in `config.txt` (a little
   slower) and do the same thing again. The `checkpoints:` lines at the end of `nx.log` then say which work the GPU
   never finished: send that file.

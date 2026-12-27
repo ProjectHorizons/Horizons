@@ -871,7 +871,7 @@ void set_fullscreen(bool) {}
 // run too fast. The frame's threads only load it.
 std::atomic<int> g_refresh_hz{60};
 int display_refresh_hz() { return g_refresh_hz.load(std::memory_order_relaxed); }
-void show_fatal(const char*) {}  // the app's own screens explain (Home.java reads nx.log's FATAL line)
+void show_fatal(const char*) {}  // nx.log has the line; no window of the game's shows it
 void set_master_volume(float) {}
 // controller_name, controller_kind: platform_android_input.cpp (the controllers set_gamepads gets)
 // rumble: platform_android_rumble.cpp
@@ -1523,7 +1523,7 @@ extern "C" void android_main(android_app* app) {
     set_java_activity(app->activity->vm, app->activity->clazz);
     // Game data: Internal storage/<game title> (put there by the player, needs all-files access) or the app's own
     // external files folder (adb push).
-    // The folder picked on the home screen (android/java/.../Home.java writes <files>/data_root.txt) comes first.
+    // The folder picked in the launcher (launcher/android.cpp writes <files>/data_root.txt) comes first.
     g_native_lib_dir = native_library_dir(app);
     g_cache_dir = app->activity->internalDataPath ? app->activity->internalDataPath : "";
     // hle_fs serves virtual files (the online flows, mods' patches) through temporary files in $TMPDIR (temp_file):
