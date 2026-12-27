@@ -38,7 +38,7 @@ JniScope::~JniScope() {
 }
 
 void set_java_activity(JavaVM* vm, jobject activity) {
-    {
+    if (vm) {  // kept for good: another thread's JniScope may still have to detach
         std::lock_guard lk(g_lock);
         g_vm = vm;
     }

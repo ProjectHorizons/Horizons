@@ -131,6 +131,7 @@ public class Launcher extends SDLActivity {
             return new byte[0];
         }
         if (why.isEmpty()) runOnUiThread(() -> {
+            PrepareService.clearDone(this);  // tapped later, it would open this screen over the game
             startActivity(new Intent().setClassName(getPackageName(), "android.app.NativeActivity"));
             finish();
         });

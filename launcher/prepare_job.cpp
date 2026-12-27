@@ -280,7 +280,11 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     g_cancelled = false;
     g_lines.clear();
     g_t0 = std::chrono::steady_clock::now();
-    g_started = !kPhone;
+#if defined(__ANDROID__)
+    g_started = false;
+#else
+    g_started = true;
+#endif
     if (g_log.is_open()) g_log.close();
     std::error_code ec;
     fs::create_directories(u8p(parent_dir(prepare_log_path())), ec);
@@ -395,6 +399,15 @@ PrepareState prepare_state() {
     }
 #endif
     return g_state;
+}
+
+bool prepare_waiting() {
+    std::lock_guard lk(g_lock);
+#if defined(NX_LAUNCHER_PREPARE)
+    return g_state.running && !g_started;
+#else
+    return false;
+#endif
 }
 
 bool prepare_running() {

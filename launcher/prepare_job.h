@@ -83,6 +83,7 @@ struct PrepareState {
 };
 PrepareState prepare_state();  // polls the job: call once a frame while it shows
 bool prepare_running();
+bool prepare_waiting();  // Android: asked for, and the service has not called prepare_run() yet
 // The log lines from index `from` on, appended to `out` (also written to prepare_log_path()).
 void prepare_lines(size_t from, std::vector<std::string>& out);
 std::string prepare_log_path();  // prepare.log beside launcher.ini; Android: where USB reaches it

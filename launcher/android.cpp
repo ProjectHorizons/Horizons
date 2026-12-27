@@ -235,7 +235,7 @@ LAUNCHER_JNI(void, nativePrepareRun)(JNIEnv* env, jclass, jbyteArray error, jbyt
 LAUNCHER_JNI(void, nativePrepareCancel)(JNIEnv*, jclass) { launcher::prepare_cancel(); }
 LAUNCHER_JNI(jboolean, nativePrepareCancelled)(JNIEnv*, jclass) { return launcher::prepare_cancelled(); }
 
-// The notification's lines: "running", "done" or "stopped"; the title; the text; per mille done; the game folder.
+// The notification's lines: "running", "waiting" (for nativePrepareRun), "done" or "stopped"; the title; the text; per mille done; the game folder.
 LAUNCHER_JNI(jbyteArray, nativePrepareStatus)(JNIEnv* env, jclass) {
     const launcher::PrepareState s = launcher::prepare_state();
     const bool done = s.finished && s.rc == 0;
@@ -246,6 +246,6 @@ LAUNCHER_JNI(jbyteArray, nativePrepareStatus)(JNIEnv* env, jclass) {
                                    : !s.finished     ? "launcher.prep.running_title"
                                    : s.rc == 4       ? "launcher.prep.stopped_title"
                                                      : "launcher.prep.failed_title");
-    return launcher::to_java(env, std::string(s.running ? "running" : done ? "done" : "stopped") + "\n" + title + "\n" + text +
+    return launcher::to_java(env, std::string(launcher::prepare_waiting() ? "waiting" : s.running ? "running" : done ? "done" : "stopped") + "\n" + title + "\n" + text +
                                       "\n" + std::to_string(int(s.overall * 1000)) + "\n" + s.out);
 }

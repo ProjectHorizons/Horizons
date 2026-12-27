@@ -49,13 +49,15 @@ public class PrepareService extends Service {
     static void begin(Context c) {
         active = true;
         try {
-            c.getSystemService(NotificationManager.class).cancel(NOTE_DONE);
+            clearDone(c);
             c.startForegroundService(new Intent(c, PrepareService.class));
         } catch (Exception e) {  // Android refusing a foreground service now (the app not in front)
             active = false;
             Launcher.nativePrepareRun(bytes(String.valueOf(e.getMessage())), bytes(""), bytes(""));
         }
     }
+
+    static void clearDone(Context c) { c.getSystemService(NotificationManager.class).cancel(NOTE_DONE); }
 
     @Override
     public IBinder onBind(Intent intent) { return null; }
@@ -75,13 +77,30 @@ public class PrepareService extends Service {
         Notification n = running(t("launcher.prep.running_title"), "", 0);
         if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE_RUNNING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         else startForeground(NOTE_RUNNING, n);
-        if (worker != null && worker.isAlive()) return START_NOT_STICKY;
+        if (worker != null) return START_NOT_STICKY;  // ended() sees the new request
         wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "projecthorizons:prepare");
         wake.setReferenceCounted(false);
         wake.acquire();
+        work();
+        return START_NOT_STICKY;
+    }
+
+    private void work() {
         worker = new Thread(this::run, "prepare");
         worker.start();
-        return START_NOT_STICKY;
+    }
+
+    // On the UI thread, as begin() and onStartCommand(): "Try again" pressed before run() saw the end is not lost.
+    private void ended() {
+        if (text(Launcher.nativePrepareStatus()).startsWith("waiting\n")) {
+            work();
+            return;
+        }
+        worker = null;
+        active = false;
+        wake.release();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
     }
 
     private void run() {
@@ -96,8 +115,9 @@ public class PrepareService extends Service {
         Launcher.nativePrepareRun(bytes(error), bytes(lib.getPath()), bytes(cache.getPath()));
         NotificationManager nm = getSystemService(NotificationManager.class);
         for (;;) {
-            // running|done|stopped, title, text, per mille
+            // running|waiting|done|stopped, title, text, per mille
             String[] s = text(Launcher.nativePrepareStatus()).split("\n", -1);
+            if (s[0].equals("waiting")) break;  // for the next run()
             if (!s[0].equals("running")) {
                 if (s[0].equals("done")) delete(cache);
                 nm.notify(NOTE_DONE, builder().setContentTitle(s[1]).setContentText(s[2]).setAutoCancel(true)
@@ -111,10 +131,7 @@ public class PrepareService extends Service {
                 // asked again
             }
         }
-        active = false;
-        wake.release();
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
+        getMainExecutor().execute(this::ended);
     }
 
     // zig's lib folder, when this version of the app has not unpacked it yet.
