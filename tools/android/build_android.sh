@@ -201,10 +201,16 @@ if [ -f "$OUT/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
 fi
 (cd "$OUT" && zip -q -r base.apk lib classes.dex && zip -q -r -0 base.apk assets)
 "$BT/zipalign" -f -P 16 4 "$OUT/base.apk" "$OUT/aligned.apk"
-KEY=private/android-debug.keystore
-[ -f "$KEY" ] || keytool -genkeypair -keystore "$KEY" -storepass android -keypass android -alias debug \
-  -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Project Horizons debug" >/dev/null 2>&1
-"$BT/apksigner" sign --ks "$KEY" --ks-pass pass:android --out "$OUT/$GAME.apk" "$OUT/aligned.apk"
+# Android installs an update only over an app signed with the same key: the releases' (NX_ANDROID_KEY, a keystore file,
+# with its password in NX_ANDROID_KEY_PASS), else this computer's own.
+KEY=${NX_ANDROID_KEY:-private/android-debug.keystore}
+if [ -z "${NX_ANDROID_KEY:-}" ]; then
+  export NX_ANDROID_KEY_PASS=android
+  [ -f "$KEY" ] || keytool -genkeypair -keystore "$KEY" -storepass android -keypass android -alias debug \
+    -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Project Horizons debug" >/dev/null 2>&1
+fi
+"$BT/apksigner" sign --ks "$KEY" --ks-pass env:NX_ANDROID_KEY_PASS --out "$OUT/$GAME.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --print-certs "$OUT/$GAME.apk" | grep "SHA-256"
 ls -la "$OUT/$GAME.apk"
 [ -f "$VPX/lib/libvpx.a" ] || echo "WARNING: built without libvpx: the game's movies are BLACK (tools/android/build_libvpx_android.sh)"
 
