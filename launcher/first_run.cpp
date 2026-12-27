@@ -48,7 +48,8 @@ std::vector<Found> games_found() {
 }
 
 void use_found(const Found& f) {
-    if (!player_beside().empty() || f.kind == Kind::Extract) return use_build_folder(f.path);
+    if (!player_beside().empty()) return use_build_folder(f.path);
+    if (f.kind == Kind::Extract) return prep_open({f.path}, "", false, Page::Welcome);
     use_game_folder(f.path);
     g_page = Page::Files;
 }

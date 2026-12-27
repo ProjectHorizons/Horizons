@@ -517,7 +517,7 @@ void page_save_import() {
 
 // ---- add-ons --------------------------------------------------------------------------------------------------
 
-static bool g_can_add = false;  // the folder can be prepared again here, with one more
+bool g_can_add = false;
 
 const BuildContents& contents(bool refresh) {
     static std::string for_data;
@@ -550,7 +550,7 @@ void open_page(Page p) {
         case Page::SaveImport: scan_saves(); break;
         case Page::AddOns:
             contents(true);
-            g_can_add = !player_beside().empty() && prepare_built() && is_prepared_folder(settings().get("launcher.build"));
+            g_can_add = !player_beside().empty() && prepare_built() && is_prepared_folder(g_build.data);
             break;
         default: break;
     }

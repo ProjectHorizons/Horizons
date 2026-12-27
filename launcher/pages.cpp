@@ -225,7 +225,10 @@ void rebuild_notice_done() {
     settings().save();
 }
 
-void set_build(const std::string& folder, bool remember) {
+std::string g_build_folder;  // the last one given to set_build, valid or not
+
+void set_build(std::string folder, bool remember) {
+    g_build_folder = folder;
     g_build = Build();
     g_build_problem = find_build(folder, g_build);
     g_build_stale = *g_build_problem == 0 && !player_beside().empty() && prepare_library_stale(g_build.data);
@@ -347,6 +350,13 @@ void use_build_folder(const std::string& folder) {
 
 namespace {
 
+// An add-on's folder beside the game folder as it is; from NSP or XCI files, with the game's own, into the same folder.
+void take_add_on(const std::vector<std::string>& paths) {
+    const std::string game = g_build.data;
+    if (is_dir(paths[0])) prep_open({game}, game, false, Page::AddOns), prep_take_addon(paths[0]);
+    else prep_open({}, game, false, Page::AddOns), prep_take(paths);
+}
+
 void apply_picks() {
     std::vector<Picked> picked;
     {
@@ -369,15 +379,8 @@ void apply_picks() {
             }
             case kPickModImportFolder:
             case kPickModImportZip: import_mod_file(first); break;
-            // beside the game folder as it is; from an NSP or XCI file, with the game's own, into the same folder
             case kPickAddOn:
-                prep_open({settings().get("launcher.build")}, settings().get("launcher.build"), false, Page::AddOns);
-                prep_take_addon(first);
-                break;
-            case kPickAddOnFiles:
-                prep_open({}, settings().get("launcher.build"), false, Page::AddOns);
-                prep_take(p.paths);
-                break;
+            case kPickAddOnFiles: take_add_on(p.paths); break;
             case kPickGameFiles:
             case kPickGameFolder:
             case kPickPrepKeys: prep_take(p.paths); break;
@@ -551,7 +554,7 @@ void game_prepared(const std::string& folder) {
     game_built(folder);
 }
 
-void game_built(const std::string& folder) {
+void game_built(std::string folder) {
     set_build(folder, true);
     load_game_ini();
     rebuild_notice_done();
@@ -709,7 +712,7 @@ bool notice_pill(const std::string& msg, const char* label, bool enabled = true)
 // What page_home's Rebuild row does, for the rebuild notice: in a release the game folder prepared again with this
 // launcher's version, in a checkout the setup run again. `start` false: only whether it can.
 bool rebuild_from_home(bool start) {
-    const std::string folder = settings().get("launcher.build");
+    const std::string folder = g_build_folder;
     if (!player_beside().empty()) {
         if (!prepare_built() || !is_prepared_folder(folder)) return false;
         if (start) prep_open({folder}, folder, false, Page::Home), prep_start();
@@ -757,7 +760,7 @@ void update_notice() {
 
 // The game folder's code is another Project Horizons', or not this computer's: it has to be prepared again to be played.
 bool needs_preparing() {
-    return !player_beside().empty() && prepare_built() && is_prepared_folder(settings().get("launcher.build")) &&
+    return !player_beside().empty() && prepare_built() && is_prepared_folder(g_build_folder) &&
            (g_build_stale || std::strcmp(g_build_problem, "launcher.reason.no_game_lib") == 0 ||
             std::strcmp(g_build_problem, "launcher.reason.cpu_game_lib") == 0);
 }
@@ -1718,7 +1721,8 @@ void pages_init(SDL_Window* window, bool discord_join) {
     }
     // Tests: a page directly (main.cpp).
     if (const char* p = std::getenv("NX_LAUNCHER_PAGE"); !p) {
-        if (!updated_elsewhere()) prep_resume();
+        // a friend's game to join waits for no preparation: its picks stay for the next start
+        if (!updated_elsewhere() && !(discord_join && *g_build_problem == 0)) prep_resume();
     } else {
         std::string n = p;
         if (n == "welcome" || n == "source") g_page = Page::Welcome;
@@ -1774,11 +1778,21 @@ void pages_key(int scancode) {
 }
 
 void pages_drop(const std::string& path) {
-    if (g_page == Page::Build || g_page == Page::Preparing) return;
+    if (g_page == Page::Build || g_page == Page::Preparing || asking() || g_shader_open) return;
     if (within(g_page, Page::Mods)) return open_page(Page::Mods), import_mod_file(path);
     if (within(g_page, Page::Saves)) return open_page(Page::Saves), import_new_save(path);
+    if (g_page == Page::AddOns && g_can_add && (is_dir(path) || is_game_file(path))) return take_add_on({path});
     if (g_page == Page::Prepare || (is_game_file(path) && prepare_built())) return prep_take({path});
-    if (is_dir(path)) return g_page == Page::Files ? use_game_folder(path) : use_build_folder(path);
+    if (is_dir(path)) {
+        Build b;
+        Kind kind;
+        const bool game = g_page == Page::Files || (player_beside().empty() && *find_build(path, b) &&
+                                                    classify_file(path, kind) && kind == Kind::Game);
+        if (!game) return use_build_folder(path);
+        use_game_folder(path);
+        g_page = Page::Files;
+        return;
+    }
     g_banner = trf("launcher.err.drop", file_name(path));
 }
 
@@ -1939,7 +1953,10 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     const Page drawn_page = g_page;
     static Page page_before = Page::Count;
     static std::string banner_shown;
-    if (g_page != page_before && g_banner == banner_shown && !g_profiles_notice) g_banner.clear();  // an error stays on its page
+    // an error stays on its page, one about the islands on Home and theirs
+    if (g_page != page_before && g_banner == banner_shown &&
+        !(g_profiles_notice && (g_page == Page::Home || within(g_page, Page::Saves))))
+        g_banner.clear(), g_profiles_notice = false;
     const bool opened = g_page != page_before && parent_of(g_page) == page_before;
     page_before = g_page, banner_shown = g_banner;
     g_nav_items.clear();
@@ -1980,8 +1997,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     static const bool auto_install = std::getenv("NX_LAUNCHER_UPDATE_AUTO") != nullptr;
     if (auto_install && update_progress().stage == UpdateStage::Idle && update_can_install()) update_install_start();
     // The update in place: the new launcher started at once, unless Play has started (the launcher quits then) or a
-    // preparation or build would be stopped, or the save files are open (then once they close); the notice's Restart if
-    // starting it fails.
+    // preparation or build would be stopped; the notice's Restart if starting it fails.
     static bool restarted = false;
     if (!restarted && update_progress().stage == UpdateStage::Done && g_opening_since < 0 && !prepare_running() &&
         !setup_state().running)

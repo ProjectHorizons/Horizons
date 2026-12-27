@@ -241,6 +241,8 @@ void prep_take(const std::vector<std::string>& paths) {
         } else if (np::is_package(path)) {  // the base game, its update, its add-ons: together
             if (!from_packages()) g_picks.inputs.clear(), g_picks.dlc.clear();
             add_unique(g_picks.inputs, path);
+        } else if (from_packages() && is_file(path)) {
+            add_unique(g_picks.inputs, path);  // not one of them: the check says so
         } else if (np::dlc_index_from_path(path) >= 0 && !g_picks.inputs.empty()) {
             add_unique(g_picks.dlc, path);
         } else {

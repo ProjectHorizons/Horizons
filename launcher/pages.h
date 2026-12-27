@@ -41,7 +41,7 @@ inline constexpr const char* kDiscordUrl = "https://discord.gg/BfkxwynZBM";
 void language_row();
 
 void use_build_folder(const std::string& folder);  // the game folder to play, prepared first when it is not yet
-void game_built(const std::string& folder);        // ready to play: Home
+void game_built(std::string folder);               // ready to play: Home
 void game_prepared(const std::string& folder);
 
 // ---- the first run and a checkout's setup (first_run.cpp) -----------------------------------------------------
@@ -96,7 +96,7 @@ void page_preparing();
 
 extern std::vector<nx::save_profiles::ProfileInfo> g_save_profiles;
 extern std::string g_save_profile_active;
-extern bool g_profiles_notice;  // g_banner says something about the islands: it stays till another is chosen
+extern bool g_profiles_notice;  // g_banner says something about the islands: it stays on Home and the saves' pages
 
 void refresh_mods();
 void import_mod_file(const std::string& path);  // a .zip, a folder or a NookKit .json
@@ -105,6 +105,7 @@ bool select_save_profile(const std::string& id, bool start_empty = false);  // f
 void import_new_save(const std::string& from);  // a folder or a .zip
 std::string island_in_play();
 const BuildContents& contents(bool refresh = false);
+extern bool g_can_add;  // Add-ons: the folder can be prepared again here, with one more
 
 void open_page(Page p);  // and reads what it shows
 void page_mods();
