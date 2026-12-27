@@ -43,6 +43,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts);
 void pages_drop(const std::string& path);  // a file dropped on the window
 void pages_key(int scancode);                                // a key pressed (SDL scancode): a binding being set takes it
 void pages_close_requested();                                // the window's close button (asks first while it builds)
+bool pages_closing();                                        // that was accepted: the launcher ends
 bool pages_busy();                                           // something animates: draw at full rate
 float pages_user_scale();  // launcher.ui_scale's factor, on every page: a tab switch rebuilds no fonts
 

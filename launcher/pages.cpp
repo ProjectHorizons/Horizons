@@ -1924,6 +1924,8 @@ void pages_close_requested() {
         shader_build_cancel(), g_exit = true;  // the builder has saved what it compiled each minute
 }
 
+bool pages_closing() { return g_exit; }
+
 float pages_user_scale() { return nx::ui::theme_user_scale(settings().get("launcher.ui_scale", "100")); }
 
 bool pages_busy() {

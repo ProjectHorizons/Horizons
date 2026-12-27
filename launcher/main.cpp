@@ -158,7 +158,10 @@ int main(int argc, char** argv) {
         } else if (settle > 0) {
             settle--;
         }
-        if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) continue;
+        if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+            run = !pages_closing();  // closed while hidden: nothing is drawn to end it
+            continue;
+        }
         int ww = 0, wh = 0;
         SDL_GetWindowSize(window, &ww, &wh);
         float density = std::max(1.0f, SDL_GetWindowPixelDensity(window));
