@@ -415,7 +415,9 @@ void apply_picks() {
             case kPickGame: use_game_folder(first); break;
         }
         save_files();
-        if (kPhone && (p.target == kPickSaveImportZip || p.target == kPickModImportZip)) SDL_RemovePath(first.c_str());  // our copy
+#if defined(__ANDROID__)
+        if (p.target == kPickSaveImportZip || p.target == kPickModImportZip) SDL_RemovePath(first.c_str());  // our copy
+#endif
     }
 }
 

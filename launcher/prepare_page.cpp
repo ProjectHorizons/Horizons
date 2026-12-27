@@ -204,9 +204,9 @@ std::string folder_beside(const std::string& files) {
 std::string failure_text(const PrepareState& s) {
     if (s.rc == 2) return tr("launcher.prep.refused");
     // not the RomFS's fault, nor an antivirus's for sure: the error says what it is
-    const char* hint = prepare_blocked(s.error)  ? tr("launcher.prep.hint.other")
-                     : s.stage == kPrepCompile ? tr("launcher.prep.hint.compile")
-                     : s.stage == kPrepShaders ? tr("launcher.prep.hint.shaders") : tr("launcher.prep.hint.other");
+    const char* hint = kPhone || prepare_blocked(s.error) ? tr("launcher.prep.hint.other")
+                       : s.stage == kPrepCompile ? tr("launcher.prep.hint.compile")
+                       : s.stage == kPrepShaders ? tr("launcher.prep.hint.shaders") : tr("launcher.prep.hint.other");
     return trf("launcher.prep.failed", stage_label(s.stage)) + " " + hint;
 }
 

@@ -82,7 +82,10 @@ void log_view(float height, const std::vector<std::string>& lines) {
     ImGui::PushStyleColor(ImGuiCol_Text, col4(kSand));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(S(8), S(2)));
     ImGui::SetWindowFontScale(0.78f);
-    const bool follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4;
+    // At the end of the last frame's: a box that got lower (the phone turned) is still followed.
+    float* end = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID("end"));
+    const bool follow = ImGui::GetScrollY() >= std::min(*end, ImGui::GetScrollMaxY()) - 4;
+    *end = ImGui::GetScrollMaxY();
     ImGuiListClipper clip;
     clip.Begin(int(lines.size()));
     while (clip.Step())
