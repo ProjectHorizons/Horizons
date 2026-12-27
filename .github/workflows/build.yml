@@ -319,7 +319,15 @@ jobs:
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}  # a fork's pull request has none (docs/ANDROID.md)
+          NX_ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
+          if [ -n "$ANDROID_KEY_BASE64" ]; then
+            export NX_ANDROID_KEY=$RUNNER_TEMP/android.keystore
+            base64 -d <<<"$ANDROID_KEY_BASE64" > "$NX_ANDROID_KEY"
+          else
+            echo "::warning::No ANDROID_KEY_BASE64 secret: this APK has a key of its own and can't update an installed app."
+          fi
           JAVA_HOME=$JAVA_HOME_17_X64 tools/android/build_android.sh --no-game
           mkdir -p private/release
           cp private/acnh/apk-app/acnh.apk "private/release/ProjectHorizons-$VERSION-android.apk"

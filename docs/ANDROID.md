@@ -38,10 +38,23 @@ no ticket); nothing is downloaded.
    ExeFS and RomFS are not needed any more (except the `romfs` the game folder itself holds, when it is the extracted
    folder).
 
+**Updating**: install the new APK over the old one; the game folder, the saves and the settings stay. Not from v1.2.0
+or older, whose keys no longer exist: Android refuses the new APK until the old app is uninstalled. Uninstalling deletes
+`Android/data/io.github.projecthorizons` with any game folder and saves in it (where `android_install.sh` puts them):
+copy it elsewhere first. A game folder anywhere else stays; choose it again in the new app.
+
 **A computer does it much faster**: Project Horizons's launcher, or `acnh_prepare GAME --out DIR --platforms
 android-arm64` (prepare/README.md), prepares a folder for Android; copy it to the phone and choose it in step 3.
 
 The rest of this page builds the app and the game folder from this repository instead.
+
+## The releases' key
+
+Android updates an app only with an APK signed with the same key. CI signs with the keystore in the repository's
+secrets `ANDROID_KEY_BASE64` (the file, in Base64) and `ANDROID_KEY_PASS` (its password); `build_android.sh` takes the
+same as `NX_ANDROID_KEY` (the file) and `NX_ANDROID_KEY_PASS`. Without them, as in a fork's pull request, the APK has
+another key and doesn't install over a release. **Keep a copy of the keystore and its password outside GitHub**: a
+secret can't be read back, and without the key no installed app can be updated again.
 
 ## What you need
 
