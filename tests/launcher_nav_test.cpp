@@ -19,6 +19,7 @@ int main() {
     CHECK(parent_of(Page::SaveImport) == Page::Saves);
     CHECK(parent_of(Page::Backups) == Page::SaveOne);
     CHECK(parent_of(Page::AddOns) == Page::Home);
+    CHECK(parent_of(Page::Report) == Page::Home);
     CHECK(parent_of(Page::Home) == Page::Home);
     CHECK(parent_of(Page::Video) == Page::Video);
 
@@ -33,6 +34,7 @@ int main() {
     CHECK(parent_of(Page::Video, true) == Page::SettingsList);
     CHECK(parent_of(Page::Credits, true) == Page::SettingsList);
     CHECK(parent_of(Page::GameFiles, true) == Page::SettingsList);
+    CHECK(parent_of(Page::Report, true) == Page::SettingsList);
     CHECK(parent_of(Page::AddOns, true) == Page::GameFiles);
     CHECK(tab_of(Page::Backups, true) == Page::Saves);
     CHECK(tab_of(Page::AddOns, true) == Page::SettingsList);

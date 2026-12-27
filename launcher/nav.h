@@ -7,7 +7,7 @@ namespace launcher {
 
 enum class Page {
     Welcome, Files, Install, Build, Home, Game, Video, Audio, Controls, Online, Credits, Prepare, Preparing,
-    Mods, ModOne, Saves, SaveOne, SaveImport, Backups, AddOns, SettingsList, GameFiles, Count
+    Mods, ModOne, Saves, SaveOne, SaveImport, Backups, AddOns, SettingsList, GameFiles, Report, Count
 };
 
 // The page `p` was opened from; itself at the top. The setup's steps are not here: their Back depends on what runs.
@@ -16,12 +16,12 @@ constexpr Page parent_of(Page p, bool phone = kPhone) {
     if (phone) switch (p) {
         case Page::Mods: case Page::Saves: return p;
         case Page::Game: case Page::Video: case Page::Audio: case Page::Controls: case Page::Online: case Page::Credits:
-        case Page::GameFiles: return Page::SettingsList;
+        case Page::GameFiles: case Page::Report: return Page::SettingsList;
         case Page::AddOns: return Page::GameFiles;
         default: break;
     }
     switch (p) {
-        case Page::Mods: case Page::Saves: case Page::AddOns: return Page::Home;
+        case Page::Mods: case Page::Saves: case Page::AddOns: case Page::Report: return Page::Home;
         case Page::ModOne: return Page::Mods;
         case Page::SaveOne: case Page::SaveImport: return Page::Saves;
         case Page::Backups: return Page::SaveOne;

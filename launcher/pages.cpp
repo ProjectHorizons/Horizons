@@ -858,6 +858,7 @@ void home_rows(bool valid, bool again) {
 #else
     const bool desktop = row(tr("launcher.home.desktop"), nullptr, false, kInk, tr("launcher.home.desktop.desc"));
 #endif
+    if (row(tr("report.title"))) open_page(Page::Report);
     if (!desktop) return;
     const DesktopResult r = add_to_desktop();
     toast(r.ok ? trf("launcher.desktop.done", r.where)
@@ -1294,6 +1295,7 @@ void page_settings_list() {
         if (row(tr(names[k]))) open_page(kSettingsTabs[k]);
     space(20);
     if (row(tr("launcher.game_files"))) open_page(Page::GameFiles);
+    if (row(tr("report.title"))) open_page(Page::Report);
     if (row(tr("launcher.credits"))) open_page(Page::Credits);
 }
 
@@ -1581,7 +1583,7 @@ void page_online() {
     });
 }
 
-// ---- credits: contributors and the project's references -------------------------------------------------------
+// ---- credits: contributors and libraries -------------------------------------------------------
 
 // A credit as a row (setting_line): the name, what they did under it where it says; with a link, the whole row opens
 // it and lights as a row does.
@@ -1622,8 +1624,8 @@ void report_rows() {
     static std::atomic<int> state{0};  // 0 none, 1 writing, 2 written, 3 failed
     static std::mutex lock;
     static std::string path;  // the .zip (or folder) written, or the error
-    section_line(tr("report.title"));
-    text_small(tr("launcher.report.desc"));
+    text_small(tr(kPhone ? "launcher.report.desc.phone" : "launcher.report.desc"));
+    space(6);
     const int s = state.load();
     if (s == 1) return text_small(tr("report.working"));
     if (button(tr("report.make"), kBlue)) {
@@ -1665,22 +1667,31 @@ void page_credits() {
     credit_entry("RonyNjr", nullptr, "https://github.com/RonyNjr");
     credit_entry("cashcon57", nullptr, "https://github.com/cashcon57");
 
-    section_line(tr("launcher.credits.references"));
-    ImGui::Dummy(ImVec2(0, S(4)));
-    credit_entry("SuperMarioWonderRecomp", tr("launcher.credits.ref.wonder"),
-                 "https://github.com/BelmanteGu/SuperMarioWonderRecomp");
-    credit_entry("Ryujinx / Ryubing", tr("launcher.credits.ref.ryujinx"),
-                 "https://codeberg.org/Software_arch/Ryubing");
-    credit_entry("Dear ImGui", tr("launcher.credits.ref.imgui"), "https://github.com/ocornut/imgui");
-    credit_entry("MHGURecomp", tr("launcher.credits.ref.mhgu"), "https://github.com/morerokk/MHGURecomp");
-    credit_entry("RenoDX", tr("launcher.credits.ref.renodx"), "https://github.com/clshortfuse/renodx");
-    credit_entry("NookKit", tr("launcher.credits.ref.nookkit"), "https://github.com/acnhmodding/nookkit");
-    credit_entry("SDL3, Capstone, libvpx, libvorbis, FSR 1", tr("launcher.credits.ref.libs"));
-    credit_entry("Fredoka, Nunito, Lucide, IconFontCppHeaders", tr("launcher.credits.ref.fonts"));
-    credit_entry("LASRecomp", tr("launcher.credits.ref.las"), "https://github.com/peiikai/LASRecomp");
-    credit_entry("SwitchRecomp", tr("launcher.credits.ref.switchrecomp"), "https://github.com/bgyss/SwitchRecomp");
-    credit_entry("uDPR", tr("launcher.credits.ref.udpr"), "https://github.com/shatter9652/uDPR");
-    credit_entry(tr("launcher.credits.ref.ptbr.name"), tr("launcher.credits.ref.ptbr"));
+    // What the packages link or carry, on any system; docs/CREDITS.md has what the project learned from
+    section_line(tr("launcher.credits.libraries"));
+    space(4);
+    credit_entry("AMD FidelityFX", nullptr, "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK");
+    credit_entry("Capstone", nullptr, "https://www.capstone-engine.org");
+    credit_entry("Dear ImGui", nullptr, "https://github.com/ocornut/imgui");
+    credit_entry("ENet", nullptr, "https://github.com/lsalzman/enet");
+    credit_entry("libadrenotools", nullptr, "https://github.com/bylaws/libadrenotools");
+    credit_entry("libvorbis", nullptr, "https://xiph.org/vorbis");
+    credit_entry("libvpx", nullptr, "https://chromium.googlesource.com/webm/libvpx");
+    credit_entry("Luau", nullptr, "https://github.com/luau-lang/luau");
+    credit_entry("Mbed TLS", nullptr, "https://github.com/Mbed-TLS/mbedtls");
+    credit_entry("Mesa", nullptr, "https://mesa3d.org");
+    credit_entry("MoltenVK", nullptr, "https://github.com/KhronosGroup/MoltenVK");
+    credit_entry("NVIDIA DLSS", nullptr, "https://github.com/NVIDIA/DLSS");
+    credit_entry("Ryubing", nullptr, "https://codeberg.org/Software_arch/Ryubing");
+    credit_entry("SDL", nullptr, "https://github.com/libsdl-org/SDL");
+    credit_entry("SPIRV-Cross", nullptr, "https://github.com/KhronosGroup/SPIRV-Cross");
+    credit_entry("Vulkan Loader", nullptr, "https://github.com/KhronosGroup/Vulkan-Loader");
+    credit_entry("zlib", nullptr, "https://zlib.net");
+    credit_entry("Zstandard", nullptr, "https://github.com/facebook/zstd");
+}
+
+void page_report() {
+    page_title(tr("report.title"));
     report_rows();
 }
 
@@ -1856,6 +1867,7 @@ void pages_init(SDL_Window* window, bool discord_join) {
         if (n == "credits") g_page = Page::Credits;
         if (n == "list") g_page = Page::SettingsList;
         if (n == "game_files") g_page = Page::GameFiles;
+        if (n == "report") g_page = Page::Report;
         if (n == "online") g_page = Page::Online;
         // a folder chosen as the game folder (NX_LAUNCHER_PICK), as the welcome page's card or a drop gives it
         if (const char* f = std::getenv("NX_LAUNCHER_PICK"); n == "choose" && f) g_page = Page::Welcome, use_build_folder(f);
@@ -2171,6 +2183,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         case Page::Preparing: page_preparing(); break;
         case Page::SettingsList: page_settings_list(); break;
         case Page::GameFiles: page_game_files(); break;
+        case Page::Report: page_report(); break;
         default: break;
     }
     switch (g_page) {  // the page's own buttons, at its end

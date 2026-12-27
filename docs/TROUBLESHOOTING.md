@@ -2,8 +2,9 @@
 
 ## Troubleshooting
 
-- **Reporting a bug:** Settings > About > **Create problem report** writes a `.zip` with the logs and settings (no
-  game data). If the game crashes before the settings open, run it once with `NX_REPORT=1`.
+- **Reporting a bug:** **Report a problem**, on the launcher's Home (Android: in its Settings) or in the game's
+  Settings > About, writes a `.zip` (Android: a folder) with the logs and settings, no game data. If the game crashes
+  before the settings open, run it once with `NX_REPORT=1`.
 - **Windows Defender removes `acnh.exe`:** check the package's SHA-256 against the release's, then restore the file
   from Protection history; please also report it to Microsoft as incorrectly detected.
 - **Tearing in full screen:** Settings > Video > VSync.
