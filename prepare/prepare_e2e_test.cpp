@@ -1349,18 +1349,29 @@ EXPORT void v2_vec(float* a, const float* b, const float* c, int n) {
 }
 EXPORT int v2_bits(uint64_t v) { return __builtin_popcountll(v) + __builtin_clzll(v | 1) + __builtin_ctzll(v | 1); }
 )");
+    // crashes LLVM 22's and 23's FastISel for arm64 (gamelib.cpp's opt_flags)
+    write_text(out2 / "gen" / "main" / "code_901.cpp", R"(#include "funcs.h"
+typedef float F4 __attribute__((vector_size(16)));
+uint64_t masked_index(uint64_t* p, F4* q, uint64_t b) {
+    uint64_t m = p[1] & 0xffffffff, r = 7;
+    F4 v = *(F4*)0x4004ab43e0;
+    if (b) r = *(uint64_t*)(b + (m << 3) + 0x60);
+    *q = v;
+    return r;
+}
+)");
     prep::Options o2 = base_options(in, out2, tool);
-    o2.platforms = {"linux-x64", "windows-x64"};
+    o2.platforms = {"linux-x64", "windows-x64", "android-arm64"};
     o2.zig = s(zig_exe);
     o2.cache = s(work / "zig-cache");
     o2.x86_level = 2;
     o2.keep_objects = false;
     r = run_prep(o2);
     if (r.last.rc != 0) std::fputs(r.log.c_str(), stdout);
-    CHECK(r.last.rc == 0 && r.last.platforms == 2);
+    CHECK(r.last.rc == 0 && r.last.platforms == 3);
     CHECK(!fs::exists(out2 / ".import" / "objects"));
     CHECK(r.log.find("cold for the rest") != std::string::npos);  // hot_900.cpp: main's other files at the cold level
-    for (const std::string& p : o2.platforms) {
+    for (const std::string p : {"linux-x64", "windows-x64"}) {
         CHECK(first_line(out2 / "game" / p / "cpu.txt") == "x86-64-v2" && gl::library_x86_level(s(out2), p) == 2);
         CHECK(first_line(out2 / "game" / p / "rev.txt") == "7 x86-64-v2");
         CHECK(gl::library_current(s(out2), p, kId303, 2) && !gl::library_current(s(out2), p, kId303, 3));
@@ -1369,7 +1380,7 @@ EXPORT int v2_bits(uint64_t v) { return __builtin_popcountll(v) + __builtin_clzl
     fs::remove(out2 / "game" / "windows-x64" / "cpu.txt");
     CHECK(gl::library_x86_level(s(out2), "windows-x64") == 3);
     CHECK(gl::library_current(s(out2), "windows-x64", kId303, 3) && !gl::library_current(s(out2), "windows-x64", kId303, 2));
-    CHECK(gl::library_x86_level(s(out2), "android-arm64") == 0);
+    CHECK(gl::library_x86_level(s(out2), "android-arm64") == 0 && gl::library_current(s(out2), "android-arm64", kId303));
 #if !defined(_WIN32) && defined(__x86_64__)
     if (target == "linux-x64") {
         void* h = dlopen(s(out2 / "game" / "linux-x64" / "libacnh_game.so").c_str(), RTLD_NOW | RTLD_LOCAL);

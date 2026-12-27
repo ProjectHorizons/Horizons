@@ -567,16 +567,19 @@ std::vector<std::string> cc1_command(const std::string& log) {
 //   fast: clang's -O1 (zig turns a plain -O1 into -O2: cc1 takes the last one), instructions selected by FastISel,
 //         no machine scheduler and no vectorizers: about a third less compile time than -O2 for this code (the
 //         recompiled functions are big, straight and full of memory accesses through the guest's registers), with
-//         code as compact.
+//         code as compact. Not FastISel for arm64: LLVM 22's and 23's crashes on some of this code (an address made of
+//         a value masked to 32 bits in another block is taken from the unmasked value, which has no register there).
 //   -O2:  what Project Horizons' own build uses.  -O0: debugging only (about 8 times the code).
-std::vector<std::string> opt_flags(const std::string& opt) {
-    if (opt == "fast")
-        return {"-O2", "-Xclang", "-O1", "-mllvm", "-fast-isel=true", "-mllvm", "-enable-misched=false",
-                "-fno-slp-vectorize", "-fno-vectorize"};
+std::vector<std::string> opt_flags(const std::string& opt, bool x86) {
+    if (opt == "fast") {
+        std::vector<std::string> v = {"-O2", "-Xclang", "-O1", "-mllvm", "-enable-misched=false", "-fno-slp-vectorize", "-fno-vectorize"};
+        if (x86) v.insert(v.end(), {"-mllvm", "-fast-isel=true"});
+        return v;
+    }
     // The code outside the hot list: "fast" without the passes that find least to do in recompiled code (its loops are
     // gotos over guest registers and memory). A name the compiler does not know is ignored.
     if (opt == "cold") {
-        std::vector<std::string> v = opt_flags("fast");
+        std::vector<std::string> v = opt_flags("fast", x86);
         v.insert(v.end(), {"-mllvm", "-opt-disable=instcombine,simple-loop-unswitch,licm,loop-rotate,loop-idiom,indvars,"
                                      "loop-deletion,loop-unroll-full,loop-unroll,loop-vectorize,ipsccp,globalopt,"
                                      "function-attrs,rpo-function-attrs,memcpyopt,reassociate,sccp,bdce,adce,vector-combine",
@@ -890,7 +893,7 @@ int build(const Options& o, std::string& error) {
         std::replace(base.begin(), base.end(), std::string("-mcpu=x86_64_v3"), std::string("-mcpu=x86_64_v2"));
         base.insert(base.end(), {"-include", u8s(work / "runtime" / "soft_fma.h")});
     }
-    if (opt_flags(o.opt).empty()) return error = "no such optimisation level: " + o.opt, 1;
+    if (opt_flags(o.opt, x86).empty()) return error = "no such optimisation level: " + o.opt, 1;
 
     // Code recompiled with a hot list (hot_functions()) has those functions in hot_NNN.cpp files: these at -O2, the rest
     // at "cold". Without one, or at another level than -O2: all at o.opt.
@@ -920,7 +923,7 @@ int build(const Options& o, std::string& error) {
         return step(a, probe + ".log") == 0;
     };
     if (hot) {  // its options are LLVM's internal ones: a compiler without them builds that code at "fast"
-        if (!compiler_takes(opt_flags(cold))) cold = "fast";
+        if (!compiler_takes(opt_flags(cold, x86))) cold = "fast";
         for (Src& s : srcs)
             if (named(s, "code_")) s.opt = cold;
     }
@@ -945,7 +948,7 @@ int build(const Options& o, std::string& error) {
 
     // the compiler and its flags for a module's sources at a level
     auto compiler = [&](const std::string& m, const std::string& opt) {
-        std::vector<std::string> a = base, lv = opt_flags(opt);
+        std::vector<std::string> a = base, lv = opt_flags(opt, x86);
         a.insert(a.end(), lv.begin(), lv.end());
         if (opt == "-O2") a.insert(a.end(), counted.begin(), counted.end());
         a.push_back("-I" + u8s(gen / m));
