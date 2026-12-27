@@ -26,7 +26,7 @@ constexpr Tab kTabs[] = {{Page::Home, "launcher.home", nx::ui::kIconHouse},
                          {Page::Mods, "launcher.mods.title", nx::ui::kIconPuzzle},
                          {Page::Saves, "launcher.home.saves", nx::ui::kIconFolder},
                          {Page::SettingsList, "launcher.settings.title", nx::ui::kIconGear}};
-constexpr float kBottomTabs = 120, kSideTabs = 140, kHeader = 86, kLowHeader = 74;
+constexpr float kBottomTabs = 120, kSideTabs = 140, kHeader = 98, kLowHeader = 80;
 constexpr float kWaveIn = 6, kWaveHigh = 4, kWaveSpeed = 16;  // the bars' wavy edge: how far in, how high, design px a second
 
 std::string g_name;
@@ -86,7 +86,10 @@ void header(float height, float top) {
     const float wide = ImGui::GetIO().DisplaySize.x;
     overlay("##header", ImVec2(0, 0), ImVec2(wide, height));
     wavy_bar(ImGui::GetWindowDrawList(), ImVec2(0, 0), ImVec2(wide, height), Edge::Bottom);
-    const float y = top + (height - top) * 0.5f - S(3), left = insets().left;
+    const float end = height - S(kWaveIn + kWaveHigh);  // the wave's highest
+    // as far apart as on a computer: they would overlap in half a phone's width
+    nx::ui::hz_clouds(ImGui::GetWindowDrawList(), ImVec2(0, 0), ImVec2(std::max(wide, S(1180)), end), g_scale);
+    const float y = (top + end) * 0.5f, left = insets().left;
     if (g_page == Page::Home || g_page == Page::Welcome)
         nx::ui::hz_wordmark(ImGui::GetWindowDrawList(), g_fonts, ImVec2(left + S(240), y), "Horizons", g_scale * 0.76f);
     else

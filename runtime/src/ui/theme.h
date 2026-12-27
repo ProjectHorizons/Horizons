@@ -106,6 +106,7 @@ void hz_drag_scroll(bool horizontal, float scale);
 void hz_take_drag();  // this frame's drag moves the item under the finger, not the list
 std::string hz_fit_text(std::string text, float room, ImFont* font, float size);  // ending in "…" when wider than `room`
 constexpr float kHzCloudSpeed = 8.0f;  // design px a second
+void hz_clouds(ImDrawList* dl, ImVec2 a, ImVec2 b, float scale);  // the header's capsules alone, between a and b
 HzRect hz_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float header_h, float scale, bool framed = true);
 // The page tabs: a cream strip of bumps, one per page with its solid icon, the open page's name in a blue pill above
 // it, and the shoulder buttons' labels (l, r) at its ends. `left` is the strip's left end (the L label's edge) at the

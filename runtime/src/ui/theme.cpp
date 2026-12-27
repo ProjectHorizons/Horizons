@@ -993,6 +993,24 @@ void capsule(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col) { dl->AddRectFilled(
 
 }  // namespace
 
+// The header's pale capsules: the reference's, at the same fraction of the card's width, their sizes in design pixels.
+// They drift right, the pattern repeating every half width (the reference's right half as it is, again on the left).
+void hz_clouds(ImDrawList* dl, ImVec2 a, ImVec2 b, float scale) {
+    static const float kCaps[][3] = {{0.4704f, 120.0f, 22.7f}, {0.5860f, 93.3f, 110.7f}, {0.6640f, 100.0f, 53.3f},
+                                     {0.8065f, 104.7f, 21.3f}, {0.8978f, 100.0f, 130.7f}, {0.5000f, 66.7f, 137.3f}};
+    const float w = b.x - a.x, h = 40.7f * scale, period = w * 0.5f;
+    const float drift = std::fmod(float(ImGui::GetTime()) * kHzCloudSpeed * scale, period);
+    dl->PushClipRect(a, b, true);
+    for (const auto& c : kCaps) {
+        const float cy = a.y + c[2] * scale;
+        if (cy + h * 0.5f > b.y - 4.0f * scale) continue;  // a short card: only the ones that fit in its header
+        const float x0 = std::fmod(c[0] * w + drift, period) + a.x;
+        for (float x = x0 - period; x < b.x; x += period)
+            capsule(dl, ImVec2(x, cy - h * 0.5f), ImVec2(x + c[1] * scale, cy + h * 0.5f), kHzCapsule);
+    }
+    dl->PopClipRect();
+}
+
 HzRect hz_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float header_h, float scale, bool framed) {
     const float rim = framed ? 8.0f * scale : 0, r_out = framed ? 31.3f * scale : 0, r_in = framed ? r_out - rim : 0;
     const HzRect in{ImVec2(a.x + rim, a.y + rim), ImVec2(b.x - rim, b.y - rim)};
@@ -1010,21 +1028,7 @@ HzRect hz_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float header_h, float scale, 
         if (x <= ua.x) break;
     }
     dl->PathFillConcave(kHzHeader);
-    // Its pale capsules: the reference's, at the same fraction of the card's width, their sizes in design pixels. They
-    // drift right, the pattern repeating every half width (the reference's right half as it is, again on the left).
-    static const float kCaps[][3] = {{0.4704f, 120.0f, 22.7f}, {0.5860f, 93.3f, 110.7f}, {0.6640f, 100.0f, 53.3f},
-                                     {0.8065f, 104.7f, 21.3f}, {0.8978f, 100.0f, 130.7f}, {0.5000f, 66.7f, 137.3f}};
-    const float w = in.max.x - in.min.x, h = 40.7f * scale, period = w * 0.5f;
-    const float drift = std::fmod(float(ImGui::GetTime()) * kHzCloudSpeed * scale, period);
-    dl->PushClipRect(in.min, ImVec2(in.max.x, edge), true);
-    for (const auto& c : kCaps) {
-        const float cy = in.min.y + c[2] * scale;
-        if (cy + h * 0.5f > edge - 4.0f * scale) continue;  // a short card: only the ones that fit in its header
-        const float x0 = std::fmod(c[0] * w + drift, period) + in.min.x;
-        for (float x = x0 - period; x < in.max.x; x += period)
-            capsule(dl, ImVec2(x, cy - h * 0.5f), ImVec2(x + c[1] * scale, cy + h * 0.5f), kHzCapsule);
-    }
-    dl->PopClipRect();
+    hz_clouds(dl, in.min, ImVec2(in.max.x, edge), scale);
     if (!framed) return in;
     // The rim: a ring whose colour follows the direction it faces, its two edges antialiased as ImGui does (the solid
     // part half a pixel in, a fringe fading over one pixel).

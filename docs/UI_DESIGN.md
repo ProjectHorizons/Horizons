@@ -189,7 +189,8 @@ across upright and 480 px high sideways.
   and the camera; the open one's icon in a `kHzStrip` pill. A page opened from another has its name and an arrow back in
   the header, and Settings lists the pages that are tabs on a computer. The preparation's pages have no tabs.
 - The header and the tabs are the same blue with the same waved edge, one the other turned over. The header's wave
-  drifts right and the tabs' left, 16 px a second.
+  drifts right and the tabs' left, 16 px a second. Only the header has the pale capsules (`hz_clouds`), as far apart as
+  on a computer.
 - A section heading can hold a short text or a button at its right, over the dashes: Rustendo Online the sign-in or
   the account, Backups the last save, Launcher the version. A text that doesn't fit goes under the dashes.
 - No footer and no key guides: a row's explanation opens from the "?" after its name. No focus bar follows a finger.
