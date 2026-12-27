@@ -597,15 +597,6 @@ Keys keys(bool controller) {
     }
 }
 
-// What A does in this language: nav.hint's word after "A" ("A  Select" in English), else "OK" (settings.cpp's).
-std::string choose_label() {
-    const std::string h = tr("nav.hint");
-    const size_t at = h.find("    A  ");
-    if (at == std::string::npos) return "OK";
-    const size_t from = at + 7, to = h.find("    ", from);
-    return h.substr(from, to == std::string::npos ? std::string::npos : to - from);
-}
-
 // The menu language ("auto": the system's), the game's too (F1), saved and applied at once.
 void set_language(const std::string& code) {
     settings().set("launcher.language", code);
@@ -1342,10 +1333,7 @@ void stage_list(const SetupState& s, bool failed) {
         } else if (current && failed) {
             status_mark(dl, m, r, Status::Error);
         } else if (current && s.running) {  // a turning arc
-            float t = float(ImGui::GetTime());
-            dl->AddCircle(m, r, kGrey, 0, S(3));
-            dl->PathArcTo(m, r, t * 5.0f, t * 5.0f + 2.0f, 16);
-            dl->PathStroke(kYellow, 0, S(3));
+            spinner(dl, m, r);
         } else {
             dl->AddCircle(m, r, kGrey, 0, S(2));
         }
@@ -2264,17 +2252,6 @@ bool big_button(const char* label, int icon, ImU32 color, float w, float h, cons
     if (sub && *sub)
         dl->AddText(g_body, sub_fs, ImVec2(tx + (std::max(ts.x, ss.x) - ss.x) * 0.5f, ty + ts.y + gap), ink, sub);
     return clicked && enabled;
-}
-
-void hero(int icon, ImU32 color, float r) {
-    float w = ImGui::GetContentRegionAvail().x;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 c(p.x + w * 0.5f, p.y + r);
-    dl->AddCircleFilled(c, r + S(10), kSandDeep);
-    dl->AddCircleFilled(c, r, color);
-    draw_icon(dl, icon, c, r * 0.6f, kWhite);
-    ImGui::Dummy(ImVec2(w, 2 * r + S(14)));
 }
 
 void select_save_profile(const std::string& id, bool start_empty) {
@@ -3555,22 +3532,7 @@ void set_island_time(std::tm tm) {
     if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
 }
 
-std::tm island_tm() {
-    const std::time_t t = std::time_t(island_unix_seconds());
-    std::tm tm{};
-#if defined(_WIN32)
-    localtime_s(&tm, &t);
-#else
-    localtime_r(&t, &tm);
-#endif
-    return tm;
-}
-
-int days_in_month(int year, int month) {
-    static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    return month == 2 && leap ? 29 : days[month - 1];
-}
+std::tm island_tm() { return nx::ui::local_time(std::time_t(island_unix_seconds())); }
 
 // One part of the island's date or time (day, month, ...): its numbers as a choice.
 bool time_part(const char* id, int value, int lo, int hi, const char* fmt, float w, float h, int std::tm::*field,
@@ -3582,7 +3544,7 @@ bool time_part(const char* id, int value, int lo, int hi, const char* fmt, float
     const bool focused = choice_value(std::to_string(value), numbers, w, h, false, [&](const std::string& v) {
         std::tm tm = island_tm();
         tm.*field = std::atoi(v.c_str()) - base;
-        tm.tm_mday = std::min(tm.tm_mday, days_in_month(tm.tm_year + 1900, tm.tm_mon + 1));  // 31 March -> February
+        tm.tm_mday = std::min(tm.tm_mday, nx::ui::days_in_month(tm.tm_year + 1900, tm.tm_mon + 1));  // 31 March -> February
         set_island_time(tm);
     });
     ImGui::PopID();
@@ -3657,7 +3619,7 @@ void page_game() {
             setting_line(tr(s.label), nullptr, [&](float w, float h, bool) {
                 const float part = (w - gap * 2) / 3;
                 const int year = tm.tm_year + 1900, month = tm.tm_mon + 1;
-                bool focused = time_part("day", tm.tm_mday, 1, days_in_month(year, month), "%02d", part, h, &std::tm::tm_mday);
+                bool focused = time_part("day", tm.tm_mday, 1, nx::ui::days_in_month(year, month), "%02d", part, h, &std::tm::tm_mday);
                 ImGui::SameLine(0, gap);
                 focused |= time_part("month", month, 1, 12, "%02d", part, h, &std::tm::tm_mon, 1);
                 ImGui::SameLine(0, gap);
@@ -4470,7 +4432,7 @@ void go_back() {
 float footer(const nx::ui::HzRect& in, float guide_y, float footer_top, bool controller) {
     const Keys k = keys(controller);
     float right = in.max.x - S(26.67f), w = 0;
-    nx::ui::hz_key_guide(k.ok, choose_label().c_str(), ImVec2(right, guide_y), g_scale, g_fonts, &w);
+    nx::ui::hz_key_guide(k.ok, nx::ui::choose_label().c_str(), ImVec2(right, guide_y), g_scale, g_fonts, &w);
     right -= w + S(6);
     if (const char* back = back_label()) {
         if (nx::ui::hz_key_guide(k.back, back, ImVec2(right, guide_y), g_scale, g_fonts, &w)) go_back();

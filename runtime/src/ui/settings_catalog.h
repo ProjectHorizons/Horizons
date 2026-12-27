@@ -4,6 +4,8 @@
 // (kind Special: the running game's state, an account, a key capture) itself, or not at all.
 #pragma once
 
+#include <algorithm>
+#include <ctime>
 #include <functional>
 #include <iterator>
 #include <string>
@@ -94,6 +96,23 @@ std::string friend_state(const rustendo::Friend& f);
 void friend_action(std::function<bool(std::string&)> fn, const char* done_key);
 bool friend_action_busy();
 std::string friend_action_note();
+
+// The island's date rows: a time as this computer's local one, and the days a month (1-12, kept in range) has.
+inline std::tm local_time(std::time_t t) {
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    return tm;
+}
+inline int days_in_month(int year, int month) {
+    static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    month = std::clamp(month, 1, 12);
+    const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return month == 2 && leap ? 29 : kDays[month - 1];
+}
 
 std::string console_text(const char* key);  // the choice the console has, tagged as such
 bool lsfg_available();                       // lsfg-vk's Vulkan layer is installed

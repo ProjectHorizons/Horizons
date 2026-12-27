@@ -35,4 +35,7 @@ void ui_visit_texts(const char* code, void (*fn)(const char* utf8, void* ctx), v
 // tr() with the first "{}" replaced by arg.
 std::string trf(const char* key, const std::string& arg);
 
+// What A does in this language, for the key guides: nav.hint's word after "A" ("A  Select" in English), else "OK".
+std::string choose_label();
+
 }  // namespace nx::ui

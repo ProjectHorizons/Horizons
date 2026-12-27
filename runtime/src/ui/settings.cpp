@@ -639,28 +639,6 @@ bool ptbr_installed() {
     return fs::is_directory(fs::u8path(plat::data_root() + "/mods/ptbr/romfs"), ec);
 }
 
-std::tm local_tm_from_unix(int64_t t) {
-    time_t tt = time_t(t);
-    std::tm tm{};
-#if defined(_WIN32)
-    localtime_s(&tm, &tt);
-#else
-    localtime_r(&tt, &tm);
-#endif
-    return tm;
-}
-
-int days_in_month(int year, int month) {
-    static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    month = std::clamp(month, 1, 12);
-    int d = kDays[month - 1];
-    if (month == 2) {
-        const bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-        if (leap) d = 29;
-    }
-    return d;
-}
-
 // The numbers lo..hi as a value, not tied to config.ini (the time-travel date and time): < and > step it, a click or A
 // opens its choice balloon. `fmt` shows each one.
 bool int_choice(const char* id, int& value, int lo, int hi, const char* fmt, float width) {
@@ -752,7 +730,7 @@ void page_game() {
         } else if (name == "time_date") {
             const uint64_t gen = config_generation();
             if (s_time_fields_gen != gen) {
-                const std::tm tm = local_tm_from_unix(game_clock_unix_seconds());
+                const std::tm tm = local_time(std::time_t(game_clock_unix_seconds()));
                 s_year = tm.tm_year + 1900;
                 s_month = tm.tm_mon + 1;
                 s_day = tm.tm_mday;
@@ -781,7 +759,7 @@ void page_game() {
                 if (changed) store_custom_game_time(s_year, s_month, s_day, s_hour, s_minute);
             });
         } else if (name == "time_now") {
-            const std::tm now_tm = local_tm_from_unix(game_clock_unix_seconds());
+            const std::tm now_tm = local_time(std::time_t(game_clock_unix_seconds()));
             char when[64];
             std::snprintf(when, sizeof when, "%04d-%02d-%02d %02d:%02d", now_tm.tm_year + 1900, now_tm.tm_mon + 1,
                           now_tm.tm_mday, now_tm.tm_hour, now_tm.tm_min);
@@ -1846,15 +1824,6 @@ NavNames nav_names() {
     if (k == "playstation5") return {"L1 / R1", "D-Pad", "X", "O", "Create"};
     if (k == "xbox") return {"LB / RB", "D-Pad", "A", "B", "View"};
     return {"L / R", "D-Pad", "A", "B", "−"};
-}
-
-// What A does in this language: nav.hint's word after "A" ("A  Select" in English), else "OK".
-std::string choose_label() {
-    const std::string h = tr("nav.hint");
-    const size_t at = h.find("    A  ");
-    if (at == std::string::npos) return "OK";
-    const size_t from = at + 7, to = h.find("    ", from);
-    return h.substr(from, to == std::string::npos ? std::string::npos : to - from);
 }
 
 bool g_quit_confirm = false;

@@ -3292,4 +3292,12 @@ std::string trf(const char* key, const std::string& arg) {
     return s;
 }
 
+std::string choose_label() {
+    const std::string h = tr("nav.hint");
+    const size_t at = h.find("    A  ");
+    if (at == std::string::npos) return "OK";
+    const size_t from = at + 7, to = h.find("    ", from);
+    return h.substr(from, to == std::string::npos ? std::string::npos : to - from);
+}
+
 }  // namespace nx::ui

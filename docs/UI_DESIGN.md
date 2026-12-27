@@ -11,7 +11,7 @@ key guides at the bottom. The approved reference pictures were rendered from the
 `private/ui_reference` (never committed: they contain game data). The values here are taken from them.
 
 The F1 screen and the launcher are built on these parts. The launcher keeps its own widgets (cards, file cards, the
-popups' lists) and its old colour names in `launcher/pages.cpp`, mapped onto the `kHz*` colours there; a widget it
+popups' lists) and its old colour names in `launcher/rows.h`, mapped onto the `kHz*` colours there; a widget it
 reworks takes the parts below.
 
 ## Principles
@@ -323,9 +323,9 @@ the bottom (Yes on a quit question red, No teal). Escape or the controller's B c
 | `theme_hover`, `theme_nav_focused`, `theme_button`, `theme_icon` | States, buttons and line icons (shared) |
 
 The F1 screen's rows, values and pages are in `runtime/src/ui/settings.cpp`; the launcher's rows (`setting_line`,
-`choice_value`, `on_off_row`, `choice_row`, `button_row`, `field_row`, in its "rows" section, for every page and popup)
-and its header (`card_header`) in `launcher/pages.cpp`; the mods' windows (`overlay.*`) in `runtime/src/ui/ui.cpp`. A part used in more than one place moves
-to `theme.h`.
+`choice_value`, `on_off_row`, `choice_row`, `button_row`), buttons and marks, for every page and popup, in
+`launcher/rows.cpp`, its header (`card_header`) and `field_row` in `launcher/pages.cpp`; the mods' windows (`overlay.*`) in
+`runtime/src/ui/ui.cpp`. A part used in more than one place moves to `theme.h`.
 
 ## Checklist for a new screen or control
 
