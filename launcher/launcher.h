@@ -102,7 +102,6 @@ struct Found {
 // top of the home folder, the folders of `near` (files or folders) and, for extractions, the emulators' dump folders
 // (yuzu, Eden and their forks: dump/01006F8002326000); each checked, the usable ones first.
 std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near);
-std::string short_dir(const std::string& path);  // the file's (folder's) parent, the home folder shown as "~"
 std::string short_path(const std::string& path);  // the home folder shown as "~"
 
 // ---- builds (files.cpp) ---------------------------------------------------------------------------------------

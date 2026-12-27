@@ -70,72 +70,6 @@ ImVec2 measure(ImFont* f, float size, const char* text, float wrap) {
     return f->CalcTextSizeA(size, FLT_MAX, wrap, text);
 }
 
-// Wrap to at most `max_lines` (ellipsis if longer). Used for mod tile titles.
-std::string fit_wrapped_lines(const char* text, float wrap_w, int max_lines) {
-    if (!text || !*text || max_lines < 1) return {};
-    ImFont* font = ImGui::GetFont();
-    const float fs = ImGui::GetFontSize();
-    const float line_h = ImGui::GetTextLineHeight();
-    const float limit = line_h * float(max_lines) + 0.5f;
-    if (font->CalcTextSizeA(fs, FLT_MAX, wrap_w, text).y <= limit) return text;
-    const std::string src(text);
-    size_t lo = 0, hi = src.size();
-    while (lo < hi) {
-        const size_t mid = (lo + hi + 1) / 2;
-        const std::string cand = src.substr(0, mid) + "...";
-        if (font->CalcTextSizeA(fs, FLT_MAX, wrap_w, cand.c_str()).y <= limit) lo = mid;
-        else hi = mid - 1;
-    }
-    // Prefer cutting on a space when the ellipsis still fits.
-    size_t cut = lo;
-    while (cut > 0 && src[cut - 1] != ' ') --cut;
-    if (cut < lo / 2) cut = lo;
-    while (cut > 0 && src[cut - 1] == ' ') --cut;
-    return src.substr(0, cut) + "...";
-}
-
-// The board's stitched edge: a dashed rounded rectangle.
-void draw_stitch(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImU32 color, float thick) {
-    dl->PathRect(a, b, rounding);
-    ImVector<ImVec2> pts;
-    pts.swap(dl->_Path);
-    dl->PathClear();
-    if (pts.Size < 2) return;
-    pts.push_back(pts[0]);
-    const float on = S(6), period = S(12);
-    float d = 0;
-    for (int k = 1; k < pts.Size; k++) {
-        ImVec2 p = pts[k - 1], q = pts[k];
-        float len = std::sqrt((q.x - p.x) * (q.x - p.x) + (q.y - p.y) * (q.y - p.y));
-        for (float s = 0; s < len;) {
-            float phase = std::fmod(d + s, period), step = std::min(len - s, phase < on ? on - phase : period - phase);
-            if (phase < on) {
-                float t0 = s / len, t1 = (s + step) / len;
-                dl->AddLine(ImVec2(p.x + (q.x - p.x) * t0, p.y + (q.y - p.y) * t0),
-                            ImVec2(p.x + (q.x - p.x) * t1, p.y + (q.y - p.y) * t1), color, thick);
-            }
-            s += std::max(step, 0.01f);
-        }
-        d += len;
-    }
-}
-
-// A face with a lip under it (the Importer's buttons); pressed, it sinks onto the lip.
-// `lift` (hovered) raises the face off its lip, which stays where it is.
-void lip_shape(ImDrawList* dl, ImVec2 p, ImVec2 size, float lip, float rounding, ImU32 face, ImU32 lip_col,
-               ImU32 border, float border_w, bool down, float lift) {
-    if (down) lift = 0;
-    if (!down)
-        dl->AddRectFilled(ImVec2(p.x, p.y + lip - lift), ImVec2(p.x + size.x, p.y + size.y + lip), lip_col, rounding);
-    ImVec2 a(p.x, p.y + (down ? lip : -lift)), b(a.x + size.x, a.y + size.y);
-    dl->AddRectFilled(a, b, face, rounding);
-    if (border_w > 0) dl->AddRect(a, b, border, rounding, 0, border_w);
-}
-
-ImU32 mix(ImU32 a, ImU32 b, float t) {
-    return ImGui::ColorConvertFloat4ToU32(ImLerp(col4(a), col4(b), std::clamp(t, 0.0f, 1.0f)));
-}
-
 // Keyboard or controller focus (not a mouse click's).
 bool nav_focused() { return ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible; }
 
@@ -150,38 +84,6 @@ float hover_anim(bool clickable) {
     if (std::fabs(target - *v) < 0.01f) *v = target;
     else g_animating = true;
     return *v;
-}
-
-// An on/off choice as a chip: a pill, a filled check when on, an empty ring when off, the change fading over 0.16 s. True when clicked (`*v` flipped).
-float toggle_width(const char* label) {
-    return S(10) + 2 * S(8.5f) + S(6) + measure(g_body, font_size(g_body) * 0.87f, label, -1).x + S(14);
-}
-
-bool toggle(const char* label, bool* v) {
-    float fs = font_size(g_body) * 0.87f, ir = S(8.5f);
-    ImVec2 ts = measure(g_body, fs, label, -1);
-    ImVec2 size(toggle_width(label), std::max(ts.y, 2 * ir) + S(14));
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    bool clicked = nav_card(label, size);
-    if (clicked) *v = !*v;
-    hover_anim();
-    float* on = ImGui::GetStateStorage()->GetFloatRef(ImGui::GetItemID() ^ 0x70661eu, *v ? 1.0f : 0.0f);
-    float target = *v ? 1.0f : 0.0f;
-    *on += (target - *on) * std::min(1.0f, ImGui::GetIO().DeltaTime / 0.16f * 3);
-    if (std::fabs(target - *on) < 0.01f) *on = target;
-    else g_animating = true;
-    float t = *on;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 q(p.x + size.x, p.y + size.y);
-    bool focus = nav_focused();
-    dl->AddRectFilled(p, q, mix(kBoard, kChosen, t), size.y * 0.5f);
-    dl->AddRect(p, q, focus ? kLagoonDeep : mix(kSandDeep, kOk, t), size.y * 0.5f, 0, focus ? S(3) : S(1.5f));
-    ImVec2 c(p.x + S(10) + ir, p.y + size.y * 0.5f);
-    if (t > 0) dl->AddCircleFilled(c, ir * t, kOk);
-    if (t < 1) dl->AddCircle(c, ir - S(1), mix(kInkSoft, kOk, t), 0, S(1.8f));
-    if (t > 0.5f) draw_icon(dl, nx::ui::kIconCheck, c, ir * 0.75f, kWhite);
-    dl->AddText(g_body, fs, ImVec2(c.x + ir + S(6), p.y + (size.y - ts.y) * 0.5f), kInk, label);
-    return clicked;
 }
 
 ImU32 status_color(Status s) {
@@ -259,9 +161,6 @@ void actions_line() {
     ImGui::Dummy(ImVec2(0, 0));  // the line the buttons join (SameLine)
 }
 
-// The room actions_line and its buttons take: + the buttons' lip (button())
-float actions_height() { return S(6) + button_height() + 2 * ImGui::GetStyle().ItemSpacing.y; }
-
 void text_small(const char* text, ImU32 color) {
     ImGui::PushStyleColor(ImGuiCol_Text, col4(color));
     ImGui::SetWindowFontScale(0.84f);
@@ -281,9 +180,9 @@ void title_line(const char* title) {
     ImGui::Dummy(ImVec2(w, ts.y + S(12)));
 }
 
-// A heading as the settings screen's sections.
+// A heading as the settings screen's sections; apart from what comes before it.
 void section_line(const char* title) {
-    ImGui::Dummy(ImVec2(0, S(ImGui::GetCursorPosY() > S(60) ? 40 : 14)));  // more under what comes before it
+    if (ImGui::GetCursorPosY() > S(60)) ImGui::Dummy(ImVec2(0, S(26)));
     title_line(title);
 }
 
@@ -346,14 +245,21 @@ void row_end(ImVec2 size) {
 // or focused, the striped bar lies under it and `desc` is the footer's explanation; in a popup, over the footer, the
 // explanation is under the name. `control` draws the value in the width and height it is given, `lit`
 // (the row hovered) showing its chevrons, and returns whether it has the focus.
-void setting_line(const char* name, const char* desc, const std::function<bool(float w, float h, bool lit)>& control) {
+void setting_line(const char* name, const char* desc, const std::function<bool(float w, float h, bool lit)>& control,
+                  float used) {
     const char* footer_desc = nullptr;
     const float inset = S(26.67f), pitch = S(53.33f), ch = S(40);
     const ImVec2 p(ImGui::GetCursorScreenPos().x - inset, ImGui::GetCursorScreenPos().y);  // the bar reaches past the text
     const float avail = ImGui::GetContentRegionAvail().x + inset * 2;
     const bool narrow = avail < S(560);
-    const float ctrl_w = narrow ? avail - inset * 2 : std::min(S(360), avail * 0.45f);
-    const float text_w = narrow ? avail - inset * 2 : avail - inset * 2 - ctrl_w - S(24);
+    ImFont* f = g_fonts.large ? g_fonts.large : g_body;
+    // the face at its own size, as F1's rows (font_size shrinks it to a title's when it is the title face)
+    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale, dfs = font_size(g_body) * 0.84f;
+    const float whole = avail - inset * 2, least = std::min(S(360), avail * 0.45f);
+    // a long value has the room its name leaves, half the row at least
+    const float most = std::max(avail * 0.5f, whole - S(24) - measure(f, fs, name, -1).x);
+    const float ctrl_w = narrow ? whole : std::clamp(used, least, most);
+    const float text_w = narrow ? whole : whole - (used > 0 ? std::min(used, ctrl_w) : ctrl_w) - S(24);
     if (g_nav_section != 3) {
         footer_desc = desc;
         desc = nullptr;
@@ -370,9 +276,6 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
     ImDrawListSplitter split;  // the bar under the row, drawn once its height is known
     split.Split(dl, 2);
     split.SetCurrentChannel(dl, 1);
-    ImFont* f = g_fonts.large ? g_fonts.large : g_body;
-    // the face at its own size, as F1's rows (font_size shrinks it to a title's when it is the title face)
-    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale, dfs = font_size(g_body) * 0.84f;
     const ImVec2 ns = measure(f, fs, name, text_w);
     const ImVec2 ds = desc ? measure(g_body, dfs, desc, text_w) : ImVec2(0, 0);
     const float block = ns.y + (desc ? ds.y : 0);
@@ -400,23 +303,30 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
     }
     split.Merge(dl);
     ImGui::SetCursorScreenPos(ImVec2(p.x + inset, p.y));
-    row_end(ImVec2(avail - inset * 2, h));
+    row_end(ImVec2(avail - inset * 2, h + S(2)));
     ImGui::PopID();
+}
+
+// The value as its row says it, as F1's (settings.cpp combo_control): the console's tag in the list only.
+static std::string value_shown(const std::string& cur, const Choices& choices) {
+    std::string shown = cur;
+    for (const auto& [v, text] : choices)
+        if (v == cur) shown = text;
+    const std::string tag = std::string(" · ") + tr("common.console_tag");
+    if (shown.size() > tag.size() && shown.compare(shown.size() - tag.size(), tag.size(), tag) == 0)
+        shown.resize(shown.size() - tag.size());
+    return shown;
 }
 
 // A choice as the settings screen's: its value, < and > step through the choices (left / right while focused), a
 // click or A on the value opens the whole list under it.
 bool choice_value(const std::string& cur, const Choices& choices, float w, float h, bool lit,
                   const std::function<void(const std::string&)>& pick) {
-    std::string shown = cur;
     int at = -1;
     for (size_t i = 0; i < choices.size(); i++)
-        if (choices[i].first == cur) shown = choices[i].second, at = int(i);
-    // As F1's (settings.cpp combo_control): the console's tag in the list only, a value wider than its room ending in "…".
-    const std::string tag = std::string(" · ") + tr("common.console_tag");
-    if (shown.size() > tag.size() && shown.compare(shown.size() - tag.size(), tag.size(), tag) == 0)
-        shown.resize(shown.size() - tag.size());
-    shown = nx::ui::hz_fit_value(shown, w - 2 * S(22), g_fonts);
+        if (choices[i].first == cur) at = int(i);
+    // A value wider than its room ends in "…".
+    const std::string shown = nx::ui::hz_fit_value(value_shown(cur, choices), w - 2 * S(22), g_fonts);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     const bool clicked = ImGui::InvisibleButton("##c", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
@@ -460,13 +370,15 @@ bool on_off_row(const char* label, const char* desc, bool* v) {
         changed = *v != was;
         nx::ui::hz_switch(ImGui::GetWindowDrawList(), p, ImVec2(p.x + w, p.y + h), *v, g_scale);
         return focused;
-    });
+    }, S(66));
     return changed;
 }
 
 void choice_row(const char* label, const char* desc, const std::string& cur, const Choices& choices,
                 const std::function<void(const std::string&)>& pick) {
-    setting_line(label, desc, [&](float w, float h, bool lit) { return choice_value(cur, choices, w, h, lit, pick); });
+    ImFont* f = g_fonts.large ? g_fonts.large : g_body;  // hz_value's
+    setting_line(label, desc, [&](float w, float h, bool lit) { return choice_value(cur, choices, w, h, lit, pick); },
+                 measure(f, f->FontSize * ImGui::GetIO().FontGlobalScale * 0.94f, value_shown(cur, choices).c_str(), -1).x + 2 * S(22) + 1);
 }
 
 bool row(const char* title, const char* value, bool opens, ImU32 ink, const char* desc, float right) {
@@ -502,7 +414,7 @@ bool row(const char* title, const char* value, bool opens, ImU32 ink, const char
     if (value)
         dl->AddText(f, vfs, ImVec2(end - arrow - (vw - S(24)), std::round(cy - text_middle(f, vfs))), lit ? kInk : kInkSoft, value);
     ImGui::SetCursorScreenPos(at);
-    row_end(ImVec2(w, h));
+    row_end(ImVec2(w, h + S(2)));
     return pressed && enabled;
 }
 
@@ -510,7 +422,7 @@ bool row(const char* title, const char* value, bool opens, ImU32 ink, const char
 bool button_row(const char* label, const char* desc, const char* text, bool enabled) {
     bool pressed = false;
     setting_line(label, desc, [&](float w, float, bool) {
-        pressed = button(text, kMint, enabled, w);
+        pressed = button(text, kWhite, enabled, w);
         return nav_focused();
     });
     return pressed;
@@ -543,14 +455,6 @@ void centered(const char* text, ImFont* font, float size_mul, ImU32 color) {
     ImGui::Dummy(ImVec2(w, std::max(ts.y, y - p.y)));
 }
 
-// A turning arc, as the stage running.
-void spinner(ImDrawList* dl, ImVec2 c, float r) {
-    float t = float(ImGui::GetTime());
-    dl->AddCircle(c, r, kGrey, 0, S(3));
-    dl->PathArcTo(c, r, t * 5.0f, t * 5.0f + 2.0f, 16);
-    dl->PathStroke(kYellow, 0, S(3));
-}
-
 void progress_bar(const char* what, float fraction, bool failed) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
@@ -566,37 +470,6 @@ void progress_bar(const char* what, float fraction, bool failed) {
     dl->AddRectFilled(b, ImVec2(b.x + w, b.y + h), kBeige, h * 0.5f);
     if (fraction > 0) dl->AddRectFilled(b, ImVec2(b.x + std::max(h, w * fraction), b.y + h), failed ? kDanger : kOk, h * 0.5f);
     ImGui::Dummy(ImVec2(w, h));
-}
-
-// A round button with an icon (the game's button face); what it does is its tooltip. `color`: kDanger for one that
-// destroys.
-bool icon_button(const char* id, int icon, ImU32 color, const char* tip, bool enabled) {
-    const bool pressed = button(id, color, enabled, ImGui::GetFrameHeight(), icon);
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) || nav_focused()) ImGui::SetTooltip("%s", tip);
-    return pressed;
-}
-
-// A small rounded label after the last item (on its line when it fits in `room`, else under it).
-void badge(const char* text, ImU32 bg, ImU32 fg, float line_h, float room) {
-    float fs = font_size(g_body) * 0.78f;
-    ImVec2 ts = measure(g_body, fs, text, -1);
-    ImVec2 size(ts.x + S(18), ts.y + S(6));
-    bool same = ImGui::GetItemRectSize().x + S(10) + size.x <= room;
-    if (same) ImGui::SameLine(0, S(10));
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    if (same) p.y += (line_h - size.y) * 0.5f;
-    ImGui::Dummy(ImVec2(size.x, same ? line_h : size.y));
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), bg, size.y * 0.5f);
-    dl->AddText(g_body, fs, ImVec2(p.x + S(9), p.y + S(3)), fg, text);
-}
-
-void card_title(const char* title) {
-    ImGui::PushFont(g_title);
-    ImGui::SetWindowFontScale(0.72f * g_title_em);
-    ImGui::TextWrapped("%s", title);
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopFont();
 }
 
 }  // namespace launcher

@@ -515,7 +515,7 @@ void card_header(const nx::ui::HzRect& in, float height, bool controller) {
         right = left.x + nx::ui::hz_tabs_width(n, l, r, s);
     } else if (step >= 0) {
         const char* setup[] = {tr("launcher.step.files"), tr("launcher.step.install"), tr("launcher.step.build")};
-        const char* prep[] = {tr("launcher.step.files"), tr("launcher.step.prepare")};
+        const char* prep[] = {tr("launcher.step.files"), tr("launcher.prep.start")};
         const int setup_icons[] = {nx::ui::kIconFolder, nx::ui::kIconBox, nx::ui::kIconHammer};
         const int prep_icons[] = {nx::ui::kIconFolder, nx::ui::kIconHammer};
         const bool preparing = g_page == Page::Prepare || g_page == Page::Preparing;
@@ -945,7 +945,10 @@ void draw_settings(SettingsPage page, const std::function<void(const Setting&)>&
         const char* label = s.label ? tr(s.label) : "";
         const char* desc = desc_key ? tr(desc_key) : nullptr;
         switch (s.kind) {
-            case SettingKind::Section: section_line(tr(s.key)); break;
+            case SettingKind::Section:
+                if (std::strcmp(s.key, "online.section.room") == 0) space(26);  // its first row says it
+                else if (std::strcmp(s.key, "tab.online") != 0) section_line(tr(s.key));  // the open tab does
+                break;
             case SettingKind::Choice:
                 choice_row(label, desc, game_setting(s.key, s.fallback), s.choices(game_setting),
                            [&](const std::string& v) { store_setting(s.key, v); });
@@ -1056,7 +1059,7 @@ void launcher_rows() {
 }
 
 void page_game() {
-    heading(tr("tab.game"), nullptr);
+    heading("", nullptr);
     draw_settings(SettingsPage::Game, [](const Setting& s) {
         const std::string name = s.key;
         const float gap = S(8);
@@ -1172,7 +1175,7 @@ void key_rows() {
                                             : g_game_ini.get(std::string("input.key.") + b.key, b.def);
                 const bool waiting = g_capturing == k && g_capturing_alt == bool(alt);
                 const std::string text = waiting ? tr(alt ? "controls.press_key_alt" : "controls.press_key") : key_label(cur);
-                if (button(text.c_str(), waiting ? kBlue : kMint, true, half)) g_capturing = k, g_capturing_alt = alt, g_captured = 0;
+                if (button(text.c_str(), waiting ? kBlue : kWhite, true, half)) g_capturing = k, g_capturing_alt = alt, g_captured = 0;
                 focused |= nav_focused();
                 ImGui::PopID();
             }
@@ -1189,7 +1192,7 @@ void key_rows() {
 }
 
 void page_controls() {
-    heading(tr("tab.controls"), nullptr);
+    heading("", nullptr);
     draw_settings(SettingsPage::Controls, [](const Setting& s) {
         if (std::string(s.key) == "keys") return key_rows();
         if (std::string(s.key) == "controller") {
@@ -1202,7 +1205,8 @@ void page_controls() {
             }
             setting_line(tr(s.label), nullptr, [&](float w, float h, bool) {
                 const ImVec2 p = ImGui::GetCursorScreenPos();
-                nx::ui::hz_value(p, w, h, name.empty() ? tr("controls.none") : name.c_str(), kInk, false, g_scale, g_fonts);
+                const std::string shown = nx::ui::hz_fit_value(name.empty() ? tr("controls.none") : name, w, g_fonts);
+                nx::ui::hz_value(p, w, h, shown.c_str(), kInk, false, g_scale, g_fonts);
                 ImGui::Dummy(ImVec2(w, h));
                 return false;
             });
@@ -1508,7 +1512,7 @@ void credit_entry(const char* name, const char* desc, const char* url = nullptr)
     if (arrow > 0) draw_icon(dl, nx::ui::kIconPlay, ImVec2(at.x + w - S(8), p.y + h * 0.5f), S(8), lit ? kInk : kInkSoft);
     ImGui::PopID();
     ImGui::SetCursorScreenPos(at);
-    row_end(ImVec2(w, h));
+    row_end(ImVec2(w, h + S(2)));
 }
 
 // Report a problem, as F1's About page: the logs of the game's last two runs from here, config.ini and the
@@ -1547,7 +1551,7 @@ void report_rows() {
 }
 
 void page_credits() {
-    heading(tr("launcher.credits"), nullptr);
+    heading("", nullptr);
     // The people: their GitHub names; only the creators and Project Dodo's say what they are
     credit_entry("SirOMGitsYOU", tr("launcher.credits.contrib.siromgitsyou"), "https://github.com/SirOMGitsYOU");
     credit_entry("Rafacasari", tr("launcher.credits.contrib.rafacasari"), "https://github.com/Rafacasari");
@@ -1831,6 +1835,7 @@ float footer(const nx::ui::HzRect& in, float guide_y, float footer_top, bool con
         if (nx::ui::hz_key_guide(k.back, back, ImVec2(right, guide_y), g_scale, g_fonts, &w)) go_back();
         right -= w + S(6);
     }
+    right -= S(20);  // apart from what the page's keys do
     const bool minus = ImGui::IsKeyPressed(ImGuiKey_GamepadBack, false) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
     if (nx::ui::hz_key_guide(k.quit, tr("launcher.quit"), ImVec2(right, guide_y), g_scale, g_fonts, &w, true) || minus)
         pages_close_requested();

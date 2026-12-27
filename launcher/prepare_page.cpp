@@ -77,10 +77,11 @@ std::vector<std::string> platforms_chosen() {
 }
 
 const char* platform_label(const std::string& p) {
-    if (p == "windows-x64") return tr("launcher.prep.platform.windows");
-    if (p == "linux-x64") return tr("launcher.prep.platform.linux");
-    if (p == "macos-arm64") return tr("launcher.prep.platform.macos");
-    if (p == "android-arm64") return tr("launcher.prep.platform.android");
+    if (p == "windows-x64") return "Windows";
+    if (p == "linux-x64") return "Linux";
+    if (p == "macos-arm64") return "macOS";
+    if (p == "android-arm64") return "Android";
+    if (p == "ios-arm64") return "iOS";
     return p.c_str();
 }
 

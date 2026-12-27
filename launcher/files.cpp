@@ -342,8 +342,6 @@ std::string short_path(const std::string& path) {
     return path;
 }
 
-std::string short_dir(const std::string& path) { return short_path(parent_dir(path)); }
-
 namespace {
 
 // Whether a found entry is worth checking as `kind`: a folder holding exefs/ and romfs/ (for an extraction, one not

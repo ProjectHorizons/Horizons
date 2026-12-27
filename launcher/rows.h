@@ -82,7 +82,6 @@ float hover_anim(bool clickable = true);
 float font_size(ImFont* f);
 ImVec2 measure(ImFont* f, float size, const char* text, float wrap);
 float text_middle(ImFont* font, float size);
-std::string fit_wrapped_lines(const char* text, float wrap_w, int max_lines);
 std::string clock_text(double seconds);
 void text_small(const char* text, ImU32 color = kInkSoft);
 void centered(const char* text, ImFont* font, float size_mul, ImU32 color);
@@ -93,38 +92,29 @@ void page_title(const char* title);  // and the error of the page (g_banner)
 void popup_title(const char* title);
 void words(const char* text, ImU32 color = kInk);  // a sentence on the page
 void space(float h);
-void card_title(const char* title);
-void badge(const char* text, ImU32 bg, ImU32 fg, float line_h, float room);
 
 // ---- marks and shapes -----------------------------------------------------------------------------------------
 
-ImU32 mix(ImU32 a, ImU32 b, float t);
-void draw_stitch(ImDrawList* dl, ImVec2 a, ImVec2 b, float rounding, ImU32 color, float thick);
-void lip_shape(ImDrawList* dl, ImVec2 p, ImVec2 size, float lip, float rounding, ImU32 face, ImU32 lip_col,
-               ImU32 border, float border_w, bool down, float lift = 0);
 ImU32 status_color(Status s);
 void status_mark(ImDrawList* dl, ImVec2 c, float r, Status s);
-void spinner(ImDrawList* dl, ImVec2 c, float r);
 void progress_bar(const char* what, float fraction, bool failed);  // what is running and the percent over it
 
 // ---- buttons --------------------------------------------------------------------------------------------------
 
-float toggle_width(const char* label);
-bool toggle(const char* label, bool* v);
 float button_width(const char* label);
 float button_height();
 bool button(const char* label, ImU32 color = kMint, bool enabled = true, float w = 0, int icon = -1);
-bool icon_button(const char* id, int icon, ImU32 color, const char* tip, bool enabled = true);
 void align_right(std::initializer_list<const char*> labels);
 void actions_line();
-float actions_height();
 
 // ---- rows: the settings screen's (docs/UI_DESIGN.md, Row), for every page and popup ---------------------------
 
 using Choices = std::vector<std::pair<std::string, std::string>>;
 
 void row_end(ImVec2 size);  // a row's place on the page: the next one follows without a gap
-void setting_line(const char* name, const char* desc, const std::function<bool(float w, float h, bool lit)>& control);
+// `used`: how much of its width the control shows (a switch, a short value): the name has the rest. 0: all of it.
+void setting_line(const char* name, const char* desc, const std::function<bool(float w, float h, bool lit)>& control,
+                  float used = 0);
 bool choice_value(const std::string& cur, const Choices& choices, float w, float h, bool lit,
                   const std::function<void(const std::string&)>& pick);
 bool on_off_row(const char* label, const char* desc, bool* v);

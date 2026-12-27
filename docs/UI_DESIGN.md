@@ -10,15 +10,15 @@ card with a blue header holding the page tabs and the "Horizons" wordmark, a cre
 key guides at the bottom. The approved reference pictures were rendered from the game's layouts by script and live in
 `private/ui_reference` (never committed: they contain game data). The values here are taken from them.
 
-The F1 screen and the launcher are built on these parts. The launcher keeps its own widgets (cards, file cards, the
-popups' lists) and its old colour names in `launcher/rows.h`, mapped onto the `kHz*` colours there; a widget it
+The F1 screen and the launcher are built on these parts. The launcher keeps its old colour names in `launcher/rows.h`, mapped onto the `kHz*` colours there; a widget it
 reworks takes the parts below.
 
 ## Principles
 
 1. **Our own drawing, never the game's files.** Shapes are drawn in code, the solid icons are our own pictures
    (`assets/ui_icons`); the fonts are the bundled open ones. No texture, font or picture from the game is committed or shipped.
-2. **Every colour means something.** Blue: the header, the open tab, key guides. Teal: buttons. Cream: the page and the tab
+2. **Every colour means something.** Blue: the header, the open tab, key guides. Teal: a page's main button. Beige: the other
+   buttons. Red: what deletes. Cream: the page and the tab
    strip. Orange stripes: the focused row. Bark brown: explanations. Pale grey: a setting that is off.
 3. **One list per page.** Settings are catalogue rows in one centred column; a page never splits into panels.
 4. **Everything clickable answers.** The pointing hand cursor on hover; the striped bar under the row under the
@@ -94,7 +94,7 @@ string is an i18n key (`runtime/src/ui/i18n*.inc`), never literal text, except p
 Page icons are our own pictures, `assets/ui_icons/<name>.png`: 256 px square, the icon in alpha (the colour is
 ignored), saved as 8-bit grey + alpha or RGBA, not interlaced (the build refuses others), compiled in as the files' bytes by the build (`nx_ui_icons` in `CMakeLists.txt`), decoded with zlib when the
 fonts are built and baked into the font atlas at the sizes drawn. A build without zlib draws the line icons instead
-(the launcher: Lucide's glyphs first). `hz_icon` draws one in a square of the tab's size (the open tab's 64 px in `kHzTabSel`, the others 43 px
+(the launcher: Lucide's glyphs first). `hz_icon` draws one in a square of the tab's size (the open tab's 49 px in `kHzTabSel`, the others 43 px
 in `kHzTabOff`); inner details are holes. Each picture places its icon in the square as the reference places the
 game's icon for that page (largest extent and centre, measured in its 128 px cells: Game 98, Video 105, Audio 110,
 Controls 107, Online 109, Mods 102, About 105); the launcher's own take 110 (the category textures' largest), centred.
@@ -145,7 +145,7 @@ with no picture.
 
 - The strip: a `kHzStrip` bump of radius 41.3 per tab, 65.3 px apart, over a band 57.3 px tall from the first tab to
   the last.
-- The open tab's icon 64 px in `kHzTabSel`; the others 43 px in `kHzTabOff`. Its name in a `kHzTabSel` pill 29.7 px
+- The open tab's icon 49 px in `kHzTabSel`; the others 43 px in `kHzTabOff`. Its name in a `kHzTabSel` pill 29.7 px
   tall and the name + 40 px wide, centred 46.7 px above the strip's centre, text `kHzTabText`.
 - L / R key caps 48.7 px outside the end tabs and 23.3 px below the strip's centre: `kHzShoulder`, 29.3 px tall (wider
   for longer names), radius 7, a 2.7 px `kHzStrip` rim, the key's name in `kHzStrip`. The names follow the player's
@@ -156,9 +156,9 @@ with no picture.
 **Steps** (the launcher's setup): the same strip without L / R and without clicks (`hz_tabs` with `l`, `r` null), one
 bump per step, the current one large with its name in the pill; the pill stays right of the strip's left end.
 
-**The launcher's header**: the tabs Home, Settings, Online (both with a valid game folder) and Credits on those pages;
-the setup's steps on its pages; nothing on the welcome page. L / R (PgUp / PgDn) change the tab. The launcher's language is a
-row, first on Settings and last on the welcome page, not a widget in the header.
+**The launcher's header**: the tabs Home, Game, Video, Audio, Controls, Online and Credits once there is a game folder to
+play; the steps on the setup's and the preparation's pages; nothing on the first page. A page opened from another (a mod,
+the saves) keeps its tab. L / R (PgUp / PgDn) change the tab.
 
 **Wordmark** (`hz_wordmark`): "Horizons" in `kHzStrip`, its right edge 20 px from the card's inner edge, centred
 66.7 px below the inner top. Left out when it would come within 24 px of the tabs.
@@ -167,21 +167,27 @@ row, first on Settings and last on the welcome page, not a widget in the header.
 
 **Column**: the rows in one column at most 853 px wide, centred, at least 80 px from the card's sides. It starts 14 px under the header and scrolls above the footer; the first row's centre is 52 px below the
 header's edge. The launcher's pages use the same column and spacing (its first heading as far under the header, its row
-bars reach 26.7 px past the text, as F1's); Home, its
-island panel and action list side by side, takes the whole width. Home's list is rows as the settings rows
-(`home_row`): a tinted icon disc, the name, what it holds now dimmed at the right (the island in play, the mods on, the
-add-ons), the focus bar under the lit one and its explanation in the footer. Without a game folder to play, Home is
-the Welcome page's choices under "Build not found", in the column. A page's own buttons (Next, Start, Retry) sit in a
-line at its end, a note on why one is off at the left, as F1 puts its buttons in the page; the footer only says what
-the keys do. Build and Preparing put their steps at the left with Stop under them, and at the right the progress bar,
-the time and the log as tall as the steps; the log's corners no rounder than its scrollbars are thick. A page that
-overflows by a few pixels grows into the space over the footer instead of scrolling. The Mods window's rows light as rows too, each with an `hz_switch`.
+bars reach 26.7 px past the text, as F1's).
+
+**The launcher's pages** (`launcher/pages.h`):
+
+- Everything is a page: a list opens the page of what was chosen, and Back returns to the row it was opened from. Popups
+  only ask a question (`ask`), one at a time, with the answer that changes nothing focused.
+- **Home**: the emblem, the island and Play at the left, rows at the right, over the whole width; one column in portrait.
+- **A row** (`row`): the name, a value in `kHzSubtext` before an arrow when it opens a page, its explanation in the
+  footer. An arrow only where another page opens. A long path keeps its end.
+- **A page's buttons** are at the end of what they act on, one of them teal at most.
+- **A page's title** is a section heading. A settings page has none that only repeats its tab.
+- **A long job** (`job_page`: the preparation, a checkout's build): what is running and the percent over a 22 px bar, then
+  Stop and Show details, which holds the log and the time. When it fails: what went wrong, the log's end and its path, and
+  Try again as the teal button.
 
 **Row** (`row` in `settings.cpp`; the catalogue's row): 53.3 px apart.
 
 - The name at the left, 26.7 px in, `kHzText`, wrapped when it is long.
 - The control at the right, 26.7 px in, in 45 % of the width (at most 360 px); under the name when the column is
-  narrower than 560 px.
+  narrower than 560 px. In the launcher the name has what a switch or a short value leaves, and a long value what the
+  name leaves.
 - "Applies after a restart" under the name, only while the setting waits for one and its value differs from the one
   the game started with (changed and changed back: no note).
 - The name (with its note) and the control are each centred on the row's height, which grows for a wrapped name or
@@ -234,6 +240,8 @@ screen.
   - A destructive one: the same colours with the hue turned halfway round, teal's opposite red: face
     `rgb(198, 13, 27)`.
 
+  - The launcher's other buttons: a beige `rgb(229, 230, 204)` face, text `kHzText`.
+
   Every button is one: the launcher's `button`, F1's `theme_button` (red when `danger`).
 
 **Sub-heading** (`hz_subheading`): a group inside a section (Players, Backups, the amiibo figure): `kHzTabSel` at the
@@ -243,7 +251,7 @@ note after it, a button at the right, the text centred on it.
 **Section heading** (`section`; the launcher's `heading` / `section_line`): 14 px of space, the heading 26.7 px in, then
 dashes. A page that gathers what used to be several (Game: its settings, then Saves and amiibo; Online: its servers,
 Local Play, then Discord's Rich Presence) starts with a heading of its own name and separates the rest with headings;
-so do Controls and About; the launcher's setup log sits under a plain "Details" heading. **A folding heading** (`hz_fold_heading`: one per mod on F1's Mods page, the mod's name; a mod window's
+so do Controls and About. In the launcher a heading has 26 px of space, none at the page's top. **A folding heading** (`hz_fold_heading`: one per mod on F1's Mods page, the mod's name; a mod window's
 `overlay.section`): the same,
 with a filled triangle before the name, as tall as its capitals, pointing down while open and right while folded; a
 click or A flips it, and it lights as a row does. Folded stays folded for the session.
@@ -264,7 +272,7 @@ Its centre 33.3 px above the card's inner bottom.
   else a notice (in `kHzTabSel`), else nothing (a setting waiting for a restart says so on its own row). Two lines fit; a longer one gets
   smaller until it fits them, down to 20 px, and past that grows up while the page ends above it.
 - **The launcher's**: the same, Back only where B leads somewhere (not on Home, nor on the first page before a game
-  folder is known; "Stop" while a setup or preparation runs), Quit closes the launcher (asking only while one runs).
+  folder is known; "Stop" while a setup or preparation runs), Quit closes the launcher (asking only while one runs), 20 px apart from the others.
   The key names from the first pad's kind (PlayStation, Xbox, else Nintendo's), the keyboard's without one. Inside a
   popup, over the footer, a row's explanation stays under its name.
 

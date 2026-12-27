@@ -1137,7 +1137,7 @@ int hz_tabs(ImVec2 left, int count, int selected, const int* icons, const char* 
             t = theme_hover(k != selected);
             ImGui::PopID();
         }
-        if (k == selected) hz_icon(dl, icons[k], c, 64.0f * scale, kHzTabSel);
+        if (k == selected) hz_icon(dl, icons[k], c, 49.0f * scale, kHzTabSel);
         else hz_icon(dl, icons[k], c, 42.67f * scale, theme_mix(kHzTabOff, kHzTabSel, 0.45f * t));
     }
     if (selected >= 0 && selected < count && name && *name) {  // the open page's name in a blue pill above its tab

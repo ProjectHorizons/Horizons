@@ -214,7 +214,7 @@ void page_mods() {
             open_page(Page::ModOne);
         }
         const ImVec2 next = ImGui::GetCursorScreenPos();
-        const float h = next.y - at.y;
+        const float h = next.y - at.y - S(2);
         const ImVec2 p(at.x + w - sw, at.y);
         ImGui::SetCursorScreenPos(p);
         if (nav_card("##on", ImVec2(sw, h))) switch_mod(m);
