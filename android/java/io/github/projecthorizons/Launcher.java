@@ -64,6 +64,8 @@ public class Launcher extends SDLActivity {
         cover = new View(this);
         cover.setBackgroundColor(PAGE);
         mLayout.addView(cover, new android.widget.RelativeLayout.LayoutParams(-1, -1));
+        // Nothing drawn: Android's start screen, with the icon, stays until there is a page (firstFrame)
+        cover.getViewTreeObserver().addOnPreDrawListener(() -> cover == null);
         if (Build.VERSION.SDK_INT < 30) return;  // the system keeps the window clear of the bars and the keyboard
         getWindow().setDecorFitsSystemWindows(false);
         getWindow().setStatusBarColor(0);
@@ -75,6 +77,13 @@ public class Launcher extends SDLActivity {
             nativeInsets(b.top, b.bottom, b.left, b.right, i.getInsets(WindowInsets.Type.ime()).bottom);
             return v.onApplyWindowInsets(i);
         });
+    }
+
+    // SDL waits here, up to half a second each time, for the resize of a window leaving full screen. This one is always
+    // drawn under the bars and never resizes: SDL waits for a number alone, and takes none for 0.
+    @Override
+    protected boolean sendCommand(int command, Object data) {
+        return super.sendCommand(command, command == COMMAND_CHANGE_WINDOW_STYLE && Integer.valueOf(0).equals(data) ? null : data);
     }
 
     @Override

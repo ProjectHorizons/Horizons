@@ -450,7 +450,12 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     // language lists (日本語, 한국어, 中文).
     int cjk_index = 0;
     std::string latin = find_font(false, user_font), cover = find_cover_font(latin);
+#if defined(__ANDROID__)
+    // Reading a phone's CJK face (26 MB) takes 0.2 s, and the embedded one has the languages' names.
+    std::string extra = cjk ? find_cjk_font(lang, user_font, &cjk_index) : std::string();
+#else
     std::string extra = find_cjk_font(lang, user_font, &cjk_index);
+#endif
     bool embed = extra.empty();  // no system face stb can draw; the Noto subset compiled into the app
     static ImVector<ImWchar> ranges;  // Latin + Latin-1/Extended + Cyrillic + general punctuation + arrows/dashes
     ranges.clear();
@@ -492,7 +497,6 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
     build_cjk_ranges(true);
     auto add = [&](float px, const Embedded& own) -> ImFont* {
         ImFontConfig cfg;
-        cfg.OversampleH = 2;
         ImFont* f = nullptr;
         if (own.data) {
             cfg.FontDataOwnedByAtlas = false;  // static data: the atlas only reads it
@@ -511,7 +515,6 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         if (f && own.data && g_embedded_body.data && own.data != g_embedded_body.data) {
             ImFontConfig m;
             m.MergeMode = true;
-            m.OversampleH = 2;
             m.FontDataOwnedByAtlas = false;
             io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(g_embedded_body.data), g_embedded_body.size, px, &m,
                                            ranges.Data);
@@ -521,7 +524,6 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         if (f && (own.data || !latin.empty()) && !under.empty()) {
             ImFontConfig m;
             m.MergeMode = true;
-            m.OversampleH = 2;
             io.Fonts->AddFontFromFileTTF(under.c_str(), px, &m, ranges.Data);
         }
         auto merge_embedded = [&] {
@@ -558,7 +560,6 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         static const ImWchar pua[] = {0xe000, 0xf8ff, 0};
         ImFontConfig cfg;
         cfg.FontDataOwnedByAtlas = false;
-        cfg.OversampleH = 2;
         return io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(g_embedded_icons.data), g_embedded_icons.size,
                                               std::round(56.0f * scale), &cfg, pua);
     };
@@ -573,7 +574,6 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         static const ImWchar letters[] = {'H', 'H', 'i', 'i', 'n', 'o', 'r', 's', 'z', 'z', 0};
         ImFontConfig cfg;
         cfg.FontDataOwnedByAtlas = false;
-        cfg.OversampleH = 2;
         f.wordmark = io.Fonts->AddFontFromMemoryTTF(const_cast<void*>(g_embedded_title.data), g_embedded_title.size,
                                                     std::round(77.0f * scale), &cfg, letters);
     };
@@ -596,7 +596,7 @@ ThemeFonts theme_build_fonts(float scale, const std::string& user_font) {
         fonts.title = add(std::round(30.0f * scale), g_embedded_title);
         fonts.icons = add_icons();
         add_horizons(fonts);
-    } else if (embed) {
+    } else if (cjk && embed) {
         THEME_LOG("ui: no system CJK font stb can draw: the embedded Noto subset (%d bytes)", kUiCjkTtfSize);
     }
     if (!built()) {
