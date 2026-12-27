@@ -413,6 +413,11 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
             }
         }
     }
+#if defined(__ANDROID__)
+    if (kind == Kind::Game)  // the app's own folder can be the game's (tools/android/push_android.sh)
+        for (const std::string& own : app_folders())
+            if (!android_game_library(u8(own)).empty()) files.push_back(u8(own));
+#endif
     std::vector<Found> out;
     std::vector<fs::path> seen;
     for (const fs::path& p : files) {
@@ -420,6 +425,12 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
         fs::path c = fs::weakly_canonical(p, ec);
         if (std::find(seen.begin(), seen.end(), c) != seen.end()) continue;
         seen.push_back(c);
+#if defined(__ANDROID__)
+        if (kind == Kind::Game && !android_game_library(p).empty()) {
+            out.push_back({s, kind, {Status::Ok}});  // to play, as find_build() has it: no game.ini needed
+            continue;
+        }
+#endif
         out.push_back({s, kind, check_file(kind, s)});
         if (out.size() >= 40) break;
     }

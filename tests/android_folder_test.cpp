@@ -22,11 +22,15 @@ int main() {
     const fs::path prepared = top / "prepared", pushed = top / "pushed", half = top / "half", computer = top / "computer";
     put(prepared / "game/android-arm64/libacnh_game.so"), put(prepared / "analysis/main.bin");
     put(pushed / "libacnh_game.so"), put(pushed / "analysis/main.bin");
+    const fs::path stopped = top / "stopped";  // a second preparation did not finish
+    put(stopped / "game/android-arm64/libacnh_game.so"), put(stopped / "analysis/main.bin"), put(stopped / ".import/lock");
+    put(prepared / ".import/complete");
     put(half / "game/android-arm64/libacnh_game.so");
     put(computer / "game/windows-x64/acnh_game.dll"), put(computer / "analysis/main.bin");
     CHECK(android_game_library(prepared) == prepared / "game/android-arm64/libacnh_game.so");
     CHECK(android_game_library(pushed) == pushed / "libacnh_game.so");
     CHECK(android_game_library(half).empty());
+    CHECK(android_game_library(stopped).empty());
     CHECK(android_game_library(computer).empty());
     CHECK(android_game_library(top / "none").empty());
     fs::remove_all(top);
