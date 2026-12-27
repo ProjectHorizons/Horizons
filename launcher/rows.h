@@ -111,6 +111,7 @@ void progress_bar(float fraction, bool failed);
 float toggle_width(const char* label);
 bool toggle(const char* label, bool* v);
 float button_width(const char* label);
+float button_height();
 bool button(const char* label, ImU32 color = kMint, bool enabled = true, float w = 0, int icon = -1);
 bool icon_button(const char* id, int icon, ImU32 color, const char* tip, bool enabled = true);
 void align_right(std::initializer_list<const char*> labels);

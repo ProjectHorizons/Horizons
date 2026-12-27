@@ -210,6 +210,7 @@ bool g_rebuild = false;  // started from home: no files page to go back to
 void start_setup(bool rebuild);
 bool prereqs_block();
 void play();
+bool needs_preparing();
 void ask_stop();
 bool g_quit_after_stop = false;
 
@@ -2002,6 +2003,7 @@ bool g_shaders_ready = false;  // it has finished: the next play() starts the ga
 
 void play() {
     if (g_opening_since >= 0 || update_pending()) return;  // already starting, or the launcher about to restart
+    if (needs_preparing()) return;                         // Home offers that in Play's place (a Discord join comes here too)
     if (const char* missing = cpu_missing_feature()) {  // the game would stop at once
         g_banner = trf("launcher.cpu_unsupported", missing);
         return;
@@ -2094,104 +2096,34 @@ void opening_overlay() {
     dl->AddText(g_body, fs, ImVec2(c.x - r - S(14) - ts.x, c.y - ts.y * 0.5f), IM_COL32(255, 249, 232, int(170 * a)), text);
 }
 
-// The Importer's big button: sun yellow on a deeper lip, bark ink in the title font; hovered it lifts off the lip,
-// pressed it sinks onto it. During the countdown (`sub`, its second line) it stays lifted; after the countdown was
-// cancelled it stays calm until the pointer leaves. `color` is unused: Play is the one action that matters.
-bool big_button(const char* label, int icon, ImU32 color, float w, float h, const char* sub = nullptr,
-                bool enabled = true) {
-    (void)color;
+// Home's main button, w x h: an icon and the label in the title's font.
+bool big_button(const char* label, int icon, float w, float h, bool enabled) {
     const float lip = S(5);
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::BeginDisabled(!enabled);
-    bool clicked = nav_card("##play", ImVec2(w, h + lip), true);
+    const bool clicked = nav_card("##play", ImVec2(w, h + lip), true);
     ImGui::EndDisabled();
-    const bool live = !sub;
-    float t = enabled ? hover_anim() : 0;
-    if (sub) t = 1;
-    else if (!live) t = 0;
-    const bool selected = enabled && (t > 0.5f || nav_focused() || (live && ImGui::IsItemActive()));
+    if (enabled) hover_anim();  // the pointing hand
+    const bool selected = enabled && (ImGui::IsItemHovered() || nav_focused() || ImGui::IsItemActive());
     if (selected) g_animating = true;  // the stripes move
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 ink = nx::ui::hz_button_face(dl, p, ImVec2(p.x + w, p.y + h + lip),
                                              !enabled   ? nx::ui::kHzButtonDisabled
                                              : selected ? nx::ui::kHzButtonSelected : nx::ui::kHzButtonNormal, g_scale);
-    p.y += lip * 0.5f;
-    float ir = h * 0.2f, pad = S(12), avail = w - ir * 2 - pad - S(24);
-    if (ir > S(16)) ir = S(16);
+    const float ir = std::min(h * 0.2f, S(16)), pad = S(12), room = w - ir * 2 - pad - S(48), cy = p.y + (h + lip) * 0.5f;
     float fs = font_size(g_title) * 0.9f;
     ImVec2 ts = measure(g_title, fs, label, -1);
-    if (ts.x > avail && avail > 0) fs *= avail / ts.x, ts = measure(g_title, fs, label, -1);
-    float sub_fs = 0, gap = 0;
-    ImVec2 ss(0, 0);
-    if (sub && *sub) {
-        sub_fs = font_size(g_body) * 0.8f;
-        ss = measure(g_body, sub_fs, sub, -1);
-        if (ss.x > avail && avail > 0) sub_fs *= avail / ss.x, ss = measure(g_body, sub_fs, sub, -1);
-        gap = S(2);
-    }
-    float text_h = ts.y + (sub ? gap + ss.y : 0);
-    float total = std::max(ts.x, ss.x) + ir * 2 + pad;
-    float x = p.x + (w - total) * 0.5f;
-    float ty = p.y + (h - text_h) * 0.5f;
-    draw_icon(dl, icon, ImVec2(x + ir, p.y + h * 0.5f), ir, ink);
-    float tx = x + ir * 2 + pad;
-    dl->AddText(g_title, fs, ImVec2(tx + (std::max(ts.x, ss.x) - ts.x) * 0.5f, ty), ink, label);
-    if (sub && *sub)
-        dl->AddText(g_body, sub_fs, ImVec2(tx + (std::max(ts.x, ss.x) - ss.x) * 0.5f, ty + ts.y + gap), ink, sub);
+    if (ts.x > room) fs *= room / ts.x, ts = measure(g_title, fs, label, -1);
+    const float x = p.x + (w - ts.x - ir * 2 - pad) * 0.5f;
+    draw_icon(dl, icon, ImVec2(x + ir, cy), ir, ink);
+    dl->AddText(g_title, fs, ImVec2(x + ir * 2 + pad, cy - text_middle(g_title, fs)), ink, label);
     return clicked && enabled;
 }
-
-void play_button(float w, float h = 0) {
-    if (h <= 0) h = S(80);
-    if (big_button(tr("launcher.play"), nx::ui::kIconPlay, kOk, w, h, nullptr, !update_pending())) play();
-}
-
-// A row of the home page's list, as the settings screen's (setting_line): a tinted badge with its icon, the name, what
-// it holds now at the right (`note`). Lit (hovered, or focused while a controller drives), the focus bar lies under it
-// and `desc` is the footer's explanation; a row that is off explains itself there too, hovered.
-bool home_row(const char* id, int icon, ImU32 color, const char* title, const char* note, const char* desc, bool enabled) {
-    const float pitch = S(53.33f), bar = S(49.33f), inset = S(26.67f), r = S(16);
-    const float w = ImGui::GetContentRegionAvail().x;
-    ImFont* f = g_fonts.large ? g_fonts.large : g_body;
-    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale;  // the rows' size (setting_line)
-    const float nfs = fs * 0.784f;  // the note dimmed at the footer explanation's size
-    const ImVec2 ns = note ? measure(f, nfs, note, -1) : ImVec2(0, 0);
-    const float x = S(12) + 2 * r + S(14), note_w = note ? ns.x + S(16) : 0;
-    const float text_w = std::max(1.0f, w - x - inset - note_w);
-    const ImVec2 ts = measure(f, fs, title, text_w);
-    const float h = std::max(pitch, ts.y + S(12));
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::BeginDisabled(!enabled);
-    const bool clicked = nav_card(id, ImVec2(w, h + S(2)), false, true);  // + S(2): setting_line's pitch
-    ImGui::EndDisabled();
-    if (enabled) hover_anim();  // the pointing hand
-    const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-    const bool hovered = !popup && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-    const bool lit = nx::ui::hz_nav_driving() ? nav_focused() : hovered;
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (lit && enabled) {
-        const float top = h > pitch ? p.y + S(2) : p.y + (pitch - bar) * 0.5f;
-        nx::ui::hz_focus_bar(dl, ImVec2(p.x, top), ImVec2(p.x + w, h > pitch ? p.y + h - S(2) : top + bar), g_scale);
-    }
-    if (lit && desc) g_footer = desc;
-    const ImVec2 c(p.x + S(12) + r, p.y + h * 0.5f);
-    const ImU32 col = enabled ? color : kGrey;
-    dl->AddCircleFilled(c, r, col);
-    draw_icon(dl, icon, c, r * 0.62f, kWhite);
-    dl->AddText(f, fs, ImVec2(p.x + x, std::round(p.y + (h - ts.y) * 0.5f)), enabled ? kInk : kInkSoft, title, nullptr,
-                text_w);
-    if (note)
-        dl->AddText(f, nfs, ImVec2(p.x + w - inset - (note_w - S(16)), std::round(p.y + (h - ns.y) * 0.5f)), kInkSoft,
-                    note);
-    return clicked && enabled;
-}
-
-// ---- what the build holds: its version and its add-on content ---------------------------------------------------
 
 // A centred paper pill above the page: warning mark, msg and a button; true when it is pressed.
 bool notice_pill(const std::string& msg, const char* label, bool enabled = true) {
     const float r = S(11), pad = S(12), vpad = S(6), gap = ImGui::GetStyle().ItemSpacing.x;
-    const float h = ImGui::GetFrameHeight() + 2 * vpad;
+    const float h = button_height() + 2 * vpad;
     const float w = pad + 2 * r + gap + ImGui::CalcTextSize(msg.c_str()).x + gap + button_width(label) + pad;
     const ImVec2 at = ImGui::GetCursorScreenPos();
     const ImVec2 p(at.x + std::max(0.0f, (ImGui::GetContentRegionAvail().x - w) * 0.5f), at.y);
@@ -2199,10 +2131,8 @@ bool notice_pill(const std::string& msg, const char* label, bool enabled = true)
     dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), kSand, h * 0.5f);
     dl->AddRect(p, ImVec2(p.x + w, p.y + h), kSandDeep, h * 0.5f, 0, S(1.5f));
     status_mark(dl, ImVec2(p.x + pad + r, p.y + h * 0.5f), r, Status::Warning);
-    ImGui::SetCursorScreenPos(ImVec2(p.x + pad + 2 * r + gap, p.y + vpad));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(msg.c_str());
-    ImGui::SameLine();
+    dl->AddText(ImVec2(p.x + pad + 2 * r + gap, p.y + h * 0.5f - text_middle(ImGui::GetFont(), ImGui::GetFontSize())), kInk, msg.c_str());
+    ImGui::SetCursorScreenPos(ImVec2(p.x + w - pad - button_width(label), p.y + vpad));
     const bool pressed = button(label, kOk, enabled);
     ImGui::SetCursorScreenPos(ImVec2(at.x, p.y + h));
     ImGui::Dummy(ImVec2(0, S(6)));
@@ -2227,8 +2157,8 @@ bool rebuild_from_home(bool start) {
 
 // The launcher was updated and the game folder not rebuilt since (g_rebuild_notice), once its popup is answered.
 void rebuild_notice() {
-    if (!g_rebuild_notice || g_rebuild_popup || !rebuild_from_home(false)) return;
-    if (notice_pill(tr("launcher.rebuild.notice"), tr("launcher.home.rebuild"), !update_pending()))
+    if (!g_rebuild_notice || g_rebuild_popup || needs_preparing() || !rebuild_from_home(false)) return;
+    if (notice_pill(tr("launcher.rebuild.notice"), tr("launcher.home.prepare_yes"), !update_pending()))
         rebuild_from_home(true);
 }
 
@@ -2258,153 +2188,101 @@ void update_notice() {
     }
 }
 
-// The main menu. In landscape: the island panel at the left (the emblem, the welcome, what the build holds and Play) and
-// the list of the other actions at the right; stacked when narrow.
-void page_home() {
-    const bool valid = *g_build_problem == 0;
-    // Rebuild (or Prepare again), the islands, mods and add-ons, Desktop, Change build folder, Set up again; Settings,
-    // Online and Credits are the header's tabs.
-    const bool can_rebuild = valid && setup_supported() &&
-                             g_build.exe.rfind(g_build.data, 0) == 0 && g_build.exe.find("build") != std::string::npos;
-    struct A {
-        const char* id;
-        int icon;
-        ImU32 color;
-        const char* title;
-        const char* desc;
-        bool enabled;
-        int action;
-        std::string note;  // what it holds now
-    };
-    std::vector<A> acts;
-    const bool player = !player_beside().empty();  // a release: the folder is played as it is, nothing to rebuild
-    if (setup_supported() && !player)
-        acts.push_back({"##rebuild", nx::ui::kIconHammer, kYellow, tr("launcher.home.rebuild"),
-                        tr(can_rebuild ? "launcher.home.rebuild.desc" : "launcher.home.rebuild.unavailable"),
-                        can_rebuild && !update_pending(), 1});
-    // The game folder's code built for another Project Horizons, or not for this computer: prepared again here, keeping the
-    // rest (prepare/README.md: run again on the same folder).
-    const std::string folder = settings().get("launcher.build");
-    const bool again = player && prepare_built() && is_prepared_folder(folder) &&
-                       ((valid && g_build_stale) || std::strcmp(g_build_problem, "launcher.reason.no_game_lib") == 0 ||
-                        std::strcmp(g_build_problem, "launcher.reason.cpu_game_lib") == 0);
-    if (!valid) {
-        const std::string why = trf("launcher.home.missing", tr(g_build_problem));
-        // Nothing to play: the first run's choices (prepare it, or choose another folder), unless preparing the same
-        // folder again mends it
-        if (!again) return page_welcome(tr("launcher.home.title_missing"), why.c_str());
-        heading(tr("launcher.home.title_missing"), why.c_str());
-    } else if (!g_banner.empty()) {
-        heading("", "");
-    }
-    if (valid) {
-        std::string island = tr("launcher.profiles.empty");
-        for (const nx::save_profiles::ProfileInfo& p : g_save_profiles)
-            if (p.id == g_save_profile_active && p.has_save && !p.island_name.empty()) island = p.island_name;
-        const size_t addons = contents().addons.size();
-        acts.push_back({"##saves", nx::ui::kIconHouse, kOk, tr("launcher.home.saves"), tr("launcher.home.saves.desc"),
-                        !update_pending(), 6, island});
-        acts.push_back({"##mods", nx::ui::kIconPuzzle, kOk, tr("launcher.mods.title"), tr("launcher.home.mods.desc"), true, 7,
-                        ""});
-        acts.push_back({"##addons", nx::ui::kIconBox, kOk, tr("launcher.addons.title"), nullptr, true,
-                        8, addons ? std::to_string(addons) : tr("launcher.addons.none")});
-    }
-#if defined(__APPLE__)
-    acts.push_back({"##desktop", nx::ui::kIconMonitorDown, kOk, tr("launcher.home.install_app"),
-                    tr("launcher.home.install_app.desc"), true, 3});
-#else
-    acts.push_back({"##desktop", nx::ui::kIconMonitorDown, kOk, tr("launcher.home.desktop"), tr("launcher.home.desktop.desc"),
-                    true, 3});
-#endif
-    acts.push_back({"##change", nx::ui::kIconFolder, kBlue, tr(player ? "launcher.home.change_game" : "launcher.home.change"),
-                    nullptr, true, 2});
-    if (again)
-        acts.push_back({"##again", nx::ui::kIconRefresh, kOk, tr("launcher.home.prepare_again"),
-                        tr(valid ? "launcher.home.prepare_again.stale" : "launcher.home.prepare_again.desc"),
-                        !update_pending(), 5});
-    // The folder prepared again by this launcher's version, without the preparation's pages: what it brings (new game
-    // code, shader lists) is made, the rest kept. The stale folder's own row above says the same.
-    if (player && !again && prepare_built() && is_prepared_folder(folder))
-        acts.push_back({"##rebuild", nx::ui::kIconRefresh, kBlue, tr("launcher.home.rebuild"),
-                        tr("launcher.home.rebuild.desc"), !update_pending(), 9});
-    if (!player)  // a release has no setup to start over
-        acts.push_back({"##again_setup", nx::ui::kIconLeaf, kBlue, tr("launcher.home.start_over"),
-                        nullptr, true, 4});
+// The game folder's code is another Project Horizons', or not this computer's: it has to be prepared again to be played.
+bool needs_preparing() {
+    return !player_beside().empty() && prepare_built() && is_prepared_folder(settings().get("launcher.build")) &&
+           (g_build_stale || std::strcmp(g_build_problem, "launcher.reason.no_game_lib") == 0 ||
+            std::strcmp(g_build_problem, "launcher.reason.cpu_game_lib") == 0);
+}
 
-    const float avail = ImGui::GetContentRegionAvail().x, gap = S(26);
-    const bool two = valid && !g_portrait && avail >= S(820);
-    // Heights from the last frame: the panel is as tall as the list beside it, its content centred in it.
-    static float list_h = 0, hero_h = 0;
+void ask_prepare_again() {
+    ask({tr("launcher.home.prepare_ask"), tr("launcher.home.prepare_text"), tr("launcher.home.prepare_yes"),
+         [] { rebuild_from_home(true); }});
+}
+
+// The emblem, whose island is in play (or `why` there is none), and the main button.
+void home_hero(const char* name, const char* why, bool again) {
+    const float w = ImGui::GetContentRegionAvail().x, x = ImGui::GetCursorPosX(), r = S(60);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    nx::ui::theme_emblem(ImGui::GetWindowDrawList(), ImVec2(p.x + w * 0.5f, p.y + r), r * 16 / 7);  // its tile is 2r wide (14 of its 16 units)
+    ImGui::Dummy(ImVec2(w, 2 * r));
+    space(14);
+    centered(name, g_title, 1.7f * font_size(g_body) / font_size(g_title), kInk);
+    if (why) space(4), centered(why, g_body, 1.2f, kInk);
+    space(14);
+    const float bw = std::min(w, S(380));
+    ImGui::SetCursorPosX(x + std::floor((w - bw) * 0.5f));
+    if (!again) {
+        if (big_button(tr("launcher.play"), nx::ui::kIconPlay, bw, S(72), !update_pending())) play();
+    } else if (big_button(tr("launcher.home.prepare_again"), nx::ui::kIconRefresh, bw, S(72), !update_pending())) {
+        ask_prepare_again();
+    }
+}
+
+void home_rows(bool valid, bool again) {
+    const bool player = !player_beside().empty();  // a release; else a checkout, which has the setup's own ways
     if (valid) {
-        const float hero_w = two ? std::floor(avail * 0.47f) : avail;
-        const float pad = S(g_portrait ? 18 : 26);
-        float h = std::max(hero_h > 0 ? hero_h + 2 * pad : S(420), two ? list_h : 0.0f);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kSand));
-        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, S(28));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
-        ImGui::BeginChild("##island", ImVec2(hero_w, std::floor(h)),
-                          ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened,
+        if (row(tr("launcher.mods.title"))) open_page(Page::Mods);
+        ImGui::BeginDisabled(update_pending());
+        if (row(tr("launcher.home.saves"))) open_page(Page::Saves);
+        ImGui::EndDisabled();
+        space(14);
+        if (row(tr("launcher.addons.title"))) open_page(Page::AddOns);
+    }
+    if (row(tr(player ? "launcher.home.change_game" : "launcher.home.change"), nullptr, false)) pick(kPickBuild);
+    ImGui::BeginDisabled(update_pending());
+    if (player && !again && rebuild_from_home(false) && row(tr("launcher.home.prepare_again"), nullptr, false)) ask_prepare_again();
+    if (!player && rebuild_from_home(false) && row(tr("launcher.home.rebuild"), nullptr, false, kInk, tr("launcher.home.rebuild.desc")))
+        rebuild_from_home(true);
+    ImGui::EndDisabled();
+    if (!player && row(tr("launcher.home.start_over"))) g_page = Page::Welcome;
+#if defined(__APPLE__)
+    const bool desktop = row(tr("launcher.home.install_app"), nullptr, false, kInk, tr("launcher.home.install_app.desc"));
+#else
+    const bool desktop = row(tr("launcher.home.desktop"), nullptr, false, kInk, tr("launcher.home.desktop.desc"));
+#endif
+    if (!desktop) return;
+    const DesktopResult r = add_to_desktop();
+    toast(r.ok ? trf("launcher.desktop.done", r.where)
+          : !r.kept.empty() ? trf("launcher.desktop.taken", r.kept) : std::string(tr("launcher.desktop.failed")));
+}
+
+// The island and Play at the left, the rest as rows at the right; one under the other in a narrow window.
+void page_home() {
+    const bool valid = *g_build_problem == 0, again = needs_preparing();
+    const std::string why = valid ? "" : trf("launcher.home.missing", tr(g_build_problem));
+    // Nothing to play: the first run's choices, unless preparing the same folder again mends it
+    if (!valid && !again) return page_welcome(tr("launcher.home.title_missing"), why.c_str());
+    if (!g_banner.empty()) heading("", "");
+    const std::string name = valid ? island_in_play() : tr("launcher.home.title_missing");
+    const char* text = valid ? (again ? tr("launcher.home.prepare_again.stale") : nullptr) : why.c_str();
+    const float w = ImGui::GetContentRegionAvail().x, inset = S(26.67f);
+    if (g_portrait || w < S(820)) {
+        space(8);
+        home_hero(name.c_str(), text, again);
+        space(14);
+        ImGui::Indent(inset), home_rows(valid, again), ImGui::Unindent(inset);
+        return;
+    }
+    static float hero_h = 0, rows_h = 0;  // the last frame's: the shorter one is centred beside the other
+    const float left = std::floor(w * 0.46f), gap = S(90) - inset, y = ImGui::GetCursorPosY();
+    const float room = std::max({std::min(ImGui::GetContentRegionAvail().y, S(560)), hero_h, rows_h});
+    const auto side = [&](const char* id, float x, float width, float& h, auto&& draw) {
+        ImGui::SetCursorPos(ImVec2(x, y + std::floor((room - h) * 0.5f)));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(inset, 0));
+        ImGui::BeginChild(id, ImVec2(width, 0),
+                          ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        ImGui::PopStyleVar(2);
+        ImGui::PopStyleVar();
         ImGui::PopStyleColor();
-        const float room = ImGui::GetContentRegionAvail().y;
-        if (hero_h > 0 && hero_h < room) ImGui::SetCursorPosY(std::floor(ImGui::GetCursorPosY() + (room - hero_h) * 0.5f));
-        const float y0 = ImGui::GetCursorPosY();
-        {
-            float w = ImGui::GetContentRegionAvail().x, r = S(g_portrait ? 36 : 44);
-            ImVec2 p = ImGui::GetCursorScreenPos();
-            ImDrawList* dl = ImGui::GetWindowDrawList();
-            ImVec2 c(p.x + w * 0.5f, p.y + r);
-            nx::ui::theme_emblem(dl, c, r * 16 / 7);  // its tile is 2r wide (14 of its 16 units)
-            ImGui::Dummy(ImVec2(w, 2 * r + S(12)));
-        }
-        centered(tr("launcher.home.title"), g_title, 1.1f, kInk);
-        ImGui::Dummy(ImVec2(0, S(4)));
-        const std::string& ver = contents().version;
-        centered(ver.empty() ? tr("launcher.home.version_unknown") : trf("launcher.home.version", ver).c_str(), g_body, 1.0f,
-                 kInkSoft);
-        ImGui::Dummy(ImVec2(0, S(18)));
-        {
-            const float pw = std::min(ImGui::GetContentRegionAvail().x, S(380));
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::floor((ImGui::GetContentRegionAvail().x - pw) * 0.5f));
-            play_button(pw, S(72));
-        }
-        hero_h = ImGui::GetCursorPosY() - y0;
-        ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-        draw_stitch(ImGui::GetWindowDrawList(), ImVec2(wp.x + S(8), wp.y + S(8)),
-                    ImVec2(wp.x + ws.x - S(8), wp.y + ws.y - S(8)), S(21), kSandDeep, S(2));
+        draw();
         ImGui::EndChild();
-        if (two) ImGui::SameLine(0, gap);
-        else ImGui::Dummy(ImVec2(0, S(10)));
-    }
-    ImGui::BeginGroup();
-    const float y0 = ImGui::GetCursorPosY();
-    float w = ImGui::GetContentRegionAvail().x;
-    if (!valid) w = std::min(w, S(720)), ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (ImGui::GetContentRegionAvail().x - w) * 0.5f);
+        h = ImGui::GetItemRectSize().y;
+    };
     const float x = ImGui::GetCursorPosX();
-    for (const A& a : acts) {
-        ImGui::SetCursorPosX(x);
-        ImGui::PushID(a.id);
-        const bool go = home_row(a.id, a.icon, a.color, a.title, a.note.empty() ? nullptr : a.note.c_str(), a.desc, a.enabled);
-        ImGui::PopID();
-        if (!go) continue;
-        if (a.action == 1) start_setup(true);
-        if (a.action == 2) pick(kPickBuild);
-        if (a.action == 5) g_prep_back = Page::Home, prep_open({folder}, folder, false);
-        if (a.action == 9) g_prep_back = Page::Home, prep_open({folder}, folder, false), prep_start();
-        if (a.action == 3) {
-            DesktopResult r = add_to_desktop();
-            toast(r.ok ? trf("launcher.desktop.done", r.where)
-                  : !r.kept.empty() ? trf("launcher.desktop.taken", r.kept)
-                                    : std::string(tr("launcher.desktop.failed")));
-        }
-        if (a.action == 4) g_banner.clear(), g_page = Page::Welcome;
-        if (a.action == 6) open_page(Page::Saves);
-        if (a.action == 7) open_page(Page::Mods);
-        if (a.action == 8) open_page(Page::AddOns);
-    }
-    list_h = ImGui::GetCursorPosY() - y0 - ImGui::GetStyle().ItemSpacing.y;
-    ImGui::EndGroup();
+    side("##hero", x, left, hero_h, [&] { home_hero(name.c_str(), text, again); });
+    side("##rows", x + left + gap, w - left - gap, rows_h, [&] { home_rows(valid, again); });
 }
 
 // ---- settings: F1's pages (runtime/src/ui/settings_catalog.h), on the game folder's config.ini ----------------
@@ -3221,7 +3099,7 @@ void popups() {
     if (g_quit_after_stop && !setup_state().running && !prepare_running()) g_exit = true;
     if (g_rebuild_popup && g_page == Page::Home && !asking() && !g_shader_open && !update_pending() && rebuild_from_home(false)) {
         g_rebuild_popup = false;
-        ask({"", tr("launcher.rebuild.popup"), tr("launcher.home.rebuild"), [] { rebuild_from_home(true); }, false,
+        ask({tr("launcher.home.prepare_ask"), tr("launcher.rebuild.popup"), tr("launcher.home.prepare_yes"), [] { rebuild_from_home(true); }, false,
              tr("launcher.rebuild.later")});
     }
     ask_popup();

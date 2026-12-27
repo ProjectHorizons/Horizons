@@ -203,7 +203,7 @@ void status_mark(ImDrawList* dl, ImVec2 c, float r, Status s) {
 
 static ImFont* button_font() { return g_fonts.large ? g_fonts.large : g_body; }
 static float button_font_size() { return font_size(g_body) * 1.35f; }
-static float button_height() { return std::max(ImGui::GetFrameHeight(), S(40)); }
+float button_height() { return std::max(ImGui::GetFrameHeight(), S(40)) + S(3.5f); }
 float button_width(const char* label) {
     return std::max(S(120), measure(button_font(), button_font_size(), label, -1).x + S(40));
 }
@@ -211,12 +211,11 @@ float button_width(const char* label) {
 // The game's button (hz_button_face): teal, kDanger a destructive one in red; selected (hovered, focused or held) it
 // grows to its whole rect with a rim and drifting stripes. `icon` (a ThemeIcon): drawn in place of the label's text.
 bool button(const char* label, ImU32 color, bool enabled, float w, int icon) {
-    const float lip = S(3.5f);
-    ImVec2 size(w > 0 ? w : button_width(label), button_height());
+    const ImVec2 size(w > 0 ? w : button_width(label), button_height());
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::BeginDisabled(!enabled);
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
-    bool r = ImGui::InvisibleButton(label, ImVec2(size.x, size.y + lip), ImGuiButtonFlags_EnableNav);
+    bool r = ImGui::InvisibleButton(label, size, ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
     nav_item();
     ImGui::EndDisabled();
@@ -224,7 +223,7 @@ bool button(const char* label, ImU32 color, bool enabled, float w, int icon) {
     const bool selected = enabled && (ImGui::IsItemHovered() || nav_focused() || ImGui::IsItemActive());
     if (selected) g_animating = true;  // the stripes move
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 q(p.x + size.x, p.y + size.y + lip);
+    const ImVec2 q(p.x + size.x, p.y + size.y);
     ImU32 ink = kInk;
     if (color == kWhite && enabled && !selected) {  // beside the main one: beige, the normal face's size
         const ImVec2 m(size.x * 0.0125f, S(1));
@@ -234,14 +233,14 @@ bool button(const char* label, ImU32 color, bool enabled, float w, int icon) {
                                      : selected ? nx::ui::kHzButtonSelected : nx::ui::kHzButtonNormal, g_scale, color == kDanger);
     }
     if (icon >= 0) {  // as icon_button's: 0.32 of the height
-        draw_icon(dl, icon, ImVec2(p.x + size.x * 0.5f, p.y + (size.y + lip) * 0.5f), size.y * 0.32f, ink);
+        draw_icon(dl, icon, ImVec2(p.x + size.x * 0.5f, p.y + (size.y) * 0.5f), size.y * 0.32f, ink);
         return r && enabled;
     }
     ImFont* f = button_font();
     float fs = button_font_size();
     ImVec2 ts = measure(f, fs, label, -1);
     if (const float room = size.x - S(20); ts.x > room) fs *= room / ts.x, ts = measure(f, fs, label, -1);
-    dl->AddText(f, fs, ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y + lip) * 0.5f - text_middle(f, fs)), ink, label);
+    dl->AddText(f, fs, ImVec2(p.x + (size.x - ts.x) * 0.5f, p.y + (size.y) * 0.5f - text_middle(f, fs)), ink, label);
     return r && enabled;
 }
 
@@ -261,7 +260,7 @@ void actions_line() {
 }
 
 // The room actions_line and its buttons take: + the buttons' lip (button())
-float actions_height() { return S(6) + button_height() + S(3.5f) + 2 * ImGui::GetStyle().ItemSpacing.y; }
+float actions_height() { return S(6) + button_height() + 2 * ImGui::GetStyle().ItemSpacing.y; }
 
 void text_small(const char* text, ImU32 color) {
     ImGui::PushStyleColor(ImGuiCol_Text, col4(color));
