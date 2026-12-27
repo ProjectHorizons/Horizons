@@ -98,6 +98,13 @@ constexpr ImU32 kHzTeal = IM_COL32(13, 198, 184, 255);
 struct HzRect {
     ImVec2 min, max;
 };
+// The launcher on a phone: values, choice lists and sliders sized for a finger held close (the game's own menu is not).
+inline bool g_hz_touch = false;
+float hz_value_size(const ThemeFonts& fonts);  // a value's text, against the font's own size
+// At a scrolling list's end: a finger dragged over it scrolls it. Phones only.
+void hz_drag_scroll(bool horizontal, float scale);
+void hz_take_drag();  // this frame's drag moves the item under the finger, not the list
+std::string hz_fit_text(std::string text, float room, ImFont* font, float size);  // ending in "…" when wider than `room`
 constexpr float kHzCloudSpeed = 8.0f;  // design px a second
 HzRect hz_card(ImDrawList* dl, ImVec2 a, ImVec2 b, float header_h, float scale, bool framed = true);
 // The page tabs: a cream strip of bumps, one per page with its solid icon, the open page's name in a blue pill above
@@ -151,7 +158,7 @@ std::string hz_fit_value(std::string text, float room, const ThemeFonts& fonts);
 // top right corner at `anchor`. Returns the choice picked, else -1. `inside`: called in the popup after the choices
 // (the settings screen's touch scrolling).
 int hz_choice_list(const char* id, ImVec2 anchor, const std::vector<std::string>& labels, int current, float scale,
-                   const ThemeFonts& fonts, void (*inside)() = nullptr);
+                   const ThemeFonts& fonts);
 // A solid page icon (the ThemeIcon of a page): its picture (assets/ui_icons) in a `size`
 // square centred at c, tinted `col`, turned `turns` quarter turns clockwise; the picture places the icon in its
 // square as the reference does.

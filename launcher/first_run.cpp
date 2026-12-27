@@ -23,8 +23,9 @@ struct Search {
     bool done = false;
 };
 
+std::shared_ptr<Search> search;
+
 std::vector<Found> games_found() {
-    static std::shared_ptr<Search> search;
     if (!search) {
         search = std::make_shared<Search>();
         const std::vector<std::string> near = {settings().get("files.last_dir")};
@@ -95,6 +96,8 @@ void log_view(float height, const std::vector<std::string>& lines) {
 }
 
 }  // namespace
+
+void search_again() { search.reset(); }
 
 void source_rows() {
     const bool release = !player_beside().empty();
@@ -264,7 +267,7 @@ bool job_page(const JobView& v) {
     } else {
         retry = button(tr("launcher.retry"), kOk);
         ImGui::SameLine();
-        if (button(tr("launcher.open_logs"), kWhite)) open_folder(parent_dir(v.log_path));
+        if (!kPhone && button(tr("launcher.open_logs"), kWhite)) open_folder(parent_dir(v.log_path));
     }
     ImGui::SameLine();
     if (button(show, kWhite, true, std::max(S(180), button_width(show)))) details = !details;

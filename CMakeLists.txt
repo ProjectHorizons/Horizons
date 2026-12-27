@@ -322,6 +322,12 @@ if(NX_TESTS AND NOT ANDROID)
     add_executable(launcher_nav_test tests/launcher_nav_test.cpp)
     target_include_directories(launcher_nav_test PRIVATE launcher)
     add_test(NAME launcher_nav COMMAND launcher_nav_test)
+    add_executable(launcher_touch_test tests/launcher_touch_test.cpp)
+    target_include_directories(launcher_touch_test PRIVATE launcher)
+    add_test(NAME launcher_touch COMMAND launcher_touch_test)
+    add_executable(android_folder_test tests/android_folder_test.cpp)
+    target_include_directories(android_folder_test PRIVATE launcher)
+    add_test(NAME android_folder COMMAND android_folder_test)
     add_executable(prep_picks_test tests/prep_picks_test.cpp launcher/prep_picks.cpp launcher/ini.cpp)
     target_include_directories(prep_picks_test PRIVATE launcher runtime/src)
     add_test(NAME prep_picks COMMAND prep_picks_test)
@@ -607,15 +613,14 @@ endif()
 # The launcher (launcher/): the program a player opens first. It has no game code, so it builds from a plain
 # checkout (cmake --build <dir> --target projecthorizons_launcher) and leaves the game's targets as they are.
 option(NX_LAUNCHER "Build the first-run launcher (projecthorizons_launcher)" ON)
-if(NX_LAUNCHER AND NOT ANDROID)
+if(NX_LAUNCHER)
     include(launcher/launcher.cmake)
     include(prepare/io/io.cmake)  # preparing the game folder: the player's ExeFS and RomFS, the packs
 endif()
 
 # The game folder's preparation (prepare/README.md): the recompiler (nx_recomp, acnh_recomp), the game library's build
-# and the stages (nx_gamelib, nx_prepare) and the command line acnh_prepare, on desktop; on Android the app's own
-# libacnh_prepare.so (prepare_jni.cpp), which the APK carries with or without the game set up here. Not in a desktop
-# build with the generated code (NX_GEN_PROBE, used below too: tools/setup_acnh.py's).
+# and the stages (nx_gamelib, nx_prepare), which the launcher runs, and on desktop the command line acnh_prepare. Not in
+# a desktop build with the generated code (NX_GEN_PROBE, used below too: tools/setup_acnh.py's).
 file(GLOB NX_GEN_PROBE "${NX_GEN_DIR}/main/*.cpp")
 if((ANDROID OR NOT NX_GEN_PROBE) AND NOT NX_IOS_BUILD)
     include(prepare/recomp/recomp.cmake)

@@ -28,6 +28,10 @@
 #include "rustendo.h"
 #include "prepare_job.h"
 #include "archive.h"
+#include "phone.h"
+#if defined(__ANDROID__)
+#include "android.h"
+#endif
 
 #include <thread>
 #include <atomic>
@@ -175,6 +179,7 @@ struct Picked {
 };
 std::mutex g_pick_lock;
 std::vector<Picked> g_picked;
+std::string g_pick_refused;
 
 void play();
 bool needs_preparing();
@@ -235,6 +240,9 @@ void set_build(std::string folder, bool remember) {
     if (*g_build_problem == 0 && remember) {
         settings().set("launcher.build", folder);
         settings().save();
+#if defined(__ANDROID__)
+        save_game_folder(folder);
+#endif
     }
     if (*g_build_problem == 0) {
         refresh_save_profiles();
@@ -272,14 +280,23 @@ bool quick_play_on() { return g_game_ini.get("launcher.quick_play", updated_else
 // ---- dialogs --------------------------------------------------------------------------------------------------
 
 void SDLCALL on_picked(void* user, const char* const* list, int) {
-    Picked p{int(reinterpret_cast<intptr_t>(user)), {}};
+    std::vector<std::string> paths;
     if (list)
-        for (; *list; list++) p.paths.push_back(*list);
-    std::lock_guard lk(g_pick_lock);
-    g_picked.push_back(std::move(p));
+        for (; *list; list++) paths.push_back(*list);
+    picked(int(reinterpret_cast<intptr_t>(user)), std::move(paths));
 }
 
 }  // namespace
+
+void picked(int target, std::vector<std::string> paths) {
+    std::lock_guard lk(g_pick_lock);
+    g_picked.push_back({target, std::move(paths)});
+}
+
+void pick_refused(const std::string& why) {
+    std::lock_guard lk(g_pick_lock);
+    g_pick_refused = why;
+}
 
 void pick(Target t) {
     // A mod: a .zip, or one NookKit JSON patch (mod_manager.cpp).
@@ -299,6 +316,14 @@ void pick(Target t) {
         on_picked(user, list, 0);
         return;
     }
+#if defined(__ANDROID__)
+    switch (t) {
+        case kPickGameFiles: case kPickAddOnFiles: return android_pick(t, PickKind::GameFiles);
+        case kPickPrepKeys: return android_pick(t, PickKind::Keys);
+        case kPickSaveImportZip: case kPickModImportZip: return android_pick(t, PickKind::Copy);
+        default: return android_pick(t, PickKind::Folder);
+    }
+#endif
     switch (t) {
         case kPickGame: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
         case kPickInstall:
@@ -362,6 +387,7 @@ void apply_picks() {
     {
         std::lock_guard lk(g_pick_lock);
         picked.swap(g_picked);
+        if (!g_pick_refused.empty()) g_banner = std::exchange(g_pick_refused, {});
     }
     for (const Picked& p : picked) {
         if (p.paths.empty()) continue;  // cancelled
@@ -389,6 +415,7 @@ void apply_picks() {
             case kPickGame: use_game_folder(first); break;
         }
         save_files();
+        if (kPhone && (p.target == kPickSaveImportZip || p.target == kPickModImportZip)) SDL_RemovePath(first.c_str());  // our copy
     }
 }
 
@@ -461,6 +488,7 @@ int step_of(Page p) {
 
 // The pages the header's tabs open, once a game folder is remembered: Settings and Online only with a valid build.
 std::vector<Page> tab_pages() {
+    if (kPhone) return {Page::Home, Page::Mods, Page::Saves, Page::SettingsList};
     std::vector<Page> pages = {Page::Home};
     for (Page p : kSettingsTabs)
         if (*g_build_problem == 0 || g_page == p) pages.push_back(p);
@@ -469,6 +497,7 @@ std::vector<Page> tab_pages() {
 }
 
 void open_tab(Page p) {
+    if (kPhone) return open_page(p);
     if (settings_tab(p)) load_game_ini();
     g_page = p;
 }
@@ -575,7 +604,7 @@ void play() {
     if (g_opening_since >= 0 || update_pending()) return;  // already starting, or the launcher about to restart
     if (needs_preparing()) return;                         // Home offers that in Play's place (a Discord join comes here too)
     if (const char* missing = cpu_missing_feature()) {  // the game would stop at once
-        g_banner = trf("launcher.cpu_unsupported", missing);
+        g_banner = kPhone ? std::string(tr("launcher.cpu_phone")) : trf("launcher.cpu_unsupported", missing);
         return;
     }
     std::string err;
@@ -608,7 +637,7 @@ void play() {
     }
     if (settled) told.clear();
     // The shader cache first when the player asked for it (Settings); shader_popup plays when it has finished.
-    if (!g_shaders_ready) {
+    if (!kPhone && !g_shaders_ready) {
         Ini ini;
         ini.load(g_build.data + "/config.ini");
         if (ini.get("video.precompile_shaders", "1") != "0") {
@@ -630,9 +659,24 @@ void play() {
 // till then, platform_sdl.cpp), and the launcher goes. Its boot screen is black with a small mark at the bottom right,
 // so this screen fades to the same black and waits with its own mark there: the game's takes its place. Where the
 // game's window cannot be seen (not Windows), after a few seconds.
+// Why the game did not start (Android): its code is another version of the app's, and Home offers to prepare it again,
+// or the reason itself.
+[[maybe_unused]] void launch_refused(const std::string& why) {
+    const bool stale = why.rfind("abi", 0) == 0 || why.find("cannot locate symbol") != std::string::npos;
+    g_build_stale |= stale;
+    if (!needs_preparing())
+        g_banner = stale ? std::string(tr("launcher.home.prepare_again.stale")) : trf("launcher.launch_failed", why);
+}
+
 void opening_overlay() {
     if (g_opening_since < 0) return;
     double t = ImGui::GetTime() - g_opening_since;
+#if defined(__ANDROID__)
+    if (std::string why; launch_failed(why)) {
+        g_opening_since = -1;
+        return launch_refused(why);
+    }
+#endif
 #if defined(_WIN32)
     const double kGiveUp = 90;  // the game shows its window after a minute at most
 #else
@@ -640,7 +684,7 @@ void opening_overlay() {
 #endif
     // Once the game's window is there the launcher's hides, and goes when its sound logo has played out.
     static bool hidden = false;
-    if (!hidden && (game_window_shown() || t > kGiveUp)) SDL_HideWindow(g_window), hidden = true;
+    if (!kPhone && !hidden && (game_window_shown() || t > kGiveUp)) SDL_HideWindow(g_window), hidden = true;
     // Play hides the launcher and then quits it: an update being installed finishes first (closing the window is
     // still possible until its files are being swapped, pages_close_requested)
     if (hidden && !start_sound_playing() && !update_busy()) g_exit = true;
@@ -674,7 +718,7 @@ bool big_button(const char* label, int icon, float w, float h, bool enabled) {
     const bool clicked = nav_card("##play", ImVec2(w, h + lip), true);
     ImGui::EndDisabled();
     if (enabled) hover_anim();  // the pointing hand
-    const bool selected = enabled && (ImGui::IsItemHovered() || nav_focused() || ImGui::IsItemActive());
+    const bool selected = enabled && (pointed_at() || nav_focused() || ImGui::IsItemActive());
     if (selected) g_animating = true;  // the stripes move
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 ink = nx::ui::hz_button_face(dl, p, ImVec2(p.x + w, p.y + h + lip),
@@ -772,7 +816,7 @@ void ask_prepare_again() {
 
 // The emblem, whose island is in play (or `why` there is none), and the main button.
 void home_hero(const char* name, const char* why, bool again) {
-    const float w = ImGui::GetContentRegionAvail().x, x = ImGui::GetCursorPosX(), r = S(60);
+    const float w = ImGui::GetContentRegionAvail().x, x = ImGui::GetCursorPosX(), r = S(kPhone && !phone_upright() ? 44 : 60);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     nx::ui::theme_emblem(ImGui::GetWindowDrawList(), ImVec2(p.x + w * 0.5f, p.y + r), r * 16 / 7);  // its tile is 2r wide (14 of its 16 units)
     ImGui::Dummy(ImVec2(w, 2 * r));
@@ -780,25 +824,25 @@ void home_hero(const char* name, const char* why, bool again) {
     centered(name, g_title, 1.7f * font_size(g_body) / font_size(g_title), kInk);
     if (why) space(4), centered(why, g_body, 1.2f, kInk);
     space(14);
-    const float bw = std::min(w, S(380));
+    const float bw = std::min(w, S(380)), bh = S(kPhone ? 76 : 72);
     ImGui::SetCursorPosX(x + std::floor((w - bw) * 0.5f));
     if (!again) {
-        if (big_button(tr("launcher.play"), nx::ui::kIconPlay, bw, S(72), !update_pending())) play();
-    } else if (big_button(tr("launcher.home.prepare_again"), nx::ui::kIconRefresh, bw, S(72), !update_pending())) {
+        if (big_button(tr("launcher.play"), nx::ui::kIconPlay, bw, bh, !update_pending())) play();
+    } else if (big_button(tr("launcher.home.prepare_again"), nx::ui::kIconRefresh, bw, bh, !update_pending())) {
         ask_prepare_again();
     }
 }
 
 void home_rows(bool valid, bool again) {
     const bool player = !player_beside().empty();  // a release; else a checkout, which has the setup's own ways
-    if (valid) {
+    if (valid && !kPhone) {  // the phone has tabs for them
         if (row(tr("launcher.mods.title"))) open_page(Page::Mods);
         ImGui::BeginDisabled(update_pending());
         if (row(tr("launcher.home.saves"))) open_page(Page::Saves);
         ImGui::EndDisabled();
         space(14);
-        if (row(tr("launcher.addons.title"))) open_page(Page::AddOns);
     }
+    if (valid && row(tr("launcher.addons.title"))) open_page(Page::AddOns);
     if (row(tr(player ? "launcher.home.change_game" : "launcher.home.change"), nullptr, false)) pick(kPickBuild);
     ImGui::BeginDisabled(update_pending());
     if (player && !again && rebuild_from_home(false) && row(tr("launcher.home.prepare_again"), nullptr, false)) ask_prepare_again();
@@ -806,6 +850,7 @@ void home_rows(bool valid, bool again) {
         rebuild_from_home(true);
     ImGui::EndDisabled();
     if (!player && row(tr("launcher.home.start_over"))) g_page = Page::Welcome;
+    if (kPhone) return;
 #if defined(__APPLE__)
     const bool desktop = row(tr("launcher.home.install_app"), nullptr, false, kInk, tr("launcher.home.install_app.desc"));
 #else
@@ -826,6 +871,15 @@ void page_home() {
     if (!g_banner.empty()) heading("", "");
     const std::string name = valid ? island_in_play() : tr("launcher.home.title_missing");
     const char* text = valid ? (again ? tr("launcher.home.prepare_again.stale") : nullptr) : why.c_str();
+    if (kPhone) {
+        static float hero_h = 0;  // the last frame's
+        const float room = ImGui::GetContentRegionAvail().y, top = ImGui::GetCursorPosY();
+        ImGui::SetCursorPosY(top + std::floor(std::max(0.0f, (room - hero_h) * 0.42f)));
+        const float from = ImGui::GetCursorPosY();
+        home_hero(name.c_str(), text, again);
+        hero_h = ImGui::GetCursorPosY() - from;
+        return;
+    }
     const float w = ImGui::GetContentRegionAvail().x, inset = S(26.67f);
     if (g_portrait || w < S(820)) {
         space(8);
@@ -940,6 +994,12 @@ bool volume_value(const Setting& s, float w, float h) {
 
 bool g_show_advanced = false;  // the Video tab's Advanced switch: this session only, as F1's
 
+// A computer's open tab says it
+void settings_title(const char* name) {
+    if (kPhone) page_title(tr(name));
+    else heading("", nullptr);
+}
+
 // A page of the catalogue as rows; its Special rows drawn by `special` (or left out).
 void draw_settings(SettingsPage page, const std::function<void(const Setting&)>& special) {
     for (const Setting& s : nx::ui::settings_page(page)) {
@@ -1018,6 +1078,12 @@ bool time_part(const char* id, int value, int lo, int hi, const char* fmt, float
 
 // The launcher's own settings (launcher.ini) and its shader build before play (config.ini); F1 shows them too.
 void launcher_rows() {
+    if (kPhone) {
+        bool quick = quick_play_on();
+        if (on_off_row(tr("launcher.quick_play"), tr("launcher.quick_play.desc"), &quick)) save_game_ini("launcher.quick_play", quick ? "1" : "0");
+        space(6);
+        return text_small(trf("launcher.version", current_version()).c_str());
+    }
     // Read by play(), not by the game: the builder runs before it (shader_popup).
     bool precompile = g_game_ini.get("video.precompile_shaders", "1") != "0";
     if (on_off_row(tr("launcher.settings.precompile"), tr("launcher.settings.precompile.desc"), &precompile)) {
@@ -1062,7 +1128,7 @@ void launcher_rows() {
 }
 
 void page_game() {
-    heading("", nullptr);
+    settings_title("tab.game");
     draw_settings(SettingsPage::Game, [](const Setting& s) {
         const std::string name = s.key;
         const float gap = S(8);
@@ -1113,7 +1179,7 @@ void page_game() {
 }
 
 void page_video() {
-    heading("", nullptr);
+    settings_title("tab.video");
     draw_settings(SettingsPage::Video, [](const Setting& s) {
         if (std::string(s.key) != "aa") return;  // the picture's size now: the running game's (F1)
         // DLSS on the GPU the game last ran on (video.gpu_vendor, nvn_vk.cpp)
@@ -1126,7 +1192,7 @@ void page_video() {
 }
 
 void page_audio() {
-    heading("", nullptr);
+    settings_title("tab.audio");
     draw_settings(SettingsPage::Audio, [](const Setting&) {});
 }
 
@@ -1195,7 +1261,7 @@ void key_rows() {
 }
 
 void page_controls() {
-    heading("", nullptr);
+    settings_title("tab.controls");
     draw_settings(SettingsPage::Controls, [](const Setting& s) {
         if (std::string(s.key) == "keys") return key_rows();
         if (std::string(s.key) == "controller") {
@@ -1217,7 +1283,24 @@ void page_controls() {
     });
 }
 
+// The phone's Settings tab: a computer has a tab for each of these.
+void page_settings_list() {
+    page_title(tr("launcher.settings.title"));
+    static const char* const names[] = {"tab.game", "tab.video", "tab.audio", "tab.controls", "tab.online"};
+    for (size_t k = 0; k < std::size(kSettingsTabs); k++)
+        if (row(tr(names[k]))) open_page(kSettingsTabs[k]);
+    space(20);
+    if (row(tr("launcher.game_files"))) open_page(Page::GameFiles);
+    if (row(tr("launcher.credits"))) open_page(Page::Credits);
+}
+
+void page_game_files() {
+    page_title(tr("launcher.game_files"));
+    home_rows(true, needs_preparing());
+}
+
 void actions_settings() {
+    if (kPhone) return;
     actions_line();
     align_right({tr("launcher.settings.open_data")});
     if (button(tr("launcher.settings.open_data"), kWhite)) open_folder(g_build.data);
@@ -1365,7 +1448,7 @@ void friends_rows() {
 }
 
 void page_online() {
-    heading("", nullptr);
+    settings_title(g_friends_view ? "online.friends" : "tab.online");
     if (g_friends_view) return friends_rows();
     draw_settings(SettingsPage::Online, [](const Setting& s) {
         const std::string name = s.key;
@@ -1489,10 +1572,10 @@ void page_online() {
 // it and lights as a row does.
 void credit_entry(const char* name, const char* desc, const char* url = nullptr) {
     ImGui::PushID(name);
-    const float inset = S(26.67f), pitch = S(53.33f), bar = S(49.33f);
+    const float inset = S(26.67f), pitch = S(kPhone ? 62 : 53.33f), bar = S(49.33f);
     const float w = ImGui::GetContentRegionAvail().x, arrow = url && *url ? S(30) : 0, inner = w - arrow;
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
-    const float nfs = f->FontSize * ImGui::GetIO().FontGlobalScale, dfs = nfs * 0.784f;  // the footer explanation's
+    const float nfs = f->FontSize * ImGui::GetIO().FontGlobalScale * (kPhone ? 0.63f : 1.0f), dfs = nfs * (kPhone ? 0.85f : 0.784f);  // the footer explanation's
     const float nh = measure(f, nfs, name, inner).y, dh = desc ? measure(f, dfs, desc, inner).y : 0;
     const float h = std::max(pitch, nh + dh + S(12));
     const ImVec2 at = ImGui::GetCursorScreenPos(), p(at.x - inset, at.y);  // the bar reaches past the text
@@ -1545,16 +1628,18 @@ void report_rows() {
     if (s == 3) text_small(trf("report.failed", shown).c_str(), kDanger);
     if (s != 2) return;
     text_small(trf("report.done", shown).c_str());
-    if (button(tr("report.show"), kWhite)) {
-        const auto dir = std::filesystem::u8path(shown).parent_path().u8string();
-        open_folder(std::string(dir.begin(), dir.end()));
+    if (!kPhone) {
+        if (button(tr("report.show"), kWhite)) {
+            const auto dir = std::filesystem::u8path(shown).parent_path().u8string();
+            open_folder(std::string(dir.begin(), dir.end()));
+        }
+        ImGui::SameLine();
     }
-    ImGui::SameLine();
     if (button(tr("report.github"), kWhite)) SDL_OpenURL("https://github.com/ProjectHorizons/Horizons/issues/new");
 }
 
 void page_credits() {
-    heading("", nullptr);
+    settings_title("launcher.credits");
     // The people: their GitHub names; only the creators and Project Dodo's say what they are
     credit_entry("SirOMGitsYOU", tr("launcher.credits.contrib.siromgitsyou"), "https://github.com/SirOMGitsYOU");
     credit_entry("Rafacasari", tr("launcher.credits.contrib.rafacasari"), "https://github.com/Rafacasari");
@@ -1652,7 +1737,7 @@ void ask_quit() {
 void ask_popup() {
     if (!asking()) return;
     ImGui::OpenPopup("ask");
-    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(560)), 0));
+    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(kPhone ? 520 : 560)), 0));
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     if (!ImGui::BeginPopupModal("ask", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) return;
     if (!g_ask.title.empty()) popup_title(g_ask.title.c_str());
@@ -1691,13 +1776,30 @@ void popups() {
 
 // ---- entry points ---------------------------------------------------------------------------------------------
 
+// Android starts the launcher again in the same process: nothing of the last time stays.
+static void pages_reset() {
+    g_page = Page::Welcome, g_build = {}, g_build_problem = "launcher.reason.none", g_game_ini = {};
+    g_build_folder.clear(), g_build_stale = g_rebuild_popup = g_rebuild_notice = false;
+    g_exit = g_quick_play = g_quit_after_stop = false;
+    g_game = {}, g_install.clear(), g_prereqs.clear(), g_shown_game.clear(), g_shown_install.clear();
+    g_ask = {}, g_opening_since = -1, g_shader_open = g_shaders_ready = false;
+    g_show_advanced = g_friends_view = false, g_capturing = -1, g_captured = 0, g_capture_ended = -1;
+    g_banner.clear(), g_toast.clear(), g_toast_until = 0, g_nav_items.clear(), g_nav_section = -1;
+    library_reset(), search_again();
+}
+
 void pages_init(SDL_Window* window, bool discord_join) {
+    pages_reset();
     g_window = window;
+    nx::ui::g_hz_touch = kPhone;
     Ini& s = settings();
     g_install = s.get("launcher.install", default_install_dir());
     if (std::string g = s.get("files.game"); is_dir(g)) set_item(g_game, Kind::Game, g);
     g_shown_game = g_game.path, g_shown_install = g_install;
     std::string build = s.get("launcher.build");
+#if defined(__ANDROID__)
+    if (const std::string saved = saved_game_folder(); !saved.empty()) build = saved;  // what the game reads too
+#endif
     if (!build.empty()) {
         set_build(build, false);
         load_game_ini();
@@ -1709,9 +1811,10 @@ void pages_init(SDL_Window* window, bool discord_join) {
         if (!last.empty() || !build.empty()) s.set("launcher.rebuild_notice", "1");
         s.set("launcher.last_version", current_version());
         s.save();
-        g_rebuild_popup = s.get("launcher.rebuild_notice") == "1";
+        g_rebuild_popup = !kPhone && s.get("launcher.rebuild_notice") == "1";
     }
-    g_rebuild_notice = s.get("launcher.rebuild_notice") == "1";
+    // over an hour on a phone: asked only when the game folder can't be played without (g_build_stale)
+    g_rebuild_notice = !kPhone && s.get("launcher.rebuild_notice") == "1";
     // Started by RecompLauncher (recomplauncher.json): its game folder, not remembered over the player's own.
     // SDL_getenv: UTF-8 on Windows too.
     if (const char* root = SDL_getenv("NX_DATA_ROOT"); updated_elsewhere() && root && is_dir(root)) {
@@ -1736,6 +1839,8 @@ void pages_init(SDL_Window* window, bool discord_join) {
         if (n == "audio") g_page = Page::Audio;
         if (n == "controls") g_page = Page::Controls;
         if (n == "credits") g_page = Page::Credits;
+        if (n == "list") g_page = Page::SettingsList;
+        if (n == "game_files") g_page = Page::GameFiles;
         if (n == "online") g_page = Page::Online;
         // a folder chosen as the game folder (NX_LAUNCHER_PICK), as the welcome page's card or a drop gives it
         if (const char* f = std::getenv("NX_LAUNCHER_PICK"); n == "choose" && f) g_page = Page::Welcome, use_build_folder(f);
@@ -1771,6 +1876,20 @@ void pages_init(SDL_Window* window, bool discord_join) {
                g_page == Page::Home && !*g_build_problem && !g_build_stale && !g_rebuild_notice) {
         g_quick_play = true;  // a folder to prepare or rebuild again stays on the launcher
     }
+#if defined(__ANDROID__)
+    const std::string why = android_opened_for();
+    if (why == "pick") {
+        g_quick_play = false;
+        if (!prepare_running()) pick(kPickBuild);
+    } else if (why.rfind("error:", 0) == 0) {
+        g_quick_play = false;
+        launch_refused(why.substr(6));
+    } else if (why == "play" && g_page == Page::Home && !*g_build_problem) {
+        g_quick_play = true;
+    } else if (!build.empty() && *g_build_problem && !can_read(build)) {
+        android_use(kPickBuild, build);
+    }
+#endif
 }
 
 void pages_key(int scancode) {
@@ -1797,6 +1916,7 @@ void pages_drop(const std::string& path) {
 }
 
 void pages_close_requested() {
+    if (kPhone) return void(g_exit = true);  // the system closes it; a preparation goes on
     if (update_progress().stage == UpdateStage::Installing) return;  // a moment: the files are being swapped
     if (setup_state().running || prepare_running())
         ask_quit();
@@ -1822,13 +1942,20 @@ const char* back_label() {
     }
 }
 
+bool can_go_back() { return parent_of(g_page) != g_page || step_of(g_page) >= 0; }
+
 void go_back() {
-    if (!back_label()) return;
+    if (!back_label()) {
+#if defined(__ANDROID__)
+        to_background();
+#endif
+        return;
+    }
     if (g_page == Page::Online && g_friends_view) return void(g_friends_view = false);  // the Friends view first
     if (parent_of(g_page) != g_page) g_page = parent_of(g_page);
     else switch (g_page) {
         case Page::Welcome: case Page::Game: case Page::Video: case Page::Audio: case Page::Controls: case Page::Online:
-        case Page::Credits:
+        case Page::Credits: case Page::Mods: case Page::Saves: case Page::SettingsList:
             g_page = Page::Home;
             break;
         case Page::Files: case Page::Install: case Page::Build: setup_back(); break;
@@ -1927,8 +2054,9 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     g_portrait = ds.x < ds.y * 1.2f;
     // The settings screen's card (docs/UI_DESIGN.md) as the whole window, without its frame; the header 160 px.
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
-    const float header_h = S(160);
-    const nx::ui::HzRect in = nx::ui::hz_card(bg, ImVec2(0, 0), ds, header_h, scale, false);
+    const bool phone_tabs = kPhone && *g_build_problem == 0 && step_of(g_page) < 0 && g_page != Page::Welcome;
+    const float header_h = kPhone ? 0 : S(160);
+    const nx::ui::HzRect in = kPhone ? phone_frame(phone_tabs) : nx::ui::hz_card(bg, ImVec2(0, 0), ds, header_h, scale, false);
     g_animating = true;  // its clouds drift
     if (!popup_before && ctx.ActiveId == 0) {  // the shoulder buttons (PgUp / PgDn) change the tab
         const std::vector<Page> pages = tab_pages();
@@ -1938,7 +2066,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         if (at != pages.end() && step)
             open_tab(pages[size_t((int(at - pages.begin()) + step + int(pages.size())) % int(pages.size()))]);
     }
-    card_header(in, header_h, connected);
+    if (!kPhone) card_header(in, header_h, connected);
     g_card_right = in.max.x - S(26.67f);
     const ImVec2 pos(in.min.x, in.min.y + header_h), size(in.max.x - in.min.x, in.max.y - in.min.y - header_h);
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
@@ -1962,7 +2090,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     g_nav_items.clear();
     g_nav_section = 0;
     // The footer as F1's: its key guides' centre 33.3 px above the card's inner bottom, the page ending 33 px over it.
-    const float guide_y = in.max.y - S(33.3f), footer_top = guide_y - S(33);
+    const float guide_y = in.max.y - S(33.3f), footer_top = kPhone ? in.max.y : guide_y - S(33);
     static float footer_extra = 0;  // a long explanation's lines above the footer (last frame's): the page ends above
     g_footer.clear();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0, 0, 0, 0));
@@ -1978,7 +2106,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     {
         const float w = in.max.x - in.min.x;
         const bool panels = g_page == Page::Home && *g_build_problem == 0;  // without a build Home is the Welcome's
-        const float list_w = panels ? w : std::min(S(853.33f), w - 2 * S(80));
+        const float list_w = panels || (kPhone && g_portrait) ? w : std::min(S(kPhone ? 900 : 853.33f), w - 2 * S(80));
         const float pad = std::max(S(24), (w - list_w) * 0.5f) - ImGui::GetStyle().WindowPadding.x + S(26.67f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, 0));
     }
@@ -1990,7 +2118,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     ImGui::PopStyleVar();
     if (still && ImGui::GetScrollY() != 0) ImGui::SetScrollY(0);
     ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0, S(11.3f)));  // as F1's page: its first line 14 + 11.3 px under the header
+    if (!kPhone || g_portrait) ImGui::Dummy(ImVec2(0, S(11.3f)));  // as F1's page: its first line 14 + 11.3 px under the header
     g_nav_section = 1;
     const int pi = int(g_page);
     // NX_LAUNCHER_UPDATE_AUTO=1 (tests, with NX_LAUNCHER_VERSION): the update installed at once, on any page
@@ -2024,6 +2152,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         case Page::Credits: page_credits(); break;
         case Page::Prepare: page_prepare(); break;
         case Page::Preparing: page_preparing(); break;
+        case Page::SettingsList: page_settings_list(); break;
+        case Page::GameFiles: page_game_files(); break;
         default: break;
     }
     switch (g_page) {  // the page's own buttons, at its end
@@ -2032,14 +2162,19 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     }
     static const char* scroll = std::getenv("NX_LAUNCHER_SCROLL");  // tests: 0..1 of the page's scroll range
     if (scroll) ImGui::SetScrollY(ImGui::GetScrollMaxY() * float(std::atof(scroll)));
+    if (kPhone) {
+        space(10);
+        phone_scroll();
+    }
     {  // against the page's height without `grow`: else growing would undo itself the next frame
         const ImGuiWindow* page = ImGui::GetCurrentWindow();
         overflow[pi] = std::max(0.0f, page->DC.CursorMaxPos.y - page->DC.CursorStartPos.y - (page->InnerRect.GetHeight() - grow));
     }
     ImGui::EndChild();
     ImGui::PopID();
+    if (kPhone) phone_over(phone_tabs);
     g_nav_section = 2;
-    footer_extra = footer(in, guide_y, footer_top, connected);
+    footer_extra = kPhone ? 0 : footer(in, guide_y, footer_top, connected);
     g_nav_section = -1;
     popups();
     if (controller_navigation && popup_wanted() && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
@@ -2093,5 +2228,11 @@ std::string data_root() { return launcher::g_build.data; }
 
 // bug_report.cpp's log: the game's last run from here (pipeline.cpp sets NX_LOG to it; the run before is its .prev).
 namespace nx {
-std::string log_file_path() { return launcher::g_build.data + "/nx_play.log"; }
+std::string log_file_path() {
+#if defined(__ANDROID__)
+    return launcher::g_build.data + "/nx.log";  // it opens its own there (loader.cpp)
+#else
+    return launcher::g_build.data + "/nx_play.log";
+#endif
+}
 }  // namespace nx

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Home (android/java) asks for the game folder, then NativeActivity runs libacnh.so (platform_android.cpp), which
-     loads the game's code from that folder: the APK holds nothing of the game. Prepare (libacnh_prepare.so) makes
-     that folder on the phone from the ExeFS and RomFS the player extracted from their own copy. -->
+<!-- Launcher (android/java, libacnh_launcher.so) shows the launcher's pages, as on a computer: settings, mods, saves,
+     and the game folder's preparation from the player's own copy. Play opens NativeActivity, which runs libacnh.so
+     (platform_android.cpp) with the game's code from that folder: the APK holds nothing of the game. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           package="io.github.projecthorizons"
           android:versionCode="1" android:versionName="dev">
@@ -14,7 +14,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Local Play's searches are broadcasts: Wi-Fi's multicast lock (platform_android.cpp wifi_multicast) lets them in -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
-    <!-- Preparing the game folder on the phone (Prepare, PrepareService): an hour or more in a foreground service, with
+    <!-- Preparing the game folder on the phone (PrepareService): an hour or more in a foreground service, with
          its progress in a notification and the CPU kept awake -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
@@ -29,21 +29,22 @@
                  android:isGame="true" android:appCategory="game" android:largeHeap="true"
                  android:requestLegacyExternalStorage="true"
                  android:networkSecurityConfig="@xml/network_security_config">
-        <activity android:name="io.github.projecthorizons.Home" android:exported="true"
+        <!-- singleTop: brought back by its notification and the icon, not opened twice. SDL asks for every one of these
+             configChanges -->
+        <activity android:name="io.github.projecthorizons.Launcher" android:exported="true" android:launchMode="singleTop"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|navigation">
+                  android:windowSoftInputMode="adjustResize"
+                  android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density"/>
+        <!-- The app's icon, by the name it has always had: another would take it off players' home screens -->
+        <activity-alias android:name="io.github.projecthorizons.Home" android:exported="true"
+                        android:targetActivity="io.github.projecthorizons.Launcher">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
-        </activity>
-        <!-- The game folder prepared on the phone from the player's extracted ExeFS and RomFS: Home opens it for such a
-             folder, the preparation's notification too (singleTop: brought back, not opened twice) -->
-        <activity android:name="io.github.projecthorizons.Prepare" android:exported="false" android:launchMode="singleTop"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|navigation"/>
-        <!-- The preparation itself (libacnh_prepare.so and the tools it runs: zig, the shader tool), which no other
+        </activity-alias>
+        <!-- The preparation itself (libacnh_launcher.so, and the tools it runs: zig, the shader tool), which no other
              service type covers: recompiling and compiling the player's own game on the phone -->
         <service android:name="io.github.projecthorizons.PrepareService" android:exported="false"
                  android:foregroundServiceType="specialUse">

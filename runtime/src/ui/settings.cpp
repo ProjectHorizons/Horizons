@@ -39,7 +39,7 @@
 #include <vector>
 
 #include "imgui.h"
-#include "imgui_internal.h"  // ClearActiveID: a drag that scrolls is not a tap (drag_scroll)
+#include "imgui_internal.h"
 
 #include <nx/runtime.h>
 
@@ -181,7 +181,6 @@ std::string g_toast;
 double g_toast_until = 0;
 bool g_restart_note = false;
 UserInfo g_switch_to;  // "Play now" asks the quit popup to switch to this player instead (users.h)
-void drag_scroll(bool horizontal = false);  // below: a finger dragged over a list scrolls it
 void section(const char* key);
 
 void toast(const std::string& text) {
@@ -435,9 +434,7 @@ void combo_control(const std::string& cur, const Choices& choices, float width,
     }
     std::vector<std::string> labels;
     for (auto& [v, t] : choices) labels.push_back(t);
-    // a long list (the resolutions) scrolls under the finger too
-    const int k = hz_choice_list("##list", ImVec2(std::max(p.x + width, g_card_right), p.y + h), labels, cur_idx, g_scale, g_fonts,
-                                 [] { drag_scroll(); });
+    const int k = hz_choice_list("##list", ImVec2(std::max(p.x + width, g_card_right), p.y + h), labels, cur_idx, g_scale, g_fonts);
     if (k >= 0) pick(choices[size_t(k)].first);
 }
 
@@ -483,13 +480,9 @@ void toggle(const std::string& key, bool fallback, float width = 0) {
     }
 }
 
-bool g_slider_held = false;  // a slider under the finger this frame: it takes the drag, the page does not scroll
-
-
 bool slider_control(int& v, int lo, int hi, const char* fmt, float width) {
     const bool changed = hz_slider("##s", v, lo, hi, fmt, width, !g_dpad_moved, g_scale);
     page_nav_item();
-    g_slider_held |= ImGui::IsItemActive();
     return changed;
 }
 
@@ -573,7 +566,7 @@ void touch_layout_editor() {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##touch_layout", ImVec2(w, h));
     const bool active = ImGui::IsItemActive();
-    g_slider_held |= active;  // the drag moves a button, not the page
+    if (active) hz_take_drag();  // it moves a button
     static int dragging = -1;
     size_t n = 0;
     const plat::TouchButton* b = plat::touch_buttons(n, aspect);
@@ -1785,24 +1778,6 @@ void page_mods() {
 
 // Android without a controller: the screen is used by touch, so no keyboard keys are shown (the footer's hints, the
 // PgUp / PgDn page buttons, "(Esc)" on the resume button); with a controller its buttons are.
-// A finger dragged over a list scrolls it, as on any phone (ImGui alone scrolls with a wheel or the bar, so on a touch
-// screen the rows below the first screenful could not be reached). Past a few pixels the press is no longer a tap:
-// the item under the finger lets go, so lifting it does not press a button or open a list. Phones only (Android, iOS).
-void drag_scroll(bool horizontal) {
-#if defined(__ANDROID__) || NX_IOS
-    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || g_slider_held) return;
-    if (!ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)) return;
-    const ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 12.0f * g_scale);
-    if (horizontal ? d.x == 0 : d.y == 0) return;
-    ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::GetActiveID() != 0) ImGui::ClearActiveID();
-    if (horizontal) ImGui::SetScrollX(ImGui::GetScrollX() - io.MouseDelta.x);
-    else ImGui::SetScrollY(ImGui::GetScrollY() - io.MouseDelta.y);
-#else
-    (void)horizontal;
-#endif
-}
-
 bool touch_only() {
 #if defined(__ANDROID__)
     return plat::controller_kind().empty();
@@ -1902,7 +1877,6 @@ bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
                  ImGui::IsKeyPressed(ImGuiKey_PageDown, false))
             g_page = page_after(g_page, 1);
     }
-    g_slider_held = false;  // set again by a slider still held (slider)
     // The game dimmed, the card over it sliding into place as the screen opens. On a wide screen the card keeps the
     // reference's 16:9.
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, rgb(20, 40, 60, 140));
@@ -2012,7 +1986,7 @@ bool settings_draw(float scale, const ThemeFonts& fonts, float opening) {
         // Tests: NX_UI_SCROLL=<0..1> scrolls the page that far down (headless dumps show the rows further down).
         if (static const char* sc = std::getenv("NX_UI_SCROLL"); sc && ImGui::GetScrollMaxY() > 0)
             ImGui::SetScrollY(float(std::atof(sc)) * ImGui::GetScrollMaxY());
-        drag_scroll();
+        hz_drag_scroll(false, g_scale);
         if (fonts.large) ImGui::SetWindowFontScale(1.0f), ImGui::PopFont();
         ImGui::EndChild();
     }

@@ -17,6 +17,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
+#include <cfloat>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -33,6 +34,10 @@
 #include "discord_url.h"
 #include "launcher.h"
 #include "prepare_job.h"
+#include "touch.h"
+#if defined(__ANDROID__)
+#include "android.h"
+#endif
 #include "ui/i18n.h"
 #include "ui/theme.h"
 
@@ -55,7 +60,17 @@ static void test_keys(ImGuiIO& io) {
         if (name == ImGui::GetKeyName(ImGuiKey(k))) io.AddKeyEvent(down = ImGuiKey(k), true);
 }
 
+#if defined(__ANDROID__)
+struct AndroidRun {  // whichever way main ends
+    AndroidRun() { android_start(); }
+    ~AndroidRun() { android_end(); }
+};
+#endif
+
 int main(int argc, char** argv) {
+#if defined(__ANDROID__)
+    AndroidRun android;
+#endif
     launcher::update_cleanup();  // the files the last update renamed aside, now that they no longer run
     bool discord_join = false;
     for (int i = 1; i < argc; i++) discord_join |= std::strcmp(argv[i], "--discord-join") == 0;
@@ -116,6 +131,9 @@ int main(int argc, char** argv) {
     nx::ui::ThemeFonts fonts;
     const auto t0 = std::chrono::steady_clock::now();
     bool run = true;
+#if defined(__ANDROID__)
+    int frames = 0;
+#endif
     int settle = 0;  // frames still drawn at full rate after an event (hover, popups opening)
     while (run) {
         SDL_Event e;
@@ -123,6 +141,15 @@ int main(int argc, char** argv) {
                                          (io.BackendFlags & ImGuiBackendFlags_HasGamepad) ? 16 : 250)) {
             settle = 8;
             do {
+                if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.key == SDLK_AC_BACK)
+                    e.key.key = SDLK_ESCAPE, e.key.scancode = SDL_SCANCODE_ESCAPE;  // the phone's Back
+#if defined(__ANDROID__)
+                // Left and back within one long frame (the first, with the fonts), SDL keeps drawing on the surface the
+                // window had before, now gone, and sends no other event of it: the new one is bound.
+                if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+                    if (SDL_GLContext gl = SDL_GL_GetCurrentContext())
+                        SDL_GL_MakeCurrent(window, nullptr), SDL_GL_MakeCurrent(window, gl);
+#endif
                 ImGui_ImplSDL3_ProcessEvent(&e);
                 if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) pages_close_requested();
                 if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) pages_drop(e.drop.data);
@@ -135,12 +162,15 @@ int main(int argc, char** argv) {
         int ww = 0, wh = 0;
         SDL_GetWindowSize(window, &ww, &wh);
         float density = std::max(1.0f, SDL_GetWindowPixelDensity(window));
-        float scale = nx::ui::theme_scale(float(ww), float(wh)) * pages_user_scale();
+        // A phone held upright is 480 design px across, and as many high when held sideways.
+        float scale = (kPhone ? float(std::min(ww, wh)) / 480.0f : nx::ui::theme_scale(float(ww), float(wh))) * pages_user_scale();
+        const float text = kPhone ? 1.18f : 1.0f;
         if (std::fabs(scale * density - font_scale) > 0.04f || font_lang != nx::ui::ui_language()) {
             ImGui_ImplSDLRenderer3_DestroyFontsTexture();  // recreated by the next NewFrame
             fonts = nx::ui::theme_build_fonts(scale * density, "");
-            io.FontGlobalScale = 1.0f / density;
+            io.FontGlobalScale = text / density;
             nx::ui::theme_apply_style(scale);
+            if (kPhone) ImGui::GetStyle().ScrollbarSize = 7 * scale;
             font_scale = scale * density, font_lang = nx::ui::ui_language();
         }
         ImGui_ImplSDLRenderer3_NewFrame();
@@ -153,8 +183,10 @@ int main(int argc, char** argv) {
         run = pages_draw(scale, fonts);
         ImGui::PopFont();
         ImGui::Render();
+        if (kPhone && ImGui::IsMouseReleased(0)) io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);  // a finger lifted is nowhere
         SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
-        SDL_SetRenderDrawColor(renderer, 20, 40, 60, 255);  // under the card, which covers the window
+        const ImVec4 page = ImGui::ColorConvertU32ToFloat4(nx::ui::kHzPage);
+        SDL_SetRenderDrawColorFloat(renderer, page.x, page.y, page.z, 1);  // under the card, which covers the window
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
         if (shot && std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > shot_after) {
@@ -165,6 +197,9 @@ int main(int argc, char** argv) {
             run = false;
         }
         SDL_RenderPresent(renderer);
+#if defined(__ANDROID__)
+        if (frames++ == 1) android_first_frame();
+#endif
     }
 
     setup_cancel();      // never leave the setup running without its window

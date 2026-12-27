@@ -42,19 +42,6 @@ struct SaveScan {
     std::vector<nx::saves::Found> found;
 } g_save_scan;
 
-const float kButton = 260;  // design px: the buttons under a list
-
-// The buttons under a list, side by side: 1 or 2 when one is pressed.
-int two_buttons(const char* first, const char* second) {
-    space(18);
-    const float gap = ImGui::GetStyle().ItemSpacing.x;
-    const float w = std::min(std::max({S(kButton), button_width(first), button_width(second)}),
-                             (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
-    const bool one = button(first, kOk, true, w);
-    ImGui::SameLine();
-    return button(second, kWhite, true, w) ? 2 : one ? 1 : 0;
-}
-
 // ---- mods -----------------------------------------------------------------------------------------------------
 
 const std::string& mod_name(const mods::ModInfo& m) { return m.name.empty() ? m.id : m.name; }
@@ -174,6 +161,11 @@ void delete_mod(const std::string& id) {
 
 }  // namespace
 
+void library_reset() {
+    g_save_profiles.clear(), g_save_profile_active.clear(), g_profiles_notice = false;
+    g_mods.clear(), g_mod_id.clear(), g_save_id.clear(), g_backups.clear(), g_replaced = {}, g_can_add = false;
+}
+
 void refresh_mods() {
     g_mods.clear();
     if (*g_build_problem != 0) return;
@@ -261,7 +253,7 @@ void page_mod() {
     if (const int down = move_steps(mod, 1); down && row(tr("launcher.mods.down"), nullptr, false, kInk, tr("launcher.mods.order.desc")))
         return move_mod(mod.id, down);
     if (mod.name.empty()) rename_row(mod);
-    if (row(tr("launcher.mods.open"), nullptr, false)) open_folder(mods::mod_folder(g_build.data, mod.id));
+    if (!kPhone && row(tr("launcher.mods.open"), nullptr, false)) open_folder(mods::mod_folder(g_build.data, mod.id));
     if (!mod.url.empty() && row(tr("launcher.mods.page"), nullptr, false, kInk, mod.url.c_str())) SDL_OpenURL(mod.url.c_str());
     if (row(tr("launcher.mods.delete"), nullptr, false, kDanger))
         ask({trf("launcher.delete_ask", mod_name(mod)), tr("launcher.mods.delete_confirm"), tr("launcher.mods.delete"),
@@ -464,15 +456,15 @@ void page_save() {
         ImGui::BeginDisabled(!save.has_save);
         if (row(tr("saves.export"), nullptr, false)) pick(kPickSaveExport);
         ImGui::EndDisabled();
-        if (row(tr("launcher.mods.open"), nullptr, false)) open_folder(save_folder(save.id));
+        if (!kPhone && row(tr("launcher.mods.open"), nullptr, false)) open_folder(save_folder(save.id));
         return;
     }
-    if (button(tr("launcher.saves.play"), kOk, true, std::max(S(kButton), button_width(tr("launcher.saves.play"))))) {
+    if (button(tr("launcher.saves.play"), kOk, true, main_button_width(tr("launcher.saves.play")))) {
         if (select_save_profile(save.id)) open_page(Page::Home);  // Play is there
         return;
     }
     space(12);
-    if (row(tr("launcher.mods.open"), nullptr, false)) open_folder(save_folder(save.id));
+    if (!kPhone && row(tr("launcher.mods.open"), nullptr, false)) open_folder(save_folder(save.id));
     if (row(tr("launcher.saves.delete"), nullptr, false, kDanger))
         ask({trf("launcher.delete_ask", island_of(save)), tr("launcher.saves.delete_confirm"), tr("launcher.saves.delete"),
              [id = save.id] { delete_save(id); }, true});
@@ -548,6 +540,7 @@ void open_page(Page p) {
             break;
         case Page::Backups: g_backups = nx::saves::list_backups(); break;
         case Page::SaveImport: scan_saves(); break;
+        case Page::Game: case Page::Video: case Page::Audio: case Page::Controls: case Page::Online: load_game_ini(); break;
         case Page::AddOns:
             contents(true);
             g_can_add = !player_beside().empty() && prepare_built() && is_prepared_folder(g_build.data);

@@ -1,10 +1,10 @@
 #!/bin/bash
-# Android (arm64-v8a): builds the app (libacnh.so: the runtime, no game code; Home.java: the screen that asks for the
-# game folder) and, from the game set up on this computer, the game's recompiled code as libacnh_game.so, which
+# Android (arm64-v8a): builds the app (libacnh.so: the runtime, no game code; libacnh_launcher.so and Launcher.java: the
+# launcher, the computer's pages in SDL's activity) and, from the game set up on this computer, the game's recompiled code as libacnh_game.so, which
 # goes into the game folder on the phone with the data (tools/android/push_android.sh), never into the APK. Packs the APK,
 # signs it with a local debug key and, with --install, installs it on the phone connected by adb.
-# The APK also prepares the game folder on the phone (Prepare.java, prepare/prepare_jni.cpp: libacnh_prepare.so)
-# with the tools it carries as native libraries, the only files Android lets an app run: libzig.so (zig for
+# The launcher also prepares the game folder on the phone (launcher/prepare_job.cpp, PrepareService.java) with the
+# tools it carries as native libraries, the only files Android lets an app run: libzig.so (zig for
 # aarch64-linux, tools/fetch_zig.py --android) with its lib folder as assets/zig-lib.zip, and libspirv_harness.so (the
 # shader tool built NativeAOT for linux-bionic-arm64, tools/build_shader_tool.py: the .NET 10 SDK, on Linux). Made
 # once into private/android-tools/ (PREPARE_TOOLS= another folder; a spirv_harness put in its shaders/ is used as it
@@ -105,14 +105,31 @@ VPX=private/third_party/libvpx-android
 [ -f "$VPX/lib/libvpx.a" ] ||
   echo "WARNING: no libvpx in $VPX: the game's movies will be BLACK in this app (tools/android/build_libvpx_android.sh builds it)"
 
+# SDL, for the launcher: its own release for Android (libSDL3.so, the headers and the activity's classes.jar).
+SDL_VERSION=3.4.16
+SDL_SHA=e1da8d9298471ea4ab8c6d48a804c0ac5415f35f30fcf7eba61aa7357e165765
+SDL=private/third_party/SDL3-$SDL_VERSION-android
+if [ ! -f "$SDL/aar/classes.jar" ]; then
+  mkdir -p "$SDL"
+  [ -f "$SDL/sdl.zip" ] || curl -fsSL -o "$SDL/sdl.zip" \
+    "https://github.com/libsdl-org/SDL/releases/download/release-$SDL_VERSION/SDL3-devel-$SDL_VERSION-android.zip"
+  python3 - "$SDL/sdl.zip" "$SDL_SHA" <<'PY' || { rm -f "$SDL/sdl.zip"; exit 1; }
+import hashlib, sys
+sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2] and "SDL: wrong SHA-256")
+PY
+  unzip -q -o "$SDL/sdl.zip" -d "$SDL"
+  rm -rf "$SDL/aar.tmp" && unzip -q "$SDL/SDL3-$SDL_VERSION.aar" -d "$SDL/aar.tmp"
+  rm -rf "$SDL/aar" && mv "$SDL/aar.tmp" "$SDL/aar"
+fi
+
 echo "== configure ($BUILD)"
 cmake -S . -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_STL=c++_shared \
-  -DANDROID_PLATFORM=android-29 -DNX_GEN_DIR="$GEN" -DNX_LAUNCHER=OFF \
+  -DANDROID_PLATFORM=android-29 -DNX_GEN_DIR="$GEN" -DNX_SDL3_ANDROID="$PWD/$SDL/aar" \
   -DNX_VULKAN_SDK="$PWD/private/third_party/Vulkan-Headers-1.4.357" > "$OUT.cmake.log" 2>&1 ||
   { tail -20 "$OUT.cmake.log"; exit 1; }
 
-TARGETS="$GAME nx_prepare_jni"
+TARGETS="$GAME projecthorizons_launcher"
 # (NX_ANDROID_GAME_IN_APP=ON in the build's cache, for comparisons: no separate game library)
 [ $GAMELIB = 1 ] && ninja -C "$BUILD" -t targets all | grep -q "^lib${GAME}_game.so:" && TARGETS="$TARGETS ${GAME}_game"
 echo "== build $TARGETS with $JOBS jobs (the first time compiles the whole game: ~$(( 300 / JOBS + 5 )) min)"
@@ -125,18 +142,19 @@ echo "== package"
 STRIP=$NDK/toolchains/llvm/prebuilt/$HOST/bin/llvm-strip
 rm -rf "$OUT"; mkdir -p "$OUT/lib/arm64-v8a"
 "$STRIP" --strip-unneeded -o "$OUT/lib/arm64-v8a/lib$GAME.so" "$BUILD/lib$GAME.so"
-"$STRIP" --strip-unneeded -o "$OUT/lib/arm64-v8a/lib${GAME}_prepare.so" "$BUILD/lib${GAME}_prepare.so"
+"$STRIP" --strip-unneeded -o "$OUT/lib/arm64-v8a/lib${GAME}_launcher.so" "$BUILD/lib${GAME}_launcher.so"
+"$STRIP" --strip-unneeded -o "$OUT/lib/arm64-v8a/libSDL3.so" "$SDL/aar/prefab/modules/SDL3-shared/libs/android.arm64-v8a/libSDL3.so"
 cp "$NDK/toolchains/llvm/prebuilt/$HOST/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$OUT/lib/arm64-v8a/"
 # The preparation's tools, run from the app's native library folder (extractNativeLibs in the manifest)
 cp "$TOOLS/zig/zig" "$OUT/lib/arm64-v8a/libzig.so"
 cp "$TOOLS/shaders/spirv_harness" "$OUT/lib/arm64-v8a/libspirv_harness.so"
 # The game's code, for the game folder (push_android.sh): beside the APK, not in it.
 [[ " $TARGETS " == *" ${GAME}_game "* ]] && "$STRIP" --strip-unneeded -o "$OUT/lib${GAME}_game.so" "$BUILD/lib${GAME}_game.so"
-# Home.java: javac, then d8 to classes.dex.
+# android/java: javac, then d8 to classes.dex, with SDL's classes.
 mkdir -p "$OUT/classes"
-javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$PLATFORM" -classpath "$BT/core-lambda-stubs.jar" \
+javac -nowarn -Xlint:-options -source 8 -target 8 -bootclasspath "$PLATFORM" -classpath "$BT/core-lambda-stubs.jar:$SDL/aar/classes.jar" \
   -d "$OUT/classes" $(find android/java -name "*.java")
-"$BT/d8" --release --min-api 29 --lib "$PLATFORM" --output "$OUT" $(find "$OUT/classes" -name "*.class")
+"$BT/d8" --release --min-api 29 --lib "$PLATFORM" --output "$OUT" "$SDL/aar/classes.jar" $(find "$OUT/classes" -name "*.class")
 # libadrenotools' hook libraries, and Turnip when it was built (tools/android/build_turnip.sh): the Adreno driver it loads.
 cp $(find "$BUILD/_deps" -name "lib*hook*.so") "$OUT/lib/arm64-v8a/"
 TURNIP=private/third_party/mesa/build-android/src/freedreno/vulkan/libvulkan_freedreno.so
@@ -164,9 +182,10 @@ if [ -f "$VPX/lib/libvpx.a" ]; then
   cp "$VPX/LICENSE" "$OUT/assets/licenses/LICENSE-libvpx.txt"
   cp "$VPX/PATENTS" "$OUT/assets/licenses/PATENTS-libvpx.txt"
 fi
-# Capstone (BSD 3-clause, LLVM's licence for its tables) is built into libacnh_prepare.so (the recompiler): its notices
+# Capstone (BSD 3-clause, LLVM's licence for its tables) is built into libacnh_launcher.so (the recompiler): its notices
 cp third_party/capstone/LICENSE.TXT "$OUT/assets/licenses/LICENSE-capstone.txt"
 cp third_party/capstone/LICENSE_LLVM.TXT "$OUT/assets/licenses/LICENSE-capstone-llvm.txt"
+cp "$SDL/LICENSE.txt" "$OUT/assets/licenses/LICENSE-SDL3.txt"
 # zig's licence (MIT; LLVM's and the libraries' own are in its lib folder) and that folder, unpacked on the phone
 cp "$TOOLS/zig/LICENSE" "$OUT/assets/licenses/LICENSE-zig.txt"
 cp "$TOOLS/zig-lib.zip" "$OUT/assets/zig-lib.zip"

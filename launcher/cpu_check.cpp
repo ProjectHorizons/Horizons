@@ -6,10 +6,21 @@
 #include "launcher.h"
 
 #include "x86_level.h"
+#if defined(__ANDROID__)
+#include <fstream>
+#include <string>
+#endif
 
 namespace launcher {
 
 const char* cpu_missing_feature() {
+#if defined(__ANDROID__)  // the game's code uses ARMv8.1's atomics (LSE)
+    std::ifstream f("/proc/cpuinfo");
+    for (std::string l; std::getline(f, l);)
+        if (l.rfind("Features", 0) == 0 && l.find(" asimd") != std::string::npos)  // else it is not the CPU's own list
+            return (l + " ").find(" atomics ") == std::string::npos ? "atomics" : nullptr;
+    return nullptr;
+#endif
     const int level = nx::x86::host();
     if (level == nx::x86::kNotX86 || level >= nx::x86::kV2) return nullptr;
     const char* m = nx::x86::missing(nx::x86::kV2);

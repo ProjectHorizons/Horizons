@@ -1,7 +1,19 @@
 # The first-run launcher (launcher/, README "Installation"), included by the top CMakeLists.txt. No game code: SDL3
 # (window, file dialogs, processes) and Dear ImGui drawn with SDL_Renderer, so it needs neither the Vulkan SDK nor
 # MoltenVK to show its pages. Dear ImGui comes from NX_IMGUI_DIR, or is downloaded here on a fresh checkout.
-find_package(SDL3 QUIET CONFIG)
+if(ANDROID)
+    # SDL's own release for Android, unpacked (tools/android/build_android.sh): headers and libSDL3.so
+    set(NX_SDL3_ANDROID "" CACHE PATH "Folder of SDL3-<version>.aar, unpacked")
+    if(EXISTS "${NX_SDL3_ANDROID}/prefab/modules")
+        add_library(SDL3::SDL3 SHARED IMPORTED)
+        set_target_properties(SDL3::SDL3 PROPERTIES
+            IMPORTED_LOCATION "${NX_SDL3_ANDROID}/prefab/modules/SDL3-shared/libs/android.${ANDROID_ABI}/libSDL3.so"
+            INTERFACE_INCLUDE_DIRECTORIES "${NX_SDL3_ANDROID}/prefab/modules/SDL3-Headers/include")
+        set(SDL3_FOUND TRUE)
+    endif()
+else()
+    find_package(SDL3 QUIET CONFIG)
+endif()
 if(NOT SDL3_FOUND)
     message(STATUS "SDL3 not found: no launcher (install SDL3, or -DCMAKE_PREFIX_PATH=<its install prefix>)")
     return()
@@ -16,8 +28,8 @@ if(NOT EXISTS "${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp")
     set(NX_LAUNCHER_IMGUI "${nx_imgui_SOURCE_DIR}")
 endif()
 
-add_executable(projecthorizons_launcher WIN32
-    launcher/main.cpp launcher/pages.cpp launcher/library.cpp launcher/first_run.cpp launcher/prepare_page.cpp launcher/prep_picks.cpp launcher/rows.cpp launcher/files.cpp launcher/ini.cpp launcher/pipeline.cpp launcher/desktop.cpp
+set(NX_LAUNCHER_SOURCES
+    launcher/main.cpp launcher/pages.cpp launcher/library.cpp launcher/first_run.cpp launcher/prepare_page.cpp launcher/prep_picks.cpp launcher/rows.cpp launcher/files.cpp launcher/ini.cpp launcher/phone.cpp
     launcher/cpu_check.cpp launcher/prepare_job.cpp
     runtime/src/ldn_lan.cpp
     runtime/src/ldn_room_join.cpp  # the Online page's test of the Eden room settings
@@ -27,13 +39,19 @@ add_executable(projecthorizons_launcher WIN32
     launcher/save_log_stub.cpp
     runtime/src/bug_report.cpp  # Report a problem (Credits), of the game's runs from here
     runtime/src/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
-    runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp runtime/src/app_icon.cpp
+    runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp
     runtime/src/ui/settings_catalog.cpp
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.rc>
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.manifest>
     ${NX_LAUNCHER_IMGUI}/imgui.cpp ${NX_LAUNCHER_IMGUI}/imgui_draw.cpp ${NX_LAUNCHER_IMGUI}/imgui_tables.cpp
     ${NX_LAUNCHER_IMGUI}/imgui_widgets.cpp ${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdl3.cpp
     ${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
+if(ANDROID)  # a library SDL's activity loads (android/java Launcher), apart from the player's libacnh.so
+    add_library(projecthorizons_launcher SHARED ${NX_LAUNCHER_SOURCES} launcher/android.cpp runtime/src/android_java.cpp)
+else()
+    add_executable(projecthorizons_launcher WIN32 ${NX_LAUNCHER_SOURCES}
+        launcher/pipeline.cpp launcher/desktop.cpp runtime/src/app_icon.cpp)
+endif()
 # The launcher's fonts (assets/fonts), compiled in as byte arrays so no release has to ship them: Fredoka for titles
 # and buttons, Nunito for text (SIL OFL), the look of ACNHRecomp-Importer; and Lucide's icons (ISC), the launcher's
 # 24 of them only: Lucide-launcher.ttf is lucide-static 1.74.0's lucide.ttf subset with fontTools to their codepoints
@@ -48,7 +66,14 @@ foreach(font Fredoka-600 Nunito-700 Lucide-launcher)
     file(WRITE "${NX_LAUNCHER_GEN}/${font}.tmp" "static const unsigned char ${var}[] = {${hex}};\n")
     configure_file("${NX_LAUNCHER_GEN}/${font}.tmp" "${NX_LAUNCHER_GEN}/${font}.inc" COPYONLY)
 endforeach()
-set_target_properties(projecthorizons_launcher PROPERTIES OUTPUT_NAME "Project Horizons Launcher")
+if(ANDROID)
+    set_target_properties(projecthorizons_launcher PROPERTIES OUTPUT_NAME acnh_launcher CXX_VISIBILITY_PRESET hidden)
+    target_link_libraries(projecthorizons_launcher PRIVATE android log)
+    # 16 KB page alignment, as the app's other libraries
+    target_link_options(projecthorizons_launcher PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL)
+else()
+    set_target_properties(projecthorizons_launcher PROPERTIES OUTPUT_NAME "Project Horizons Launcher")
+endif()
 target_include_directories(projecthorizons_launcher PRIVATE launcher runtime/src runtime/include ${NX_LAUNCHER_IMGUI}
     ${NX_LAUNCHER_GEN})
 nx_ui_icons(projecthorizons_launcher "${NX_LAUNCHER_GEN}")
@@ -79,7 +104,7 @@ endif()
 # NX_LAUNCHER_SOURCE_DIR: where tools/setup_acnh.py is when the launcher runs from its build folder.
 target_compile_definitions(projecthorizons_launcher PRIVATE NX_HAVE_SDL3 NX_LAUNCHER_UI NX_LAUNCHER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # Only on the files that show it, so a new commit recompiles those alone (CI's compiler cache, build.yml).
-set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/prepare_job.cpp runtime/src/bug_report.cpp APPEND PROPERTY
+set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/android.cpp launcher/prepare_job.cpp runtime/src/bug_report.cpp APPEND PROPERTY
              COMPILE_DEFINITIONS NX_VERSION_STRING="${NX_LAUNCHER_DESCRIBE}")
 if(WIN32)
     # SDL3.dll next to the launcher, so it starts from a double click (as the game, CMakeLists.txt).

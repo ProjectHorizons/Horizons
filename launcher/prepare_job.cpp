@@ -9,6 +9,12 @@
 #include <thread>
 
 #include "launcher.h"
+#include "touch.h"
+#if defined(__ANDROID__)
+#include <SDL3/SDL.h>
+
+#include "android.h"
+#endif
 
 #if defined(NX_LAUNCHER_PREPARE)
 #include "gamelib.h"
@@ -56,6 +62,9 @@ const PrepareTools& prepare_tools(bool recheck) {
 #if defined(_WIN32)
     t.zig = beside({"tools/zig/zig.exe", "zig/zig.exe"});
     t.shader_tool = beside({"tools/shaders/spirv_harness.exe", "shaders/spirv_harness.exe"});
+#elif defined(__ANDROID__)  // the only files Android lets an app run are its own libraries
+    t.zig = beside({"libzig.so"});
+    t.shader_tool = beside({"libspirv_harness.so"});
 #else
     t.zig = beside({"tools/zig/zig", "zig/zig", "../Resources/tools/zig/zig"});
     t.shader_tool = beside({"tools/shaders/spirv_harness", "shaders/spirv_harness", "../Resources/tools/shaders/spirv_harness"});
@@ -203,6 +212,12 @@ std::vector<std::string> g_lines;
 std::chrono::steady_clock::time_point g_t0;
 std::ofstream g_log;
 bool g_started = false;
+bool g_cancelled = false;
+#if defined(__ANDROID__) && defined(NX_LAUNCHER_PREPARE)
+prep::Options g_options;  // prepare_run()'s
+
+std::string unseen_file() { return parent_dir(launcher_ini_path()) + "/prepared.txt"; }
+#endif
 
 #if defined(NX_LAUNCHER_PREPARE)
 static_assert(int(prep::Stage::Check) == kPrepCheck && int(prep::Stage::Finish) == kPrepFinish &&
@@ -212,17 +227,36 @@ void add_line(const std::string& l) {
     g_lines.push_back(l);
     if (g_log) g_log << l << "\n";
 }
+
+#if defined(__ANDROID__) && defined(NX_LAUNCHER_PREPARE)
+// The end without prep's own: the service could not start it, or it was stopped before.
+void end_early(int rc, const std::string& error) {
+    g_state.running = false, g_state.finished = true;
+    g_state.rc = rc, g_state.error = error;
+    if (!error.empty()) add_line("stopped: " + error);
+    g_log.close();
+}
+#endif
 #endif
 
 }  // namespace
 
-std::string prepare_log_path() { return parent_dir(launcher_ini_path()) + "/prepare.log"; }
+std::string prepare_log_path() {
+#if defined(__ANDROID__)
+    if (const char* shared = SDL_GetAndroidExternalStoragePath()) return std::string(shared) + "/prepare.log";
+#endif
+    return parent_dir(launcher_ini_path()) + "/prepare.log";
+}
 
 bool prepare_start(const PrepareArgs& a, std::string& error) {
 #if defined(NX_LAUNCHER_PREPARE)
     const PrepareTools& t = prepare_tools(true);
     // zig whole: seconds of file sizes, so not for a page to wait on
-    if (error = t.problem.empty() ? gl::check_toolchain(t.zig, "") : t.problem; !error.empty()) return false;
+    error = t.problem;
+#if !defined(__ANDROID__)  // its lib folder is unpacked later (prepare_run)
+    if (error.empty()) error = gl::check_toolchain(t.zig, "");
+#endif
+    if (!error.empty()) return false;
     prep::Options o;
     o.inputs = a.inputs;
     o.dlc = a.dlc;
@@ -232,14 +266,21 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     o.in_place = a.in_place;
     o.zig = t.zig;
     o.shader_tool = t.shader_tool;
-    std::lock_guard lk(g_lock);
+    std::unique_lock lk(g_lock);
     if (g_state.running) return error = "already running", false;
+#if defined(__ANDROID__)
+    g_options = o;
+    std::error_code none;
+    fs::remove(u8p(unseen_file()), none);
+#else
     if (!prep::start(o)) return error = "already running", false;
+#endif
     g_state = PrepareState();
     g_state.running = true;
+    g_cancelled = false;
     g_lines.clear();
     g_t0 = std::chrono::steady_clock::now();
-    g_started = true;
+    g_started = !kPhone;
     if (g_log.is_open()) g_log.close();
     std::error_code ec;
     fs::create_directories(u8p(parent_dir(prepare_log_path())), ec);
@@ -250,6 +291,10 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
     if (!a.prod_keys.empty()) what += " --prod-keys \"" + a.prod_keys + "\" --title-keys \"" + a.title_keys + "\"";
     add_line("Project Horizons " NX_VERSION_STRING ": preparing" + what +
              (a.in_place ? std::string(" --in-place") : " --out \"" + a.out + "\""));
+#if defined(__ANDROID__)
+    lk.unlock();
+    prepare_begin();
+#endif
     return true;
 #else
     (void)a;
@@ -259,13 +304,46 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
 }
 
 void prepare_cancel() {
+    std::lock_guard lk(g_lock);
+    g_cancelled = true;
 #if defined(NX_LAUNCHER_PREPARE)
-    prep::cancel();
+    if (g_started) prep::cancel();
 #endif
 }
 
+bool prepare_cancelled() {
+    std::lock_guard lk(g_lock);
+    return g_cancelled;
+}
+
+void prepare_run([[maybe_unused]] const std::string& error, [[maybe_unused]] const std::string& zig_lib,
+                 [[maybe_unused]] const std::string& cache) {
+#if defined(__ANDROID__) && defined(NX_LAUNCHER_PREPARE)
+    std::string why = error;
+    if (why.empty()) why = gl::check_toolchain(prepare_tools().zig, zig_lib);  // seconds of file sizes
+    std::lock_guard lk(g_lock);
+    if (!g_state.running || g_started) return;
+    if (g_cancelled) return end_early(4, "");
+    g_options.zig_lib = zig_lib, g_options.cache = cache;
+    if (why.empty() && !prep::start(g_options)) why = "already running";
+    if (!why.empty()) return end_early(1, why);
+    g_started = true;
+#endif
+}
+
+std::string prepare_unseen() {
+    std::string folder;
+#if defined(__ANDROID__) && defined(NX_LAUNCHER_PREPARE)
+    const fs::path file = u8p(unseen_file());
+    if (std::ifstream f(file); f) std::getline(f, folder);
+    std::error_code ec;
+    fs::remove(file, ec);
+#endif
+    return folder;
+}
+
 void prepare_shutdown() {
-#if defined(NX_LAUNCHER_PREPARE)
+#if defined(NX_LAUNCHER_PREPARE) && !defined(__ANDROID__)
     if (prepare_running()) prep::cancel();
     prep::wait();
 #endif
@@ -307,6 +385,12 @@ PrepareState prepare_state() {
             prep::wait();
             add_line(s.rc == 0 ? "ready: " + s.out : s.rc == 4 ? std::string("cancelled") : "stopped: " + s.error);
             g_log.close();
+#if defined(__ANDROID__)
+            if (s.rc == 0) {  // the app may be closed by now: the next start finds the game
+                save_game_folder(s.out);
+                std::ofstream(u8p(unseen_file())) << s.out << "\n";
+            }
+#endif
         }
     }
 #endif

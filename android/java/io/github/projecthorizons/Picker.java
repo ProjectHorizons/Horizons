@@ -307,7 +307,7 @@ public class Picker extends Activity {
             }
         }
     }
-    // As Home.pathOf: "primary:Games/ACNH" is the phone's storage, "7EFF-EC74:ACNH" a memory card.
+    // "primary:Games/ACNH" is the phone's storage, "7EFF-EC74:ACNH" a memory card.
     static String pathOf(Uri tree) { return volumePath(DocumentsContract.getTreeDocumentId(tree)); }
 
     // A file from the system picker (ACTION_OPEN_DOCUMENT) as a path: the storage's own provider, or Downloads' (also
@@ -348,7 +348,7 @@ public class Picker extends Activity {
         }
     }
 
-    private static String nameOf(Context c, Uri uri) {
+    static String nameOf(Context c, Uri uri) {
         try (Cursor k = c.getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (k != null && k.moveToFirst() && k.getString(0) != null) {
                 String n = k.getString(0);

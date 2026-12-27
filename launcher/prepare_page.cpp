@@ -3,6 +3,9 @@
 #include "prep_picks.h"
 #include "prepare_job.h"
 #include "rows.h"
+#if defined(__ANDROID__)
+#include "android.h"
+#endif
 
 #include "archive.h"
 #include "ui/i18n.h"
@@ -188,6 +191,15 @@ const char* stage_label(int s) {
     return s >= kPrepCheck && s <= kPrepFinish ? tr(keys[s - kPrepCheck]) : tr("launcher.stage.prepare");
 }
 
+// "Project Horizons Game" beside the game's files, or "... 2" when that one holds something else.
+std::string folder_beside(const std::string& files) {
+    const std::string beside = parent_dir(files);
+    const std::string name = path_join(can_write(beside) || !is_dir(files) ? beside : files, "Project Horizons Game");
+    std::string out = name;
+    for (int n = 2; dir_has_other_things(out) || is_file(out); n++) out = name + " " + std::to_string(n);
+    return out;
+}
+
 // What to do about a preparation that stopped on an error.
 std::string failure_text(const PrepareState& s) {
     if (s.rc == 2) return tr("launcher.prep.refused");
@@ -198,7 +210,24 @@ std::string failure_text(const PrepareState& s) {
     return trf("launcher.prep.failed", stage_label(s.stage)) + " " + hint;
 }
 
+// The check's findings translated, else the stage's own words
+std::vector<std::string> errors_of(const PrepareState& s) {
+    std::vector<std::string> out;
+    for (const np::Message& m : s.messages)
+        if (s.stage == kPrepCheck && m.severity == np::Severity::Error) out.push_back(message_text(m));
+    if (out.empty() && !s.error.empty()) out.push_back(s.error);
+    return out;
+}
+
 }  // namespace
+
+std::string prepare_summary(const PrepareState& s) {
+    if (!s.finished) return std::string(stage_label(s.stage)) + " · " + std::to_string(int(s.overall * 100)) + "%";
+    if (s.rc == 4) return tr("launcher.prep.cancelled");
+    std::string out;
+    for (const std::string& e : errors_of(s)) out += (out.empty() ? "" : " ") + e;
+    return out;
+}
 
 bool is_game_file(const std::string& path) { return is_file(path) && (np::is_archive(path) || np::is_package(path)); }
 
@@ -210,7 +239,7 @@ void prep_open(const std::vector<std::string>& inputs, const std::string& out, b
     if (!is_file(g_picks.prod_keys)) g_picks.prod_keys.clear();
     if (!is_file(g_picks.title_keys)) g_picks.title_keys.clear();
     g_picks.in_place = in_place;
-    g_picks.out = !out.empty() ? out : s.get("prepare.out", default_game_dir());
+    g_picks.out = !out.empty() ? out : s.get("prepare.out", kPhone ? "" : default_game_dir());
     g_extra.clear();
     const std::string extra = s.get("prepare.platforms");
     for (size_t a = 0; a < extra.size();) {
@@ -222,6 +251,7 @@ void prep_open(const std::vector<std::string>& inputs, const std::string& out, b
     g_resumed = false;
     g_prep_from = from;
     g_banner.clear();
+    if (g_picks.out.empty() && !inputs.empty()) g_picks.out = folder_beside(inputs[0]);
     prepare_tools(true);  // again: the player may have put them back
     probe();
     g_page = Page::Prepare;
@@ -250,6 +280,7 @@ void prep_take(const std::vector<std::string>& paths) {
         }
     }
     settings().save();
+    if (g_picks.out.empty() && !g_picks.inputs.empty()) g_picks.out = folder_beside(g_picks.inputs[0]);
     probe();
 }
 
@@ -281,6 +312,18 @@ bool prep_offer(const std::string& folder) {
 
 bool prep_resume() {
     PrepPicks kept;
+    if (const PrepareState s = prepare_state(); s.running || (s.finished && s.rc != 4 && load_picks(settings(), kept))) {
+        kept = PrepPicks();  // Android: it went on with the app closed
+        if (load_picks(settings(), kept)) g_picks = kept;
+        g_page = Page::Preparing;
+        return true;
+    }
+    if (const std::string folder = prepare_unseen(); !folder.empty()) {
+        clear_picks(settings());
+        settings().save();
+        game_prepared(folder);
+        return true;
+    }
     if (!prepare_built() || !load_picks(settings(), kept)) return false;
     prep_open(kept.inputs, kept.out, kept.in_place, *g_build_problem ? Page::Welcome : Page::Home);
     g_picks = kept;
@@ -291,6 +334,9 @@ bool prep_resume() {
 
 void prep_back() {
     if (g_page == Page::Preparing) {
+#if defined(__ANDROID__)
+        if (prepare_running()) return to_background();
+#endif
         if (prepare_running()) return ask_stop();
         g_page = Page::Prepare;
         return probe();
@@ -331,7 +377,7 @@ void page_prepare() {
     if (probe_poll(g_serial, g_probe)) g_probed = true;
     page_title(tr("launcher.prep.title"));
     if (const PrepareTools& t = prepare_tools(); !t.problem.empty())
-        words(trf("launcher.prep.tools_missing", t.problem).c_str(), kDanger);
+        words((kPhone ? std::string(tr("launcher.prep.tools_phone")) : trf("launcher.prep.tools_missing", t.problem)).c_str(), kDanger);
     if (g_picks.inputs.empty()) return source_rows();
     if (g_resumed) words(tr("launcher.prep.resumed"));
     if (!g_probed) g_animating = true;  // the answer shows when it comes
@@ -365,19 +411,23 @@ void page_prepare() {
     const FileCheck out = out_check();
     if (row(tr("launcher.prep.out"), short_path(out_dir()).c_str(), false, kInk, out.text.c_str())) pick(kPickPrepOut);
     if (out.status == Status::Error) words(out.text.c_str(), kDanger);
+    else if (kPhone) text_small(out.text.c_str());
     if (const std::string home = romfs_home(); !home.empty() && !same_path(g_picks.out, home))
         on_off_row(tr("launcher.prep.in_place"), trf("launcher.prep.in_place.desc", home).c_str(), &g_picks.in_place);
 
     space(10);
     const char* why = not_ready(out);
     const char* go = tr("launcher.prep.start");
-    if (button(go, kOk, !why, std::max(S(256), button_width(go)))) return prep_start();
-    if (why && *why) {
+    if (button(go, kOk, !why, main_button_width(go))) return prep_start();
+    if (why && *why && kPhone) {
+        words(why);
+    } else if (why && *why) {
         ImGui::SameLine(0, S(16));
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (button_height() - ImGui::GetTextLineHeight() * 1.3f) * 0.5f);
         words(why);
     }
 
+    if (kPhone) return;  // its game is built for itself only
     section_line(tr("launcher.prep.options"));
     for (const std::string& p : prepare_platforms()) {
         if (p == prepare_host_platform()) continue;  // always built: Play needs it
@@ -393,6 +443,7 @@ void page_preparing() {
     const PrepareState s = prepare_state();
     prepare_lines(g_prep_log.size(), g_prep_log);
     if (s.finished && s.rc == 0) {
+        prepare_unseen();
         clear_picks(settings());
         settings().save();
         return game_prepared(s.out);
@@ -401,12 +452,8 @@ void page_preparing() {
     v.failed = s.finished && s.rc != 4;
     v.running = !s.finished;
     v.title = tr(v.failed ? "launcher.prep.failed_title" : v.running ? "launcher.prep.running_title" : "launcher.prep.stopped_title");
-    v.text = v.failed ? failure_text(s) : tr(v.running ? "launcher.prep.running_text" : "launcher.prep.cancelled");
-    if (v.failed) {  // the check's findings translated, else the stage's own words
-        for (const np::Message& m : s.messages)
-            if (s.stage == kPrepCheck && m.severity == np::Severity::Error) v.errors.push_back(message_text(m));
-        if (v.errors.empty() && !s.error.empty()) v.errors.push_back(s.error);
-    }
+    v.text = v.failed ? failure_text(s) : tr(v.running ? kPhone ? "launcher.prep.running_phone" : "launcher.prep.running_text" : "launcher.prep.cancelled");
+    if (v.failed) v.errors = errors_of(s);
     v.what = stage_label(s.stage);
     if (s.stage == kPrepCompile && s.platforms > 1)
         v.what += "  " + trn("launcher.prep.platform_n", {std::to_string(s.platform), std::to_string(s.platforms)});

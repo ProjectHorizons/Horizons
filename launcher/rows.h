@@ -74,6 +74,7 @@ extern int g_nav_section;  // of the items being drawn; 3: a popup, -1: none are
 void nav_item(bool primary = false, bool list_row = false);
 void nav_focus(const NavItem& item);
 bool nav_focused();
+bool pointed_at();  // the last item is under the pointer, or held by a finger
 bool nav_card(const char* id, ImVec2 size, bool primary = false, bool list_row = false);
 float hover_anim(bool clickable = true);
 
@@ -103,6 +104,8 @@ void progress_bar(const char* what, float fraction, bool failed);  // what is ru
 
 float button_width(const char* label);
 float button_height();
+float main_button_width(const char* label);  // a page's one big button: across an upright phone
+int two_buttons(const char* first, const char* second);  // side by side under a list: 1 or 2 when one is pressed
 bool button(const char* label, ImU32 color = kMint, bool enabled = true, float w = 0, int icon = -1);
 void align_right(std::initializer_list<const char*> labels);
 void actions_line();

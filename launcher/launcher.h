@@ -66,6 +66,7 @@ bool path_within(const std::string& path, const std::string& dir);       // path
 // A folder holding other things than a game folder's (no game.ini, .import/ or exefs/): the preparation refuses it.
 bool dir_has_other_things(const std::string& path);
 bool is_file(const std::string& path);
+bool can_write(const std::string& folder);  // asked on Android only: a card's top folder is not the app's
 bool is_dir(const std::string& path);
 
 // ---- the player's files (files.cpp) ---------------------------------------------------------------------------

@@ -6,7 +6,13 @@
 #include <cstdio>
 #include <cstring>
 
+#include "phone.h"
+#include "touch.h"
+
 namespace launcher {
+
+// A row's height and its name's size against the settings screen's
+constexpr float kRowPitch = kPhone ? 62 : 53.33f, kRowText = kPhone ? 0.63f : 1;
 
 float g_scale = 1;
 ImFont* g_title = nullptr;
@@ -73,6 +79,8 @@ ImVec2 measure(ImFont* f, float size, const char* text, float wrap) {
 // Keyboard or controller focus (not a mouse click's).
 bool nav_focused() { return ImGui::IsItemFocused() && ImGui::GetCurrentContext()->NavCursorVisible; }
 
+bool pointed_at() { return kPhone ? ImGui::IsItemActive() : ImGui::IsItemHovered(); }
+
 // The last item's hover, eased in and out (about 0.1 s) and kept per item in the window's storage; a hovered
 // clickable item shows the pointing hand. Frames are drawn at full rate while one is on its way (pages_busy).
 float hover_anim(bool clickable) {
@@ -104,10 +112,25 @@ void status_mark(ImDrawList* dl, ImVec2 c, float r, Status s) {
 }
 
 static ImFont* button_font() { return g_fonts.large ? g_fonts.large : g_body; }
-static float button_font_size() { return font_size(g_body) * 1.35f; }
-float button_height() { return std::max(ImGui::GetFrameHeight(), S(40)) + S(3.5f); }
+static float button_font_size() { return font_size(g_body) * (kPhone ? 1.06f : 1.35f); }
+float button_height() { return std::max(ImGui::GetFrameHeight(), S(kPhone ? 48 : 40)) + S(3.5f); }
 float button_width(const char* label) {
     return std::max(S(120), measure(button_font(), button_font_size(), label, -1).x + S(40));
+}
+
+float main_button_width(const char* label) {
+    if (kPhone && phone_upright()) return ImGui::GetContentRegionAvail().x;
+    return std::max(S(260), button_width(label));
+}
+
+int two_buttons(const char* first, const char* second) {
+    space(18);
+    const float gap = ImGui::GetStyle().ItemSpacing.x, least = kPhone && phone_upright() ? S(400) : S(260);
+    const float w = std::min(std::max({least, button_width(first), button_width(second)}),
+                             (ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    const bool one = button(first, kOk, true, w);
+    ImGui::SameLine();
+    return button(second, kWhite, true, w) ? 2 : one ? 1 : 0;
 }
 
 // The game's button (hz_button_face): teal, kDanger a destructive one in red; selected (hovered, focused or held) it
@@ -122,7 +145,7 @@ bool button(const char* label, ImU32 color, bool enabled, float w, int icon) {
     nav_item();
     ImGui::EndDisabled();
     if (enabled) hover_anim();  // the pointing hand
-    const bool selected = enabled && (ImGui::IsItemHovered() || nav_focused() || ImGui::IsItemActive());
+    const bool selected = enabled && (pointed_at() || nav_focused() || ImGui::IsItemActive());
     if (selected) g_animating = true;  // the stripes move
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 q(p.x + size.x, p.y + size.y);
@@ -172,7 +195,7 @@ void text_small(const char* text, ImU32 color) {
 // A title as the settings screen's section headings: blue, dashes under it.
 void title_line(const char* title) {
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
-    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale * 0.94f, w = ImGui::GetContentRegionAvail().x;
+    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale * (kPhone ? 0.68f : 0.94f), w = ImGui::GetContentRegionAvail().x;
     const ImVec2 p = ImGui::GetCursorScreenPos(), ts = measure(f, fs, title, w);
     ImGui::GetWindowDrawList()->AddText(f, fs, p, nx::ui::kHzTabSel, title, nullptr, w);
     // as the settings screen's: the dashes half a row inset past the text on either side
@@ -209,7 +232,11 @@ void heading(const char* title, const char* text) {
     ImGui::Dummy(ImVec2(0, S(4)));
 }
 
-void page_title(const char* title) { heading(title, nullptr); }
+void page_title(const char* title) {
+    if (!kPhone) return heading(title, nullptr);
+    phone_title(title);
+    heading("", nullptr);
+}
 
 void popup_title(const char* title) {
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
@@ -220,7 +247,7 @@ void popup_title(const char* title) {
 
 void words(const char* text, ImU32 color) {
     ImGui::PushStyleColor(ImGuiCol_Text, col4(color));
-    ImGui::SetWindowFontScale(1.3f);
+    ImGui::SetWindowFontScale(kPhone ? 1.0f : 1.3f);
     ImGui::TextWrapped("%s", text);
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
@@ -241,6 +268,30 @@ void row_end(ImVec2 size) {
     ImGui::PopStyleVar();
 }
 
+// On a phone, with no footer: a "?" after the row's name opens its explanation under it.
+static void explanation(const char* text, ImVec2 c, ImVec2 under, float width) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImFont* f = g_fonts.large ? g_fonts.large : g_body;
+    const float fs = font_size(g_body) * 0.95f;
+    dl->AddCircleFilled(c, S(11.5f), kBeige);
+    dl->AddText(f, fs, ImVec2(c.x - measure(f, fs, "?", -1).x * 0.5f, c.y - text_middle(f, fs)), kInkSoft, "?");
+    ImGui::SetCursorScreenPos(ImVec2(c.x - S(22), c.y - S(22)));
+    if (ImGui::InvisibleButton("##why", ImVec2(S(44), S(44)))) ImGui::OpenPopup("##text");
+    if (!ImGui::IsPopupOpen("##text")) return;
+    ImGui::SetNextWindowPos(ImVec2(under.x, under.y + S(8)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(width, 0));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, nx::ui::kHzBalloon);
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, S(22));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(18), S(14)));
+    if (ImGui::BeginPopup("##text")) {
+        words(text);
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor();
+}
+
 // A setting row as the settings screen's (docs/UI_DESIGN.md, Row): the name at the left, the value at the right, under the name when narrow; 53 px apart, the name and the value each centred on the row. Hovered
 // or focused, the striped bar lies under it and `desc` is the footer's explanation; in a popup, over the footer, the
 // explanation is under the name. `control` draws the value in the width and height it is given, `lit`
@@ -248,17 +299,23 @@ void row_end(ImVec2 size) {
 void setting_line(const char* name, const char* desc, const std::function<bool(float w, float h, bool lit)>& control,
                   float used) {
     const char* footer_desc = nullptr;
-    const float inset = S(26.67f), pitch = S(53.33f), ch = S(40);
+    const float inset = S(26.67f), pitch = S(kRowPitch), ch = S(kPhone ? 34 : 40);
     const ImVec2 p(ImGui::GetCursorScreenPos().x - inset, ImGui::GetCursorScreenPos().y);  // the bar reaches past the text
     const float avail = ImGui::GetContentRegionAvail().x + inset * 2;
-    const bool narrow = avail < S(560);
+    bool narrow = avail < S(560);
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
     // the face at its own size, as F1's rows (font_size shrinks it to a title's when it is the title face)
-    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale, dfs = font_size(g_body) * 0.84f;
-    const float whole = avail - inset * 2, least = std::min(S(360), avail * 0.45f);
+    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale * kRowText, dfs = font_size(g_body) * 0.84f;
+    const char* why = kPhone && g_nav_section != 3 ? desc : nullptr;
+    const float mark = why ? S(34) : 0;
+    const float whole = avail - inset * 2, named = measure(f, fs, name, -1).x + mark;
     // a long value has the room its name leaves, half the row at least
-    const float most = std::max(avail * 0.5f, whole - S(24) - measure(f, fs, name, -1).x);
-    const float ctrl_w = narrow ? whole : std::clamp(used, least, most);
+    const float most = std::max(avail * 0.5f, whole - S(24) - named);
+    float ctrl_w = narrow ? whole : std::clamp(used, std::min(S(360), avail * 0.45f), most);
+    if (kPhone && used > 0) {  // the value as wide as it is: beside the name where both fit, a switch always
+        narrow &= used > S(66) && named + S(24) + used > whole;
+        ctrl_w = std::min(used, narrow ? whole : most);
+    }
     const float text_w = narrow ? whole : whole - (used > 0 ? std::min(used, ctrl_w) : ctrl_w) - S(24);
     if (g_nav_section != 3) {
         footer_desc = desc;
@@ -269,30 +326,35 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
     // By ID, not GetFloatRef: the control adds keys of its own to the storage, which moves the ref.
     const ImGuiID h_id = ImGui::GetID("##h");
     const float last_h = ImGui::GetStateStorage()->GetFloat(h_id, pitch);
+    const ImGuiID ch_id = ImGui::GetID("##control_h");
+    const float last_ch = ImGui::GetStateStorage()->GetFloat(ch_id, ch);
     // A popup above this window blocks the hover (not one this row is in: the mod settings' rows)
-    const bool hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+    const bool hovered = !kPhone && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
                          ImGui::IsMouseHoveringRect(p, ImVec2(p.x + avail, p.y + last_h));
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImDrawListSplitter split;  // the bar under the row, drawn once its height is known
     split.Split(dl, 2);
     split.SetCurrentChannel(dl, 1);
-    const ImVec2 ns = measure(f, fs, name, text_w);
+    const ImVec2 ns = measure(f, fs, name, text_w - mark);
     const ImVec2 ds = desc ? measure(g_body, dfs, desc, text_w) : ImVec2(0, 0);
     const float block = ns.y + (desc ? ds.y : 0);
     float h, y;
     bool focus;
     if (narrow) {
-        y = p.y + S(6);
+        y = p.y + S(kPhone ? 10 : 6);
         ImGui::SetCursorScreenPos(ImVec2(p.x + inset, y + block + S(4)));
         focus = control(ctrl_w, ch, hovered);
-        h = block + ch + S(16);
+        const float bottom = kPhone ? ImGui::GetItemRectMax().y : 0;  // a button is taller than the other controls
+        h = std::max(block + ch + S(kPhone ? 24 : 16), bottom + S(12) - p.y);
     } else {
-        ImGui::SetCursorScreenPos(ImVec2(p.x + avail - inset - ctrl_w, std::round(p.y + (last_h - ch) * 0.5f)));
+        ImGui::SetCursorScreenPos(ImVec2(p.x + avail - inset - ctrl_w, std::round(p.y + (last_h - last_ch) * 0.5f)));
         focus = control(ctrl_w, ch, hovered);
+        if (kPhone) ImGui::GetStateStorage()->SetFloat(ch_id, std::max(ch, ImGui::GetItemRectSize().y));  // a button is taller
         h = std::max(pitch, block + S(12));
         y = p.y + (h - block) * 0.5f;
     }
-    dl->AddText(f, fs, ImVec2(p.x + inset, std::round(y)), kInk, name, nullptr, text_w);
+    dl->AddText(f, fs, ImVec2(p.x + inset, std::round(y)), kInk, name, nullptr, text_w - mark);
+    if (why) explanation(why, ImVec2(p.x + inset + ns.x + S(20), y + ns.y * 0.5f), ImVec2(p.x + inset, y + ns.y), whole);
     if (desc) dl->AddText(g_body, dfs, ImVec2(p.x + inset, std::round(y + ns.y)), kInkSoft, desc, nullptr, text_w);
     ImGui::GetStateStorage()->SetFloat(h_id, h);
     split.SetCurrentChannel(dl, 0);
@@ -318,6 +380,8 @@ static std::string value_shown(const std::string& cur, const Choices& choices) {
     return shown;
 }
 
+constexpr float kValueRoom = kPhone ? 27 : 44;  // beside a choice's value: the arrow that opens the list, or < and >
+
 // A choice as the settings screen's: its value, < and > step through the choices (left / right while focused), a
 // click or A on the value opens the whole list under it.
 bool choice_value(const std::string& cur, const Choices& choices, float w, float h, bool lit,
@@ -326,7 +390,7 @@ bool choice_value(const std::string& cur, const Choices& choices, float w, float
     for (size_t i = 0; i < choices.size(); i++)
         if (choices[i].first == cur) at = int(i);
     // A value wider than its room ends in "…".
-    const std::string shown = nx::ui::hz_fit_value(value_shown(cur, choices), w - 2 * S(22), g_fonts);
+    const std::string shown = nx::ui::hz_fit_value(value_shown(cur, choices), w - kValueRoom * g_scale, g_fonts);
     const ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     const bool clicked = ImGui::InvisibleButton("##c", ImVec2(w, h), ImGuiButtonFlags_EnableNav);
@@ -335,8 +399,16 @@ bool choice_value(const std::string& cur, const Choices& choices, float w, float
     hover_anim();
     const bool focused = nav_focused();
     g_value_focused |= focused;
-    const int zone = nx::ui::hz_value(p, w, h, shown.c_str(), kInk,
-                                      nx::ui::hz_nav_driving() ? focused : lit || ImGui::IsItemHovered(), g_scale, g_fonts);
+    int zone = 0;
+    if (kPhone) {
+        nx::ui::hz_value(p, w - S(26), h, shown.c_str(), kInk, false, g_scale, g_fonts);
+        const ImVec2 c(p.x + w - S(9), p.y + h * 0.5f + S(1));
+        const ImVec2 pts[3] = {ImVec2(c.x - S(7), c.y - S(4)), ImVec2(c.x, c.y + S(4)), ImVec2(c.x + S(7), c.y - S(4))};
+        ImGui::GetWindowDrawList()->AddPolyline(pts, 3, kInkSoft, 0, S(2.6f));
+    } else {
+        zone = nx::ui::hz_value(p, w, h, shown.c_str(), kInk,
+                                nx::ui::hz_nav_driving() ? focused : lit || ImGui::IsItemHovered(), g_scale, g_fonts);
+    }
     const int n = int(choices.size());
     if (clicked && ImGui::GetIO().MouseReleased[ImGuiMouseButton_Left] && zone && at >= 0 && n > 1) {
         pick(choices[size_t((at + zone + n) % n)].first);
@@ -378,13 +450,13 @@ void choice_row(const char* label, const char* desc, const std::string& cur, con
                 const std::function<void(const std::string&)>& pick) {
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;  // hz_value's
     setting_line(label, desc, [&](float w, float h, bool lit) { return choice_value(cur, choices, w, h, lit, pick); },
-                 measure(f, f->FontSize * ImGui::GetIO().FontGlobalScale * 0.94f, value_shown(cur, choices).c_str(), -1).x + 2 * S(22) + 1);
+                 measure(f, nx::ui::hz_value_size(g_fonts), value_shown(cur, choices).c_str(), -1).x + kValueRoom * g_scale + 1);
 }
 
 bool row(const char* title, const char* value, bool opens, ImU32 ink, const char* desc, float right) {
-    const float inset = S(26.67f), pitch = S(53.33f), w = ImGui::GetContentRegionAvail().x;
+    const float inset = S(26.67f), pitch = S(kRowPitch), w = ImGui::GetContentRegionAvail().x;
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
-    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale, vfs = fs * 0.86f;
+    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale * kRowText, vfs = fs * 0.86f;
     const float arrow = opens ? S(26) : 0;
     std::string cut = value ? value : "";  // a long value (a path) keeps its end
     for (const char* c = cut.empty() ? "" : value; *c && measure(f, vfs, cut.c_str(), -1).x > w * 0.6f; cut = std::string("\xe2\x80\xa6") + c)
@@ -398,7 +470,7 @@ bool row(const char* title, const char* value, bool opens, ImU32 ink, const char
     const bool pressed = nav_card(title, ImVec2(w + 2 * inset - right, h), false, true);
     const bool enabled = !(ImGui::GetItemFlags() & ImGuiItemFlags_Disabled);
     if (enabled) hover_anim();  // the pointing hand
-    const bool lit = nx::ui::hz_nav_driving() ? nav_focused() : ImGui::IsItemHovered();
+    const bool lit = nx::ui::hz_nav_driving() ? nav_focused() : pointed_at();
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (lit) {
         nx::ui::hz_focus_bar(dl, ImVec2(p.x, p.y + S(2)), ImVec2(p.x + w + 2 * inset, p.y + h - S(2)), g_scale);
@@ -458,7 +530,7 @@ void centered(const char* text, ImFont* font, float size_mul, ImU32 color) {
 void progress_bar(const char* what, float fraction, bool failed) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
-    const float fs = font_size(g_body) * 1.32f, w = ImGui::GetContentRegionAvail().x, h = S(22);
+    const float fs = font_size(g_body) * (kPhone ? 1.0f : 1.32f), w = ImGui::GetContentRegionAvail().x, h = S(22);
     char pct[16];
     std::snprintf(pct, sizeof pct, "%d%%", int(fraction * 100 + 0.5f));
     const ImVec2 p = ImGui::GetCursorScreenPos(), ps = measure(f, fs, pct, -1);

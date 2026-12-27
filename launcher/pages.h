@@ -4,6 +4,7 @@
 
 #include "launcher.h"
 #include "nav.h"
+#include "prepare_job.h"
 #include "save_profiles.h"
 
 #include <functional>
@@ -33,6 +34,8 @@ enum Target { kPickGame, kPickInstall, kPickBuild, kPickSaveImport, kPickSaveImp
               kPickModImportZip, kPickGameFiles, kPickGameFolder, kPickPrepKeys, kPickPrepDlc, kPickPrepOut, kPickAddOn,
               kPickAddOnFiles };
 void pick(Target t);
+void picked(int target, std::vector<std::string> paths);  // a dialog's answer, on any thread; no paths: cancelled
+void pick_refused(const std::string& why);
 
 // An update being installed, or installed and the launcher about to restart into it: no Play till then.
 inline bool update_pending() { return update_busy() || update_progress().stage == UpdateStage::Done; }
@@ -53,6 +56,7 @@ struct Item {
 extern Item g_game;          // a checkout: the game folder the game is built from
 extern std::string g_install;  // and where to
 extern std::vector<Prereq> g_prereqs;
+void search_again();  // the games in the player's folders
 void use_game_folder(const std::string& path);
 void save_files();
 
@@ -88,6 +92,8 @@ bool prep_offer(const std::string& folder);
 bool prep_resume();  // at the start: the picks of a preparation that did not finish
 void prep_start();
 void prep_back();
+// What runs and how far, or how it ended: a line for the phone's notification.
+std::string prepare_summary(const PrepareState& s);
 bool is_game_file(const std::string& path);  // an NSP, XCI, NX or NUP file
 void page_prepare();
 void page_preparing();
@@ -105,9 +111,12 @@ bool select_save_profile(const std::string& id, bool start_empty = false);  // f
 void import_new_save(const std::string& from);  // a folder or a .zip
 std::string island_in_play();
 const BuildContents& contents(bool refresh = false);
+void library_reset();  // a launcher started again in the same process (Android)
 extern bool g_can_add;  // Add-ons: the folder can be prepared again here, with one more
 
 void open_page(Page p);  // and reads what it shows
+void go_back();
+bool can_go_back();  // inside another page, or a step of the setup
 void page_mods();
 void page_mod();
 void page_saves();

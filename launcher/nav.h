@@ -1,15 +1,25 @@
 // The launcher's pages and how they nest: where Back leads, and which header tab a page belongs to.
 #pragma once
 
+#include "touch.h"
+
 namespace launcher {
 
 enum class Page {
     Welcome, Files, Install, Build, Home, Game, Video, Audio, Controls, Online, Credits, Prepare, Preparing,
-    Mods, ModOne, Saves, SaveOne, SaveImport, Backups, AddOns, Count
+    Mods, ModOne, Saves, SaveOne, SaveImport, Backups, AddOns, SettingsList, GameFiles, Count
 };
 
 // The page `p` was opened from; itself at the top. The setup's steps are not here: their Back depends on what runs.
-constexpr Page parent_of(Page p) {
+// The phone's tabs are Home, Mods, Saves and Settings: the settings' pages open from a list there.
+constexpr Page parent_of(Page p, bool phone = kPhone) {
+    if (phone) switch (p) {
+        case Page::Mods: case Page::Saves: return p;
+        case Page::Game: case Page::Video: case Page::Audio: case Page::Controls: case Page::Online: case Page::Credits:
+        case Page::GameFiles: return Page::SettingsList;
+        case Page::AddOns: return Page::GameFiles;
+        default: break;
+    }
     switch (p) {
         case Page::Mods: case Page::Saves: case Page::AddOns: return Page::Home;
         case Page::ModOne: return Page::Mods;
@@ -24,8 +34,8 @@ constexpr bool within(Page p, Page ancestor) {
     return p == ancestor;
 }
 
-constexpr Page tab_of(Page p) {
-    while (parent_of(p) != p) p = parent_of(p);
+constexpr Page tab_of(Page p, bool phone = kPhone) {
+    while (parent_of(p, phone) != p) p = parent_of(p, phone);
     return p;
 }
 

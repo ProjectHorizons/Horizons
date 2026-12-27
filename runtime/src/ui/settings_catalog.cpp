@@ -90,7 +90,7 @@ std::vector<Setting> game_page() {
                     }),
              time_travel_off),
         when(special("time_now"), time_travel_off),  // the island's date and time now
-#if !defined(__ANDROID__) && !NX_IOS
+#if defined(NX_LAUNCHER_UI) || (!defined(__ANDROID__) && !NX_IOS)
         section("launcher.section"),
         special("launcher"),  // the launcher's own (launcher.ini) and its shader build before play (config.ini)
 #endif

@@ -24,6 +24,9 @@
 #include <vector>
 
 #include "sha256.h"  // also the launcher's
+#if defined(__ANDROID__)
+#include "platform.h"
+#endif
 
 #if !defined(NX_LAUNCHER_UI)
 #include <nx/runtime.h>

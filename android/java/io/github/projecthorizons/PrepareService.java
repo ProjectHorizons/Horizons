@@ -1,12 +1,11 @@
-// The game folder's preparation on the phone, as a foreground service (type specialUse): it takes an hour or more,
-// and a plain background app would be stopped long before. Holds a partial wake lock, shows its progress in a
-// notification (with Cancel), gets the tools ready (zig's lib folder unpacked from the APK once per app version) and
-// runs PrepareNative; the Prepare screen polls the same native status. Done, it saves the game folder in
-// <files>/data_root.txt, so the app opens into the game (Home.java).
+// The game folder's preparation on the phone, as a foreground service (type specialUse): it takes an hour or more, and
+// a plain background app would be stopped long before. It holds a partial wake lock, shows the progress in a
+// notification (with Cancel) and gets the compiler ready; the preparation itself runs in the launcher's library
+// (launcher/prepare_job.cpp), whose page shows the same status.
 //
 // The tools are the APK's native libraries, the only files Android lets an app run (tools/android/build_android.sh):
 // libzig.so (zig for aarch64-linux) and libspirv_harness.so (the shader tool, NativeAOT for linux-bionic-arm64), in
-// the app's native library folder; zig's lib folder, assets/zig-lib.zip with its sizes.txt, goes to <files>/zig-lib
+// the app's native library folder; zig's lib folder, assets/zig-lib.zip, goes to <files>/zig-lib once per app version
 // and zig's cache to <cache>/zig-cache (the app's own storage, off the FUSE of the shared one), removed once done.
 package io.github.projecthorizons;
 
@@ -23,59 +22,39 @@ import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 
-import org.json.JSONObject;
-
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.InputStream;
+import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-import static io.github.projecthorizons.Screen.t;
+import static io.github.projecthorizons.Launcher.bytes;
+import static io.github.projecthorizons.Launcher.text;
 
 public class PrepareService extends Service {
-    static final int IDLE = 0, TOOLS = 1, RUNNING = 2, FINISHED = 3;
     private static final String CHANNEL = "prepare", ACTION_CANCEL = "io.github.projecthorizons.PREPARE_CANCEL";
     private static final int NOTE_RUNNING = 1, NOTE_DONE = 2;
-
-    // What the Prepare screen shows: the phase, when it began, and once FINISHED how it ended: the last native status
-    // (rc 0 done, 1 a stage failed, 2 refused, 4 cancelled; error, out), or rc 1 with "translated" when the tools
-    // could not be made ready, rc 4 when cancelled before the preparation itself began.
-    static volatile int phase = IDLE;
-    static volatile long started;
-    static volatile JSONObject result;
-    private static volatile boolean cancelled;
+    // From begin() to the end. False in a process Android started for a notification alone, where the launcher's library
+    // is not loaded.
+    private static volatile boolean active;
     private static Thread worker;
 
     private PowerManager.WakeLock wake;
 
-    static boolean active() { return phase == TOOLS || phase == RUNNING; }
+    private static String t(String key) { return text(Launcher.nativeText(bytes(key))); }
 
-    // Starts the preparation of `request` (PrepareNative's request: the inputs, the game folder, ...): the phase is
-    // TOOLS from here, so the screen shows it running at once.
-    static void begin(Context c, String request) {
-        phase = TOOLS;
-        started = System.currentTimeMillis();
-        result = null;
-        cancelled = false;
+    // launcher/prepare_job.cpp has the options, and counts the preparation as running from here on.
+    static void begin(Context c) {
+        active = true;
         try {
-            c.startForegroundService(new Intent(c, PrepareService.class).putExtra("request", request));
+            c.getSystemService(NotificationManager.class).cancel(NOTE_DONE);
+            c.startForegroundService(new Intent(c, PrepareService.class));
         } catch (Exception e) {  // Android refusing a foreground service now (the app not in front)
-            result = ended(1, t("The preparation could not start: ", "A preparação não conseguiu começar: ") + e.getMessage());
-            phase = FINISHED;
+            active = false;
+            Launcher.nativePrepareRun(bytes(String.valueOf(e.getMessage())), bytes(""), bytes(""));
         }
-    }
-
-    private static JSONObject ended(int rc, String why) {
-        JSONObject r = new JSONObject();
-        try {
-            r.put("finished", true).put("rc", rc).put("error", why == null ? "" : why).put("translated", true);
-        } catch (Exception e) {
-            // put() with these values does not throw
-        }
-        return r;
     }
 
     @Override
@@ -84,104 +63,81 @@ public class PrepareService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int id) {
         if (intent != null && ACTION_CANCEL.equals(intent.getAction())) {
-            cancel();
-            if (!active()) stopSelf();
+            if (active) Launcher.nativePrepareCancel();
+            else stopSelf();
             return START_NOT_STICKY;
         }
-        // Android asks for startForeground() soon after startForegroundService(), also when nothing is started
-        foreground(running(t("Getting ready", "Preparando"), 0));
-        final String request = intent == null ? null : intent.getStringExtra("request");
-        if (worker != null && worker.isAlive()) return START_NOT_STICKY;  // one at a time
-        if (request == null || phase != TOOLS) {
-            stop();
+        if (!active) {
+            stopSelf();
             return START_NOT_STICKY;
         }
-        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "projecthorizons:prepare");
+        // Android asks for startForeground() soon after startForegroundService(), also when one is running already
+        Notification n = running(t("launcher.prep.running_title"), "", 0);
+        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE_RUNNING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        else startForeground(NOTE_RUNNING, n);
+        if (worker != null && worker.isAlive()) return START_NOT_STICKY;
+        wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "projecthorizons:prepare");
         wake.setReferenceCounted(false);
         wake.acquire();
-        worker = new Thread(() -> run(request), "prepare");
+        worker = new Thread(this::run, "prepare");
         worker.start();
         return START_NOT_STICKY;
     }
 
-    static void cancel() {
-        cancelled = true;
-        if (phase == RUNNING) PrepareNative.cancel();
-    }
-
-    private void run(String request) {
-        String tools;
+    private void run() {
+        File lib = new File(getFilesDir(), "zig-lib"), cache = new File(getCacheDir(), "zig-cache");
+        String error = "";
         try {
-            tools = tools();
+            unpack(lib);
+            cache.mkdirs();
         } catch (Exception e) {
-            done(null, t("The tools that prepare the game could not be made ready: ",
-                         "As ferramentas que preparam o jogo não ficaram prontas: ") + e.getMessage());
-            return;
+            error = String.valueOf(e.getMessage());
         }
-        if (cancelled) {
-            done(null, null);
-            return;
-        }
-        if (!PrepareNative.start(request + tools)) {
-            done(null, t("The preparation could not start.", "A preparação não conseguiu começar."));
-            return;
-        }
-        phase = RUNNING;
-        if (cancelled) PrepareNative.cancel();
-        JSONObject st;
+        Launcher.nativePrepareRun(bytes(error), bytes(lib.getPath()), bytes(cache.getPath()));
+        NotificationManager nm = getSystemService(NotificationManager.class);
         for (;;) {
+            // running|done|stopped, title, text, per mille
+            String[] s = text(Launcher.nativePrepareStatus()).split("\n", -1);
+            if (!s[0].equals("running")) {
+                if (s[0].equals("done")) delete(cache);
+                nm.notify(NOTE_DONE, builder().setContentTitle(s[1]).setContentText(s[2]).setAutoCancel(true)
+                        .setStyle(new Notification.BigTextStyle().bigText(s[2])).build());
+                break;
+            }
+            nm.notify(NOTE_RUNNING, running(s[1], s[2], Integer.parseInt(s[3])));
             try {
                 Thread.sleep(1000);
             } catch (InterruptedException e) {
-                // polled again
+                // asked again
             }
-            st = PrepareNative.status(Long.MAX_VALUE);  // no log lines: the screen takes those
-            if (st.optBoolean("finished")) break;
-            int pct = (int) Math.round(st.optDouble("overall") * 100);
-            getSystemService(NotificationManager.class).notify(NOTE_RUNNING,
-                    running(Prepare.stageText(st.optString("stage")) + " · " + pct + "%", st.optDouble("overall")));
         }
-        done(st, null);
+        active = false;
+        wake.release();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
     }
 
-    // The tools' request lines: the APK's native libraries, zig's lib folder (unpacked when this app version has not
-    // yet), its cache, the log.
-    private String tools() throws Exception {
-        File dir = new File(getApplicationInfo().nativeLibraryDir);
-        File zig = new File(dir, "libzig.so"), shaders = new File(dir, "libspirv_harness.so");
-        if (!zig.isFile() || !shaders.isFile())
-            throw new Exception(t("this build of the app does not carry them (" + dir + ")",
-                                  "esta versão do app não as traz (" + dir + ")"));
-        File lib = new File(getFilesDir(), "zig-lib"), mark = new File(getFilesDir(), "zig-lib.version");
+    // zig's lib folder, when this version of the app has not unpacked it yet.
+    private void unpack(File lib) throws Exception {
+        File mark = new File(getFilesDir(), "zig-lib.version"), tmp = new File(getFilesDir(), "zig-lib.tmp");
         String version = String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
-        if (!lib.isDirectory() || !version.equals(read(mark))) {
-            getSystemService(NotificationManager.class).notify(NOTE_RUNNING,
-                    running(t("Unpacking the compiler (once)", "Descompactando o compilador (uma vez)"), 0));
-            mark.delete();
-            File tmp = new File(getFilesDir(), "zig-lib.tmp");
-            delete(tmp);
-            delete(lib);
-            unzip("zig-lib.zip", tmp);
-            if (!tmp.renameTo(lib)) throw new Exception("cannot rename " + tmp + " to " + lib);
-            try (OutputStream o = new FileOutputStream(mark)) {
-                o.write(version.getBytes(StandardCharsets.UTF_8));
-            }
-        }
-        File cache = new File(getCacheDir(), "zig-cache");
-        cache.mkdirs();
-        // the log where a computer reaches it over USB (Android/data/<app>/files), else the app's own files
-        File logs = getExternalFilesDir(null);
-        if (logs == null) logs = getFilesDir();
-        return "zig=" + zig + "\nzig_lib=" + lib + "\nshader_tool=" + shaders + "\ncache=" + cache + "\nlog="
-                + new File(logs, "prepare.log") + "\n";
+        if (lib.isDirectory() && mark.isFile() && version.equals(text(Files.readAllBytes(mark.toPath())).trim())) return;
+        getSystemService(NotificationManager.class).notify(NOTE_RUNNING,
+                running(t("launcher.prep.running_title"), t("launcher.prep.unpacking"), 0));
+        mark.delete();
+        delete(tmp);
+        delete(lib);
+        unzip("zig-lib.zip", tmp);
+        if (Launcher.nativePrepareCancelled()) return;
+        if (!tmp.renameTo(lib)) throw new IOException("cannot rename " + tmp + " to " + lib);
+        Files.write(mark.toPath(), bytes(version));
     }
 
-    private void unzip(String asset, File to) throws Exception {
+    private void unzip(String asset, File to) throws IOException {
         String root = to.getCanonicalPath() + File.separator;
         byte[] buf = new byte[1 << 16];
-        try (InputStream in = getAssets().open(asset); ZipInputStream z = new ZipInputStream(in)) {
-            for (ZipEntry e; (e = z.getNextEntry()) != null;) {
+        try (ZipInputStream z = new ZipInputStream(getAssets().open(asset))) {
+            for (ZipEntry e; (e = z.getNextEntry()) != null && !Launcher.nativePrepareCancelled(); ) {
                 File f = new File(to, e.getName());
                 if (!f.getCanonicalPath().startsWith(root)) continue;  // no entry outside the folder
                 if (e.isDirectory()) {
@@ -190,93 +146,39 @@ public class PrepareService extends Service {
                 }
                 f.getParentFile().mkdirs();
                 try (OutputStream o = new FileOutputStream(f)) {
-                    for (int n; (n = z.read(buf)) > 0;) o.write(buf, 0, n);
+                    for (int n; (n = z.read(buf)) > 0; ) o.write(buf, 0, n);
                 }
-                if (cancelled) throw new Exception(t("cancelled", "cancelado"));
             }
         }
     }
 
-    static String read(File f) {
-        try {
-            return new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    static void delete(File f) {
+    private static void delete(File f) {
         File[] in = f.isDirectory() ? f.listFiles() : null;
         if (in != null)
             for (File c : in) delete(c);
         f.delete();
     }
 
-    // The end: the game folder saved for Home when it is ready, the notification of how it went, the service gone.
-    private void done(JSONObject st, String why) {
-        String title, text;
-        if (st != null && st.optInt("rc", -1) == 0) {
-            String folder = st.optString("out");
-            try (OutputStream o = new FileOutputStream(new File(getFilesDir(), "data_root.txt"))) {
-                o.write((folder + "\n").getBytes(StandardCharsets.UTF_8));
-            } catch (Exception e) {
-                // Prepare's Play button hands the folder to Home as well
-            }
-            delete(new File(getCacheDir(), "zig-cache"));
-            title = t("The game is ready", "O jogo está pronto");
-            text = t("Tap to play", "Toque para jogar");
-        } else if (cancelled || (st != null && st.optInt("rc") == 4)) {
-            title = t("Preparation cancelled", "Preparação cancelada");
-            text = t("What was done is kept: start again to go on.", "O que foi feito fica: comece de novo para continuar.");
-        } else {
-            title = t("The preparation stopped", "A preparação parou");
-            text = why != null ? why : st != null ? st.optString("error") : "";
-        }
-        result = st != null ? st : ended(cancelled ? 4 : 1, why);
-        phase = FINISHED;
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        Notification.Builder b = builder().setContentTitle(title).setContentText(text).setAutoCancel(true)
-                .setStyle(new Notification.BigTextStyle().bigText(text));
-        nm.notify(NOTE_DONE, b.build());
-        stop();
-    }
-
-    private void stop() {
-        if (wake != null && wake.isHeld()) wake.release();
-        stopForeground(STOP_FOREGROUND_REMOVE);
-        stopSelf();
-    }
-
     private Notification.Builder builder() {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm.getNotificationChannel(CHANNEL) == null)
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, t("Preparing the game", "Preparação do jogo"),
-                    NotificationManager.IMPORTANCE_LOW));
-        Intent open = new Intent(this, Prepare.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, t("launcher.stage.prepare"), NotificationManager.IMPORTANCE_LOW));
+        Intent open = new Intent(this, Launcher.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentIntent(PendingIntent.getActivity(this, 0, open,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
     }
 
-    private Notification running(String text, double overall) {
+    private Notification running(String title, String text, int permille) {
         Intent stop = new Intent(this, PrepareService.class).setAction(ACTION_CANCEL);
-        PendingIntent cancel = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE);
-        return builder()
-                .setContentTitle(t("Preparing the game", "Preparando o jogo"))
-                .setContentText(text)
-                .setProgress(1000, (int) Math.round(overall * 1000), false)
+        return builder().setContentTitle(title).setContentText(text)
+                .setProgress(1000, permille, false)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .addAction(new Notification.Action.Builder(
-                        Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
-                        t("Cancel", "Cancelar"), cancel).build())
+                        Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), t("common.cancel"),
+                        PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_IMMUTABLE)).build())
                 .build();
-    }
-
-    private void foreground(Notification n) {
-        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE_RUNNING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        else startForeground(NOTE_RUNNING, n);
     }
 }
