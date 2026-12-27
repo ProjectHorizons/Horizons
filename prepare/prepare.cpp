@@ -704,6 +704,7 @@ private:
                        str(out));
             log("unpacking " + str(src) + " (" + np::detail::human_size(total) + ") into " + str(dest));
             lock_folder(out);  // a new folder: check() found no .import to lock
+            fs::remove(out / ".import" / "complete", ec);  // not playable until the end: its RomFS goes now
             fs::remove_all(dest, ec);
             if (ec) refuse("cannot empty " + str(dest) + ": " + ec.message());
             // Marked as ours before the first file and matching no archive until the last: an unpack cut short is

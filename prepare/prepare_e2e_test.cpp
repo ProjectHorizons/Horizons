@@ -1051,6 +1051,16 @@ static int base(const fs::path& src, const fs::path& work, const fs::path& cli, 
         CHECK(text(outn / "game.ini").find("version = 3.0.3\n") != std::string::npos);
         rn = run_prep(on);  // again: not unpacked twice
         CHECK(rn.last.rc == 0 && rn.log.find("before: kept") != std::string::npos);
+        // another archive unpacked over it, which turns out damaged: not playable any more
+        const fs::path bad_nup = work / "in" / "ACNH damaged.nup";
+        auto damaged = make_nup({{0, kAcnhProgramId, 0x30003, game}}, false);
+        const auto& last = game.rbegin()->second;
+        const auto at = std::search(damaged.begin(), damaged.end(), last.begin(), last.end());
+        CHECK(!last.empty() && at != damaged.end());
+        *at ^= 1;
+        write_file(bad_nup, damaged);
+        CHECK(run_prep(base_options(bad_nup, outn, tool)).last.rc == 1);
+        CHECK(!fs::exists(outn / ".import" / "complete"));
         on.out.clear();  // where to unpack it is not said: refused
         CHECK(run_prep(on).last.rc == 2);
         // a folder whose extract/ is the player's own: refused, left alone
