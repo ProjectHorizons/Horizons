@@ -26,7 +26,8 @@ constexpr Tab kTabs[] = {{Page::Home, "launcher.home", nx::ui::kIconHouse},
                          {Page::Mods, "launcher.mods.title", nx::ui::kIconPuzzle},
                          {Page::Saves, "launcher.home.saves", nx::ui::kIconFolder},
                          {Page::SettingsList, "launcher.settings.title", nx::ui::kIconGear}};
-constexpr float kBottomTabs = 112, kSideTabs = 140, kHeader = 80, kLowHeader = 68;
+constexpr float kBottomTabs = 120, kSideTabs = 140, kHeader = 86, kLowHeader = 74;
+constexpr float kWaveIn = 6, kWaveHigh = 4, kWaveSpeed = 16;  // the bars' wavy edge: how far in, how high, design px a second
 
 std::string g_name;
 bool g_side = false;  // the tabs at the left: the page starts with its name, no header over it
@@ -42,6 +43,25 @@ void overlay(const char* id, ImVec2 at, ImVec2 size) {
                                   ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav |
                                   ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PopStyleVar();
+}
+
+// The header's and the tabs' blue from a to b, one wave along its inner edge: the header's drifts right, the tabs' left.
+enum class Edge { Bottom, Top, Right };
+void wavy_bar(ImDrawList* dl, ImVec2 a, ImVec2 b, Edge edge) {
+    const bool side = edge == Edge::Right;
+    const float along = side ? b.y - a.y : b.x - a.x, out = S(2);  // `out`: past the screen's sides, whose edge is not blurred
+    const float moved = float(std::fmod(ImGui::GetTime() * kWaveSpeed * g_scale / along, 1.0)) * (edge == Edge::Bottom ? -1 : 1);
+    const auto in = [&](float t) { return S(kWaveIn) + S(kWaveHigh) * std::sin((t + moved) * 2 * IM_PI); };
+    constexpr int n = 48;
+    // all clockwise, which ImGui's edges need
+    if (edge == Edge::Bottom) dl->PathLineTo(ImVec2(a.x - out, a.y - out)), dl->PathLineTo(ImVec2(b.x + out, a.y - out));
+    if (edge == Edge::Top) dl->PathLineTo(ImVec2(b.x + out, b.y + out)), dl->PathLineTo(ImVec2(a.x - out, b.y + out));
+    if (side) dl->PathLineTo(ImVec2(a.x - out, b.y + out)), dl->PathLineTo(ImVec2(a.x - out, a.y - out));
+    for (int i = 0; i <= n; i++) {
+        const float t = float(edge == Edge::Bottom ? n - i : i) / n, p = -out + (along + 2 * out) * t;
+        dl->PathLineTo(side ? ImVec2(b.x - in(t), a.y + p) : ImVec2(a.x + p, edge == Edge::Top ? a.y + in(t) : b.y - in(t)));
+    }
+    dl->PathFillConcave(nx::ui::kHzHeader);
 }
 
 // "< Name", its middle at `y`; `h` is as tall as the finger may hit it. Without a page to go back to, the name alone.
@@ -63,7 +83,9 @@ void name_and_back(ImVec2 at, float y, float h, ImU32 ink) {
 }
 
 void header(float height, float top) {
-    overlay("##header", ImVec2(0, 0), ImVec2(ImGui::GetIO().DisplaySize.x, height));
+    const float wide = ImGui::GetIO().DisplaySize.x;
+    overlay("##header", ImVec2(0, 0), ImVec2(wide, height));
+    wavy_bar(ImGui::GetWindowDrawList(), ImVec2(0, 0), ImVec2(wide, height), Edge::Bottom);
     const float y = top + (height - top) * 0.5f - S(3), left = insets().left;
     if (g_page == Page::Home || g_page == Page::Welcome)
         nx::ui::hz_wordmark(ImGui::GetWindowDrawList(), g_fonts, ImVec2(left + S(240), y), "Horizons", g_scale * 0.76f);
@@ -80,23 +102,13 @@ void tab_bar() {
     overlay("##tabs", at, size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const float along = g_side ? size.y : size.x;
-    const auto edge = [&](float t) {  // the header's wave
-        const float in = S(6) + S(4) * std::sin(t * 2 * IM_PI);
-        return g_side ? ImVec2(thick - in, along * t) : ImVec2(along * t, at.y + in);
-    };
-    const int n = 48;
-    for (int i = 0; i < n; i++) {
-        const float t0 = float(i) / n, t1 = float(i + 1) / n + 0.5f / along;
-        const ImVec2 a = edge(t0), b = edge(t1);
-        if (g_side) dl->AddQuadFilled(ImVec2(0, a.y), a, b, ImVec2(0, b.y), nx::ui::kHzHeader);
-        else dl->AddQuadFilled(a, b, ImVec2(b.x, ds.y), ImVec2(a.x, ds.y), nx::ui::kHzHeader);
-    }
+    wavy_bar(dl, at, ImVec2(at.x + size.x, at.y + size.y), g_side ? Edge::Right : Edge::Top);
     const float fs = font_size(g_body) * 0.92f, start = g_side ? S(20) + e.top : S(8);
     const float cell = (along - 2 * start) / float(std::size(kTabs));
     for (size_t i = 0; i < std::size(kTabs); i++) {
         const Tab& t = kTabs[i];
         const float mid = start + cell * (float(i) + 0.5f);
-        const ImVec2 c = g_side ? ImVec2(e.left + S(66), mid - S(12)) : ImVec2(mid, at.y + S(42));
+        const ImVec2 c = g_side ? ImVec2(e.left + S(66), mid - S(12)) : ImVec2(mid, at.y + S(50));
         const bool on = t.page == tab_of(g_page);
         if (on) dl->AddRectFilled(ImVec2(c.x - S(36), c.y - S(21)), ImVec2(c.x + S(36), c.y + S(21)), nx::ui::kHzStrip, S(21));
         nx::ui::hz_icon(dl, t.icon, c, S(32), on ? nx::ui::kHzTabSel : kWhite);
@@ -119,7 +131,7 @@ void note() {
     if (ImGui::GetTime() >= g_toast_until) return;
     const float fs = font_size(g_body), pad = S(20), room = g_page_rect.max.x - g_page_rect.min.x - S(40) - 2 * pad;
     const ImVec2 ts = measure(g_body, fs, g_toast.c_str(), room);
-    const ImVec2 b((g_page_rect.min.x + g_page_rect.max.x + ts.x) * 0.5f + pad, g_page_rect.max.y - S(12));
+    const ImVec2 b((g_page_rect.min.x + g_page_rect.max.x + ts.x) * 0.5f + pad, g_page_rect.max.y - S(18));
     const ImVec2 a(b.x - ts.x - 2 * pad, b.y - ts.y - S(24));
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     dl->AddRectFilled(a, b, nx::ui::kHzTabSel, S(22));
@@ -135,16 +147,14 @@ bool phone_upright() { return ImGui::GetIO().DisplaySize.x < ImGui::GetIO().Disp
 nx::ui::HzRect phone_frame(bool tabs) {
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     const Insets e = insets();
-    ImDrawList* bg = ImGui::GetBackgroundDrawList();
     g_side = tabs && !phone_upright();
     g_page_rect = {ImVec2(e.left, e.top), ImVec2(ds.x - e.right, ds.y - e.bottom)};
+    ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), ds, nx::ui::kHzPage);
     if (g_side) {
-        bg->AddRectFilled(ImVec2(0, 0), ds, nx::ui::kHzPage);
         g_page_rect.min.x += S(kSideTabs);
-    } else {
-        nx::ui::hz_card(bg, ImVec2(0, 0), ds, header_height(), g_scale, false);
-        g_page_rect.min.y = header_height();
-        if (tabs) g_page_rect.max.y -= S(kBottomTabs) - S(4);
+    } else {  // up to the waves' farthest: it scrolls under them
+        g_page_rect.min.y = header_height() - S(kWaveIn + kWaveHigh);
+        if (tabs) g_page_rect.max.y -= S(kBottomTabs - kWaveIn - kWaveHigh);
     }
     if (e.keyboard > 0) g_page_rect.max.y = std::min(ds.y - e.keyboard, g_page_rect.max.y);
     g_name.clear();
