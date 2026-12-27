@@ -8,10 +8,10 @@
 // NX_LAUNCHER_SHOT=<file.bmp> (saves the window after NX_LAUNCHER_SHOT_AFTER seconds, default 1, and exits),
 // NX_LAUNCHER_MOUSE=x,y (the pointer held there, window pixels), NX_LAUNCHER_KEYS=<ImGui key names, a space between>,
 // NX_LAUNCHER_INI=<file> (another launcher.ini), NX_LAUNCHER_SCRIPT=<script> (runs in place of setup_acnh.py),
-// NX_LAUNCHER_SCROLL=<0..1> (the page scrolled that far), NX_LAUNCHER_SEARCH=game (the files page's
-// card searched); NX_LAUNCHER_PAGE=prepare|preparing with NX_LAUNCHER_PREPARE_IN / _DLC / _OUT (the
-// picks; "preparing" starts at once), NX_LAUNCHER_PAGE=choose with NX_LAUNCHER_PICK (that folder chosen as the
-// game folder), NX_LAUNCHER_ZIG and NX_LAUNCHER_SHADER_TOOL (the tools), NX_PREPARE_SKIP_RECOMP=1
+// NX_LAUNCHER_SCROLL=<0..1> (the page scrolled that far),
+// NX_LAUNCHER_PAGE=prepare|preparing with NX_LAUNCHER_PREPARE_IN / _DLC / _OUT (the
+// picks; "preparing" starts at once), NX_LAUNCHER_PICK=<path> (the answer of every file dialog;
+// NX_LAUNCHER_PAGE=choose: chosen as the game folder), NX_LAUNCHER_ZIG and NX_LAUNCHER_SHADER_TOOL (the tools), NX_PREPARE_SKIP_RECOMP=1
 // (prepare.h: no recompile, synthetic modules).
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -125,10 +125,8 @@ int main(int argc, char** argv) {
             do {
                 ImGui_ImplSDL3_ProcessEvent(&e);
                 if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) pages_close_requested();
-                if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) pages_drop(e.drop.data, e.drop.x, e.drop.y);
+                if (e.type == SDL_EVENT_DROP_FILE && e.drop.data) pages_drop(e.drop.data);
                 if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) pages_key(int(e.key.scancode));
-                if (e.type == SDL_EVENT_DROP_BEGIN || e.type == SDL_EVENT_DROP_POSITION) pages_drag(true, e.drop.x, e.drop.y);
-                if (e.type == SDL_EVENT_DROP_COMPLETE || e.type == SDL_EVENT_MOUSE_MOTION) pages_drag(false, 0, 0);
             } while (SDL_PollEvent(&e));
         } else if (settle > 0) {
             settle--;

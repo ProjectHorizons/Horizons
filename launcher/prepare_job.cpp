@@ -65,8 +65,6 @@ const PrepareTools& prepare_tools(bool recheck) {
 #if defined(NX_LAUNCHER_PREPARE)
     if (t.zig.empty())
         t.problem = "tools/zig (the compiler of the game's code) is not beside the launcher";
-    else if (std::string why = gl::check_toolchain(t.zig, ""); !why.empty())
-        t.problem = why;
     else if (std::error_code ec; t.shader_tool.empty() || !fs::is_regular_file(u8p(t.shader_tool), ec))
         t.problem = "tools/shaders (the shader converter) is not beside the launcher";
 #else
@@ -223,6 +221,8 @@ std::string prepare_log_path() { return parent_dir(launcher_ini_path()) + "/prep
 bool prepare_start(const PrepareArgs& a, std::string& error) {
 #if defined(NX_LAUNCHER_PREPARE)
     const PrepareTools& t = prepare_tools(true);
+    // zig whole: seconds of file sizes, so not for a page to wait on
+    if (error = t.problem.empty() ? gl::check_toolchain(t.zig, "") : t.problem; !error.empty()) return false;
     prep::Options o;
     o.inputs = a.inputs;
     o.dlc = a.dlc;

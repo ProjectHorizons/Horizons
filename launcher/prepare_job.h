@@ -19,7 +19,7 @@ bool prepare_built();
 // NX_LAUNCHER_ZIG and NX_LAUNCHER_SHADER_TOOL (tests) name others.
 struct PrepareTools {
     std::string zig, shader_tool;
-    std::string problem;  // English: what is wrong with them ("" when both are there and zig is whole)
+    std::string problem;  // English: what is wrong with them ("" when both are there)
 };
 const PrepareTools& prepare_tools(bool recheck = false);
 

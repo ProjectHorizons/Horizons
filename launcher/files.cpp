@@ -335,12 +335,14 @@ bool classify_file(const std::string& path, Kind& kind) {
     return false;
 }
 
-std::string short_dir(const std::string& path) {
-    std::string d = parent_dir(path), h = home();
-    if (!h.empty() && d.compare(0, h.size(), h) == 0 && (d.size() == h.size() || d[h.size()] == '/' || d[h.size()] == '\\'))
-        return "~" + d.substr(h.size());
-    return d;
+std::string short_path(const std::string& path) {
+    const std::string h = home();
+    if (!h.empty() && path.compare(0, h.size(), h) == 0 && (path.size() == h.size() || path[h.size()] == '/' || path[h.size()] == '\\'))
+        return "~" + path.substr(h.size());
+    return path;
 }
+
+std::string short_dir(const std::string& path) { return short_path(parent_dir(path)); }
 
 namespace {
 

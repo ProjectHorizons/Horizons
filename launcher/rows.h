@@ -32,6 +32,7 @@ const ImU32 kYellow = nx::ui::kHzBarA;  // chosen marks
 const ImU32 kBlue = nx::ui::kHzHeader;
 const ImU32 kGrey = nx::ui::kHzDim;
 const ImU32 kWhite = rgb(255, 255, 255);
+const ImU32 kBeige = rgb(229, 230, 204);  // a button beside the main one, a bar's empty part
 
 inline ImVec4 col4(ImU32 c) { return ImGui::ColorConvertU32ToFloat4(c); }
 
@@ -104,7 +105,7 @@ void lip_shape(ImDrawList* dl, ImVec2 p, ImVec2 size, float lip, float rounding,
 ImU32 status_color(Status s);
 void status_mark(ImDrawList* dl, ImVec2 c, float r, Status s);
 void spinner(ImDrawList* dl, ImVec2 c, float r);
-void progress_bar(float fraction, bool failed);
+void progress_bar(const char* what, float fraction, bool failed);  // what is running and the percent over it
 
 // ---- buttons --------------------------------------------------------------------------------------------------
 
@@ -122,6 +123,7 @@ float actions_height();
 
 using Choices = std::vector<std::pair<std::string, std::string>>;
 
+void row_end(ImVec2 size);  // a row's place on the page: the next one follows without a gap
 void setting_line(const char* name, const char* desc, const std::function<bool(float w, float h, bool lit)>& control);
 bool choice_value(const std::string& cur, const Choices& choices, float w, float h, bool lit,
                   const std::function<void(const std::string&)>& pick);

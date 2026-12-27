@@ -4,7 +4,7 @@
 namespace launcher {
 
 enum class Page {
-    Welcome, Files, Install, Build, Home, Game, Video, Audio, Controls, Online, Credits, Prepare, Preparing, Source,
+    Welcome, Files, Install, Build, Home, Game, Video, Audio, Controls, Online, Credits, Prepare, Preparing,
     Mods, ModOne, Saves, SaveOne, SaveImport, Backups, AddOns, Count
 };
 

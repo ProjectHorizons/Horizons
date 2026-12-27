@@ -214,7 +214,7 @@ void page_mods() {
             open_page(Page::ModOne);
         }
         const ImVec2 next = ImGui::GetCursorScreenPos();
-        const float h = next.y - at.y - ImGui::GetStyle().ItemSpacing.y - S(2);
+        const float h = next.y - at.y;
         const ImVec2 p(at.x + w - sw, at.y);
         ImGui::SetCursorScreenPos(p);
         if (nav_card("##on", ImVec2(sw, h))) switch_mod(m);
@@ -226,8 +226,8 @@ void page_mods() {
             nx::ui::hz_focus_bar(dl, ImVec2(at.x - inset, at.y + S(2)), ImVec2(at.x + w + inset, at.y + h - S(2)), g_scale);
         }
         split.Merge(dl);
-        ImGui::SetCursorScreenPos(ImVec2(at.x, next.y - ImGui::GetStyle().ItemSpacing.y));
-        ImGui::Dummy(ImVec2(0, 0));
+        ImGui::SetCursorScreenPos(next);
+        row_end(ImVec2(0, 0));
         ImGui::PopID();
     }
     // A folder and a file need a dialog each.
@@ -534,9 +534,9 @@ void page_addons() {
         words(a.index == 1000 || a.index == 1 ? tr("launcher.addons.happy_home")
                                               : trf("launcher.addons.item", std::to_string(a.index)).c_str());
     if (!g_can_add) return;
-    space(18);
-    const char* add = tr("launcher.addons.add");
-    if (button(add, kOk, true, std::max(S(kButton), button_width(add)))) pick(kPickAddOn);
+    words(tr("launcher.addons.how"));
+    const int pressed = two_buttons(tr("launcher.addons.files"), tr("launcher.saves.import_choose"));
+    if (pressed) pick(pressed == 1 ? kPickAddOnFiles : kPickAddOn);
 }
 
 void open_page(Page p) {

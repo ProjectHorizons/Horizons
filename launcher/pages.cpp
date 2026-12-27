@@ -72,7 +72,6 @@ Ini g_game_ini;
 namespace {
 
 // The project's Discord: help, news
-const char* const kDiscordUrl = "https://discord.gg/BfkxwynZBM";
 
 // The settings tabs, as F1's (runtime/src/ui/settings_catalog.h).
 constexpr Page kSettingsTabs[] = {Page::Game, Page::Video, Page::Audio, Page::Controls, Page::Online};
@@ -161,42 +160,15 @@ bool g_exit = false;
 // at once, once the update check has answered (pages_draw).
 bool g_quick_play = false;
 
-struct Item {
-    std::string path;
-    FileCheck check;
-};
+}  // namespace
+
 Item g_game;
 std::string g_install;
 std::vector<Prereq> g_prereqs;
 
-// The cards files are given to: the files page's (the game folder) and the prepare page's (the
-// keys of NSP and XCI files, the extraction, add-on content, the game folder to write). slot_target() is the file
-// dialog of each.
-enum Slot { kSlotGame, kSlotPrepKeys, kSlotPrepGame, kSlotPrepDlc, kSlotPrepOut, kSlotCount };
-struct SlotState {
-    bool open = false;         // the search's results shown
-    std::vector<Found> found;  // its results
-    ImVec2 min, max;           // the card on screen in the last frame, for drops
-};
-SlotState g_slot[kSlotCount];
-bool g_dragging = false;  // files dragged over the window: the card under g_drag_pos lights up
-ImVec2 g_drag_pos;
-ImVec2 g_page_min, g_page_max;  // the visible part of the page (it scrolls)
-
-// The prepare page takes one NX or NUP file (chosen on the source page) rather than extracted folders; or NSP and XCI
-// files, after the player's keys.
-bool g_prep_archive = false, g_prep_packages = false;
+namespace {
 
 // File dialogs answer on their own time (and maybe on another thread): queued here, applied in the frame.
-Target slot_target(int slot) {
-    switch (slot) {
-        case kSlotPrepKeys: return kPickPrepKeys;
-        case kSlotPrepGame: return g_prep_packages ? kPickPrepPackage : g_prep_archive ? kPickPrepArchive : kPickPrepGame;
-        case kSlotPrepDlc: return g_prep_packages ? kPickPrepPackageDlc : kPickPrepDlc;
-        case kSlotPrepOut: return kPickPrepOut;
-        default: return kPickGame;
-    }
-}
 struct Picked {
     int target;
     std::vector<std::string> paths;
@@ -204,35 +176,9 @@ struct Picked {
 std::mutex g_pick_lock;
 std::vector<Picked> g_picked;
 
-// Build page.
-std::vector<std::string> g_log;
-bool g_rebuild = false;  // started from home: no files page to go back to
-void start_setup(bool rebuild);
-bool prereqs_block();
 void play();
 bool needs_preparing();
-void ask_stop();
 bool g_quit_after_stop = false;
-
-// The preparation of the game folder (prepare and preparing pages): what the player picked, and the probe's answer.
-struct PrepPicks {
-    std::vector<std::string> inputs;  // one folder (holding the ExeFS and the RomFS) or two (the ExeFS, the RomFS)
-    std::vector<std::string> dlc;     // add-on content's RomFS folders (or NSP and XCI files)
-    std::string prod_keys, title_keys;  // NSP and XCI files: the player's keys
-    std::string out;                  // the game folder to write
-    bool in_place = false;            // the extraction folder becomes the game folder (its RomFS stays loose there)
-    std::vector<std::string> extra;   // platforms besides this computer's
-    int serial = 0;                   // the probe's answer shown
-    bool probed = false;              // `probe` is the answer to the picks as they are
-    nx::prepare::ProbeResult probe;
-};
-PrepPicks g_prep;
-bool g_prep_flow = false;             // the steps shown are the preparation's (your files, prepare, play)
-Page g_prep_back = Page::Welcome;     // where Back goes from the prepare page
-std::vector<std::string> g_prep_log;  // the preparing page's log
-void prep_pick(int slot, const std::string& path);
-void prep_open(const std::vector<std::string>& inputs, const std::string& out, bool in_place);
-bool prep_offer(const std::string& folder);
 
 Ask g_ask;  // the question shown; none without its `then`
 bool asking() { return bool(g_ask.then); }
@@ -241,12 +187,17 @@ bool asking() { return bool(g_ask.then); }
 
 // What the pages started with, or last saved: only the player's changes are saved (Ini::set_changed).
 std::string g_shown_game, g_shown_install;
+}  // namespace
+
 void save_files() {
     Ini& s = settings();
     s.set_changed("files.game", g_game.path, g_shown_game);
     s.set_changed("launcher.install", g_install, g_shown_install);
     s.save();
 }
+
+namespace {
+
 
 void set_item(Item& it, Kind kind, const std::string& path) {
     it.path = path;
@@ -256,8 +207,6 @@ void set_item(Item& it, Kind kind, const std::string& path) {
 // The checks again (their texts are translated).
 void recheck_files() {
     if (!g_game.path.empty()) g_game.check = check_file(Kind::Game, g_game.path);
-    for (SlotState& s : g_slot)
-        for (Found& f : s.found) f.check = check_file(f.kind, f.path);
 }
 
 
@@ -333,8 +282,7 @@ void pick(Target t) {
     // A mod: a .zip, or one NookKit JSON patch (mod_manager.cpp).
     static const SDL_DialogFileFilter mod[] = {{"Mod (.zip, NookKit .json)", "zip;json"}, {"*", "*"}};
     static const SDL_DialogFileFilter zip[] = {{"Zip", "zip"}, {"*", "*"}};
-    static const SDL_DialogFileFilter archive[] = {{"NX, NUP", "nx;nup"}, {"*", "*"}};
-    static const SDL_DialogFileFilter packages[] = {{"NSP, XCI", "nsp;xci"}, {"*", "*"}};
+    static const SDL_DialogFileFilter games[] = {{"NSP, XCI, NX, NUP", "nsp;xci;nx;nup"}, {"*", "*"}};
     static const SDL_DialogFileFilter keys[] = {{"prod.keys, title.keys", "keys;txt"}, {"*", "*"}};
     // The folder of the last file chosen, else Downloads.
     static std::string last;
@@ -343,7 +291,7 @@ void pick(Target t) {
         if (const char* d = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS)) last = d;
     const char* where = is_dir(last) ? last.c_str() : nullptr;
     void* user = reinterpret_cast<void*>(intptr_t(t));
-    if (const char* fake = std::getenv("NX_LAUNCHER_PICK"); fake && t == kPickGame) {  // tests: the dialog's answer
+    if (const char* fake = std::getenv("NX_LAUNCHER_PICK"); fake) {  // tests: every dialog's answer
         const char* list[] = {fake, nullptr};
         on_picked(user, list, 0);
         return;
@@ -360,56 +308,23 @@ void pick(Target t) {
         case kPickModImportFolder: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
         case kPickSaveImportZip: SDL_ShowOpenFileDialog(on_picked, user, g_window, zip, 2, where, false); break;
         case kPickModImportZip: SDL_ShowOpenFileDialog(on_picked, user, g_window, mod, 2, where, false); break;
-        case kPickPrepGame:
-        case kPickPrepDlc: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
-        case kPickPrepArchive: SDL_ShowOpenFileDialog(on_picked, user, g_window, archive, 2, where, false); break;
+        case kPickGameFolder:
+        case kPickPrepDlc:
+        case kPickPrepOut: SDL_ShowOpenFolderDialog(on_picked, user, g_window, where, false); break;
         case kPickPrepKeys: SDL_ShowOpenFileDialog(on_picked, user, g_window, keys, 2, where, true); break;
-        case kPickPrepPackage:
-        case kPickPrepPackageDlc: SDL_ShowOpenFileDialog(on_picked, user, g_window, packages, 2, where, true); break;
-        case kPickPrepOut: {
-            static std::string out_dir;
-            out_dir = parent_dir(g_prep.out);
-            SDL_ShowOpenFolderDialog(on_picked, user, g_window, is_dir(out_dir) ? out_dir.c_str() : where, false);
-            break;
-        }
+        case kPickAddOnFiles:
+        case kPickGameFiles: SDL_ShowOpenFileDialog(on_picked, user, g_window, games, 2, where, true); break;
     }
 }
 
 namespace {
 
-// A game folder or package chosen for `kind`, by a dialog, a search result or a drop.
-void use_file(Kind kind, const std::string& path) {
-    if (kind == Kind::Extract) return prep_pick(kSlotPrepGame, path);
-    set_item(g_game, kind, path);
+}  // namespace
+
+void use_game_folder(const std::string& path) {
+    set_item(g_game, Kind::Game, path);
     settings().set("files.last_dir", parent_dir(path));
     save_files();
-}
-
-// What a file or folder given to a card is: the card's kind (a wrong one then shows why).
-Kind slot_kind(int slot, const std::string&) {
-    return slot == kSlotGame ? Kind::Game : Kind::Extract;
-}
-
-int slot_at(ImVec2 p) {
-    int lo = kSlotGame, hi = kSlotGame;
-    if (g_page == Page::Prepare)
-        lo = kSlotPrepKeys, hi = kSlotPrepOut;
-    else if (g_page != Page::Files)
-        return -1;
-    for (int k = lo; k <= hi; k++) {
-        const SlotState& s = g_slot[k];
-        if (p.x >= s.min.x && p.x < s.max.x && p.y >= s.min.y && p.y < s.max.y) return k;
-    }
-    return -1;
-}
-
-// Search: the game folders (or packages) in the usual folders and near what was chosen so far.
-void search(int slot) {
-    std::vector<std::string> near = {settings().get("files.last_dir"), g_game.path};
-    for (const std::string& i : g_prep.inputs) near.push_back(i);
-    SlotState& s = g_slot[slot];
-    s.found = search_files(slot_kind(slot, ""), near);
-    s.open = true;
 }
 
 void use_build_folder(const std::string& folder) {
@@ -429,6 +344,8 @@ void use_build_folder(const std::string& folder) {
     load_game_ini();
     g_page = Page::Home;
 }
+
+namespace {
 
 void apply_picks() {
     std::vector<Picked> picked;
@@ -452,26 +369,21 @@ void apply_picks() {
             }
             case kPickModImportFolder:
             case kPickModImportZip: import_mod_file(first); break;
+            // beside the game folder as it is; from an NSP or XCI file, with the game's own, into the same folder
             case kPickAddOn:
-                g_prep_back = Page::AddOns;
-                prep_open({settings().get("launcher.build")}, settings().get("launcher.build"), false);
-                prep_pick(kSlotPrepDlc, first);
+                prep_open({settings().get("launcher.build")}, settings().get("launcher.build"), false, Page::AddOns);
+                prep_take_addon(first);
                 break;
-            case kPickPrepGame:
-            case kPickPrepArchive: prep_pick(kSlotPrepGame, first); break;
-            case kPickPrepDlc: prep_pick(kSlotPrepDlc, first); break;
-            case kPickPrepOut: prep_pick(kSlotPrepOut, first); break;
-            case kPickPrepKeys:  // several files at once (prod.keys and title.keys, the base game and its update)
-            case kPickPrepPackage:
-            case kPickPrepPackageDlc: {
-                const int slot = p.target == kPickPrepKeys ? kSlotPrepKeys
-                                 : p.target == kPickPrepPackage ? kSlotPrepGame
-                                                                : kSlotPrepDlc;
-                for (const std::string& path : p.paths) prep_pick(slot, path);
+            case kPickAddOnFiles:
+                prep_open({}, settings().get("launcher.build"), false, Page::AddOns);
+                prep_take(p.paths);
                 break;
-            }
-            default:  // a card
-                use_file(slot_kind(p.target, first), first);
+            case kPickGameFiles:
+            case kPickGameFolder:
+            case kPickPrepKeys: prep_take(p.paths); break;
+            case kPickPrepDlc: prep_take_addon(first); break;
+            case kPickPrepOut: prep_take_out(first); break;
+            case kPickGame: use_game_folder(first); break;
         }
         save_files();
     }
@@ -537,7 +449,7 @@ void set_language(const std::string& code) {
 // The setup's step the page is in, shown in the header (-1: none).
 int step_of(Page p) {
     switch (p) {
-        case Page::Source: case Page::Files: case Page::Prepare: return 0;
+        case Page::Files: case Page::Prepare: return 0;
         case Page::Install: case Page::Preparing: return 1;
         case Page::Build: return 2;
         default: return -1;
@@ -606,8 +518,9 @@ void card_header(const nx::ui::HzRect& in, float height, bool controller) {
         const char* prep[] = {tr("launcher.step.files"), tr("launcher.step.prepare")};
         const int setup_icons[] = {nx::ui::kIconFolder, nx::ui::kIconBox, nx::ui::kIconHammer};
         const int prep_icons[] = {nx::ui::kIconFolder, nx::ui::kIconHammer};
-        const int n = g_prep_flow ? 2 : 3;
-        nx::ui::hz_tabs(left, n, step, g_prep_flow ? prep_icons : setup_icons, (g_prep_flow ? prep : setup)[step],
+        const bool preparing = g_page == Page::Prepare || g_page == Page::Preparing;
+        const int n = preparing ? 2 : 3;
+        nx::ui::hz_tabs(left, n, step, preparing ? prep_icons : setup_icons, (preparing ? prep : setup)[step],
                         nullptr, nullptr, s, g_fonts);
         right = left.x + nx::ui::hz_tabs_width(n, nullptr, nullptr, s);
     }
@@ -618,1381 +531,35 @@ void card_header(const nx::ui::HzRect& in, float height, bool controller) {
     ImGui::End();
 }
 
-void language_row();  // settings
+}  // namespace
 
-// ---- welcome --------------------------------------------------------------------------------------------------
-
-// A card on the board: sand with a lip under it, paper when hovered, a lagoon edge under keyboard or controller focus.
-void card_face(ImDrawList* dl, ImVec2 p, ImVec2 size, float rounding, bool hov, bool focus) {
-    lip_shape(dl, p, ImVec2(size.x, size.y - S(4)), S(4), rounding, hov ? kBoard : kSand, kSandDeep,
-              focus ? kLagoonDeep : kSandDeep, focus ? S(3) : S(1.5f), false);
-}
-
-struct Card {
-    int icon;
-    ImU32 color;
-    const char* title;
-    const char* desc;
-    const char* note;  // in orange under the text, or nullptr
-    bool enabled;
-};
-
-float card_height(const Card& c, float w) {
-    float pad = S(24), r = S(34), inner = w - 2 * pad;
-    float hgt = pad + 2 * r + S(14) + measure(g_title, font_size(g_title) * 0.85f, c.title, inner).y + S(8) +
-                measure(g_body, font_size(g_body), c.desc, inner).y + pad;
-    if (c.note) hgt += S(10) + measure(g_body, font_size(g_body) * 0.85f, c.note, inner).y;
-    return hgt;
-}
-
-bool card(const char* id, const Card& c, ImVec2 size) {
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    ImGui::BeginDisabled(!c.enabled);
-    bool clicked = nav_card(id, size);
-    ImGui::EndDisabled();
-    if (c.enabled) hover_anim();
-    bool hov = c.enabled && (ImGui::IsItemHovered() || ImGui::IsItemFocused());
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 q(p.x + size.x, p.y + size.y);
-    card_face(dl, p, size, S(26), hov, c.enabled && nav_focused());
-    float pad = S(24), r = S(34), inner = size.x - 2 * pad;
-    ImU32 icol = c.enabled ? c.color : kGrey;
-    dl->AddCircleFilled(ImVec2(p.x + pad + r, p.y + pad + r), r, icol);
-    draw_icon(dl, c.icon, ImVec2(p.x + pad + r, p.y + pad + r), r * 0.6f, kWhite);
-    float y = p.y + pad + 2 * r + S(14);
-    float ts = font_size(g_title) * 0.85f;
-    dl->AddText(g_title, ts, ImVec2(p.x + pad, y), c.enabled ? kInk : kInkSoft, c.title, nullptr, inner);
-    y += measure(g_title, ts, c.title, inner).y + S(8);
-    dl->AddText(g_body, font_size(g_body), ImVec2(p.x + pad, y), kInkSoft, c.desc, nullptr, inner);
-    y += measure(g_body, font_size(g_body), c.desc, inner).y + S(10);
-    if (c.note) dl->AddText(g_body, font_size(g_body) * 0.85f, ImVec2(p.x + pad, y), kDanger, c.note, nullptr, inner);
-    // An arrow in a circle, bottom right: the card leads somewhere.
-    if (c.enabled) {
-        ImVec2 a(q.x - pad - S(16), p.y + pad + r);
-        dl->AddCircleFilled(a, S(16), hov ? kYellow : kSandDeep);
-        draw_icon(dl, nx::ui::kIconPlay, a, S(11), kInk);
-    }
-    return clicked && c.enabled;
-}
-
-void go_files() {
+// The preparation has finished: a release plays its folder as it is; a checkout's setup builds the game from it.
+void game_prepared(const std::string& folder) {
     g_banner.clear();
-    g_prep_flow = false;  // the setup's steps
-    g_page = Page::Files;
-}
-
-void go_source() {
-    g_banner.clear();
-    g_prep_flow = false;  // the setup's steps
-    g_page = Page::Source;
-}
-
-// Where the player's game files come from: one NX or NUP file (a decrypted dump that may hold the updates and add-ons
-// too), prepared on the prepare page; or the ExeFS and RomFS extracted with an emulator, prepared there too in a
-// release, given on the files page in a checkout; or the NSP and XCI files themselves, with the player's keys.
-void page_source() {
-    heading(tr("launcher.source.title"), tr("launcher.source.text"));
-    const bool release = !player_beside().empty();
-    const bool can = !release || prepare_built();
-    const char* missing =
-        release && can && !prepare_tools().problem.empty() ? tr("launcher.prep.tools_missing_short") : nullptr;
-    Card archive{nx::ui::kIconBox, kOk, tr("launcher.source.archive"), tr("launcher.source.archive.desc"), missing,
-                 can && prepare_built()};
-    Card extract{nx::ui::kIconFolder, kBlue, tr("launcher.source.extract"), tr("launcher.source.extract.desc"), missing,
-                 can};
-    auto open_archive = [] {
-        g_prep_back = Page::Source;
-        prep_open({}, "", false);
-        g_prep_archive = true;
-    };
-    auto open_extract = [release] {
-        if (!release) return go_files();
-        g_prep_back = Page::Source;
-        prep_open({}, "", false);
-    };
-    Card packages{nx::ui::kIconKey, kOk, tr("launcher.source.packages"), tr("launcher.source.packages.desc"), missing,
-                  can && prepare_built()};
-    auto open_packages = [] {
-        g_prep_back = Page::Source;
-        prep_open({}, "", false);
-        g_prep_packages = true;
-    };
-    float avail = ImGui::GetContentRegionAvail().x, gap = S(20);
-    if (g_portrait) {
-        if (card("##archive", archive, ImVec2(avail, card_height(archive, avail)))) open_archive();
-        ImGui::Dummy(ImVec2(0, S(2)));
-        if (card("##extract", extract, ImVec2(avail, card_height(extract, avail)))) open_extract();
-    } else {
-        float w = (avail - gap) * 0.5f;
-        float h = std::max(card_height(archive, w), card_height(extract, w));
-        if (card("##archive", archive, ImVec2(w, h))) open_archive();
-        ImGui::SameLine(0, gap);
-        if (card("##extract", extract, ImVec2(w, h))) open_extract();
-    }
-    ImGui::Dummy(ImVec2(0, S(2)));
-    if (card("##packages", packages, ImVec2(avail, card_height(packages, avail)))) open_packages();
-    ImGui::Dummy(ImVec2(0, S(6)));
-    if (button(tr("launcher.help.discord"), kBlue)) SDL_OpenURL(kDiscordUrl);
-}
-
-
-// A release: the player is beside the launcher and plays a prepared game folder. Two ways in: prepare it here from the
-// player's game files (page_source), or choose one prepared before.
-void page_welcome_play(const char* title, const char* text) {
-    heading(title, text);
-    const bool can_prepare = prepare_built();
-    // why it cannot be used: a build without the preparation (one with the game's code, CMakeLists.txt), or its tools
-    // missing from the release
-    const char* why = !can_prepare ? tr("launcher.prep.not_built")
-                    : !prepare_tools().problem.empty() ? tr("launcher.prep.tools_missing_short") : nullptr;
-    Card prep{nx::ui::kIconLeaf, kOk, tr("launcher.welcome.prepare"), tr("launcher.welcome.prepare.desc"), why,
-              can_prepare};
-    Card play{nx::ui::kIconFolder, kBlue, tr("launcher.welcome.play"), tr("launcher.welcome.play.desc"), nullptr, true};
-    float avail = ImGui::GetContentRegionAvail().x, gap = S(20);
-    auto open_prepare = [] { g_banner.clear(), g_prep_flow = true, g_page = Page::Source; };
-    if (g_portrait) {
-        if (card("##prepare", prep, ImVec2(avail, card_height(prep, avail)))) open_prepare();
-        ImGui::Dummy(ImVec2(0, S(2)));
-        if (card("##play", play, ImVec2(avail, card_height(play, avail)))) pick(kPickBuild);
-    } else {
-        float w = (avail - gap) * 0.5f;
-        float h = std::max(card_height(prep, w), card_height(play, w));
-        if (card("##prepare", prep, ImVec2(w, h))) open_prepare();
-        ImGui::SameLine(0, gap);
-        if (card("##play", play, ImVec2(w, h))) pick(kPickBuild);
-    }
-    ImGui::Dummy(ImVec2(0, S(6)));
-    if (button(tr("launcher.help.discord"), kBlue)) SDL_OpenURL(kDiscordUrl);
-    ImGui::Dummy(ImVec2(0, S(4)));
-    text_small(tr("launcher.welcome.legal"));
-    ImGui::Dummy(ImVec2(0, S(6)));
-    language_row();
-}
-
-// `title` and `text`: Home's when its build is gone (page_home), else the welcome's.
-void page_welcome(const char* title = nullptr, const char* text = nullptr) {
-    if (!title) title = tr("launcher.welcome.title"), text = tr("launcher.welcome.text");
-    if (!player_beside().empty()) return page_welcome_play(title, text);
-    heading(title, text);
-    Card setup{nx::ui::kIconLeaf, kOk, tr("launcher.welcome.setup"), tr("launcher.welcome.setup.desc"),
-               setup_supported() ? nullptr : tr("launcher.welcome.windows"), setup_supported()};
-    Card existing{nx::ui::kIconFolder, kBlue, tr("launcher.welcome.existing"), tr("launcher.welcome.existing.desc"),
-                  nullptr, true};
-    float avail = ImGui::GetContentRegionAvail().x, gap = S(20);
-    if (g_portrait) {
-        if (card("##setup", setup, ImVec2(avail, card_height(setup, avail)))) go_source();
-        ImGui::Dummy(ImVec2(0, S(2)));
-        if (card("##existing", existing, ImVec2(avail, card_height(existing, avail)))) pick(kPickBuild);
-    } else {
-        float w = (avail - gap) * 0.5f;
-        float h = std::max(card_height(setup, w), card_height(existing, w));
-        if (card("##setup", setup, ImVec2(w, h))) go_source();
-        ImGui::SameLine(0, gap);
-        if (card("##existing", existing, ImVec2(w, h))) pick(kPickBuild);
-    }
-    ImGui::Dummy(ImVec2(0, S(4)));
-    text_small(tr("launcher.welcome.legal"));
-    ImGui::Dummy(ImVec2(0, S(6)));
-    language_row();
-}
-
-
-// ---- files ----------------------------------------------------------------------------------------------------
-
-// The colour of a check's text.
-ImU32 status_ink(Status s) {
-    return s == Status::Ok ? kInk : kDanger;
-}
-
-// One chosen file in a card, `w` wide: its check's mark and text, its name and folder, and × to clear it. Without
-// a file, a hollow mark and `empty`.
-bool file_row(const char* id, const Item& it, bool auto_found, const char* empty, bool required, float w) {
-    ImGui::PushID(id);
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float x0 = ImGui::GetCursorPosX(), r = S(10), lh = ImGui::GetTextLineHeight();
-    const bool has = !it.path.empty();
-    if (has)
-        status_mark(dl, ImVec2(p.x + r, p.y + lh * 0.5f), r, it.check.status);
-    else
-        dl->AddCircle(ImVec2(p.x + r, p.y + lh * 0.5f), r - S(1), required ? kInkSoft : kGrey, 0, S(2));
-    const float bs = ImGui::GetFrameHeight();  // the clear button: a round one
-    ImGui::SetCursorPosX(x0 + 2 * r + S(10));
-    ImGui::BeginGroup();
-    ImGui::PushTextWrapPos(x0 + w - (has ? bs + S(10) : 0));
-    if (!has) {
-        text_small(empty, kInkSoft);  // not red: nothing is wrong yet (the Required badge says it)
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(status_ink(it.check.status)));
-        ImGui::TextWrapped("%s", it.check.text.c_str());
-        ImGui::PopStyleColor();
-        std::string name = auto_found ? trf("launcher.status.found", file_name(it.path)) : file_name(it.path);
-        text_small((name + "   ·   " + short_dir(it.path)).c_str());
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::EndGroup();
-    if (has && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it.path.c_str());
-    bool cleared = false;
-    if (has) {
-        ImGui::SameLine(x0 + w - bs);
-        cleared = button("##clear", kMint, true, bs, nx::ui::kIconCross);
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("launcher.remove"));
-    }
-    ImGui::PopID();
-    return cleared;
-}
-
-bool chosen(const std::string& path) {
-    for (const std::string& i : g_prep.inputs)
-        if (path == i) return true;
-    return path == g_game.path;
-}
-
-// The search's results under a card, `w` wide, on the page's colour: name, size and folder, the check, and Use (Add
-// for the DLC). Each lights as a row does.
-void found_list(int slot, float w) {
-    SlotState& s = g_slot[slot];
-    if (!s.open) return;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kBoard));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(14), S(10)));
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, S(14));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, S(290)));
-    // A few results fit: no scrollbar (an auto-sized child can show one for its first frames).
-    ImGui::BeginChild("##found", ImVec2(w, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened,
-                      s.found.size() > 3 ? 0 : ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar(2);
-    const float iw = ImGui::GetContentRegionAvail().x, x0 = ImGui::GetCursorPosX();
-    const char* hide = tr("launcher.hide");
-    const float hw = ImGui::CalcTextSize(hide).x + S(24);
-    ImGui::PushTextWrapPos(x0 + iw - hw - S(10));
-    ImGui::AlignTextToFramePadding();
-    if (s.found.empty())
-        ImGui::TextWrapped("%s", tr("launcher.search.none"));
-    else
-        ImGui::TextWrapped("%s", trf("launcher.search.found", std::to_string(s.found.size())).c_str());
-    ImGui::PopTextWrapPos();
-    ImGui::SameLine(x0 + iw - hw);
-    if (button(hide, kWhite, true, hw)) s.open = false;
-    const char* use = tr("launcher.use");
-    const char* in_use = tr("launcher.in_use");
-    const float uw = std::max(ImGui::CalcTextSize(use).x, ImGui::CalcTextSize(in_use).x) + S(28);
-    const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
-    for (size_t k = 0; k < s.found.size(); k++) {
-        const Found& f = s.found[k];
-        ImGui::PushID(int(k));
-        ImGui::Dummy(ImVec2(0, S(6)));  // with the spacing either side: 18 px between results, the bars meet halfway
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImDrawListSplitter split;  // the bar under the result, drawn once its height is known
-        split.Split(dl, 2);
-        split.SetCurrentChannel(dl, 1);
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float r = S(9), lh = ImGui::GetTextLineHeight();
-        status_mark(dl, ImVec2(p.x + r, p.y + lh * 0.5f), r, f.check.status);
-        ImGui::SetCursorPosX(x0 + 2 * r + S(10));
-        ImGui::BeginGroup();
-        ImGui::PushTextWrapPos(x0 + iw - uw - S(10));
-        ImGui::TextWrapped("%s", file_name(f.path).c_str());
-        text_small(short_dir(f.path).c_str());
-        text_small(f.check.text.c_str(), status_ink(f.check.status));
-        ImGui::PopTextWrapPos();
-        ImGui::EndGroup();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", f.path.c_str());
-        float bottom = ImGui::GetItemRectMax().y;
-        ImGui::SameLine(x0 + iw - uw);
-        bool taken = chosen(f.path);
-        if (button(taken ? in_use : use, taken ? kWhite : kMint, !taken, uw)) {
-            use_file(f.kind, f.path);
-            s.open = false;
-        }
-        const bool focus = nav_focused();
-        bottom = std::max(bottom, ImGui::GetItemRectMax().y);
-        // the bar reaches halfway into the gap to the next result, and into half the list's 14 px side padding
-        // (where ImGui clips a child's content)
-        const float pad = S(9), side = S(7);
-        const ImVec2 a(p.x - side, p.y - pad), z(p.x + iw + side, bottom + pad);
-        const bool hovered = !popup && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(a, z);
-        split.SetCurrentChannel(dl, 0);
-        if (nx::ui::hz_nav_driving() ? focus : hovered) nx::ui::hz_focus_bar(dl, a, z, g_scale);
-        split.Merge(dl);
-        ImGui::PopID();
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-}
-
-struct FileCard {
-    const char* id;
-    int slot;
-    int icon;
-    const char* title;
-    const char* desc;
-    bool required;
-    bool can_search = true;  // Search beside Browse…
-};
-
-// A card of the files page: its icon (coloured by its files' checks), title, Required or Optional and what it is,
-// with Search and Browse… at the right (under the files when narrow); then `rows` draws its files at the given
-// width, and the search's results follow. A file dropped on the card goes to it.
-void file_card(const FileCard& c, Status st, const std::function<void(float)>& rows) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(g_portrait ? 14 : 20), S(16)));
-    ImGui::BeginChild(c.id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_NavFlattened,
-                      ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar();
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(S(10), S(6)));
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const float avail = ImGui::GetContentRegionAvail().x, sp = ImGui::GetStyle().ItemSpacing.x;
-    const char* search_l = tr("launcher.search");
-    const char* browse_l = tr("launcher.browse");
-    const float sw = c.can_search ? button_width(search_l) : 0, bw = button_width(browse_l);
-    const float btns = c.can_search ? sw + sp + bw : bw;
-    const bool narrow = avail < btns + S(380);
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const float x0 = ImGui::GetCursorPosX(), r = S(g_portrait ? 20 : 24);
-    // The icon, coloured by the checks, with their mark.
-    ImVec2 ic(p0.x + r, p0.y + r);
-    dl->AddCircleFilled(ic, r, st == Status::Empty ? (c.required ? kInkSoft : kGrey) : status_color(st));
-    draw_icon(dl, c.icon, ic, r * 0.6f, kWhite);
-    if (st != Status::Empty) status_mark(dl, ImVec2(ic.x + r * 0.75f, ic.y + r * 0.75f), S(9), st);
-    // Title, Required/Optional, what it is.
-    const float tx = 2 * r + S(14), text_w = narrow ? avail - tx : avail - tx - btns - S(20);
-    ImGui::SetCursorPosX(x0 + tx);
-    ImGui::BeginGroup();
-    ImGui::PushTextWrapPos(x0 + tx + text_w);
-    ImGui::PushFont(g_title);
-    ImGui::SetWindowFontScale(0.72f * g_title_em);
-    ImGui::TextWrapped("%s", c.title);
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopFont();
-    const float title_h = ImGui::GetItemRectSize().y;
-    if (c.required)
-        badge(tr("launcher.badge.required"), rgb(252, 226, 176), rgb(170, 100, 20), title_h, text_w);
-    else
-        badge(tr("launcher.badge.optional"), rgb(234, 224, 198), kInkSoft, title_h, text_w);
-    text_small(c.desc);
-    ImGui::PopTextWrapPos();
-    ImGui::EndGroup();
-    const float head_h = std::max(ImGui::GetItemRectSize().y, 2 * r);
-    bool do_search = false, do_browse = false;
-    if (!narrow) {
-        ImGui::SetCursorScreenPos(ImVec2(p0.x + avail - btns, p0.y + std::max(0.0f, r - ImGui::GetFrameHeight() * 0.5f)));
-        if (c.can_search) {
-            do_search = button(search_l, kWhite, true, sw);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tr("launcher.search.where"));
-            ImGui::SameLine();
-        }
-        do_browse = button(browse_l, kMint, true, bw);
-    }
-    // The files, under the title (from the card's edge on a phone).
-    ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + head_h + S(10)));
-    const float indent = avail > S(460) ? tx : 0, rw = avail - indent;
-    if (indent > 0) ImGui::Indent(indent);
-    rows(rw);
-    if (narrow) {
-        ImGui::Dummy(ImVec2(0, S(2)));
-        float half = c.can_search ? (rw - sp) * 0.5f : rw;
-        if (c.can_search) {
-            do_search = button(search_l, kWhite, true, half);
-            ImGui::SameLine();
-        }
-        do_browse = button(browse_l, kMint, true, half);
-    }
-    if (g_slot[c.slot].open) {
-        ImGui::Dummy(ImVec2(0, S(2)));
-        found_list(c.slot, rw);
-    }
-    if (indent > 0) ImGui::Unindent(indent);
-    if (do_search) search(c.slot);
-    if (do_browse) pick(slot_target(c.slot));
-    // Where it is for drops (only its visible part), lit while files are dragged over it.
-    SlotState& s = g_slot[c.slot];
-    ImVec2 wp = ImGui::GetWindowPos(), ws = ImGui::GetWindowSize();
-    s.min = ImVec2(std::max(wp.x, g_page_min.x), std::max(wp.y, g_page_min.y));
-    s.max = ImVec2(std::min(wp.x + ws.x, g_page_max.x), std::min(wp.y + ws.y, g_page_max.y));
-    if (g_dragging && slot_at(g_drag_pos) == c.slot) {
-        ImGui::PushClipRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), false);
-        dl->AddRectFilled(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), rgb(255, 240, 196, 200), ImGui::GetStyle().ChildRounding);
-        dl->AddRect(ImVec2(wp.x + S(1.5f), wp.y + S(1.5f)), ImVec2(wp.x + ws.x - S(1.5f), wp.y + ws.y - S(1.5f)), kYellow,
-                    ImGui::GetStyle().ChildRounding, 0, S(3));
-        const char* drop = tr("launcher.drop_here");
-        ImVec2 ts = ImGui::CalcTextSize(drop);
-        ImVec2 bs(ts.x + S(36), ts.y + S(14));
-        ImVec2 bp(wp.x + (ws.x - bs.x) * 0.5f, wp.y + (ws.y - bs.y) * 0.5f);
-        dl->AddRectFilled(bp, ImVec2(bp.x + bs.x, bp.y + bs.y), kYellow, bs.y * 0.5f);
-        dl->AddText(ImVec2(bp.x + S(18), bp.y + S(7)), kInk, drop);
-        ImGui::PopClipRect();
-    }
-    ImGui::PopStyleVar();
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-}
-
-Status combined(std::initializer_list<const Item*> items) {
-    Status st = Status::Empty;
-    for (const Item* it : items) st = std::max(st, it->check.status);
-    return st;
-}
-
-bool files_ready() {
-    return !g_game.path.empty() && g_game.check.status != Status::Error;
-}
-
-void page_files() {
-    heading(tr("launcher.files.title"), tr("launcher.files.text"));
-    g_page_min = ImGui::GetWindowPos();
-    g_page_max = ImVec2(g_page_min.x + ImGui::GetWindowSize().x, g_page_min.y + ImGui::GetWindowSize().y);
-    auto single = [&](const char* id, int slot, int icon, const char* title, const char* desc, bool required,
-                      const char* empty, Item& it) {
-        file_card({id, slot, icon, title, desc, required}, combined({&it}), [&](float w) {
-            if (file_row("file", it, false, empty, required, w)) {
-                it = Item();
-                save_files();
-            }
-        });
-    };
-    single("##game", kSlotGame, nx::ui::kIconLeaf, tr("launcher.item.game"), tr("launcher.item.game.desc"), true,
-           tr("launcher.status.game_missing"), g_game);
-    // where the game folder comes from: prepared here from the files the player extracted with their emulator
-    ImGui::Dummy(ImVec2(0, S(6)));
-    text_small(tr("launcher.files.prepare"));
-    if (g_game.check.unprepared && prepare_built()) {
-        if (button(tr("launcher.prep.this_folder"), kOk))
-            g_prep_back = Page::Files, prep_open({g_game.path}, "", true);
-        ImGui::SameLine();
-    }
-    if (button(tr("launcher.help.discord"), kBlue)) SDL_OpenURL(kDiscordUrl);
-}
-
-void actions_files() {
-    actions_line();
-    bool ready = files_ready();
-    if (!ready) {  // why Next is off, when it fits beside it (the cards show it too)
-        bool all = !g_game.path.empty();
-        const char* why = tr(all ? "launcher.files.fix_errors" : "launcher.files.missing_required");
-        ImGui::SameLine(0, 0);
-        float room = ImGui::GetContentRegionAvail().x - button_width(tr("launcher.next")) - ImGui::GetStyle().ItemSpacing.x;
-        if (ImGui::CalcTextSize(why).x * 0.84f <= room) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::SetWindowFontScale(0.84f);
-            ImGui::TextColored(col4(kInkSoft), "%s", why);
-            ImGui::SetWindowFontScale(1.0f);
-        }
-    }
-    align_right({tr("launcher.next")});
-    if (button(tr("launcher.next"), kOk, ready)) {
-        g_banner.clear();
-        g_prereqs = check_prerequisites(g_install);
-        g_page = Page::Install;
-    }
-}
-
-// ---- install --------------------------------------------------------------------------------------------------
-
-bool prereqs_block() {
-    for (const Prereq& p : g_prereqs)
-        if (p.status == Status::Error) return true;
-    return false;
-}
-
-void page_install() {
-    heading(tr("launcher.install.title"), tr("launcher.install.text"));
-    // The folder.
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
-    ImGui::BeginChild("##where", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    {
-        float avail = ImGui::GetContentRegionAvail().x, bw = button_width(tr("launcher.change"));
-        bool narrow = avail < S(560);
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        float r = S(22);
-        dl->AddCircleFilled(ImVec2(p.x + r, p.y + r), r, kBlue);
-        draw_icon(dl, nx::ui::kIconFolder, ImVec2(p.x + r, p.y + r), r * 0.6f, kWhite);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2 * r + S(14));
-        ImGui::BeginGroup();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (narrow ? avail - 2 * r - S(14) : avail - 2 * r - bw - S(34)));
-        ImGui::TextWrapped("%s", g_install.c_str());
-        text_small(trf("launcher.install.free", human_size(free_space(g_install))).c_str());
-        ImGui::PopTextWrapPos();
-        ImGui::EndGroup();
-        if (!narrow) ImGui::SetCursorScreenPos(ImVec2(p.x + avail - bw, p.y + std::max(0.0f, r - ImGui::GetFrameHeight() * 0.5f)));
-        if (button(tr("launcher.change"), kMint, true, bw)) pick(kPickInstall);
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0, S(4)));
-    // This computer.
-    ImGui::PushFont(g_title);
-    ImGui::SetWindowFontScale(0.75f * g_title_em);
-    ImGui::TextUnformatted(tr("launcher.checks.title"));
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopFont();
-    bool missing_tools = false;
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
-    ImGui::BeginChild("##checks", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    float col = g_portrait ? 0 : std::min(S(380), ImGui::GetContentRegionAvail().x * 0.45f);
-    for (const Prereq& p : g_prereqs) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 c = ImGui::GetCursorScreenPos();
-        float r = S(11), lh = ImGui::GetTextLineHeight();
-        status_mark(dl, ImVec2(c.x + r, c.y + lh * 0.5f), r, p.status);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2 * r + S(10));
-        ImGui::BeginGroup();
-        ImGui::TextUnformatted(tr(p.label));
-        if (col > 0) ImGui::SameLine(col);
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(status_ink(p.status)));
-        ImGui::TextWrapped("%s", p.detail.c_str());
-        ImGui::PopStyleColor();
-        ImGui::EndGroup();
-        std::string l = p.label;
-        if (p.status != Status::Ok && l != "launcher.check.disk" && l != "launcher.check.ram" && l != "launcher.check.scripts")
-            missing_tools = true;
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-    std::string cmd = install_command();
-    if (missing_tools && !cmd.empty()) {
-        ImGui::Dummy(ImVec2(0, S(2)));
-        ImGui::TextWrapped("%s", tr("launcher.install.hint"));
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kInk));
-        ImGui::BeginChild("##cmd", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(kSand));
-        ImGui::SetWindowFontScale(0.8f);
-        ImGui::TextWrapped("%s", cmd.c_str());
-        ImGui::SetWindowFontScale(1.0f);
-        ImGui::PopStyleColor();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-        if (button(tr("launcher.copy"))) SDL_SetClipboardText(cmd.c_str()), toast(tr("launcher.copied"));
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        text_small(tr("launcher.install.other_distro"));
-    }
-    ImGui::Dummy(ImVec2(0, S(2)));
-    text_small(tr("launcher.install.download"));
-}
-
-void start_setup(bool rebuild) {
-    g_prep_flow = false;
-    SetupArgs a;
-    a.install_dir = rebuild ? g_build.data : g_install;
-    // A rebuild keeps the game folder the install folder links to; a new setup links the chosen one.
-    if (!rebuild && is_dir(g_game.path)) a.game = g_game.path;
-    std::string err;
-    g_log.clear();
-    g_rebuild = rebuild;
-    if (!setup_start(a, err)) {
-        g_banner = trf("launcher.build.start_failed", err);
+    if (player_beside().empty()) {
+        use_game_folder(folder);
+        g_page = Page::Files;
         return;
     }
-    g_banner.clear();
-    g_page = Page::Build;
-}
-
-void actions_install() {
-    actions_line();
-    align_right({tr("launcher.recheck"), tr("launcher.start")});
-    if (button(tr("launcher.recheck"), kWhite)) g_prereqs = check_prerequisites(g_install);
-    ImGui::SameLine();
-    if (button(tr("launcher.start"), kOk, !prereqs_block())) {
-        save_files();
-        start_setup(false);
-    }
-}
-
-// ---- build ----------------------------------------------------------------------------------------------------
-
-const char* stage_label(int s) {
-    static const char* keys[] = {"launcher.stage.tools",   "launcher.stage.game",   "launcher.stage.mods",
-                                 "launcher.stage.recompile", "launcher.stage.shaders", "launcher.stage.fonts",
-                                 "launcher.stage.build"};
-    return s >= 0 && s < kStageCount ? tr(keys[s]) : tr("launcher.stage.prepare");
-}
-
-void stage_list(const SetupState& s, bool failed) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
-    ImGui::BeginChild("##stages", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    for (int k = 0; k < kStageCount; k++) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        ImVec2 c = ImGui::GetCursorScreenPos();
-        float r = S(11), lh = ImGui::GetTextLineHeight();
-        ImVec2 m(c.x + r, c.y + lh * 0.5f);
-        bool current = s.stage == k && !s.done[k];
-        if (s.done[k]) {
-            status_mark(dl, m, r, Status::Ok);
-        } else if (current && failed) {
-            status_mark(dl, m, r, Status::Error);
-        } else if (current && s.running) {  // a turning arc
-            spinner(dl, m, r);
-        } else {
-            dl->AddCircle(m, r, kGrey, 0, S(2));
-        }
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2 * r + S(10));
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(s.done[k] || current ? kInk : kInkSoft));
-        ImGui::TextUnformatted(stage_label(k));
-        ImGui::PopStyleColor();
-        if (current && s.running && k == kStageBuild && s.build_fraction > 0) {
-            ImGui::SameLine();
-            ImGui::TextColored(col4(kInkSoft), "%d%%", int(s.build_fraction * 100));
-        }
-        if (current && !s.last_line.empty()) {  // what it is doing, or the error
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2 * r + S(10));
-            ImGui::PushTextWrapPos(0);
-            text_small(s.last_line.c_str(), failed ? kDanger : kInkSoft);
-            ImGui::PopTextWrapPos();
-        }
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-}
-
-// The setup's (or the preparation's) output, following the end unless scrolled up.
-void log_view(float height, const std::vector<std::string>& lines = g_log) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kInk));
-    // Corners no rounder than the scrollbars are thick: a rounder one leaves their ends outside it (ImGui insets the
-    // grab 3 px at most, not by the window's rounding).
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, ImGui::GetStyle().ScrollbarSize * 0.5f);
-    ImGui::BeginChild("##log", ImVec2(0, height), ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_HorizontalScrollbar);
-    ImGui::PopStyleVar();
-    ImGui::PushStyleColor(ImGuiCol_Text, col4(kSand));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(S(8), S(2)));
-    ImGui::SetWindowFontScale(0.78f);
-    bool follow = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4;
-    ImGuiListClipper clip;
-    clip.Begin(int(lines.size()));
-    while (clip.Step())
-        for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) ImGui::TextUnformatted(lines[size_t(i)].c_str());
-    if (follow) ImGui::SetScrollHereY(1.0f);
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-}
-
-// Stop drawn in the page (under the steps) this frame: the actions line leaves it out.
-bool g_stop_in_page = false;
-
-// The build's and the preparation's progress. In landscape the steps at the left with Stop under them, and at the right
-// the progress bar, the time and the log as tall as the steps; stacked when narrow, Stop in the actions line.
-void progress_layout(float fraction, bool failed, const std::string& times, const std::function<void()>& steps,
-                     const std::vector<std::string>& lines, bool running) {
-    const float avail = ImGui::GetContentRegionAvail().x;
-    g_stop_in_page = false;
-    if (g_portrait || avail <= S(780)) {
-        progress_bar(fraction, failed);
-        text_small(times.c_str());
-        ImGui::Dummy(ImVec2(0, S(2)));
-        steps();
-        section_line(tr("launcher.build.details"));
-        log_view(std::max(S(200), ImGui::GetContentRegionAvail().y - S(4) - actions_height()), lines);
+    set_build(folder, true);
+    if (*g_build_problem) {
+        g_banner = trf("launcher.build_invalid", tr(g_build_problem));
+        g_page = Page::Prepare;
         return;
     }
-    const float left = std::min(S(400), avail * 0.42f);
-    ImGui::BeginGroup();
-    ImGui::BeginChild("##left", ImVec2(left, 0), ImGuiChildFlags_AutoResizeY);
-    steps();
-    ImGui::EndChild();
-    const float steps_bottom = ImGui::GetItemRectMax().y;
-    if (running) {
-        const char* stop = tr("launcher.stop");
-        ImGui::Dummy(ImVec2(0, S(4)));
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (left - button_width(stop)) * 0.5f));
-        if (button(stop, kDanger)) ask_stop();
-        g_stop_in_page = true;
-    }
-    ImGui::EndGroup();
-    ImGui::SameLine(0, S(16));
-    ImGui::BeginGroup();
-    progress_bar(fraction, failed);
-    text_small(times.c_str());
-    // its dashes reach 13.33 px past the text: in by that, they span the column, not the gap beside it
-    const float column_x = ImGui::GetCursorPosX();
-    ImGui::SetCursorPosX(column_x + S(13.33f));
-    title_line(tr("launcher.build.details"));
-    ImGui::SetCursorPosX(column_x);
-    log_view(std::max(S(120), steps_bottom - ImGui::GetCursorScreenPos().y), lines);
-    ImGui::EndGroup();
+    contents(true);
+    game_built(folder);
 }
 
-void page_build() {
-    SetupState s = setup_state();
-    setup_lines(g_log.size(), g_log);
-    if (s.finished && s.exit_code == 0 && !s.cancelled) {
-        set_build(g_rebuild ? g_build.data : g_install, true);
-        load_game_ini();
-        rebuild_notice_done();
-        g_page = Page::Home;
-        toast(tr("launcher.done.title"));
-        return;
-    }
-    const bool failed = s.finished && !s.cancelled, stopped = s.finished && s.cancelled;
-    if (failed)
-        heading(tr("launcher.build.failed_title"),
-                (trf("launcher.build.failed", stage_label(s.stage)) + " " + tr("launcher.build.failed_hint")).c_str());
-    else if (stopped)
-        heading(tr("launcher.build.stopped_title"), tr("launcher.build.cancelled"));
-    else
-        heading(tr("launcher.build.title"), tr("launcher.build.text"));
-    std::string times = trf("launcher.build.elapsed", clock_text(s.elapsed));
-    if (s.running && s.eta >= 0) times += "   ·   " + trf("launcher.build.eta", clock_text(s.eta));
-    progress_layout(setup_progress(s), failed, times, [&] { stage_list(s, failed); }, g_log, s.running);
+void game_built(const std::string& folder) {
+    set_build(folder, true);
+    load_game_ini();
+    rebuild_notice_done();
+    g_page = Page::Home;
+    toast(tr("launcher.done.title"));
 }
 
-std::string log_text(const std::vector<std::string>& lines = g_log) {
-    std::string t;
-    for (const std::string& l : lines) t += l + "\n";
-    return t;
-}
-
-void actions_build() {
-    SetupState s = setup_state();
-    if (s.running && g_stop_in_page) return;  // Stop is under the steps: no line
-    actions_line();
-    if (s.running) {
-        align_right({tr("launcher.stop")});
-        if (button(tr("launcher.stop"), kDanger)) ask_stop();
-        return;
-    }
-    const char* logs = tr("launcher.open_logs");
-    align_right({tr("launcher.copy_log"), logs, tr("launcher.retry")});
-    if (button(tr("launcher.copy_log"), kWhite)) SDL_SetClipboardText(log_text().c_str()), toast(tr("launcher.copied"));
-    ImGui::SameLine();
-    if (button(logs, kWhite)) open_folder(parent_dir(setup_log_path()));
-    ImGui::SameLine();
-    if (button(tr("launcher.retry"), kOk)) start_setup(g_rebuild);
-}
-
-// ---- prepare: the game folder from the ExeFS and RomFS the player extracted (prepare_job.h) ---------------------
-
-
-std::string lower_text(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-Status severity_status(nx::prepare::Severity s) {
-    return s == nx::prepare::Severity::Error ? Status::Error
-         : s == nx::prepare::Severity::Warning ? Status::Warning : Status::Ok;
-}
-
-// A launcher text with its "{}" filled in order.
-std::string trn(const char* key, const std::vector<std::string>& args) { return translate(key, args, key); }
-
-std::string message_text(const nx::prepare::Message& m) { return translate(m.key, m.args, m.text); }
-
-// The add-on folder picked that a finding is about, -1 for the game's files.
-int message_dlc(const nx::prepare::Message& m) {
-    for (size_t i = 0; i < g_prep.dlc.size(); i++)
-        if (path_within(m.path, g_prep.dlc[i])) return int(i);
-    return -1;
-}
-
-void prep_probe() {
-    g_prep.probed = false;
-    if (g_prep.inputs.empty()) return;
-    if (g_prep_packages) probe_start(g_prep.inputs, g_prep.dlc, g_prep.prod_keys, g_prep.title_keys);
-    else probe_start(g_prep.inputs, g_prep.dlc);
-}
-
-void prep_poll() {
-    if (probe_poll(g_prep.serial, g_prep.probe)) g_prep.probed = true;
-}
-
-// The folder holding the RomFS found (as romfs/, extract/romfs/, or a game folder's romfs.pak): the game folder when
-// it is prepared where it is. "" when the RomFS is no such folder's (two picks named otherwise, one folder holding all).
-std::string prep_romfs_home() {
-    if (!g_prep.probed || g_prep.probe.romfs.path.empty()) return "";
-    std::string r = g_prep.probe.romfs.path;
-    while (r.size() > 1 && (r.back() == '/' || r.back() == '\\')) r.pop_back();
-    const std::string name = lower_text(file_name(r));
-    if (name != "romfs" && name != "romfs.pak") return "";
-    std::string d = parent_dir(r);
-    if (name == "romfs" && lower_text(file_name(d)) == "extract") d = parent_dir(d);
-    if (same_path(d, g_prep.probe.exefs)) return "";  // the ExeFS folder itself is no game folder
-    return d;
-}
-
-// Where the game folder is written, and whether that is where the RomFS already is (nothing copied).
-std::string prep_out_dir(bool* here = nullptr) {
-    const std::string home = prep_romfs_home();
-    const bool in_place = g_prep.in_place && !home.empty();
-    const std::string out = in_place ? home : g_prep.out;
-    if (here) *here = !home.empty() && (in_place || same_path(out, home));
-    return out;
-}
-
-std::vector<std::string> prep_platforms_chosen() {
-    std::vector<std::string> out;
-    const std::string host = prepare_host_platform();
-    for (const std::string& p : prepare_platforms())
-        if (p == host || std::find(g_prep.extra.begin(), g_prep.extra.end(), p) != g_prep.extra.end()) out.push_back(p);
-    return out;
-}
-
-const char* platform_label(const std::string& p) {
-    if (p == "windows-x64") return tr("launcher.prep.platform.windows");
-    if (p == "linux-x64") return tr("launcher.prep.platform.linux");
-    if (p == "macos-arm64") return tr("launcher.prep.platform.macos");
-    if (p == "android-arm64") return tr("launcher.prep.platform.android");
-    return p.c_str();
-}
-
-// The game folder's check: usable or why not, the free space against what the preparation needs.
-FileCheck prep_out_check() {
-    bool here = false;
-    const std::string out = prep_out_dir(&here);
-    if (out.empty()) return {};
-    if (is_file(out)) return {Status::Error, tr("launcher.prep.out.file")};
-    if (!here && dir_has_other_things(out)) return {Status::Error, tr("launcher.prep.out.busy")};
-    if (g_prep.probed && !here && path_within(out, g_prep.probe.romfs.path))
-        return {Status::Error, tr("launcher.prep.out.in_romfs")};
-    const uint64_t free = free_space(out);
-    std::string again = is_prepared_folder(out) ? std::string(" · ") + tr("launcher.prep.out.again") : std::string();
-    if (!g_prep.probed || !g_prep.probe.ok) return {Status::Ok, trf("launcher.install.free", human_size(free)) + again};
-    const PrepareSpace sp = prepare_space(g_prep.probe, std::max<size_t>(1, prep_platforms_chosen().size()), here);
-    if (free < sp.need)
-        return {Status::Error, trn("launcher.prep.out.space_low", {human_size(sp.need), human_size(free)})};
-    return {Status::Ok, trn("launcher.prep.out.space", {human_size(free), human_size(sp.need), human_size(sp.result)}) + again};
-}
-
-// What the prepare page lacks before Prepare can start; nullptr when it can.
-const char* prep_not_ready() {
-    if (!prepare_tools().problem.empty()) return tr("launcher.prep.why.tools");
-    if (g_prep_packages && g_prep.prod_keys.empty()) return tr("launcher.prep.why.keys");
-    if (g_prep.inputs.empty())
-        return tr(g_prep_packages  ? "launcher.prep.why.packages"
-                  : g_prep_archive ? "launcher.prep.why.archive"
-                                   : "launcher.prep.why.game");
-    if (!g_prep.probed) return tr("launcher.prep.checking");
-    if (!g_prep.probe.ok) return tr("launcher.prep.why.fix");
-    const Status out = prep_out_check().status;
-    if (out == Status::Error || out == Status::Empty) return tr("launcher.prep.why.out");
-    if (prep_platforms_chosen().empty()) return tr("launcher.prep.why.platform");
-    return nullptr;
-}
-
-void prep_pick(int slot, const std::string& path) {
-    g_banner.clear();
-    settings().set("files.last_dir", parent_dir(path));
-    settings().save();
-    if (slot == kSlotPrepOut) {
-        // A folder holding other things (Documents, a games folder): the game folder goes inside it.
-        g_prep.out = dir_has_other_things(path) ? path_join(path, "Project Horizons Game") : path;
-        g_prep.in_place = false;
-        return;
-    }
-    if (slot == kSlotPrepKeys) {
-        // prod.keys names header_key; title.keys holds rights ids only
-        std::string head(1 << 16, '\0');
-        size_t got = 0;
-        if (SDL_IOStream* io = SDL_IOFromFile(path.c_str(), "rb")) got = SDL_ReadIO(io, head.data(), head.size()), SDL_CloseIO(io);
-        head.resize(got);
-        const bool prod = lower_text(head).find("header_key") != std::string::npos;
-        (prod ? g_prep.prod_keys : g_prep.title_keys) = path;
-        settings().set(prod ? "prepare.prod_keys" : "prepare.title_keys", path);
-        settings().save();
-    } else if (slot == kSlotPrepDlc) {
-        if (std::find(g_prep.dlc.begin(), g_prep.dlc.end(), path) == g_prep.dlc.end()) g_prep.dlc.push_back(path);
-    } else if (g_prep_packages) {  // the base game, its update: together
-        if (std::find(g_prep.inputs.begin(), g_prep.inputs.end(), path) == g_prep.inputs.end()) g_prep.inputs.push_back(path);
-        g_slot[kSlotPrepGame].open = false;
-    } else {
-        // A second folder joins the first when the first is one half only (an ExeFS, or a RomFS); else it replaces it.
-        bool join = false;
-        if (g_prep.inputs.size() == 1 && g_prep.inputs[0] != path && !nx::prepare::is_archive(path)) {
-            nx::prepare::ProbeOptions po;
-            po.verify_nso = false, po.walk_romfs = false;
-            const nx::prepare::ProbeResult r = nx::prepare::probe({g_prep.inputs[0]}, po);
-            join = r.has("prepare.input.no_exefs") || r.has("prepare.input.no_romfs");
-        }
-        if (join)
-            g_prep.inputs.push_back(path);
-        else
-            g_prep.inputs = {path};
-        g_prep_archive = g_prep.inputs.size() == 1 && nx::prepare::is_archive(path);
-        g_slot[kSlotPrepGame].open = false;
-    }
-    prep_probe();
-}
-
-void prep_open(const std::vector<std::string>& inputs, const std::string& out, bool in_place) {
-    Ini& s = settings();
-    g_prep_archive = inputs.size() == 1 && nx::prepare::is_archive(inputs[0]);
-    g_prep_packages = !inputs.empty() && nx::prepare::is_package(inputs[0]);
-    g_prep.prod_keys = s.get("prepare.prod_keys"), g_prep.title_keys = s.get("prepare.title_keys");
-    if (!is_file(g_prep.prod_keys)) g_prep.prod_keys.clear();
-    if (!is_file(g_prep.title_keys)) g_prep.title_keys.clear();
-    g_prep.inputs = inputs;
-    g_prep.dlc.clear();
-    g_prep.in_place = in_place;
-    g_prep.out = !out.empty() ? out : s.get("prepare.out", default_game_dir());
-    g_prep.extra.clear();
-    const std::string extra = s.get("prepare.platforms");
-    for (size_t a = 0; a < extra.size();) {
-        size_t b = extra.find(',', a);
-        if (b == std::string::npos) b = extra.size();
-        if (b > a) g_prep.extra.push_back(extra.substr(a, b - a));
-        a = b + 1;
-    }
-    for (int k = kSlotPrepKeys; k <= kSlotPrepOut; k++) g_slot[k].open = false;
-    g_prep_flow = true;
-    g_banner.clear();
-    prepare_tools(true);  // again: the player may have put them back
-    prep_probe();
-    g_page = Page::Prepare;
-}
-
-// A folder chosen as the game folder that is not one yet (a release): the files of a game the player extracted are
-// prepared where they are; a folder prepared without this computer's code (or for another Project Horizons) is prepared
-// again, keeping what is right. False when it is neither (the reason is then said as before).
-bool prep_offer(const std::string& folder) {
-    if (!prepare_built() || !is_dir(folder)) return false;
-    const Page back = g_page == Page::Prepare || g_page == Page::Preparing ? Page::Welcome : g_page;
-    if (is_prepared_folder(folder)) {
-        g_prep_back = back;
-        prep_open({folder}, folder, false);
-        return true;
-    }
-    nx::prepare::ProbeOptions po;
-    po.verify_nso = false, po.walk_romfs = false;
-    const nx::prepare::ProbeResult r = nx::prepare::probe({folder}, po);
-    if (r.exefs.empty() && r.romfs.path.empty()) return false;
-    g_prep_back = back;
-    prep_open({folder}, "", true);
-    return true;
-}
-
-void prep_start() {
-    PrepareArgs a;
-    a.inputs = g_prep.inputs;
-    a.dlc = g_prep.dlc;
-    if (g_prep_packages) a.prod_keys = g_prep.prod_keys, a.title_keys = g_prep.title_keys;
-    bool here = false;
-    a.out = prep_out_dir(&here);
-    a.in_place = g_prep.in_place && here;
-    a.platforms = prep_platforms_chosen();
-    std::string err;
-    g_prep_log.clear();
-    if (!prepare_start(a, err)) {
-        g_banner = trf("launcher.prep.start_failed", err);
-        return;
-    }
-    Ini& s = settings();
-    if (!here) s.set("prepare.out", a.out);
-    std::string extra;
-    for (const std::string& p : g_prep.extra) extra += (extra.empty() ? "" : ",") + p;
-    s.set("prepare.platforms", extra);
-    s.save();
-    g_banner.clear();
-    g_prep_flow = true;
-    g_page = Page::Preparing;
-}
-
-// One finding of the probe, `w` wide: its mark and its text, translated.
-void message_row(const nx::prepare::Message& m, float w) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p = ImGui::GetCursorScreenPos();
-    const float x0 = ImGui::GetCursorPosX(), r = S(7), lh = ImGui::GetTextLineHeight() * 0.84f;
-    const Status st = severity_status(m.severity);
-    if (m.severity == nx::prepare::Severity::Info)
-        dl->AddCircleFilled(ImVec2(p.x + r, p.y + lh * 0.5f + S(1)), S(3), kInkSoft);
-    else
-        status_mark(dl, ImVec2(p.x + r, p.y + lh * 0.5f + S(1)), r, st);
-    ImGui::SetCursorPosX(x0 + 2 * r + S(8));
-    ImGui::PushTextWrapPos(x0 + w);
-    text_small(message_text(m).c_str(), m.severity == nx::prepare::Severity::Info ? kInkSoft : status_ink(st));
-    ImGui::PopTextWrapPos();
-}
-
-// What a picked folder was found to be: the ExeFS, the RomFS, both, or neither.
-const char* prep_role(const std::string& in) {
-    const nx::prepare::ProbeResult& r = g_prep.probe;
-    if (r.layout == nx::prepare::Layout::Archive && r.archive == in && !g_prep_packages)
-        return tr("launcher.prep.role.archive");
-    for (const nx::prepare::Message& m : r.messages)  // an NSP or XCI file: what it holds (English, as the reader says)
-        if (m.key == "prepare.input.package" && m.path == in && m.args.size() == 2) return m.args[1].c_str();
-    const bool ex = !r.exefs.empty() && path_within(r.exefs, in);
-    const bool ro = !r.romfs.path.empty() && path_within(r.romfs.path, in);
-    if (ex && ro) return tr("launcher.prep.role.both");
-    if (ex) return tr("launcher.prep.role.exefs");
-    if (ro) return tr("launcher.prep.role.romfs");
-    return tr("launcher.prep.role.none");
-}
-
-// The platforms the game's code is compiled for (this computer's always).
-void prep_options_card() {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(g_portrait ? 14 : 20), S(16)));
-    ImGui::BeginChild("##prepopts", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding |
-                      ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoScrollbar);
-    ImGui::PopStyleVar();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    const ImVec2 p0 = ImGui::GetCursorScreenPos();
-    const float r = S(g_portrait ? 20 : 24), x0 = ImGui::GetCursorPosX(), tx = 2 * r + S(14);
-    dl->AddCircleFilled(ImVec2(p0.x + r, p0.y + r), r, kOk);
-    draw_icon(dl, nx::ui::kIconGear, ImVec2(p0.x + r, p0.y + r), r * 0.6f, kWhite);
-    ImGui::SetCursorPosX(x0 + tx);
-    ImGui::BeginGroup();
-    ImGui::PushTextWrapPos(0);
-    card_title(tr("launcher.prep.options"));
-    text_small(tr("launcher.prep.platforms"));
-    ImGui::Dummy(ImVec2(0, S(2)));
-    const std::string host = prepare_host_platform();
-    float x = 0;
-    const float room = ImGui::GetContentRegionAvail().x;
-    for (const std::string& p : prepare_platforms()) {
-        const bool own = p == host;
-        bool on = own || std::find(g_prep.extra.begin(), g_prep.extra.end(), p) != g_prep.extra.end();
-        std::string label = platform_label(p);
-        if (own) label += std::string(" · ") + tr("launcher.prep.platform.this");
-        const float w = toggle_width(label.c_str());
-        if (x > 0 && x + S(24) + w <= room)
-            ImGui::SameLine(0, S(24));
-        else
-            x = 0;
-        x += (x > 0 ? S(24) : 0) + w;
-        ImGui::BeginDisabled(own);  // Play needs it: always built
-        if (toggle(label.c_str(), &on) && !own) {
-            auto it = std::find(g_prep.extra.begin(), g_prep.extra.end(), p);
-            if (on && it == g_prep.extra.end()) g_prep.extra.push_back(p);
-            if (!on && it != g_prep.extra.end()) g_prep.extra.erase(it);
-        }
-        nav_item();
-        ImGui::EndDisabled();
-    }
-    ImGui::PopTextWrapPos();
-    ImGui::EndGroup();
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-}
-
-// The prepare page's text of this key for the files it takes: extracted folders, an NX or NUP file, NSP and XCI files.
-const char* prep_tr(const char* extract, const char* archive, const char* packages) {
-    return tr(g_prep_packages ? packages : g_prep_archive ? archive : extract);
-}
-
-// NSP and XCI files: the player's prod.keys (and title.keys, which only files with no ticket need), the first step.
-void prep_keys_card() {
-    file_card({"##prepkeys", kSlotPrepKeys, nx::ui::kIconKey, tr("launcher.prep.keys"), tr("launcher.prep.keys.desc"), true,
-               false}, g_prep.prod_keys.empty() ? Status::Empty : Status::Ok, [&](float w) {
-        Item prod{g_prep.prod_keys, {Status::Ok, tr("launcher.prep.keys.prod")}};
-        if (file_row("prod", prod, false, tr("launcher.prep.keys.prod.empty"), true, w)) {
-            g_prep.prod_keys.clear(), settings().set("prepare.prod_keys", ""), settings().save();
-            prep_probe();
-        }
-        Item title{g_prep.title_keys, {Status::Ok, tr("launcher.prep.keys.title")}};
-        if (file_row("title", title, false, tr("launcher.prep.keys.title.empty"), true, w)) {
-            g_prep.title_keys.clear(), settings().set("prepare.title_keys", ""), settings().save();
-            prep_probe();
-        }
-    });
-    ImGui::Dummy(ImVec2(0, S(2)));
-}
-
-void page_prepare() {
-    prep_poll();
-    heading(prep_tr("launcher.prep.title", "launcher.prep.archive.title", "launcher.prep.packages.title"),
-            prep_tr("launcher.prep.text", "launcher.prep.archive.text", "launcher.prep.packages.text"));
-    g_page_min = ImGui::GetWindowPos();
-    g_page_max = ImVec2(g_page_min.x + ImGui::GetWindowSize().x, g_page_min.y + ImGui::GetWindowSize().y);
-    if (const PrepareTools& t = prepare_tools(); !t.problem.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kSand));
-        ImGui::BeginChild("##tools", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(kDanger));
-        ImGui::TextWrapped("%s", trf("launcher.prep.tools_missing", t.problem).c_str());
-        ImGui::PopStyleColor();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-        ImGui::Dummy(ImVec2(0, S(2)));
-    }
-    const bool probing = !g_prep.inputs.empty() && !g_prep.probed;
-    // The findings: the game's files', and each add-on's.
-    Status game_st = Status::Empty;
-    std::vector<const nx::prepare::Message*> game_msgs;
-    std::vector<std::vector<const nx::prepare::Message*>> dlc_msgs(g_prep.dlc.size());
-    std::vector<Status> dlc_st(g_prep.dlc.size(), Status::Empty);
-    if (g_prep.probed)
-        for (const nx::prepare::Message& m : g_prep.probe.messages) {
-            const int d = message_dlc(m);
-            if (d >= 0) {
-                dlc_msgs[size_t(d)].push_back(&m);
-                dlc_st[size_t(d)] = std::max(dlc_st[size_t(d)], severity_status(m.severity));
-            } else {
-                game_st = std::max(game_st, severity_status(m.severity));
-                // the rows say which is which
-                if (m.key != "prepare.input.found" && m.key != "prepare.input.package") game_msgs.push_back(&m);
-            }
-        }
-    // what stops the preparation first, then what is only said
-    std::stable_sort(game_msgs.begin(), game_msgs.end(), [](const nx::prepare::Message* a, const nx::prepare::Message* b) {
-        return int(a->severity) > int(b->severity);
-    });
-    if (g_prep.probed && !g_prep.inputs.empty() && game_st == Status::Empty) game_st = Status::Ok;
-
-    if (g_prep_packages) prep_keys_card();
-    // NSP and XCI files once the keys are there
-    const bool no_keys = g_prep_packages && g_prep.prod_keys.empty();
-    ImGui::BeginDisabled(no_keys);
-    const FileCard game_card =
-        g_prep_packages  ? FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconBox, tr("launcher.prep.packages.card"),
-                                    tr("launcher.prep.packages.card.desc"), true, false}
-        : g_prep_archive ? FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconBox, tr("launcher.prep.archive.card"),
-                                    tr("launcher.prep.archive.card.desc"), true, false}
-                         : FileCard{"##prepgame", kSlotPrepGame, nx::ui::kIconLeaf, tr("launcher.prep.game"),
-                                    tr("launcher.prep.game.desc"), true};
-    file_card(game_card, game_st, [&](float w) {
-        if (g_prep.inputs.empty())
-            file_row("none", Item(), false,
-                     prep_tr("launcher.prep.game.empty", "launcher.prep.archive.empty", "launcher.prep.packages.empty"),
-                     true, w);
-        for (size_t k = 0; k < g_prep.inputs.size(); k++) {
-            Item it{g_prep.inputs[k], {}};
-            const char* role = probing ? tr("launcher.prep.checking") : prep_role(it.path);
-            it.check = {probing ? Status::Empty : role == tr("launcher.prep.role.none") ? Status::Error : game_st, role};
-            ImGui::PushID(int(k));
-            const bool cleared = file_row(k == 0 ? "in0" : "in1", it, false, "", true, w);
-            ImGui::PopID();
-            if (cleared) {
-                g_prep.inputs.erase(g_prep.inputs.begin() + long(k));
-                prep_probe();
-                break;
-            }
-        }
-        if (probing) {
-            const ImVec2 c = ImGui::GetCursorScreenPos();
-            spinner(ImGui::GetWindowDrawList(), ImVec2(c.x + S(8), c.y + ImGui::GetTextLineHeight() * 0.45f), S(7));
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + S(24));
-            text_small(tr("launcher.prep.checking_long"));
-        } else {
-            for (const nx::prepare::Message* m : game_msgs) message_row(*m, w);
-        }
-        if (!probing && g_prep.inputs.size() == 1 &&
-            (g_prep.probe.has("prepare.input.no_exefs") || g_prep.probe.has("prepare.input.no_romfs")))
-            text_small(tr("launcher.prep.game.add_other"), kDanger);
-    });
-    ImGui::Dummy(ImVec2(0, S(2)));
-
-    if (!g_prep_archive) {  // in file mode the add-ons come from the file
-        Status all_dlc = Status::Empty;
-        for (Status s : dlc_st) all_dlc = std::max(all_dlc, s == Status::Empty && g_prep.probed ? Status::Ok : s);
-        file_card({"##prepdlc", kSlotPrepDlc, nx::ui::kIconHouse, tr("launcher.prep.dlc"),
-                   prep_tr("launcher.prep.dlc.desc", "launcher.prep.dlc.desc", "launcher.prep.packages.dlc.desc"), false,
-                   false}, all_dlc, [&](float w) {
-            if (g_prep.dlc.empty())
-                file_row("none", Item(), false,
-                         prep_tr("launcher.prep.dlc.empty", "launcher.prep.dlc.empty", "launcher.prep.packages.dlc.empty"),
-                         false, w);
-            for (size_t k = 0; k < g_prep.dlc.size(); k++) {
-                ImGui::PushID(int(k));
-                Item it{g_prep.dlc[k], {}};
-                // its row says its first error, else what it holds (prepare.dlc.summary, .named); the other findings follow
-                std::vector<const nx::prepare::Message*> ms;
-                for (const nx::prepare::Message* m : dlc_msgs[k])  // what the file holds: said by its add-on's summary
-                    if (m->key != "prepare.input.package") ms.push_back(m);
-                auto rank = [](const nx::prepare::Message* m) {
-                    if (m->severity == nx::prepare::Severity::Error) return 0;
-                    return m->key == "prepare.dlc.summary" || m->key == "prepare.dlc.named" ? 1 : 2;
-                };
-                std::stable_sort(ms.begin(), ms.end(), [&](const nx::prepare::Message* a, const nx::prepare::Message* b) {
-                    return rank(a) < rank(b);
-                });
-                if (probing)
-                    it.check = {Status::Empty, tr("launcher.prep.checking")};
-                else if (!g_prep.probed)
-                    it.check = {Status::Empty, tr("launcher.prep.dlc.with_game")};
-                else
-                    it.check = {dlc_st[k] == Status::Empty ? Status::Ok : dlc_st[k],
-                                ms.empty() ? std::string(tr("launcher.prep.dlc.ok")) : message_text(*ms[0])};
-                const bool cleared = file_row("dlc", it, false, "", false, w);
-                for (size_t i = 1; g_prep.probed && i < ms.size(); i++) message_row(*ms[i], w);
-                ImGui::PopID();
-                if (cleared) {
-                    g_prep.dlc.erase(g_prep.dlc.begin() + long(k));
-                    prep_probe();
-                    break;
-                }
-            }
-        });
-        ImGui::Dummy(ImVec2(0, S(2)));
-    }
-    ImGui::EndDisabled();
-
-    const FileCheck oc = prep_out_check();
-    file_card({"##prepout", kSlotPrepOut, nx::ui::kIconFolder, tr("launcher.prep.out"),
-               prep_tr("launcher.prep.out.desc", "launcher.prep.archive.out.desc", "launcher.prep.archive.out.desc"),
-               true, false}, oc.status, [&](float w) {
-        Item it{prep_out_dir(), oc};
-        if (file_row("out", it, false, tr("launcher.prep.out.empty"), true, w))
-            g_prep.out = default_game_dir(), g_prep.in_place = false;
-        const std::string home = prep_romfs_home();
-        if (!home.empty() && !same_path(g_prep.out, home)) {
-            ImGui::Dummy(ImVec2(0, S(2)));
-            bool v = g_prep.in_place;
-            if (toggle(tr("launcher.prep.in_place"), &v)) g_prep.in_place = v;
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w);
-            text_small(trf("launcher.prep.in_place.desc", home).c_str());
-            ImGui::PopTextWrapPos();
-        }
-    });
-    ImGui::Dummy(ImVec2(0, S(2)));
-    prep_options_card();
-    ImGui::Dummy(ImVec2(0, S(4)));
-    text_small(prep_tr("launcher.prep.how", "launcher.prep.archive.how", "launcher.prep.packages.how"));
-    if (g_portrait) {
-        ImGui::Dummy(ImVec2(0, S(2)));
-        text_small(tr("launcher.welcome.legal"));
-    }
-}
-
-void actions_prepare() {
-    actions_line();
-    const char* why = prep_not_ready();
-    const char* go = tr("launcher.prep.start");
-    if (why) {  // why Prepare is off, when it fits beside it
-        ImGui::SameLine(0, 0);
-        float room = ImGui::GetContentRegionAvail().x - button_width(go) - ImGui::GetStyle().ItemSpacing.x;
-        if (ImGui::CalcTextSize(why).x * 0.84f <= room) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::SetWindowFontScale(0.84f);
-            ImGui::TextColored(col4(kInkSoft), "%s", why);
-            ImGui::SetWindowFontScale(1.0f);
-        }
-    }
-    align_right({go});
-    if (button(go, kOk, why == nullptr)) prep_start();
-}
-
-// ---- preparing: the stages running ----------------------------------------------------------------------------
-
-const char* prep_stage_label(int s) {
-    static const char* keys[] = {"launcher.prep.stage.check",  "launcher.prep.stage.exefs",   "launcher.prep.stage.recompile",
-                                 "launcher.prep.stage.shaders", "launcher.prep.stage.packs",  "launcher.prep.stage.compile",
-                                 "launcher.prep.stage.finish"};
-    return s >= kPrepCheck && s <= kPrepFinish ? tr(keys[s - kPrepCheck]) : tr("launcher.stage.prepare");
-}
-
-void prep_stage_list(const PrepareState& s, bool failed) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kPaper));
-    ImGui::BeginChild("##prepstages", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-    for (int k = kPrepCheck; k <= kPrepFinish; k++) {
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        const ImVec2 c = ImGui::GetCursorScreenPos();
-        const float r = S(11), lh = ImGui::GetTextLineHeight();
-        const ImVec2 m(c.x + r, c.y + lh * 0.5f);
-        const bool current = s.stage == k && !s.done[k];
-        if (s.done[k])
-            status_mark(dl, m, r, Status::Ok);
-        else if (current && failed)
-            status_mark(dl, m, r, Status::Error);
-        else if (current && s.running)
-            spinner(dl, m, r);
-        else
-            dl->AddCircle(m, r, kGrey, 0, S(2));
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2 * r + S(10));
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(s.done[k] || current ? kInk : kInkSoft));
-        std::string label = prep_stage_label(k);
-        if (k == kPrepCompile && current && s.platforms > 1)
-            label += "  " + trn("launcher.prep.platform_n", {std::to_string(s.platform), std::to_string(s.platforms)});
-        ImGui::TextUnformatted(label.c_str());
-        ImGui::PopStyleColor();
-        if (current && s.running && s.fraction > 0) {
-            ImGui::SameLine();
-            ImGui::TextColored(col4(kInkSoft), "%d%%", int(s.fraction * 100));
-        }
-        if (current && s.running && !s.item.empty()) {  // what it is doing
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 2 * r + S(10));
-            ImGui::PushTextWrapPos(0);
-            text_small(s.item.substr(0, 160).c_str());
-            ImGui::PopTextWrapPos();
-        }
-    }
-    ImGui::EndChild();
-    ImGui::PopStyleColor();
-}
-
-// The heading's text when the preparation stopped on an error: where, and what to do.
-std::string prep_failure_text(const PrepareState& s) {
-    if (s.rc == 2) return tr("launcher.prep.refused");
-    // not the RomFS's fault, nor an antivirus's for sure: the details below say what it is
-    const bool blocked = prepare_blocked(s.error);
-    const char* hint = blocked ? tr("launcher.prep.hint.other")
-                     : s.stage == kPrepCompile ? tr("launcher.prep.hint.compile")
-                     : s.stage == kPrepShaders ? tr("launcher.prep.hint.shaders") : tr("launcher.prep.hint.other");
-    return trf("launcher.prep.failed", prep_stage_label(s.stage)) + " " + hint;
-}
-
-void prep_done(const PrepareState& s) {
-    g_banner.clear();
-    if (!player_beside().empty()) {  // a release: the folder is the game folder, played as it is
-        set_build(s.out, true);
-        if (*g_build_problem == 0) {
-            load_game_ini();
-            contents(true);
-            rebuild_notice_done();
-            g_prep_flow = false;
-            g_page = Page::Home;  // Play is there, with the rest a prepared game offers
-            toast(tr("launcher.done.title"));
-        } else {
-            g_banner = trf("launcher.build_invalid", tr(g_build_problem));
-            g_page = Page::Prepare;
-        }
-        return;
-    }
-    use_file(Kind::Game, s.out);  // a checkout: the setup builds the game from it
-    g_prep_flow = false;
-    g_page = Page::Files;
-}
-
-void page_preparing() {
-    const PrepareState s = prepare_state();
-    prepare_lines(g_prep_log.size(), g_prep_log);
-    if (s.finished && s.rc == 0) return prep_done(s);
-    const bool failed = s.finished && s.rc != 4, stopped = s.finished && s.rc == 4;
-    if (failed)
-        heading(tr("launcher.prep.failed_title"), prep_failure_text(s).c_str());
-    else if (stopped)
-        heading(tr("launcher.prep.stopped_title"), tr("launcher.prep.cancelled"));
-    else
-        heading(tr("launcher.prep.running_title"), tr("launcher.prep.running_text"));
-    if (failed) {  // what went wrong: the check's findings translated, else the stage's own words
-        std::vector<const nx::prepare::Message*> errors;
-        for (const nx::prepare::Message& m : s.messages)
-            if (m.severity == nx::prepare::Severity::Error) errors.push_back(&m);
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kSand));
-        ImGui::BeginChild("##preperror", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-        const float w = ImGui::GetContentRegionAvail().x;
-        if (s.stage == kPrepCheck && !errors.empty()) {
-            for (const nx::prepare::Message* m : errors) message_row(*m, w);
-        } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, col4(kDanger));
-            ImGui::TextWrapped("%s", s.error.c_str());
-            ImGui::PopStyleColor();
-        }
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-        ImGui::Dummy(ImVec2(0, S(2)));
-    }
-    progress_layout(float(s.overall), failed, trf("launcher.build.elapsed", clock_text(s.elapsed)),
-                    [&] { prep_stage_list(s, failed); }, g_prep_log, s.running);
-}
-
-void actions_preparing() {
-    if (prepare_running() && g_stop_in_page) return;  // Stop is under the steps: no line
-    actions_line();
-    if (prepare_running()) {
-        align_right({tr("launcher.stop")});
-        if (button(tr("launcher.stop"), kDanger)) ask_stop();
-        return;
-    }
-    const char* logs = tr("launcher.open_logs");
-    align_right({tr("launcher.copy_log"), logs, tr("launcher.retry")});
-    if (button(tr("launcher.copy_log"), kWhite))
-        SDL_SetClipboardText(log_text(g_prep_log).c_str()), toast(tr("launcher.copied"));
-    ImGui::SameLine();
-    if (button(logs, kWhite)) open_folder(parent_dir(prepare_log_path()));
-    ImGui::SameLine();
-    if (button(tr("launcher.retry"), kOk)) prep_start();
-}
+namespace {
 
 // ---- done and home --------------------------------------------------------------------------------------------
 
@@ -2145,7 +712,7 @@ bool rebuild_from_home(bool start) {
     const std::string folder = settings().get("launcher.build");
     if (!player_beside().empty()) {
         if (!prepare_built() || !is_prepared_folder(folder)) return false;
-        if (start) g_prep_back = Page::Home, prep_open({folder}, folder, false), prep_start();
+        if (start) prep_open({folder}, folder, false, Page::Home), prep_start();
         return true;
     }
     if (*g_build_problem != 0 || !setup_supported() || g_build.exe.rfind(g_build.data, 0) != 0 ||
@@ -2313,11 +880,16 @@ void store_setting(const std::string& key, const std::string& value) {
 }
 
 // The menu language: "auto" (the system's) or one of the menus'.
+}  // namespace
+
 void language_row() {
     Choices langs = {{"auto", tr("common.auto")}};
     for (const nx::ui::UiLanguage& l : nx::ui::ui_languages()) langs.push_back({l.code, l.native_name});
     choice_row(tr("ui.language"), nullptr, menu_language(), langs, set_language);
 }
+
+namespace {
+
 
 // The size of every page (pages_user_scale); main.cpp reads it every frame.
 void ui_scale_row() {
@@ -2936,7 +1508,7 @@ void credit_entry(const char* name, const char* desc, const char* url = nullptr)
     if (arrow > 0) draw_icon(dl, nx::ui::kIconPlay, ImVec2(at.x + w - S(8), p.y + h * 0.5f), S(8), lit ? kInk : kInkSoft);
     ImGui::PopID();
     ImGui::SetCursorScreenPos(at);
-    ImGui::Dummy(ImVec2(w, h + S(2)));  // as setting_line's rows: no divider
+    row_end(ImVec2(w, h));
 }
 
 // Report a problem, as F1's About page: the logs of the game's last two runs from here, config.ini and the
@@ -3035,15 +1607,11 @@ void shader_popup() {
     // Preparing is quick next to compiling: a tenth of the bar.
     const float part = s.total ? float(double(s.done) / double(s.total)) : 0.0f;
     const bool failed = s.finished;
-    progress_bar(s.phase >= 2 ? 1.0f : s.phase == 1 ? 0.1f + 0.9f * part : 0.1f * part, failed);
-    const char* what = s.phase == 0 ? "launcher.shaders.preparing" : "launcher.shaders.compiling";
-    if (failed)
-        ImGui::TextColored(col4(kDanger), "%s",
-                           translate("launcher.shaders.failed", {std::to_string(s.exit_code)}, "").c_str());
-    else if (!s.total)
-        ImGui::TextUnformatted(tr("launcher.shaders.starting"));
-    else
-        ImGui::TextUnformatted(translate(what, {std::to_string(s.done), std::to_string(s.total)}, "").c_str());
+    const std::string what = !s.total ? std::string(tr("launcher.shaders.starting"))
+                                      : translate(s.phase == 0 ? "launcher.shaders.preparing" : "launcher.shaders.compiling",
+                                                  {std::to_string(s.done), std::to_string(s.total)}, "");
+    progress_bar(what.c_str(), s.phase >= 2 ? 1.0f : s.phase == 1 ? 0.1f + 0.9f * part : 0.1f * part, failed);
+    if (failed) words(translate("launcher.shaders.failed", {std::to_string(s.exit_code)}, "").c_str(), kDanger);
     ImGui::Dummy(ImVec2(0, S(6)));
     if (failed) {
         if (button(tr("launcher.shaders.skip"), kOk)) g_shader_open = false, g_shaders_ready = true, play();
@@ -3058,11 +1626,16 @@ void shader_popup() {
     ImGui::EndPopup();
 }
 
+}  // namespace
+
 void ask_stop() {
     const bool preparing = prepare_running();
     ask({"", tr(preparing ? "launcher.prep.cancel_confirm" : "launcher.build.cancel_confirm"), tr("launcher.stop"),
          [preparing] { preparing ? prepare_cancel() : setup_cancel(); }});
 }
+
+namespace {
+
 
 void ask_quit() {
     ask({"", tr(prepare_running() ? "launcher.prep.quit_confirm" : "launcher.quit_confirm"), tr("launcher.stop_quit"),
@@ -3139,13 +1712,13 @@ void pages_init(SDL_Window* window, bool discord_join) {
         load_game_ini();
         g_page = Page::Home;
     }
-    // Tests: a card's search shown, a page directly (main.cpp).
-    if (const char* q = std::getenv("NX_LAUNCHER_SEARCH"); q && std::strcmp(q, "game") == 0) search(kSlotGame);
-    if (const char* p = std::getenv("NX_LAUNCHER_PAGE")) {
+    // Tests: a page directly (main.cpp).
+    if (const char* p = std::getenv("NX_LAUNCHER_PAGE"); !p) {
+        if (!updated_elsewhere()) prep_resume();
+    } else {
         std::string n = p;
-        if (n == "welcome") g_page = Page::Welcome;
+        if (n == "welcome" || n == "source") g_page = Page::Welcome;
         if (n == "files") g_page = Page::Files;
-        if (n == "source") g_page = Page::Source;
         if (n == "install") g_prereqs = check_prerequisites(g_install), g_page = Page::Install;
         if (n == "build") start_setup(false);
         if (n == "home") g_page = Page::Home;
@@ -3170,9 +1743,8 @@ void pages_init(SDL_Window* window, bool discord_join) {
                 return out;
             };
             const char* o = std::getenv("NX_LAUNCHER_PREPARE_OUT");
-            prep_open(list(std::getenv("NX_LAUNCHER_PREPARE_IN")), o ? o : "", false);
-            g_prep.dlc = list(std::getenv("NX_LAUNCHER_PREPARE_DLC"));
-            prep_probe();
+            prep_open(list(std::getenv("NX_LAUNCHER_PREPARE_IN")), o ? o : "", false, Page::Welcome);
+            for (const std::string& d : list(std::getenv("NX_LAUNCHER_PREPARE_DLC"))) prep_take_addon(d);
             if (n == "preparing") prep_start();
         }
     }
@@ -3197,40 +1769,13 @@ void pages_key(int scancode) {
     if (g_capturing >= 0 && !g_captured) g_captured = scancode;
 }
 
-void pages_drop(const std::string& path, float x, float y) {
-    g_dragging = false;
+void pages_drop(const std::string& path) {
     if (g_page == Page::Build || g_page == Page::Preparing) return;
     if (within(g_page, Page::Mods)) return open_page(Page::Mods), import_mod_file(path);
     if (within(g_page, Page::Saves)) return open_page(Page::Saves), import_new_save(path);
-    // On a card it is that card's; elsewhere it goes where it looks like it belongs: on the prepare page the game's
-    // files (or an add-on's, by its folder's name), in a release a folder is the game folder (prepared first when it
-    // is not yet), else a game folder to the files page and another folder is taken for a build folder.
-    int slot = slot_at(ImVec2(x, y));
-    if (slot >= kSlotPrepKeys) return prep_pick(slot, path);
-    if (g_page == Page::Prepare) {
-        const bool addon = nx::prepare::dlc_index_from_path(path) >= 0 && !g_prep.inputs.empty();
-        const std::string ext = lower_text(file_name(path));
-        if (g_prep_packages && (ext.ends_with(".keys") || ext.ends_with(".txt"))) return prep_pick(kSlotPrepKeys, path);
-        return prep_pick(addon ? kSlotPrepDlc : kSlotPrepGame, path);
-    }
-    if (!player_beside().empty() && is_dir(path) && (g_page == Page::Welcome || g_page == Page::Home))
-        return use_build_folder(path);
-    Kind k;
-    if (slot >= 0) {
-        k = slot_kind(slot, path);
-    } else if (!classify_file(path, k)) {
-        if (is_dir(path) && (g_page == Page::Welcome || g_page == Page::Home)) return use_build_folder(path);
-        g_banner = trf("launcher.err.drop", file_name(path));
-        return;
-    }
-    g_banner.clear();
-    use_file(k, path);
-    if (g_page != Page::Files && setup_supported()) g_page = Page::Files;
-}
-
-void pages_drag(bool over, float x, float y) {
-    g_dragging = over;
-    g_drag_pos = ImVec2(x, y);
+    if (g_page == Page::Prepare || (is_game_file(path) && prepare_built())) return prep_take({path});
+    if (is_dir(path)) return g_page == Page::Files ? use_game_folder(path) : use_build_folder(path);
+    g_banner = trf("launcher.err.drop", file_name(path));
 }
 
 void pages_close_requested() {
@@ -3268,17 +1813,8 @@ void go_back() {
         case Page::Credits:
             g_page = Page::Home;
             break;
-        case Page::Files: case Page::Source: g_page = Page::Welcome; break;
-        case Page::Install: g_page = Page::Files; break;
-        case Page::Prepare: g_page = g_prep_back; break;
-        case Page::Preparing:
-            if (prepare_running()) ask_stop();
-            else g_page = Page::Prepare, prep_probe();
-            break;
-        case Page::Build:
-            if (setup_state().running) ask_stop();
-            else g_page = g_rebuild ? Page::Home : Page::Install;
-            break;
+        case Page::Files: case Page::Install: case Page::Build: setup_back(); break;
+        case Page::Prepare: case Page::Preparing: prep_back(); break;
         default: break;
     }
 }
@@ -3467,16 +2003,10 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         case Page::Credits: page_credits(); break;
         case Page::Prepare: page_prepare(); break;
         case Page::Preparing: page_preparing(); break;
-        case Page::Source: page_source(); break;
         default: break;
     }
     switch (g_page) {  // the page's own buttons, at its end
-        case Page::Files: actions_files(); break;
-        case Page::Install: actions_install(); break;
-        case Page::Build: actions_build(); break;
         case Page::Game: actions_settings(); break;
-        case Page::Prepare: actions_prepare(); break;
-        case Page::Preparing: actions_preparing(); break;
         default: break;
     }
     static const char* scroll = std::getenv("NX_LAUNCHER_SCROLL");  // tests: 0..1 of the page's scroll range

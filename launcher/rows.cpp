@@ -227,7 +227,7 @@ bool button(const char* label, ImU32 color, bool enabled, float w, int icon) {
     ImU32 ink = kInk;
     if (color == kWhite && enabled && !selected) {  // beside the main one: beige, the normal face's size
         const ImVec2 m(size.x * 0.0125f, S(1));
-        dl->AddRectFilled(ImVec2(p.x + m.x, p.y + m.y), ImVec2(q.x - m.x, q.y - m.y), rgb(229, 230, 204), size.y * 0.5f);
+        dl->AddRectFilled(ImVec2(p.x + m.x, p.y + m.y), ImVec2(q.x - m.x, q.y - m.y), kBeige, size.y * 0.5f);
     } else {
         ink = nx::ui::hz_button_face(dl, p, q, !enabled ? nx::ui::kHzButtonDisabled
                                      : selected ? nx::ui::kHzButtonSelected : nx::ui::kHzButtonNormal, g_scale, color == kDanger);
@@ -281,9 +281,9 @@ void title_line(const char* title) {
     ImGui::Dummy(ImVec2(w, ts.y + S(12)));
 }
 
-// A heading as the settings screen's sections: 14 px of space above it.
+// A heading as the settings screen's sections.
 void section_line(const char* title) {
-    ImGui::Dummy(ImVec2(0, S(14)));
+    ImGui::Dummy(ImVec2(0, S(ImGui::GetCursorPosY() > S(60) ? 40 : 14)));  // more under what comes before it
     title_line(title);
 }
 
@@ -334,6 +334,12 @@ std::string clock_text(double seconds) {
     char b[32];
     std::snprintf(b, sizeof b, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
     return b;
+}
+
+void row_end(ImVec2 size) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0));
+    ImGui::Dummy(size);
+    ImGui::PopStyleVar();
 }
 
 // A setting row as the settings screen's (docs/UI_DESIGN.md, Row): the name at the left, the value at the right, under the name when narrow; 53 px apart, the name and the value each centred on the row. Hovered
@@ -394,7 +400,7 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
     }
     split.Merge(dl);
     ImGui::SetCursorScreenPos(ImVec2(p.x + inset, p.y));
-    ImGui::Dummy(ImVec2(avail - inset * 2, h + S(2)));
+    row_end(ImVec2(avail - inset * 2, h));
     ImGui::PopID();
 }
 
@@ -467,7 +473,12 @@ bool row(const char* title, const char* value, bool opens, ImU32 ink, const char
     const float inset = S(26.67f), pitch = S(53.33f), w = ImGui::GetContentRegionAvail().x;
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
     const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale, vfs = fs * 0.86f;
-    const float arrow = opens ? S(26) : 0, vw = value ? measure(f, vfs, value, -1).x + S(24) : 0;
+    const float arrow = opens ? S(26) : 0;
+    std::string cut = value ? value : "";  // a long value (a path) keeps its end
+    for (const char* c = cut.empty() ? "" : value; *c && measure(f, vfs, cut.c_str(), -1).x > w * 0.6f; cut = std::string("\xe2\x80\xa6") + c)
+        do c++; while ((*c & 0xC0) == 0x80);
+    if (value) value = cut.c_str();
+    const float vw = value ? measure(f, vfs, value, -1).x + S(24) : 0;
     const float text_w = std::max(S(60), w - right - arrow - vw);
     const ImVec2 ts = measure(f, fs, title, text_w), at = ImGui::GetCursorScreenPos(), p(at.x - inset, at.y);
     const float h = std::max(pitch, ts.y + S(12)), cy = p.y + h * 0.5f, end = at.x + w - right;
@@ -491,7 +502,7 @@ bool row(const char* title, const char* value, bool opens, ImU32 ink, const char
     if (value)
         dl->AddText(f, vfs, ImVec2(end - arrow - (vw - S(24)), std::round(cy - text_middle(f, vfs))), lit ? kInk : kInkSoft, value);
     ImGui::SetCursorScreenPos(at);
-    ImGui::Dummy(ImVec2(w, h + S(2)));  // setting_line's pitch
+    row_end(ImVec2(w, h));
     return pressed && enabled;
 }
 
@@ -540,17 +551,20 @@ void spinner(ImDrawList* dl, ImVec2 c, float r) {
     dl->PathStroke(kYellow, 0, S(3));
 }
 
-void progress_bar(float fraction, bool failed) {
+void progress_bar(const char* what, float fraction, bool failed) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = S(30);
-    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), kSandDeep, h * 0.5f);
-    float fw = std::max(h, w * fraction);
-    if (fraction > 0) dl->AddRectFilled(p, ImVec2(p.x + fw, p.y + h), failed ? kDanger : kMint, h * 0.5f);
+    ImFont* f = g_fonts.large ? g_fonts.large : g_body;
+    const float fs = font_size(g_body) * 1.32f, w = ImGui::GetContentRegionAvail().x, h = S(22);
     char pct[16];
     std::snprintf(pct, sizeof pct, "%d%%", int(fraction * 100 + 0.5f));
-    ImVec2 ts = ImGui::CalcTextSize(pct);
-    dl->AddText(ImVec2(p.x + (w - ts.x) * 0.5f, p.y + (h - ts.y) * 0.5f), kInk, pct);
+    const ImVec2 p = ImGui::GetCursorScreenPos(), ps = measure(f, fs, pct, -1);
+    const float room = w - ps.x - S(20);
+    dl->AddText(f, fs, p, kInk, what, nullptr, room);
+    dl->AddText(f, fs, ImVec2(p.x + w - ps.x, p.y), kInk, pct);
+    ImGui::Dummy(ImVec2(w, measure(f, fs, what, room).y + S(4)));
+    const ImVec2 b = ImGui::GetCursorScreenPos();
+    dl->AddRectFilled(b, ImVec2(b.x + w, b.y + h), kBeige, h * 0.5f);
+    if (fraction > 0) dl->AddRectFilled(b, ImVec2(b.x + std::max(h, w * fraction), b.y + h), failed ? kDanger : kOk, h * 0.5f);
     ImGui::Dummy(ImVec2(w, h));
 }
 

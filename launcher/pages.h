@@ -26,15 +26,71 @@ struct Ask {
     std::string no = {};
 };
 void ask(Ask a);
+void ask_stop();  // the preparation, or the setup
 
 // File dialogs, answered in a later frame (apply_picks).
-enum Target { kPickGame, kPickInstall, kPickBuild, kPickSaveImport, kPickSaveExport, kPickModImportFolder,
-              kPickModImportZip, kPickPrepGame, kPickPrepDlc, kPickPrepOut, kPickPrepArchive, kPickPrepKeys,
-              kPickPrepPackage, kPickPrepPackageDlc, kPickSaveImportZip, kPickAddOn };
+enum Target { kPickGame, kPickInstall, kPickBuild, kPickSaveImport, kPickSaveImportZip, kPickSaveExport, kPickModImportFolder,
+              kPickModImportZip, kPickGameFiles, kPickGameFolder, kPickPrepKeys, kPickPrepDlc, kPickPrepOut, kPickAddOn,
+              kPickAddOnFiles };
 void pick(Target t);
 
 // An update being installed, or installed and the launcher about to restart into it: no Play till then.
 inline bool update_pending() { return update_busy() || update_progress().stage == UpdateStage::Done; }
+
+inline constexpr const char* kDiscordUrl = "https://discord.gg/BfkxwynZBM";
+void language_row();
+
+void use_build_folder(const std::string& folder);  // the game folder to play, prepared first when it is not yet
+void game_built(const std::string& folder);        // ready to play: Home
+void game_prepared(const std::string& folder);
+
+// ---- the first run and a checkout's setup (first_run.cpp) -----------------------------------------------------
+
+struct Item {
+    std::string path;
+    FileCheck check;
+};
+extern Item g_game;          // a checkout: the game folder the game is built from
+extern std::string g_install;  // and where to
+extern std::vector<Prereq> g_prereqs;
+void use_game_folder(const std::string& path);
+void save_files();
+
+void source_rows();  // where the player's own game comes from
+void page_welcome(const char* title = nullptr, const char* text = nullptr);  // Home's own when its game folder is gone
+void page_files();
+void page_install();
+void page_build();
+void start_setup(bool rebuild);
+void setup_back();
+
+// A long job's page: what is running, how far, Stop and its log. True when Try again is pressed.
+struct JobView {
+    std::string title, text, what, time, log_path;
+    std::vector<std::string> errors;
+    float fraction = 0;
+    bool running = false, failed = false;
+    const std::vector<std::string>* lines = nullptr;
+};
+bool job_page(const JobView& v);
+
+// ---- the preparation (prepare_page.cpp) -----------------------------------------------------------------------
+
+// The page with these files; `out` "": where the last one went. Back leads to `from`.
+void prep_open(const std::vector<std::string>& inputs, const std::string& out, bool in_place, Page from);
+void prep_take(const std::vector<std::string>& paths);  // files or folders the player gives: each is told by its name
+void prep_take_addon(const std::string& folder);
+void prep_take_out(const std::string& folder);
+// A folder chosen as the game folder that is not one yet (a release): the files of a game the player extracted are
+// prepared where they are; a folder prepared without this computer's code (or for another Project Horizons) is prepared
+// again, keeping what is right. False when it is neither.
+bool prep_offer(const std::string& folder);
+bool prep_resume();  // at the start: the picks of a preparation that did not finish
+void prep_start();
+void prep_back();
+bool is_game_file(const std::string& path);  // an NSP, XCI, NX or NUP file
+void page_prepare();
+void page_preparing();
 
 // ---- what is in the game folder (library.cpp) -----------------------------------------------------------------
 

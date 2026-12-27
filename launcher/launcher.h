@@ -40,9 +40,8 @@ void pages_init(SDL_Window* window, bool discord_join = false);  // discord_join
 // One frame of the current page inside an ImGui frame; false once the launcher should exit (the game started).
 // fonts.icons: Lucide (nullptr: the drawn ones).
 bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts);
-void pages_drop(const std::string& path, float x, float y);  // a file dropped on the window, at x, y
+void pages_drop(const std::string& path);  // a file dropped on the window
 void pages_key(int scancode);                                // a key pressed (SDL scancode): a binding being set takes it
-void pages_drag(bool over, float x, float y);                // files dragged over the window (or no longer)
 void pages_close_requested();                                // the window's close button (asks first while it builds)
 bool pages_busy();                                           // something animates: draw at full rate
 float pages_user_scale();  // launcher.ui_scale's factor, on every page: a tab switch rebuilds no fonts
@@ -104,6 +103,7 @@ struct Found {
 // (yuzu, Eden and their forks: dump/01006F8002326000); each checked, the usable ones first.
 std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near);
 std::string short_dir(const std::string& path);  // the file's (folder's) parent, the home folder shown as "~"
+std::string short_path(const std::string& path);  // the home folder shown as "~"
 
 // ---- builds (files.cpp) ---------------------------------------------------------------------------------------
 
