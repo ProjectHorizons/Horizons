@@ -38,7 +38,7 @@ export type Node = {
     text: (self: Node, text: Value<string>, props: TextProps?) -> Node,
     part: (self: Node, layout: string, props: (Props & { onFrame: ((control: any, node: Node) -> ())? })?) -> Node,
     button: (self: Node, props: ButtonProps?) -> Node,
-    toggle: (self: Node, text: Value<string>, get: () -> boolean, set: (on: boolean) -> (), props: ButtonProps?) -> Node,
+    toggle: (self: Node, text: Value<string>, get: () -> boolean, set: (on: boolean) -> (), props: ChoiceProps<boolean>?) -> Node,
     choice: <T>(self: Node, text: Value<string>, values: { T }, get: () -> T, set: (value: T) -> (), props: ChoiceProps<T>?) -> Node,
     number: (self: Node, text: Value<string>, get: () -> number, set: (value: number) -> (), props: NumberProps?) -> Node,
     slider: (self: Node, text: Value<string>, get: () -> number, set: (value: number) -> (), props: (NumberProps & { icon: string? })?) -> Node,

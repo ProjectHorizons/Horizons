@@ -304,11 +304,16 @@ local function labeled(node, text, button, props)
     return line:button(with(own, button))
 end
 
--- Whether something is on: get() and set(on)
+local function onOrOff(on)
+    return if on then "On" else "Off"
+end
+
+-- Whether something is on: get() and set(on). `name(on)` is what it says, "On" or "Off" without
 function Node.toggle(node, text, get, set, props)
+    local name = props and props.name or onOrOff
     return labeled(node, text, {
         text = function()
-            return if get() then "On" else "Off"
+            return name(get())
         end,
         onPress = function()
             set(not get())
@@ -1680,6 +1685,8 @@ local function hint(key, text, player)
     return entry
 end
 
+local BACK, SELECT = "0102", "0101" -- of the game's KeyGuide messages
+
 local function hideCursor()
     local menus = types.MenuSequences.instance()
     if menus then
@@ -1709,8 +1716,8 @@ local function fillBar(of)
         bar:addGuide(hint(key, of.keys[key][1], of.player), true)
     end
     if of.options.guides ~= false then
-        bar:addGuide(hint("b", "Back", of.player), true)
-        bar:addGuide(hint("a", "Select", of.player), true)
+        bar:addGuide(hint("b", acnh.message("KeyGuide", BACK) or "Back", of.player), true)
+        bar:addGuide(hint("a", acnh.message("KeyGuide", SELECT) or "Select", of.player), true)
     end
 end
 

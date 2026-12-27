@@ -333,7 +333,7 @@ mine:open()
 | `text(text, { size, align, wrap, room })` | a text, or a function for it. `room`: how many letters it can have (96 for one that changes) |
 | `button({ text, value, onPress, onFocus, onBlur, enabled })` | with `text` as the game's; without, what is put in it. `up`, `down`, `left`, `right`: the button the D-pad goes to, or false, instead of the nearest. `sideways = false`: the cursor's hand points up at it, as at the game's slots. `hit = { x, y, width, height }`: where the cursor goes on it, from its middle, as a slot's button in its art |
 | | `onLeft`, `onRight`: what the D-pad and the stick do there instead, again while held |
-| `toggle(text, get, set)`, `choice(text, values, get, set, { name })`, `number(text, get, set, { min, max, step, name })` | buttons for a value: as the bank app's, the name at the left and a button at the right, each half the row (or the button `valueWidth` wide) |
+| `toggle(text, get, set, { name })`, `choice(text, values, get, set, { name })`, `number(text, get, set, { min, max, step, name })` | buttons for a value: as the bank app's, the name at the left and a button at the right, each half the row (or the button `valueWidth` wide). `name(value)`: what the button says for it, as a toggle's in another language than "On" and "Off" |
 | `slider(text, get, set, { min, max, step, name, icon })` | a number left and right change, as the music player's volume; `icon`: a texture before the name |
 | `input(text, get, set, { letters })` | a text, typed on the game's keyboard, as `toggle`. With `{ max, unit }`, a number typed on its number pad (as the bank app's), up to `max`: `get()` and `set(number)` |
 | `tabs(names, get, set)` | which page shows, that L and R change too: what `set` changes in the screen shows, otherwise it is built again. With `{ name, icon }` (`ui.texture`'s, at most 9), as the DIY app's; `{ ink }`: the color of the shown one's icon and name, not the game's orange |
@@ -357,7 +357,7 @@ is drawn first is under the rest. Nodes added or removed while it is open show a
 | `key("x", text, f, { repeats, sound })` | what a button of the pad does, as `keys`; `text` false: not in the bar; `key("x", nil)`: nothing. It plays the screen's sound for the button (`"KEY_X"`), or for `sound` |
 | `sound(event)` | plays what the screen's sounds have for one of its events (`"KEY_X"`, `"TabCtrl_SelectNext"`) |
 | `held("zl")`, `stick("left")` | whether a button is held; how far right and up a stick is, -1 to 1 |
-| `screen.new({ onOpen, onClose, onUpdate, onBack, frame, color, title, guides, hold, fade })` | `onUpdate(seconds)`; `onBack` in place of closing; `frame(root)`: what is around all it shows, the node `build` gets; `hold = false`: the player can move |
+| `screen.new({ onOpen, onClose, onUpdate, onBack, frame, color, title, guides, hold, fade })` | `onUpdate(seconds)`; `onBack` in place of closing; `frame(root)`: what is around all it shows, the node `build` gets; `hold = false`: the player can move; `guides = false`: without the bar's hints for A and B, which are in the game's language |
 | `screen.new({ sounds = "MenuRecipe" })` | its sounds are those of a layout of the game's, as that layout's page has them: the cursor, A, B, L and R, the other buttons (`"KEY_X"`). The Critterpedia's (`"MenuBook"`) without; `false`: none |
 | `screen.new({ passive = true, build })` | only there to see, over all of the game until `close()`, also in other places: it takes no input |
 
