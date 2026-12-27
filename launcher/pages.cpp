@@ -21,6 +21,7 @@
 #include "config_presets.h"
 #include "ui/settings_catalog.h"
 #include "launcher.h"
+#include "pages.h"
 #include "rows.h"
 #include "ldn_lan.h"
 #include "ldn_room.h"
@@ -63,20 +64,19 @@
 
 namespace launcher {
 
+Page g_page = Page::Welcome;
+Build g_build;
+const char* g_build_problem = "launcher.reason.none";
+Ini g_game_ini;
+
 namespace {
 
 // The project's Discord: help, news
 const char* const kDiscordUrl = "https://discord.gg/BfkxwynZBM";
 
-enum class Page {
-    Welcome, Files, Install, Build, Home, Game, Video, Audio, Controls, Online, Credits, Prepare, Preparing, Source, Count
-};
-
 // The settings tabs, as F1's (runtime/src/ui/settings_catalog.h).
 constexpr Page kSettingsTabs[] = {Page::Game, Page::Video, Page::Audio, Page::Controls, Page::Online};
 bool settings_tab(Page p) { return std::find(std::begin(kSettingsTabs), std::end(kSettingsTabs), p) != std::end(kSettingsTabs); }
-
-Page g_page = Page::Welcome;
 
 void nav_move(int dx, int dy, int only_section = -1) {
     ImGuiContext& ctx = *ImGui::GetCurrentContext();
@@ -104,16 +104,16 @@ void nav_move(int dx, int dy, int only_section = -1) {
     }
     // On the home screen Play leads to the first action; the actions are a list, and the top one (or left, from the
     // list beside the island panel) leads back to Play.
-    if (g_page == Page::Home && (current->primary || current->home_action)) {
+    if (g_page == Page::Home && (current->primary || current->list_row)) {
         if (current->primary && dy > 0) {
-            auto first = std::find_if(g_nav_items.begin(), g_nav_items.end(), [](const NavItem& item) { return item.home_action; });
+            auto first = std::find_if(g_nav_items.begin(), g_nav_items.end(), [](const NavItem& item) { return item.list_row; });
             if (first != g_nav_items.end()) nav_focus(*first);
             return;
         }
         const bool top = std::none_of(g_nav_items.begin(), g_nav_items.end(), [&](const NavItem& item) {
-            return item.home_action && item.rect.Max.y <= current->rect.Min.y;
+            return item.list_row && item.rect.Max.y <= current->rect.Min.y;
         });
-        if (current->home_action && ((dy < 0 && top) || dx < 0)) {
+        if (current->list_row && ((dy < 0 && top) || dx < 0)) {
             auto play = std::find_if(g_nav_items.begin(), g_nav_items.end(), [](const NavItem& item) { return item.primary; });
             if (play != g_nav_items.end()) nav_focus(*play);
             return;
@@ -132,9 +132,15 @@ void nav_move(int dx, int dy, int only_section = -1) {
     // Up / down: the nearest row first, then its item nearest across, so a row off to the side (the platform chips
     // under a right-aligned button) is not skipped for one straight below it further down.
     const NavItem* row = nullptr;
-    if (dy)
+    if (dy) {
+        const auto nearer = [&](const NavItem& item) {  // the page's own first: a row scrolled out is not past the footer
+            const bool own = item.section == current->section, row_own = row && row->section == current->section;
+            if (row && own != row_own) return own;
+            return !row || (item.rect.GetCenter().y - row->rect.GetCenter().y) * dy < 0;
+        };
         for (const NavItem& item : g_nav_items)
-            if (ahead(item) && (!row || (item.rect.GetCenter().y - row->rect.GetCenter().y) * dy < 0)) row = &item;
+            if (ahead(item) && nearer(item)) row = &item;
+    }
     const NavItem* best = nullptr;
     float best_score = FLT_MAX;
     for (const NavItem& item : g_nav_items) {
@@ -162,8 +168,6 @@ struct Item {
 Item g_game;
 std::string g_install;
 std::vector<Prereq> g_prereqs;
-Build g_build;
-const char* g_build_problem = "launcher.reason.none";  // "" when g_build is valid
 std::vector<nx::save_profiles::ProfileInfo> g_save_profiles;
 std::string g_save_profile_active;
 bool g_saves_open = false;
@@ -216,9 +220,6 @@ ImVec2 g_page_min, g_page_max;  // the visible part of the page (it scrolls)
 bool g_prep_archive = false, g_prep_packages = false;
 
 // File dialogs answer on their own time (and maybe on another thread): queued here, applied in the frame.
-enum Target { kPickGame, kPickInstall, kPickBuild, kPickSaveImport, kPickSaveExport, kPickModImportFolder,
-              kPickModImportZip, kPickPrepGame, kPickPrepDlc, kPickPrepOut, kPickPrepArchive, kPickPrepKeys,
-              kPickPrepPackage, kPickPrepPackageDlc };
 Target slot_target(int slot) {
     switch (slot) {
         case kSlotPrepKeys: return kPickPrepKeys;
@@ -241,9 +242,7 @@ bool g_rebuild = false;  // started from home: no files page to go back to
 void start_setup(bool rebuild);
 bool prereqs_block();
 void play();
-// An update being installed, or installed and the launcher about to restart into it: no Play till then.
-bool update_pending() { return update_busy() || update_progress().stage == UpdateStage::Done; }
-bool g_confirm_stop = false, g_confirm_quit = false;
+void ask_stop();
 bool g_quit_after_stop = false;
 
 // The preparation of the game folder (prepare and preparing pages): what the player picked, and the probe's answer.
@@ -266,8 +265,8 @@ void prep_pick(int slot, const std::string& path);
 void prep_open(const std::vector<std::string>& inputs, const std::string& out, bool in_place);
 bool prep_offer(const std::string& folder);
 
-// The game's config.ini (settings page).
-Ini g_game_ini;
+Ask g_ask;  // the question shown; none without its `then`
+bool asking() { return bool(g_ask.then); }
 
 // ---- persistence ----------------------------------------------------------------------------------------------
 
@@ -356,6 +355,8 @@ std::string menu_language() {
     return *g_build_problem == 0 ? g_game_ini.get("ui.language", own) : own;
 }
 
+}  // namespace
+
 void load_game_ini() {
     g_game_ini.load(g_build.data + "/config.ini");
     if (*g_build_problem != 0) return;
@@ -367,6 +368,10 @@ void load_game_ini() {
     }
     if (!std::getenv("NX_LAUNCHER_LANG")) nx::ui::ui_set_language(menu_language());
 }
+
+void ask(Ask a) { g_ask = std::move(a); }
+
+namespace {
 
 // On by default under RecompLauncher, which starts the launcher only to play (recomplauncher.json).
 bool quick_play_on() { return g_game_ini.get("launcher.quick_play", updated_elsewhere() ? "1" : "0") == "1"; }
@@ -380,6 +385,8 @@ void SDLCALL on_picked(void* user, const char* const* list, int) {
     std::lock_guard lk(g_pick_lock);
     g_picked.push_back(std::move(p));
 }
+
+}  // namespace
 
 void pick(Target t) {
     // A mod: a .zip, or one NookKit JSON patch (mod_manager.cpp).
@@ -423,6 +430,8 @@ void pick(Target t) {
         }
     }
 }
+
+namespace {
 
 // A game folder or package chosen for `kind`, by a dialog, a search result or a drop.
 void use_file(Kind kind, const std::string& path) {
@@ -643,7 +652,8 @@ void card_header(const nx::ui::HzRect& in, float height, bool controller) {
     const ImVec2 left(in.min.x + 24.0f * s, in.min.y + 73.3f * s);
     float right = left.x;
     const std::vector<Page> pages = tab_pages();
-    const auto at = std::find(pages.begin(), pages.end(), g_page);
+    const Page tab = tab_of(g_page);
+    const auto at = std::find(pages.begin(), pages.end(), tab);
     const int step = step_of(g_page);
     if (at != pages.end()) {
         std::vector<int> icons;
@@ -660,12 +670,12 @@ void card_header(const nx::ui::HzRect& in, float height, bool controller) {
             }
         };
         for (Page p : pages) icons.push_back(icon(p));
-        const char* name = g_page == Page::Home       ? tr("launcher.home")
-                           : g_page == Page::Game     ? tr("tab.game")
-                           : g_page == Page::Video    ? tr("tab.video")
-                           : g_page == Page::Audio    ? tr("tab.audio")
-                           : g_page == Page::Controls ? tr("tab.controls")
-                           : g_page == Page::Online   ? tr("tab.online")
+        const char* name = tab == Page::Home       ? tr("launcher.home")
+                           : tab == Page::Game     ? tr("tab.game")
+                           : tab == Page::Video    ? tr("tab.video")
+                           : tab == Page::Audio    ? tr("tab.audio")
+                           : tab == Page::Controls ? tr("tab.controls")
+                           : tab == Page::Online   ? tr("tab.online")
                                                       : tr("launcher.credits");
         const Keys k = keys(controller);
         const char *l = k.l, *r = k.r;
@@ -1408,7 +1418,7 @@ void progress_layout(float fraction, bool failed, const std::string& times, cons
         const char* stop = tr("launcher.stop");
         ImGui::Dummy(ImVec2(0, S(4)));
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (left - button_width(stop)) * 0.5f));
-        if (button(stop, kDanger)) g_confirm_stop = true;
+        if (button(stop, kDanger)) ask_stop();
         g_stop_in_page = true;
     }
     ImGui::EndGroup();
@@ -1461,7 +1471,7 @@ void actions_build() {
     actions_line();
     if (s.running) {
         align_right({tr("launcher.stop")});
-        if (button(tr("launcher.stop"), kDanger)) g_confirm_stop = true;
+        if (button(tr("launcher.stop"), kDanger)) ask_stop();
         return;
     }
     const char* logs = tr("launcher.open_logs");
@@ -2093,7 +2103,7 @@ void actions_preparing() {
     actions_line();
     if (prepare_running()) {
         align_right({tr("launcher.stop")});
-        if (button(tr("launcher.stop"), kDanger)) g_confirm_stop = true;
+        if (button(tr("launcher.stop"), kDanger)) ask_stop();
         return;
     }
     const char* logs = tr("launcher.open_logs");
@@ -4171,67 +4181,52 @@ void shader_popup() {
     ImGui::EndPopup();
 }
 
+void ask_stop() {
+    const bool preparing = prepare_running();
+    ask({"", tr(preparing ? "launcher.prep.cancel_confirm" : "launcher.build.cancel_confirm"), tr("launcher.stop"),
+         [preparing] { preparing ? prepare_cancel() : setup_cancel(); }});
+}
+
+void ask_quit() {
+    ask({"", tr(prepare_running() ? "launcher.prep.quit_confirm" : "launcher.quit_confirm"), tr("launcher.stop_quit"),
+         [] { setup_cancel(), prepare_cancel(), g_quit_after_stop = true; }});
+}
+
+void ask_popup() {
+    if (!asking()) return;
+    ImGui::OpenPopup("ask");
+    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(560)), 0));
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("ask", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) return;
+    if (!g_ask.title.empty()) popup_title(g_ask.title.c_str());
+    if (!g_ask.text.empty()) words(g_ask.text.c_str());
+    ImGui::Dummy(ImVec2(0, S(10)));
+    const float gap = S(12), half = std::floor((ImGui::GetContentRegionAvail().x - gap) * 0.5f);
+    // Not the press that opened the question (B on Preparing asks to stop).
+    const bool escaped = !ImGui::IsWindowAppearing() && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                                                         ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
+    const bool no = button(g_ask.no.empty() ? tr("common.cancel") : g_ask.no.c_str(), kWhite, true, half) || escaped;
+    ImGui::SetItemDefaultFocus();  // a stray A changes nothing
+    ImGui::SameLine(0, gap);
+    const bool yes = button(g_ask.yes.c_str(), g_ask.danger ? kDanger : kOk, true, half);
+    if (yes || no) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    if (!yes && !no) return;
+    const std::function<void()> then = std::move(g_ask.then);
+    g_ask = {};
+    if (yes) then();
+}
+
 void popups() {
     g_nav_section = 3;
-    if (g_confirm_stop) ImGui::OpenPopup("stop");
-    if (g_confirm_quit) ImGui::OpenPopup("quit");
-    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(560)), 0));
-    const bool preparing = prepare_running();
-    // B or Escape, not the press that opened the question (B on Build / Preparing asks to stop).
-    auto cancel_key = [] {
-        return !ImGui::IsWindowAppearing() &&
-               (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
-    };
-    if (ImGui::BeginPopupModal("stop", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
-        ImGui::TextWrapped("%s", tr(preparing ? "launcher.prep.cancel_confirm" : "launcher.build.cancel_confirm"));
-        ImGui::Dummy(ImVec2(0, S(6)));
-        if (button(tr("launcher.stop"), kDanger)) {
-            if (preparing)
-                prepare_cancel();
-            else
-                setup_cancel();
-            g_confirm_stop = false, ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        bool cancel = button(tr("common.no"), kWhite);
-        ImGui::SetItemDefaultFocus();
-        if (cancel || cancel_key()) g_confirm_stop = false, ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(560)), 0));
-    if (ImGui::BeginPopupModal("quit", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
-        ImGui::TextWrapped("%s", tr(preparing ? "launcher.prep.quit_confirm" : "launcher.quit_confirm"));
-        ImGui::Dummy(ImVec2(0, S(6)));
-        if (button(tr("launcher.stop_quit"), kDanger)) {
-            setup_cancel();
-            prepare_cancel();
-            g_quit_after_stop = true;
-            g_confirm_quit = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        bool cancel = button(tr("common.no"), kWhite);
-        ImGui::SetItemDefaultFocus();
-        if (cancel || cancel_key()) g_confirm_quit = false, ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
     if (g_quit_after_stop && !setup_state().running && !prepare_running()) g_exit = true;
-    if (g_rebuild_popup && g_page == Page::Home && !g_confirm_quit && !g_shader_open && !g_addons_open &&
-        !g_saves_open && !g_mods_open && rebuild_from_home(false))
-        ImGui::OpenPopup("rebuild");
-    ImGui::SetNextWindowSize(ImVec2(std::min(ImGui::GetIO().DisplaySize.x * 0.9f, S(560)), 0));
-    if (ImGui::BeginPopupModal("rebuild", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize)) {
-        ImGui::TextWrapped("%s", tr("launcher.rebuild.popup"));
-        ImGui::Dummy(ImVec2(0, S(6)));
-        if (button(tr("launcher.home.rebuild"), kOk, !update_pending())) {
-            g_rebuild_popup = false, ImGui::CloseCurrentPopup();
-            rebuild_from_home(true);
-        }
-        ImGui::SameLine();
-        if (button(tr("launcher.rebuild.later"), kWhite) || cancel_key())
-            g_rebuild_popup = false, ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+    if (g_rebuild_popup && g_page == Page::Home && !asking() && !g_shader_open && !g_addons_open && !g_saves_open &&
+        !g_mods_open && !update_pending() && rebuild_from_home(false)) {
+        g_rebuild_popup = false;
+        ask({"", tr("launcher.rebuild.popup"), tr("launcher.home.rebuild"), [] { rebuild_from_home(true); }, false,
+             tr("launcher.rebuild.later")});
     }
+    ask_popup();
     shader_popup();
     addons_popup();
     saves_popup();
@@ -4378,7 +4373,7 @@ void pages_drag(bool over, float x, float y) {
 void pages_close_requested() {
     if (update_progress().stage == UpdateStage::Installing) return;  // a moment: the files are being swapped
     if (setup_state().running || prepare_running())
-        g_confirm_quit = true;
+        ask_quit();
     else
         shader_build_cancel(), g_exit = true;  // the builder has saved what it compiled each minute
 }
@@ -4404,8 +4399,8 @@ const char* back_label() {
 void go_back() {
     if (!back_label()) return;
     if (g_page == Page::Online && g_friends_view) return void(g_friends_view = false);  // the Friends view first
-    const Page from = g_page;
-    switch (g_page) {
+    if (parent_of(g_page) != g_page) g_page = parent_of(g_page);
+    else switch (g_page) {
         case Page::Welcome: case Page::Game: case Page::Video: case Page::Audio: case Page::Controls: case Page::Online:
         case Page::Credits:
             g_page = Page::Home;
@@ -4414,16 +4409,15 @@ void go_back() {
         case Page::Install: g_page = Page::Files; break;
         case Page::Prepare: g_page = g_prep_back; break;
         case Page::Preparing:
-            if (prepare_running()) g_confirm_stop = true;
+            if (prepare_running()) ask_stop();
             else g_page = Page::Prepare, prep_probe();
             break;
         case Page::Build:
-            if (setup_state().running) g_confirm_stop = true;
+            if (setup_state().running) ask_stop();
             else g_page = g_rebuild ? Page::Home : Page::Install;
             break;
         default: break;
     }
-    if (g_page != from) g_banner.clear();
 }
 
 // The footer, as F1's (docs/UI_DESIGN.md, The footer): from the right what A does, Back (B) where it leads somewhere,
@@ -4481,9 +4475,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     if (ImGui::IsMouseClicked(0) || ImGui::IsMouseClicked(1)) controller_navigation = false;
     for (int key = ImGuiKey_GamepadStart; key <= ImGuiKey_GamepadRStickDown; ++key)
         if (ImGui::IsKeyPressed(ImGuiKey(key), false)) controller_navigation = true;
-    const bool popup_before = popup_last_frame || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) ||
-                              g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open ||
-                              g_mods_open;
+    const bool popup_before = popup_last_frame || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || asking() ||
+                              g_shader_open || g_addons_open || g_saves_open || g_mods_open;
     auto direction = [](ImGuiKey dpad, ImGuiKey stick) {
         return ImGui::IsKeyPressed(dpad, true) || ImGui::IsKeyPressed(stick, true);
     };
@@ -4491,9 +4484,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
                    int(direction(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft));
     const int dy = int(direction(ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadLStickDown)) -
                    int(direction(ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadLStickUp));
-    const bool popup_requested =
-        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open ||
-        g_rebuild_popup;
+    const auto popup_wanted = [] { return asking() || g_shader_open || g_addons_open || g_saves_open || g_mods_open; };
+    const bool popup_requested = popup_wanted();
     const bool move = controller_navigation && (!popup_before || popup_requested) && ctx.ActiveId == 0 && (dx || dy);
     if (move) ImGui::NavMoveRequestCancel();
     static bool first = true;
@@ -4522,7 +4514,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
     g_animating = true;  // its clouds drift
     if (!popup_before && ctx.ActiveId == 0) {  // the shoulder buttons (PgUp / PgDn) change the tab
         const std::vector<Page> pages = tab_pages();
-        const auto at = std::find(pages.begin(), pages.end(), g_page);
+        const auto at = std::find(pages.begin(), pages.end(), tab_of(g_page));
         const int step = int(ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_PageDown, false)) -
                          int(ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_PageUp, false));
         if (at != pages.end() && step)
@@ -4541,6 +4533,11 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
                      ImGuiWindowFlags_NoBackground);
     ImGui::PopStyleVar();
     const Page drawn_page = g_page;
+    static Page page_before = Page::Count;
+    static std::string banner_shown;
+    if (g_page != page_before && g_banner == banner_shown && !g_profiles_notice) g_banner.clear();  // an error stays on its page
+    const bool opened = g_page != page_before && parent_of(g_page) == page_before;
+    page_before = g_page, banner_shown = g_banner;
     g_nav_items.clear();
     g_nav_section = 0;
     // The footer as F1's: its key guides' centre 33.3 px above the card's inner bottom, the page ending 33 px over it.
@@ -4564,6 +4561,8 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         const float pad = std::max(S(24), (w - list_w) * 0.5f) - ImGui::GetStyle().WindowPadding.x + S(26.67f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, 0));
     }
+    ImGui::PushID(int(g_page));  // each page keeps its own place
+    if (opened) ImGui::SetNextWindowScroll(ImVec2(0, 0));
     ImGui::BeginChild("##page", ImVec2(0, std::max(S(40), footer_top - footer_extra + grow - ImGui::GetCursorScreenPos().y)),
                       ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding,
                       still ? ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar : ImGuiWindowFlags_None);
@@ -4599,7 +4598,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         case Page::Prepare: page_prepare(); break;
         case Page::Preparing: page_preparing(); break;
         case Page::Source: page_source(); break;
-        case Page::Count: break;
+        default: break;
     }
     switch (g_page) {  // the page's own buttons, at its end
         case Page::Files: actions_files(); break;
@@ -4617,14 +4616,12 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         overflow[pi] = std::max(0.0f, page->DC.CursorMaxPos.y - page->DC.CursorStartPos.y - (page->InnerRect.GetHeight() - grow));
     }
     ImGui::EndChild();
+    ImGui::PopID();
     g_nav_section = 2;
     footer_extra = footer(in, guide_y, footer_top, connected);
     g_nav_section = -1;
     popups();
-    const bool popup_active =
-        g_confirm_stop || g_confirm_quit || g_shader_open || g_addons_open || g_saves_open || g_mods_open ||
-        g_rebuild_popup;
-    if (controller_navigation && popup_active && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
+    if (controller_navigation && popup_wanted() && ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
         drawn_page == g_page && !g_nav_items.empty()) {
         auto first_popup_item = std::find_if(g_nav_items.begin(), g_nav_items.end(), [](const NavItem& item) {
             return item.section == 3;
@@ -4639,12 +4636,11 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
                 nav_move(dx, dx ? 0 : dy, 3);
         }
     } else if (controller_navigation && !popup_before && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) &&
-        !g_confirm_stop && !g_confirm_quit && !g_shader_open && !g_addons_open && !g_saves_open && !g_mods_open &&
-        drawn_page == g_page && !g_nav_items.empty()) {
+        !popup_wanted() && drawn_page == g_page && !g_nav_items.empty()) {
         const bool page_changed = !nav_page_valid || nav_page != g_page;
         auto focused = std::find_if(g_nav_items.begin(), g_nav_items.end(), [&](const NavItem& item) { return item.id == ctx.NavId; });
         if (page_changed || focused == g_nav_items.end()) {
-            const ImGuiID saved = saved_focus[int(g_page)];
+            const ImGuiID saved = parent_of(g_page) == nav_page ? 0 : saved_focus[int(g_page)];
             auto first = std::find_if(g_nav_items.begin(), g_nav_items.end(), [saved](const NavItem& item) { return saved && item.id == saved; });
             if (first == g_nav_items.end())
                 first = std::find_if(g_nav_items.begin(), g_nav_items.end(), [](const NavItem& item) { return item.primary; });
@@ -4660,9 +4656,7 @@ bool pages_draw(float scale, const nx::ui::ThemeFonts& fonts) {
         nav_page_valid = true;
         saved_focus[int(g_page)] = ctx.NavId;
     }
-    popup_last_frame = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || g_confirm_stop || g_confirm_quit ||
-                       g_shader_open ||
-                       g_addons_open || g_saves_open || g_mods_open;
+    popup_last_frame = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) || popup_wanted();
     opening_overlay();
     ImGui::End();
     return !g_exit;

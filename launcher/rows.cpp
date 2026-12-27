@@ -25,12 +25,12 @@ double g_toast_until = 0;
 std::vector<NavItem> g_nav_items;
 int g_nav_section = -1;
 
-void nav_item(bool primary, bool home_action) {
+void nav_item(bool primary, bool list_row) {
     if (g_nav_section < 0) return;
     ImGuiContext& ctx = *ImGui::GetCurrentContext();
     const ImGuiLastItemData& item = ctx.LastItemData;
     if (ctx.CurrentWindow->SkipItems || !item.ID || (item.ItemFlags & ImGuiItemFlags_Disabled)) return;
-    g_nav_items.push_back({item.ID, ctx.CurrentWindow, ctx.CurrentFocusScopeId, item.NavRect, g_nav_section, primary, home_action});
+    g_nav_items.push_back({item.ID, ctx.CurrentWindow, ctx.CurrentFocusScopeId, item.NavRect, g_nav_section, primary, list_row});
 }
 
 void nav_focus(const NavItem& item) {
@@ -51,11 +51,11 @@ void nav_focus(const NavItem& item) {
 }
 
 // These controls draw their own focus outline but still use ImGui's gamepad navigation.
-bool nav_card(const char* id, ImVec2 size, bool primary, bool home_action) {
+bool nav_card(const char* id, ImVec2 size, bool primary, bool list_row) {
     ImGui::PushStyleColor(ImGuiCol_NavCursor, ImVec4(0, 0, 0, 0));
     bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
     ImGui::PopStyleColor();
-    nav_item(primary, home_action);
+    nav_item(primary, list_row);
     return pressed;
 }
 
@@ -220,9 +220,14 @@ bool button(const char* label, ImU32 color, bool enabled, float w, int icon) {
     if (selected) g_animating = true;  // the stripes move
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImVec2 q(p.x + size.x, p.y + size.y + lip);
-    const ImU32 ink = nx::ui::hz_button_face(dl, p, q, !enabled ? nx::ui::kHzButtonDisabled
-                                             : selected ? nx::ui::kHzButtonSelected : nx::ui::kHzButtonNormal,
-                                             g_scale, color == kDanger);
+    ImU32 ink = kInk;
+    if (color == kWhite && enabled && !selected) {  // beside the main one: beige, the normal face's size
+        const ImVec2 m(size.x * 0.0125f, S(1));
+        dl->AddRectFilled(ImVec2(p.x + m.x, p.y + m.y), ImVec2(q.x - m.x, q.y - m.y), rgb(229, 230, 204), size.y * 0.5f);
+    } else {
+        ink = nx::ui::hz_button_face(dl, p, q, !enabled ? nx::ui::kHzButtonDisabled
+                                     : selected ? nx::ui::kHzButtonSelected : nx::ui::kHzButtonNormal, g_scale, color == kDanger);
+    }
     if (icon >= 0) {  // as icon_button's: 0.32 of the height
         draw_icon(dl, icon, ImVec2(p.x + size.x * 0.5f, p.y + (size.y + lip) * 0.5f), size.y * 0.32f, ink);
         return r && enabled;
@@ -276,6 +281,18 @@ void section_line(const char* title) {
     title_line(title);
 }
 
+static void banner() {
+    if (g_banner.empty()) return;
+    ImGui::Dummy(ImVec2(0, S(2)));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kSand));
+    ImGui::BeginChild("##banner", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PushStyleColor(ImGuiCol_Text, col4(kDanger));
+    ImGui::TextWrapped("%s", g_banner.c_str());
+    ImGui::PopStyleColor();
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+}
+
 void heading(const char* title, const char* text) {
     if (*title) section_line(title);
     if (text && *text) {
@@ -283,18 +300,28 @@ void heading(const char* title, const char* text) {
         ImGui::TextWrapped("%s", text);
         ImGui::PopTextWrapPos();
     }
-    if (!g_banner.empty()) {
-        ImGui::Dummy(ImVec2(0, S(2)));
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, col4(kSand));
-        ImGui::BeginChild("##banner", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(kDanger));
-        ImGui::TextWrapped("%s", g_banner.c_str());
-        ImGui::PopStyleColor();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-    }
+    banner();
     ImGui::Dummy(ImVec2(0, S(4)));
 }
+
+void page_title(const char* title) { heading(title, nullptr); }
+
+void popup_title(const char* title) {
+    ImFont* f = g_fonts.large ? g_fonts.large : g_body;
+    const float fs = font_size(g_title), w = ImGui::GetContentRegionAvail().x;
+    ImGui::GetWindowDrawList()->AddText(f, fs, ImGui::GetCursorScreenPos(), nx::ui::kHzTabSel, title, nullptr, w);
+    ImGui::Dummy(ImVec2(w, measure(f, fs, title, w).y + S(6)));
+}
+
+void words(const char* text, ImU32 color) {
+    ImGui::PushStyleColor(ImGuiCol_Text, col4(color));
+    ImGui::SetWindowFontScale(1.3f);
+    ImGui::TextWrapped("%s", text);
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopStyleColor();
+}
+
+void space(float h) { ImGui::Dummy(ImVec2(0, S(h))); }
 
 std::string clock_text(double seconds) {
     int s = int(std::max(0.0, seconds));
@@ -428,6 +455,38 @@ bool on_off_row(const char* label, const char* desc, bool* v) {
 void choice_row(const char* label, const char* desc, const std::string& cur, const Choices& choices,
                 const std::function<void(const std::string&)>& pick) {
     setting_line(label, desc, [&](float w, float h, bool lit) { return choice_value(cur, choices, w, h, lit, pick); });
+}
+
+bool row(const char* title, const char* value, bool opens, ImU32 ink, const char* desc, float right) {
+    const float inset = S(26.67f), pitch = S(53.33f), w = ImGui::GetContentRegionAvail().x;
+    ImFont* f = g_fonts.large ? g_fonts.large : g_body;
+    const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale, vfs = fs * 0.86f;
+    const float arrow = opens ? S(26) : 0, vw = value ? measure(f, vfs, value, -1).x + S(24) : 0;
+    const float text_w = std::max(S(60), w - right - arrow - vw);
+    const ImVec2 ts = measure(f, fs, title, text_w), at = ImGui::GetCursorScreenPos(), p(at.x - inset, at.y);
+    const float h = std::max(pitch, ts.y + S(12)), cy = p.y + h * 0.5f, end = at.x + w - right;
+    ImGui::SetCursorScreenPos(p);
+    const bool pressed = nav_card(title, ImVec2(w + 2 * inset - right, h), false, true);
+    const bool enabled = !(ImGui::GetItemFlags() & ImGuiItemFlags_Disabled);
+    if (enabled) hover_anim();  // the pointing hand
+    const bool lit = nx::ui::hz_nav_driving() ? nav_focused() : ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (lit) {
+        nx::ui::hz_focus_bar(dl, ImVec2(p.x, p.y + S(2)), ImVec2(p.x + w + 2 * inset, p.y + h - S(2)), g_scale);
+        if (desc) g_footer = desc;
+    }
+    if (!enabled) ink = kInkSoft;
+    dl->AddText(f, fs, ImVec2(at.x, std::round(cy - ts.y * 0.5f)), ink, title, nullptr, text_w);
+    if (opens) {
+        const ImVec2 c(end - S(5), cy);
+        const ImVec2 pts[3] = {ImVec2(c.x - S(4), c.y - S(8)), ImVec2(c.x + S(4), c.y), ImVec2(c.x - S(4), c.y + S(8))};
+        dl->AddPolyline(pts, 3, lit ? kInk : kInkSoft, 0, S(3));
+    }
+    if (value)
+        dl->AddText(f, vfs, ImVec2(end - arrow - (vw - S(24)), std::round(cy - vfs * 0.68f)), lit ? kInk : kInkSoft, value);
+    ImGui::SetCursorScreenPos(at);
+    ImGui::Dummy(ImVec2(w, h + S(2)));  // setting_line's pitch
+    return pressed && enabled;
 }
 
 // A row whose control is a button as wide as the control column. True when pressed.

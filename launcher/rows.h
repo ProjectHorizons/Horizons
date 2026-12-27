@@ -65,15 +65,15 @@ struct NavItem {
     ImRect rect;
     int section;  // 0: header, 1: page, 2: footer
     bool primary;
-    bool home_action;
+    bool list_row;  // row()'s: Home's Play leads to the first of them
 };
 extern std::vector<NavItem> g_nav_items;
 extern int g_nav_section;  // of the items being drawn; 3: a popup, -1: none are listed
 
-void nav_item(bool primary = false, bool home_action = false);
+void nav_item(bool primary = false, bool list_row = false);
 void nav_focus(const NavItem& item);
 bool nav_focused();
-bool nav_card(const char* id, ImVec2 size, bool primary = false, bool home_action = false);
+bool nav_card(const char* id, ImVec2 size, bool primary = false, bool list_row = false);
 float hover_anim(bool clickable = true);
 
 // ---- text -----------------------------------------------------------------------------------------------------
@@ -88,6 +88,10 @@ void centered(const char* text, ImFont* font, float size_mul, ImU32 color);
 void title_line(const char* title);
 void section_line(const char* title);
 void heading(const char* title, const char* text);
+void page_title(const char* title);  // and the error of the page (g_banner)
+void popup_title(const char* title);
+void words(const char* text, ImU32 color = kInk);  // a sentence on the page
+void space(float h);
 void card_title(const char* title);
 void badge(const char* text, ImU32 bg, ImU32 fg, float line_h, float room);
 
@@ -123,6 +127,9 @@ bool choice_value(const std::string& cur, const Choices& choices, float w, float
 bool on_off_row(const char* label, const char* desc, bool* v);
 void choice_row(const char* label, const char* desc, const std::string& cur, const Choices& choices,
                 const std::function<void(const std::string&)>& pick);
+// A row that is one button: it opens a page (an arrow at its end), or does something. `right`: room left at its end.
+bool row(const char* title, const char* value = nullptr, bool opens = true, ImU32 ink = kInk, const char* desc = nullptr,
+         float right = 0);
 bool button_row(const char* label, const char* desc, const char* text, bool enabled = true);
 
 }  // namespace launcher
