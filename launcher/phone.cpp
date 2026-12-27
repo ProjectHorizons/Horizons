@@ -39,9 +39,9 @@ void overlay(const char* id, ImVec2 at, ImVec2 size) {
     ImGui::SetNextWindowPos(at, ImGuiCond_Always);
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    // Not NoBringToFrontOnFocus, as the page has: it would also start behind the page.
     ImGui::Begin(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                  ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav |
-                                  ImGuiWindowFlags_NoBringToFrontOnFocus);
+                                  ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoNav);
     ImGui::PopStyleVar();
 }
 
