@@ -449,4 +449,14 @@ bool import_into_profile(const std::string& data_root, const std::string& id, co
     return true;
 }
 
+std::string import_new_profile(const std::string& data_root, const std::string& from, std::string* error) {
+    fs::path root;
+    if (!find_acnh_save_root(u8_path(from), &root, error)) return std::string();
+    const std::string id = create_empty_profile(data_root, error);
+    if (id.empty() || import_into_profile(data_root, id, from, error)) return id;
+    std::string left;
+    if (!delete_profile(data_root, id, &left)) log("save_profiles: %s", left.c_str());
+    return std::string();
+}
+
 }  // namespace nx::save_profiles

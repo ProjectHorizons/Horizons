@@ -774,6 +774,23 @@ bool import_save(const std::string& from, std::string* error, bool* changed) {
     }
 }
 
+bool unpack_save(const std::string& zip, const std::string& to, std::string* error) {
+    try {
+        std::vector<zip::Entry> entries;
+        std::string prefix;
+        if (!zip::list(u8(zip), entries, error) || !zip_find_root(entries, &prefix, error)) return false;
+        const fs::path dest = u8(to);
+        std::error_code ec;
+        if (!zip_extract(u8(zip), entries, prefix, dest, error)) return fs::remove_all(dest, ec), false;
+        if (save_storage::check_save(dest) == save_storage::Save::Whole) return true;
+        fs::remove_all(dest, ec);
+        return set(error, "the save in the zip can't be read"), false;
+    } catch (...) {
+        set(error, "unexpected error");
+        return false;
+    }
+}
+
 bool export_save(const std::string& to, std::string* written, std::string* error) {
     try {
         std::lock_guard lk(g_lock);

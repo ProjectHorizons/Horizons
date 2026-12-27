@@ -50,5 +50,7 @@ bool delete_profile(const std::string& data_root, const std::string& id, std::st
 // Replaces the profile's device save from a folder (or JKSV/Checkpoint layout under it).
 bool import_into_profile(const std::string& data_root, const std::string& id, const std::string& from,
                          std::string* error = nullptr);
+// A new profile with the save in `from`. Returns its id; "" on failure, with no profile left behind.
+std::string import_new_profile(const std::string& data_root, const std::string& from, std::string* error = nullptr);
 
 }  // namespace nx::save_profiles

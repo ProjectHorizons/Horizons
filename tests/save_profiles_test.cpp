@@ -11,16 +11,26 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#endif
+
 #include "save_lock.h"
 #include "save_profiles.h"
 #include "save_storage.h"
+#include "saves.h"
 
 namespace fs = std::filesystem;
 namespace sp = nx::save_profiles;
 namespace st = nx::save_storage;
 
+static std::string g_data_root;  // saves.cpp's
 namespace nx {
 void log(const char*, ...) {}
+namespace plat {
+std::string data_root() { return g_data_root; }
+}  // namespace plat
 }  // namespace nx
 
 static int failures = 0;
@@ -266,6 +276,55 @@ int main(int argc, char** argv) {
         CHECK(!sp::import_into_profile(w.r, "island-2", st::path_utf8(w.live), &w.err) && what(w.live) == "C 9");
         CHECK(sp::delete_profile(w.r, "island-2", &w.err) && w.active() == "default" && w.has("B 5") && w.has("A 1"));
         CHECK(!sp::delete_profile(w.r, "default", &w.err) && what(w.live) == "C 9");
+    }
+
+    g_case = "import as a new island";
+    if (mine()) {
+        World w;
+        w.two();
+        const auto unchanged = [&] {
+            return sp::list_profiles(w.r).size() == 2 && w.active() == "island-2" && what(w.live) == "B 5" && w.has("A 1");
+        };
+        put(w.root / "other" / "notes.txt", "not a save");
+        CHECK(sp::import_new_profile(w.r, st::path_utf8(w.root / "other"), &w.err).empty() && !w.err.empty() && unchanged());
+
+        save(w.root / "from", "C", 9);
+        put(w.root / "from" / "extra.dat", "x");
+        bool blocked = true;  // a file of it can't be read: the copy fails half way
+#if defined(_WIN32)
+        HANDLE hold = CreateFileW((w.root / "from" / "extra.dat").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+#else
+        fs::permissions(w.root / "from" / "extra.dat", fs::perms::none);
+        blocked = !std::ifstream(w.root / "from" / "extra.dat");  // not for root
+#endif
+        w.err.clear();
+        if (blocked)
+            CHECK(sp::import_new_profile(w.r, st::path_utf8(w.root / "from"), &w.err).empty() && !w.err.empty() && unchanged());
+#if defined(_WIN32)
+        CloseHandle(hold);
+#else
+        fs::permissions(w.root / "from" / "extra.dat", fs::perms::owner_all);
+#endif
+        const std::string id = sp::import_new_profile(w.r, st::path_utf8(w.root / "from"), &w.err);
+        CHECK(!id.empty() && what(w.copy(id)) == "C 9" && sp::list_profiles(w.r).size() == 3);
+        CHECK(w.active() == "island-2" && what(w.live) == "B 5");
+    }
+    g_case = "unpack a zip";
+    if (mine()) {
+        World w, to;
+        g_data_root = w.r;
+        save(w.live, "C", 9);
+        const fs::path one = w.root / "one.zip", two = w.root / "two.zip", out = to.root / "save";
+        CHECK(nx::saves::export_save(st::path_utf8(one), nullptr, &w.err));
+        save(w.live / "again", "D", 1);
+        CHECK(nx::saves::export_save(st::path_utf8(two), nullptr, &w.err));
+        CHECK(nx::saves::unpack_save(st::path_utf8(one), st::path_utf8(out), &w.err) && what(out) == "C 9");
+        CHECK(read(out / "Villager0" / "personal.dat") == "p");
+        fs::remove_all(out);
+        w.err.clear();
+        CHECK(!nx::saves::unpack_save(st::path_utf8(two), st::path_utf8(out), &w.err) && !w.err.empty() && !fs::exists(out));
+        put(w.root / "bad.zip", "not a zip");
+        CHECK(!nx::saves::unpack_save(st::path_utf8(w.root / "bad.zip"), st::path_utf8(out), &w.err) && !fs::exists(out));
     }
 
     // A switch from B (in play, progress 5) to A, cut short after each step; then either the launcher is opened again

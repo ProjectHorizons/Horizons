@@ -31,6 +31,8 @@ bool looks_like_acnh_save(const std::string& dir, std::string* why);
 // never leaves a half save. changed: the save under the game is another one, or it isn't known, also after a failure:
 // the game must not save any more, and has to be quit.
 bool import_save(const std::string& from, std::string* error, bool* changed);
+// The one save in `zip`, unpacked and checked, into the folder `to` (not there yet); nothing is left of it on failure.
+bool unpack_save(const std::string& zip, const std::string& to, std::string* error);
 // Copies the save into `to`/ACNH-<YYYYmmdd-HHMMSS>/ (files at its root: the layout JKSV and Checkpoint restore from),
 // or into the zip `to` when it ends with .zip. written: the path written.
 bool export_save(const std::string& to, std::string* written, std::string* error);
