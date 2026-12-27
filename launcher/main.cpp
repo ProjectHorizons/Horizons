@@ -6,7 +6,7 @@
 //
 // Tests: NX_LAUNCHER_SIZE=WxH (window size), NX_LAUNCHER_LANG=<code>, NX_LAUNCHER_PAGE=<page> (pages.cpp),
 // NX_LAUNCHER_SHOT=<file.bmp> (saves the window after NX_LAUNCHER_SHOT_AFTER seconds, default 1, and exits),
-// NX_LAUNCHER_MOUSE=x,y (the pointer held there, window pixels),
+// NX_LAUNCHER_MOUSE=x,y (the pointer held there, window pixels), NX_LAUNCHER_KEYS=<ImGui key names, a space between>,
 // NX_LAUNCHER_INI=<file> (another launcher.ini), NX_LAUNCHER_SCRIPT=<script> (runs in place of setup_acnh.py),
 // NX_LAUNCHER_SCROLL=<0..1> (the page scrolled that far), NX_LAUNCHER_SEARCH=game (the files page's
 // card searched); NX_LAUNCHER_PAGE=prepare|preparing with NX_LAUNCHER_PREPARE_IN / _DLC / _OUT (the
@@ -41,6 +41,19 @@
 #include "Lucide-launcher.inc"
 
 using namespace launcher;
+
+// NX_LAUNCHER_KEYS: a key every 12 frames.
+static void test_keys(ImGuiIO& io) {
+    static const char* next = std::getenv("NX_LAUNCHER_KEYS");
+    static int frame = 0;
+    static ImGuiKey down = ImGuiKey_None;
+    if (!next || ++frame % 6) return;
+    if (down != ImGuiKey_None) return io.AddKeyEvent(std::exchange(down, ImGuiKey_None), false);
+    const std::string name(next, std::strcspn(next, " "));
+    next += name.size() + (next[name.size()] == ' ');
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; k++)
+        if (name == ImGui::GetKeyName(ImGuiKey(k))) io.AddKeyEvent(down = ImGuiKey(k), true);
+}
 
 int main(int argc, char** argv) {
     launcher::update_cleanup();  // the files the last update renamed aside, now that they no longer run
@@ -136,6 +149,7 @@ int main(int argc, char** argv) {
         ImGui_ImplSDL3_NewFrame();
         if (static const char* m = std::getenv("NX_LAUNCHER_MOUSE"); m && std::strchr(m, ','))  // tests: the pointer there
             io.AddMousePosEvent(float(std::atof(m)), float(std::atof(std::strchr(m, ',') + 1)));
+        test_keys(io);
         ImGui::NewFrame();
         ImGui::PushFont(fonts.body);
         run = pages_draw(scale, fonts);
