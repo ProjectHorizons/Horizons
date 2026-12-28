@@ -57,7 +57,7 @@ bool rustendo(Get get) { return get("online.mode", "rustendo") != "local"; }  //
 
 std::vector<Setting> game_page() {
     return {
-        choice("game.language", "game.language", "game.language.desc", "auto",
+        choice("game.language", "game.language", nullptr, "auto",
                [](Get) -> Choices {
                    return {{"auto", tr("game.language.system")},  {"en-US", "English (US)"},
                            {"en-GB", "English (UK)"},             {"es", "Español (España)"},
@@ -70,13 +70,13 @@ std::vector<Setting> game_page() {
                }),
         // The pt-BR fan translation is a mod (config.cpp): whether it is installed.
         when(special("ptbr_note"), [](Get get) { return get("game.language", "auto") == "pt-BR"; }),
-        choice("ui.language", "ui.language", "ui.language.desc", "auto",
+        choice("ui.language", "ui.language", nullptr, "auto",
                [](Get) {
                    Choices c = {{"auto", tr("common.auto")}};
                    for (const UiLanguage& l : ui_languages()) c.push_back({l.code, l.native_name});
                    return c;
                }),
-        special("ui_scale", "ui.scale", "ui.scale.desc"),  // F1's in config.ini, the launcher's in launcher.ini
+        special("ui_scale", "ui.scale"),  // F1's in config.ini, the launcher's in launcher.ini
         toggle("video.show_fps", "video.show_fps", nullptr, false),
         section("game.section.time"),
         toggle("game.time_travel_enabled", "game.time_travel.sync", "game.time_travel.sync.desc", true),
@@ -129,7 +129,7 @@ std::vector<Setting> video_page() {
                            c.push_back({"2160", "2160p (4K)"});
                            return c;
                        }));
-    v.push_back(choice("video.aspect", "video.aspect", "video.aspect.desc", plat::kDefaultAspect, [](Get) -> Choices {
+    v.push_back(choice("video.aspect", "video.aspect", nullptr, plat::kDefaultAspect, [](Get) -> Choices {
         return {{"auto", tr("video.aspect.screen")}, {"16:9", console_text("video.aspect.original")},
                 {"16:10", "16:10"}, {"4:3", "4:3"}, {"21:9", "21:9"}, {"32:9", "32:9"},
                 {"20:9", trf("video.aspect.phone", "20:9")}, {"19.5:9", trf("video.aspect.phone", "19.5:9")}};
@@ -175,7 +175,7 @@ std::vector<Setting> video_page() {
 
     // Fine-tuning, behind the Advanced switch: upscaling quality, supersampling, HDR, filtering, legacy FSR 1, GPU.
     v.push_back(section("video.section.advanced"));
-    v.push_back({SettingKind::Advanced, "video.advanced", "video.advanced", "video.advanced.desc"});
+    v.push_back({SettingKind::Advanced, "video.advanced", "video.advanced"});
     v.push_back(section("video.section.aa"));
     v.push_back(when(choice("video.antialiasing", "video.supersample", "video.supersample.desc", "off",
                             [](Get) -> Choices {
@@ -224,7 +224,7 @@ std::vector<Setting> video_page() {
                      hdr_on));
     v.push_back(when(slider("video.hdr_game_nits", "video.hdr_game", "video.hdr_game.desc", 80, 500, "203", "%d nits"),
                      hdr_on));
-    v.push_back(when(slider("video.hdr_ui_nits", "video.hdr_ui", "video.hdr_ui.desc", 80, 500, "203", "%d nits"),
+    v.push_back(when(slider("video.hdr_ui_nits", "video.hdr_ui", nullptr, 80, 500, "203", "%d nits"),
                      hdr_on));
     v.push_back(when(choice("video.hdr_gamma", "video.hdr_gamma", "video.hdr_gamma.desc", "2.2",
                             [](Get) -> Choices { return {{"2.2", "2.2"}, {"srgb", "sRGB"}}; }),
@@ -233,7 +233,7 @@ std::vector<Setting> video_page() {
         return {{"game", console_text("video.aniso.game")}, {"2", "2x"}, {"4", "4x"}, {"8", "8x"}, {"16", "16x"}};
     }));
     // Read live: low draws the shadow maps at half size (nvn_ultrawide.cpp), off skips them (nvn_draw.cpp).
-    v.push_back(choice("video.shadows", "video.shadows", "video.shadows.desc", "on", [](Get) -> Choices {
+    v.push_back(choice("video.shadows", "video.shadows", nullptr, "on", [](Get) -> Choices {
         return {{"on", console_text("common.on")}, {"low", tr("video.shadows.low")}, {"off", tr("common.off")}};
     }));
 
@@ -277,7 +277,7 @@ std::vector<Setting> audio_page() {
         volume("audio.volume", "audio.mute", "audio.volume"),
         volume("audio.music_volume", "audio.mute_music", "audio.music"),
         volume("audio.effects_volume", "audio.mute_effects", "audio.effects"),
-        volume("audio.dialog_volume", "audio.mute_dialog", "audio.dialog", "audio.dialog.desc"),
+        volume("audio.dialog_volume", "audio.mute_dialog", "audio.dialog"),
         toggle("audio.reverb", "audio.reverb", "audio.reverb.desc", true),
     };
 #if !defined(__ANDROID__)
@@ -309,8 +309,8 @@ std::vector<Setting> controls_page() {
         toggle("input.rumble", "controls.rumble", nullptr, true),
     };
 #if !defined(__ANDROID__)
-    v.push_back(toggle("input.background", "controls.background", "controls.background.desc", false));
-    v.push_back(toggle("input.hide_mouse", "controls.hide_mouse", "controls.hide_mouse.desc", true));
+    v.push_back(toggle("input.background", "controls.background", nullptr, false));
+    v.push_back(toggle("input.hide_mouse", "controls.hide_mouse", nullptr, true));
 #endif
     v.push_back(slider("input.deadzone", "controls.deadzone", nullptr, 5, 50, "24", "%d%%"));
     for (const auto& [key, label] : {std::pair{"input.invert_l", "controls.invert_l"},  // hle_hid.cpp: invert_sticks
@@ -323,11 +323,11 @@ std::vector<Setting> controls_page() {
     // A controller whose X and Y arrive swapped (platform_android_input.cpp: swap_xy).
     v.push_back(toggle("input.swap_xy", "controls.swap_xy", "controls.swap_xy.desc", false));
     // Phones: the on-screen controls instead of keyboard keys.
-    v.push_back(toggle("input.touch_controls", "controls.touch", "controls.touch.desc", true));
+    v.push_back(toggle("input.touch_controls", "controls.touch", nullptr, true));
     v.push_back(slider("input.touch_opacity", "controls.touch_opacity", nullptr, 10, 100, "60", "%d%%"));
     v.push_back(slider("input.touch_size", "controls.touch_size", nullptr, 50, 150, "100", "%d%%"));
     v.push_back(toggle("input.touch_run", "controls.touch_run", "controls.touch_run.desc", true));
-    v.push_back(toggle("input.touch_stick_hide", "controls.touch_stick_hide", "controls.touch_stick_hide.desc", false));
+    v.push_back(toggle("input.touch_stick_hide", "controls.touch_stick_hide", nullptr, false));
     v.push_back(special("touch_layout"));  // the right stick, the screen, the layout editor (the device's own)
 #else
     v.push_back(section("controls.keyboard"));

@@ -953,7 +953,7 @@ namespace {
 
 // The size of every page (pages_user_scale); main.cpp reads it every frame.
 void ui_scale_row() {
-    choice_row(tr("ui.scale"), tr("ui.scale.desc"), settings().get("launcher.ui_scale", "100"),
+    choice_row(tr("ui.scale"), nullptr, settings().get("launcher.ui_scale", "100"),
                nx::ui::theme_user_scales(), [](const std::string& v) {
                    settings().set("launcher.ui_scale", v);
                    settings().save();
@@ -1366,7 +1366,7 @@ void online_server_rows() {
     if (!error.empty()) words(error.c_str(), kDanger);
     text_small(nx::rustendo::sign_in_busy() ? tr("online.rustendo.signing_in") : requirements);
     space(8);
-    if (on_off_row(tr("online.rustendo.custom"), tr("online.rustendo.custom.desc"), &custom))
+    if (on_off_row(tr("online.rustendo.custom"), nullptr, &custom))
         save_game_ini("online.rustendo.custom", custom ? "1" : "0");
     if (!custom) return;
     static char api[160] = {}, ip[96] = {}, nat[96] = {};
@@ -1415,8 +1415,7 @@ void friends_rows() {
     const auto acc = nx::rustendo::account();
     if (!acc.signed_in) return void(g_friends_view = false);
     if (button_row(tr("online.friends.back"), nullptr, tr("online.friends.back"))) return void(g_friends_view = false);
-    std::string add_desc = nx::ui::friend_action_note();
-    if (add_desc.empty()) add_desc = trf("online.friends.add.desc", acc.friend_code.empty() ? "-" : acc.friend_code);
+    const std::string add_desc = trf("online.friends.add.desc", acc.friend_code.empty() ? "-" : acc.friend_code);
     static char code[40] = {};
     setting_line(tr("online.friends.add"), add_desc.c_str(), [&](float w, float, bool) {
         const char* send = tr("online.friends.send");
@@ -1437,6 +1436,7 @@ void friends_rows() {
         }
         return focused || nav_focused();
     });
+    if (const std::string note = nx::ui::friend_action_note(); !note.empty()) words(note.c_str());
     const nx::rustendo::FriendLists lists = nx::rustendo::friend_lists_cached();
     if (!lists.loaded) return text_small(tr("online.friends.loading"));
     if (!lists.incoming.empty()) {
@@ -1489,21 +1489,17 @@ void page_online() {
             };
             text_line("online.room", tr("online.room.desc"), 0);
             if (g_game_ini.get("online.room").empty()) return;
-            text_line("online.room_port", tr("online.room_port.desc"), ImGuiInputTextFlags_CharsDecimal,
+            text_line("online.room_port", nullptr, ImGuiInputTextFlags_CharsDecimal,
                       std::to_string(nx::kRoomDefaultPort).c_str());
             const std::string room_name = g_game_ini.get("online.room_name");
-            const bool ok = room_name.empty() || nx::room_nickname_valid(room_name);
-            text_line("online.room_name", tr(ok ? "online.room_name.desc" : "online.room.error.name_invalid"), 0);
-            text_line("online.room_password", tr("online.room_password.desc"), ImGuiInputTextFlags_Password);
+            text_line("online.room_name", tr("online.room_name.desc"), 0);
+            if (!room_name.empty() && !nx::room_nickname_valid(room_name))
+                words(tr("online.room.error.name_invalid"), kDanger);
+            text_line("online.room_password", nullptr, ImGuiInputTextFlags_Password);
             // The launcher holds no connection for the game (it joins when started, or from F1's Join): Test joins and
             // leaves at once, to check the settings.
             const nx::RoomStatus test = nx::room_test_result();
-            std::string arg;
-            const std::string text = test.state == nx::RoomState::Off ? std::string(tr("online.room.test.desc"))
-                                   : test.state == nx::RoomState::Joined
-                                       ? trf("online.room.test.ok", (nx::room_status_key(test, arg), arg))
-                                       : trf(nx::room_status_key(test, arg), arg);
-            setting_line(tr("online.room.test"), text.c_str(), [&](float w, float, bool) {
+            setting_line(tr("online.room.test"), tr("online.room.test.desc"), [&](float w, float, bool) {
                 const bool busy = test.state == nx::RoomState::Joining;
                 if (button(tr(busy ? "online.room.joining" : "online.room.test.button"), kMint, !busy, w)) {
                     const std::string port = g_game_ini.get("online.room_port", std::to_string(nx::kRoomDefaultPort));
@@ -1512,6 +1508,11 @@ void page_online() {
                 }
                 return nav_focused();
             });
+            if (test.state != nx::RoomState::Off) {
+                std::string arg;
+                const char* key = nx::room_status_key(test, arg);
+                words(trf(test.state == nx::RoomState::Joined ? "online.room.test.ok" : key, arg).c_str());
+            }
         } else if (name == "local_enabled") {
             bool on = g_game_ini.get("online.enabled", "0") == "1";
             if (on_off_row(tr(s.label), tr(s.desc), &on)) store_setting("online.enabled", on ? "1" : "0");
@@ -1539,7 +1540,7 @@ void page_online() {
                 });
             }
             const nx::AddressResult a = nx::address_check_result();
-            std::string join_text = tr("online.join.desc");
+            std::string join_text;
             switch (a.check) {
             case nx::AddressCheck::Running: join_text = tr("online.join.running"); break;
             case nx::AddressCheck::Bad: join_text = tr("online.join.bad"); break;
@@ -1555,7 +1556,7 @@ void page_online() {
                 nx::address_check_start(join);
             }
             // The address field, and Test beside it once there is one.
-            setting_line(tr("online.join"), join_text.c_str(), [&](float w, float, bool) {
+            setting_line(tr("online.join"), tr("online.join.desc"), [&](float w, float, bool) {
                 const float test_w = join[0] ? button_width(tr("online.join.test")) : 0.0f;
                 ImGui::SetNextItemWidth(join[0] ? w - test_w - ImGui::GetStyle().ItemSpacing.x : w);
                 ImGuiContext& ctx = *ImGui::GetCurrentContext();
@@ -1572,6 +1573,7 @@ void page_online() {
                 }
                 return focused;
             });
+            if (!join_text.empty()) words(join_text.c_str());
         }
     });
 }

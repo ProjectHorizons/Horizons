@@ -201,7 +201,8 @@ across upright and 480 px high sideways.
 - The name at the left, 26.7 px in, `kHzText`, wrapped when it is long.
 - In the launcher a "?" follows the name of a row with an explanation: a beige disc, 0.37 of the text's size in
   radius. The mouse over it shows the explanation in a balloon (`kHzBalloon`) under the name, over it near the window's
-  end; the footer has it for the row lit by the keys, or by the mouse elsewhere on it.
+  end; the footer has it only while the keys drive. A result (a test's, an error) is a line under its row instead.
+- No explanation for a setting whose name and choices already say what it does.
 - The control at the right, 26.7 px in, in 45 % of the width (at most 360 px); under the name when the column is
   narrower than 560 px. In the launcher the name has what a switch or a short value leaves, and a long value what the
   name leaves.

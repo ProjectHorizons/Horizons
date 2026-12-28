@@ -984,7 +984,7 @@ void page_fix_link() {
 
 // The live Rustendo server, or with "Custom server" on: the website (browser sign-in) and the game servers' address.
 void rustendo_server_rows() {
-    row("online.rustendo.custom", tr("online.rustendo.custom.desc"), [&](float w) {
+    row("online.rustendo.custom", nullptr, [&](float w) {
         toggle("online.rustendo.custom", false, w);
     });
     if (config_get("online.rustendo.custom", "0") != "1") return;
@@ -1118,10 +1118,10 @@ void page_online() {
             };
             text_row("online.room", tr("online.room.desc"), 0);
             if (!config_get("online.room").empty()) {
-                text_row("online.room_port", tr("online.room_port.desc"), ImGuiInputTextFlags_CharsDecimal,
+                text_row("online.room_port", nullptr, ImGuiInputTextFlags_CharsDecimal,
                          std::to_string(kRoomDefaultPort).c_str());
                 text_row("online.room_name", tr("online.room_name.desc"), 0);
-                text_row("online.room_password", tr("online.room_password.desc"), ImGuiInputTextFlags_Password);
+                text_row("online.room_password", nullptr, ImGuiInputTextFlags_Password);
                 // Whether this game is in the room, and the button to join or leave it. Both wait for the end of a
                 // local play session: its link and sockets stay on the network it started on (ldn_link.cpp,
                 // hle_vsock.cpp).

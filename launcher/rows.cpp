@@ -291,8 +291,8 @@ void row_end(ImVec2 size) {
 }
 
 // The "?" after a row's name, `r` its radius: its explanation in a balloon under the name, or over it at the window's
-// end. A tap opens it on a phone, which has no footer; elsewhere the mouse over it. Returns whether it shows.
-static bool explanation(const char* text, ImVec2 c, float r, ImVec2 name, float name_h, float width) {
+// end. A tap opens it on a phone; elsewhere the mouse over it, while the keys have it in the footer.
+static void explanation(const char* text, ImVec2 c, float r, ImVec2 name, float name_h, float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
     const float fs = r * 1.95f, pad = S(18), pad_y = S(14);
@@ -301,10 +301,10 @@ static bool explanation(const char* text, ImVec2 c, float r, ImVec2 name, float 
     if (kPhone) {
         ImGui::SetCursorScreenPos(ImVec2(c.x - S(22), c.y - S(22)));
         if (ImGui::InvisibleButton("##why", ImVec2(S(44), S(44)))) ImGui::OpenPopup("##text");
-        if (!ImGui::IsPopupOpen("##text")) return false;
+        if (!ImGui::IsPopupOpen("##text")) return;
     } else if (nx::ui::hz_nav_driving() || !ImGui::IsWindowHovered() ||
                !ImGui::IsMouseHoveringRect(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r))) {
-        return false;
+        return;
     } else {
         width = std::min(width, S(620));
     }
@@ -323,16 +323,14 @@ static bool explanation(const char* text, ImVec2 c, float r, ImVec2 name, float 
     }
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor();
-    return true;
 }
 
 // A setting row as the settings screen's (docs/UI_DESIGN.md, Row): the name at the left, the value at the right, under the name when narrow; 53 px apart, the name and the value each centred on the row. Hovered
-// or focused, the striped bar lies under it and `desc` is the footer's explanation; in a popup, over the footer, the
-// explanation is under the name. `control` draws the value in the width and height it is given, `lit`
+// or focused, the striped bar lies under it. `desc` is the "?"'s explanation, and the footer's for the focused row; in a
+// popup, over the footer, it is under the name. `control` draws the value in the width and height it is given, `lit`
 // (the row hovered) showing its chevrons, and returns whether it has the focus.
 void setting_line(const char* name, const char* desc, const std::function<bool(float w, float h, bool lit)>& control,
                   float used) {
-    const char* footer_desc = nullptr;
     const float inset = S(26.67f), pitch = S(kRowPitch), ch = S(kPhone ? 34 : 40);
     const ImVec2 p(ImGui::GetCursorScreenPos().x - inset, ImGui::GetCursorScreenPos().y);  // the bar reaches past the text
     const float avail = ImGui::GetContentRegionAvail().x + inset * 2;
@@ -351,10 +349,7 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
         ctrl_w = std::min(used, narrow ? whole : most);
     }
     const float text_w = narrow ? whole : whole - (used > 0 ? std::min(used, ctrl_w) : ctrl_w) - S(24);
-    if (g_nav_section != 3) {
-        footer_desc = desc;
-        desc = nullptr;
-    }
+    if (why) desc = nullptr;
     ImGui::PushID(name);
     // The row's height is known once its name is laid out, after the control: last frame's places it.
     // By ID, not GetFloatRef: the control adds keys of its own to the storage, which moves the ref.
@@ -388,15 +383,14 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
         y = p.y + (h - block) * 0.5f;
     }
     dl->AddText(f, fs, ImVec2(p.x + inset, std::round(y)), kInk, name, nullptr, text_w - mark);
-    if (why && explanation(why, ImVec2(p.x + inset + ns.x + why_r * 1.74f, y + ns.y * 0.5f), why_r, ImVec2(p.x + inset, y), ns.y, whole))
-        footer_desc = nullptr;  // not twice
+    if (why) explanation(why, ImVec2(p.x + inset + ns.x + why_r * 1.74f, y + ns.y * 0.5f), why_r, ImVec2(p.x + inset, y), ns.y, whole);
     if (desc) dl->AddText(g_body, dfs, ImVec2(p.x + inset, std::round(y + ns.y)), kInkSoft, desc, nullptr, text_w);
     ImGui::GetStateStorage()->SetFloat(h_id, h);
     split.SetCurrentChannel(dl, 0);
     if (nx::ui::hz_nav_driving() ? focus : hovered) {  // one row lit: the focused one while a controller drives
         const float bar = S(49.33f), top = h > pitch ? p.y + S(2) : p.y + (pitch - bar) * 0.5f;
         nx::ui::hz_focus_bar(dl, ImVec2(p.x, top), ImVec2(p.x + avail, h > pitch ? p.y + h - S(2) : top + bar), g_scale);
-        if (footer_desc) g_footer = footer_desc;
+        if (why && nx::ui::hz_nav_driving()) g_footer = why;
     }
     split.Merge(dl);
     ImGui::SetCursorScreenPos(ImVec2(p.x + inset, p.y));
