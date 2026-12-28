@@ -1114,10 +1114,11 @@ void game_thread(void*) {
 
 void request_immersive();  // below: runs on the UI thread
 
-// android_main's thread, attached to Java for good (as gamepad_connected): the panel's refresh rate now, 0 if unknown.
+// On android_main's thread, which stays attached to Java: the panel's refresh rate now, 0 if unknown. `env` is asked for
+// each time: it belongs to one thread, and each game activity in the process has its own.
 int read_refresh_rate(android_app* app) {
-    static JNIEnv* env = nullptr;
-    if (!env && app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
+    JNIEnv* env = nullptr;
+    if (app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
     int value = 0;
     jobject activity = app->activity->clazz;
     jclass ac = env->GetObjectClass(activity);
@@ -1147,8 +1148,8 @@ int read_refresh_rate(android_app* app) {
 // and USB/Bluetooth ids, through JNI on android_main's thread.
 std::vector<nx::plat::GamepadInfo> gamepads_connected(android_app* app) {
     std::vector<nx::plat::GamepadInfo> pads;
-    static JNIEnv* env = nullptr;
-    if (!env && app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return pads;
+    JNIEnv* env = nullptr;
+    if (app->activity->vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return pads;
     jclass dev = env->FindClass("android/view/InputDevice");
     if (!dev || env->ExceptionCheck()) return env->ExceptionClear(), pads;
     jmethodID ids_m = env->GetStaticMethodID(dev, "getDeviceIds", "()[I");

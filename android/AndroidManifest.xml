@@ -62,8 +62,9 @@
                   android:windowSoftInputMode="adjustResize"
                   android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|navigation"/>
         <!-- windowSoftInputMode: the keyboard for the settings screen's text fields (TextInput.java) goes over the game,
-             which keeps its window size, and comes up only when asked for -->
-        <activity android:name="android.app.NativeActivity" android:exported="true"
+             which keeps its window size, and comes up only when asked for.
+             singleTask: Play goes back to a game already running, never a second one over it -->
+        <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask"
                   android:screenOrientation="sensorLandscape" android:resizeableActivity="false"
                   android:windowSoftInputMode="stateAlwaysHidden|adjustNothing"
                   android:configChanges="orientation|keyboardHidden|keyboard|screenSize|screenLayout|smallestScreenSize|uiMode|density|navigation"
