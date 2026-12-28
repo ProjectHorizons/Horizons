@@ -434,7 +434,8 @@ void draw_viewport(float ui_x, VkViewport& vp, VkRect2D& sc) {
             // the screen edges (nvn_ultrawide.cpp) draws past the 16:9 picture. A side beyond it (a clip moved with
             // its group, scissor_draw) is where it says.
             auto squeezed = [](int32_t& p, int32_t& n, uint32_t extent, float f, float s) {
-                const double guest = double(extent) / f, end = double(p) + n;
+                // Whole pixels: with f a float, 2560 / (4/3) is just under 1920, and a side at the edge was past it.
+                const double guest = std::round(double(extent) / f), end = double(p) + n;
                 double p0 = p == 0 ? 0.0 : (double(p) - guest * 0.5) * s + extent * 0.5;
                 double p1 = end >= guest - 1.0 && end <= guest ? double(extent) : (end - guest * 0.5) * s + extent * 0.5;
                 p0 = std::clamp(p0, 0.0, double(extent)), p1 = std::clamp(p1, 0.0, double(extent));
