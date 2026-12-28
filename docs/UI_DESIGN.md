@@ -191,8 +191,6 @@ across upright and 480 px high sideways.
 - The header and the tabs are the same blue with the same waved edge, one the other turned over. The header's wave
   drifts right and the tabs' left, 16 px a second. Only the header has the pale capsules (`hz_clouds`), as far apart as
   on a computer.
-- A section heading can hold a short text or a button at its right, over the dashes: Rustendo Online the sign-in or
-  the account, Backups the last save, Launcher the version. A text that doesn't fit goes under the dashes.
 - No footer and no key guides: a row's explanation opens from the "?" after its name. No focus bar follows a finger.
 - A page scrolls by dragging anywhere, and a press that became a drag presses nothing; a field being typed in stays
   above the keyboard.
@@ -266,7 +264,9 @@ note after it, a button at the right, the text centred on it.
 **Section heading** (`section`; the launcher's `heading` / `section_line`): 14 px of space, the heading 26.7 px in, then
 dashes. A page that gathers what used to be several (Game: its settings, then Saves and amiibo; Online: its servers,
 Local Play, then Discord's Rich Presence) starts with a heading of its own name and separates the rest with headings;
-so do Controls and About. In the launcher a heading has 26 px of space, none at the page's top. **A folding heading** (`hz_fold_heading`: one per mod on F1's Mods page, the mod's name; a mod window's
+so do Controls and About. In the launcher a heading has 26 px of space, none at the page's top,
+and can hold a short text or a button at its right, over the dashes: Rustendo Online the sign-in or the account, a
+save's page the last save (on a phone its Backups heading), Launcher the version. A text that doesn't fit goes under the dashes. **A folding heading** (`hz_fold_heading`: one per mod on F1's Mods page, the mod's name; a mod window's
 `overlay.section`): the same,
 with a filled triangle before the name, as tall as its capitals, pointing down while open and right while folded; a
 click or A flips it, and it lights as a row does. Folded stays folded for the session.

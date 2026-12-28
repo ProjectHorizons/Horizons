@@ -444,10 +444,10 @@ void page_save() {
     const auto it = std::find_if(g_save_profiles.begin(), g_save_profiles.end(), [](const auto& p) { return p.id == g_save_id; });
     if (it == g_save_profiles.end()) return open_page(Page::Saves);
     const profiles::ProfileInfo save = *it;
-    page_title(island_of(save).c_str());
     const std::string saved = last_saved(save);
-    if (kPhone && save.id == g_save_profile_active) section_line(tr("saves.backups"), {saved});
-    else if (!saved.empty()) words(saved.c_str());
+    const bool backups = kPhone && save.id == g_save_profile_active;  // the island's name is in a phone's header
+    page_title(island_of(save).c_str(), backups ? "" : saved);
+    if (backups) section_line(tr("saves.backups"), {saved});
     space(6);
     if (save.id == g_save_profile_active) {
         ImGui::BeginDisabled(!save.has_save);

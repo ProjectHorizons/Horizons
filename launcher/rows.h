@@ -94,7 +94,7 @@ struct HeadingEnd {  // at the right of a heading, over its dashes: a button, or
 bool title_line(const char* title, const HeadingEnd& end = {});  // true when its button is pressed
 bool section_line(const char* title, const HeadingEnd& end = {});
 void heading(const char* title, const char* text);
-void page_title(const char* title);  // and the error of the page (g_banner)
+void page_title(const char* title, const std::string& note = {});  // `note` at its right (a phone: under it); and g_banner
 void popup_title(const char* title);
 void words(const char* text, ImU32 color = kInk);  // a sentence on the page
 void space(float h);

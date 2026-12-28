@@ -253,9 +253,10 @@ void heading(const char* title, const char* text) {
     ImGui::Dummy(ImVec2(0, S(4)));
 }
 
-void page_title(const char* title) {
-    if (!kPhone) return heading(title, nullptr);
-    phone_title(title);
+void page_title(const char* title, const std::string& note) {
+    if (kPhone) phone_title(title);
+    else section_line(title, {note});
+    if (kPhone && !note.empty()) words(note.c_str());
     heading("", nullptr);
 }
 

@@ -997,6 +997,14 @@ bool volume_value(const Setting& s, float w, float h) {
 
 bool g_show_advanced = false;  // the Video tab's Advanced switch: this session only, as F1's
 
+// The version in use, and a newer one or that there is none once that was looked for (never on a phone)
+std::string version_text() {
+    const UpdateInfo u = update_info();
+    std::string text = current_version();
+    if (u.done && !kPhone) text += "  ·  " + (u.available ? trf("launcher.update.newer", u.version) : std::string(tr("launcher.update.latest")));
+    return text;
+}
+
 // A computer's open tab says it
 void settings_title(const char* name) {
     if (kPhone) page_title(tr(name));
@@ -1013,8 +1021,8 @@ void draw_settings(SettingsPage page, const std::function<void(const Setting&)>&
         switch (s.kind) {
             case SettingKind::Section:
                 if (std::strcmp(s.key, "online.section.room") == 0) space(26);  // its first row says it
-                else if (kPhone && std::strcmp(s.key, "online.section.rustendo") == 0) break;  // online_server_rows
-                else if (kPhone && std::strcmp(s.key, "launcher.section") == 0) section_line(tr(s.key), {current_version()});
+                else if (std::strcmp(s.key, "online.section.rustendo") == 0) break;  // online_server_rows
+                else if (std::strcmp(s.key, "launcher.section") == 0) section_line(tr(s.key), {version_text()});
                 else if (std::strcmp(s.key, "tab.online") != 0) section_line(tr(s.key));  // the open tab does
                 break;
             case SettingKind::Choice:
@@ -1094,7 +1102,7 @@ void launcher_rows() {
         g_game_ini.set("video.precompile_shaders", precompile ? "1" : "0");
         if (!g_game_ini.save()) toast(tr("launcher.settings.save_failed"));
     }
-    // The launcher's own: new releases looked for at each start (launcher.ini), and the version in use.
+    // The launcher's own: new releases looked for at each start (launcher.ini).
     {
         Ini& li = settings();
         if (updated_elsewhere()) {
@@ -1123,11 +1131,6 @@ void launcher_rows() {
                 toast(SDL_GetError());
             }
         }
-        const UpdateInfo u = update_info();
-        std::string ver = trf("launcher.version", current_version());
-        if (u.done) ver += "  ·  " + (u.available ? trf("launcher.update.newer", u.version) : std::string(tr("launcher.update.latest")));
-        ImGui::Dummy(ImVec2(0, S(6)));
-        text_small(ver.c_str());
     }
 }
 
@@ -1328,27 +1331,23 @@ void online_server_rows() {
     static double account_read = -1.0;  // the account file again once a second (a sign-in elsewhere shows up)
     if (const double now = ImGui::GetTime(); account_read < 0.0 || now - account_read >= 1.0)
         account_read = now, nx::rustendo::load_account();
-    if (kPhone) {  // the account at the heading's right
-        const auto account = nx::rustendo::account();
-        HeadingEnd end;
-        if (account.signed_in) end.text = account.username;
-        else if (nx::rustendo::version_ok_for_online()) end.button = tr("launcher.online.sign_in"), end.enabled = !nx::rustendo::sign_in_busy();
-        if (section_line(tr("online.section.rustendo"), end)) nx::rustendo::sign_in_start();
-    }
+    const auto acc = nx::rustendo::account();
+    HeadingEnd end;
+    if (acc.signed_in) end.text = acc.username;
+    else if (nx::rustendo::version_ok_for_online()) end.button = tr("launcher.online.sign_in"), end.enabled = !nx::rustendo::sign_in_busy();
+    if (section_line(tr("online.section.rustendo"), end)) nx::rustendo::sign_in_start();
     if (!nx::rustendo::version_ok_for_online()) {
         text_small(tr("online.rustendo.need_303"));
         return;
     }
-    const char* account = tr("online.rustendo.account");
     const char* requirements = tr("online.rustendo.requirements");
     const std::string error = nx::rustendo::last_error();
-    const auto acc = nx::rustendo::account();
     if (acc.signed_in) {
         std::string desc = trf("online.rustendo.signed_in", acc.username);
         if (!acc.friend_code.empty()) desc += "\n" + trf("online.rustendo.friend_code", acc.friend_code);
         desc += std::string("\n") + requirements;
         if (!error.empty()) desc += "\n" + error;
-        if (button_row(account, desc.c_str(), tr("online.rustendo.sign_out"))) {
+        if (button_row(tr("online.rustendo.account"), desc.c_str(), tr("online.rustendo.sign_out"))) {
             nx::rustendo::sign_out();
             toast(tr("online.rustendo.sign_out"));
             return;
@@ -1363,16 +1362,9 @@ void online_server_rows() {
         if (button_row(tr("online.friends"), fdesc.c_str(), tr("online.friends.open"))) g_friends_view = true;
         return;
     }
-    std::string desc = requirements;
-    if (!error.empty()) desc += "\n" + error;
-    const bool busy = nx::rustendo::sign_in_busy();
-    if (kPhone) {
-        if (!error.empty()) words(error.c_str(), kDanger);
-        text_small(busy ? tr("online.rustendo.signing_in") : requirements);
-        space(8);
-    } else if (button_row(account, desc.c_str(), tr(busy ? "online.rustendo.signing_in" : "online.rustendo.sign_in"), !busy)) {
-        nx::rustendo::sign_in_start();
-    }
+    if (!error.empty()) words(error.c_str(), kDanger);
+    text_small(nx::rustendo::sign_in_busy() ? tr("online.rustendo.signing_in") : requirements);
+    space(8);
     if (on_off_row(tr("online.rustendo.custom"), tr("online.rustendo.custom.desc"), &custom))
         save_game_ini("online.rustendo.custom", custom ? "1" : "0");
     if (!custom) return;
