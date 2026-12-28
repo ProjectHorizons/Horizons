@@ -177,7 +177,8 @@ bars reach 26.7 px past the text, as F1's).
 - **A row** (`row`): the name, a value in `kHzSubtext` before an arrow when it opens a page, its explanation in the
   footer. An arrow only where another page opens. A long path keeps its end.
 - **A page's buttons** are at the end of what they act on, one of them teal at most.
-- **A page's title** is a section heading. A settings page has none that only repeats its tab.
+- **A page's title** is a section heading. A settings page starts with its tab's name, or with its first
+  section's heading (Video); on a phone the header has the name.
 - **A long job** (`job_page`: the preparation, a checkout's build): what is running and the percent over a 22 px bar, then
   Stop and Show details, which holds the log and the time. When it fails: what went wrong, the log's end and its path, and
   Try again as the teal button.
@@ -191,13 +192,16 @@ across upright and 480 px high sideways.
 - The header and the tabs are the same blue with the same waved edge, one the other turned over. The header's wave
   drifts right and the tabs' left, 16 px a second. Only the header has the pale capsules (`hz_clouds`), as far apart as
   on a computer.
-- No footer and no key guides: a row's explanation opens from the "?" after its name. No focus bar follows a finger.
+- No footer and no key guides: a row's explanation opens from a tap on its "?". No focus bar follows a finger.
 - A page scrolls by dragging anywhere, and a press that became a drag presses nothing; a field being typed in stays
   above the keyboard.
 
 **Row** (`row` in `settings.cpp`; the catalogue's row): 53.3 px apart.
 
 - The name at the left, 26.7 px in, `kHzText`, wrapped when it is long.
+- In the launcher a "?" follows the name of a row with an explanation: a beige disc, 0.37 of the text's size in
+  radius. The mouse over it shows the explanation in a balloon (`kHzBalloon`) under the name, over it near the window's
+  end; the footer has it for the row lit by the keys, or by the mouse elsewhere on it.
 - The control at the right, 26.7 px in, in 45 % of the width (at most 360 px); under the name when the column is
   narrower than 560 px. In the launcher the name has what a switch or a short value leaves, and a long value what the
   name leaves.

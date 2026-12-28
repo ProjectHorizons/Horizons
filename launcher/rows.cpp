@@ -12,7 +12,7 @@
 namespace launcher {
 
 // A row's height and its name's size against the settings screen's
-constexpr float kRowPitch = kPhone ? 62 : 53.33f, kRowText = kPhone ? 0.63f : 1;
+constexpr float kRowPitch = kPhone ? 62 : 53.33f, kRowText = kPhone ? 0.63f : 1, kWords = kPhone ? 1.0f : 1.3f;
 
 float g_scale = 1;
 ImFont* g_title = nullptr;
@@ -269,7 +269,7 @@ void popup_title(const char* title) {
 
 void words(const char* text, ImU32 color) {
     ImGui::PushStyleColor(ImGuiCol_Text, col4(color));
-    ImGui::SetWindowFontScale(kPhone ? 1.0f : 1.3f);
+    ImGui::SetWindowFontScale(kWords);
     ImGui::TextWrapped("%s", text);
     ImGui::SetWindowFontScale(1.0f);
     ImGui::PopStyleColor();
@@ -290,28 +290,40 @@ void row_end(ImVec2 size) {
     ImGui::PopStyleVar();
 }
 
-// On a phone, with no footer: a "?" after the row's name opens its explanation under it.
-static void explanation(const char* text, ImVec2 c, ImVec2 under, float width) {
+// The "?" after a row's name, `r` its radius: its explanation in a balloon under the name, or over it at the window's
+// end. A tap opens it on a phone, which has no footer; elsewhere the mouse over it. Returns whether it shows.
+static bool explanation(const char* text, ImVec2 c, float r, ImVec2 name, float name_h, float width) {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
-    const float fs = font_size(g_body) * 0.95f;
-    dl->AddCircleFilled(c, S(11.5f), kBeige);
+    const float fs = r * 1.95f, pad = S(18), pad_y = S(14);
+    dl->AddCircleFilled(c, r, kBeige);
     dl->AddText(f, fs, ImVec2(c.x - measure(f, fs, "?", -1).x * 0.5f, c.y - text_middle(f, fs)), kInkSoft, "?");
-    ImGui::SetCursorScreenPos(ImVec2(c.x - S(22), c.y - S(22)));
-    if (ImGui::InvisibleButton("##why", ImVec2(S(44), S(44)))) ImGui::OpenPopup("##text");
-    if (!ImGui::IsPopupOpen("##text")) return;
-    ImGui::SetNextWindowPos(ImVec2(under.x, under.y + S(8)), ImGuiCond_Appearing);
+    if (kPhone) {
+        ImGui::SetCursorScreenPos(ImVec2(c.x - S(22), c.y - S(22)));
+        if (ImGui::InvisibleButton("##why", ImVec2(S(44), S(44)))) ImGui::OpenPopup("##text");
+        if (!ImGui::IsPopupOpen("##text")) return false;
+    } else if (nx::ui::hz_nav_driving() || !ImGui::IsWindowHovered() ||
+               !ImGui::IsMouseHoveringRect(ImVec2(c.x - r, c.y - r), ImVec2(c.x + r, c.y + r))) {
+        return false;
+    } else {
+        width = std::min(width, S(620));
+    }
+    const float h = measure(g_body, font_size(g_body) * kWords, text, width - pad * 2).y + pad_y * 2;
+    const float below = name.y + name_h + S(8);
+    const bool over = below + h > ImGui::GetIO().DisplaySize.y - S(8);
+    ImGui::SetNextWindowPos(ImVec2(name.x, over ? name.y - S(8) - h : below), kPhone ? ImGuiCond_Appearing : ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2(width, 0));
     ImGui::PushStyleColor(ImGuiCol_PopupBg, nx::ui::kHzBalloon);
     ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, S(22));
     ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 0);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(18), S(14)));
-    if (ImGui::BeginPopup("##text")) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad_y));
+    if (kPhone ? ImGui::BeginPopup("##text") : ImGui::BeginTooltip()) {
         words(text);
-        ImGui::EndPopup();
+        kPhone ? ImGui::EndPopup() : ImGui::EndTooltip();
     }
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor();
+    return true;
 }
 
 // A setting row as the settings screen's (docs/UI_DESIGN.md, Row): the name at the left, the value at the right, under the name when narrow; 53 px apart, the name and the value each centred on the row. Hovered
@@ -328,8 +340,8 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
     ImFont* f = g_fonts.large ? g_fonts.large : g_body;
     // the face at its own size, as F1's rows (font_size shrinks it to a title's when it is the title face)
     const float fs = f->FontSize * ImGui::GetIO().FontGlobalScale * kRowText, dfs = font_size(g_body) * 0.84f;
-    const char* why = kPhone && g_nav_section != 3 ? desc : nullptr;
-    const float mark = why ? S(34) : 0;
+    const char* why = g_nav_section != 3 ? desc : nullptr;
+    const float why_r = fs * 0.37f, mark = why ? why_r * 2.96f : 0;
     const float whole = avail - inset * 2, named = measure(f, fs, name, -1).x + mark;
     // a long value has the room its name leaves, half the row at least
     const float most = std::max(avail * 0.5f, whole - S(24) - named);
@@ -376,7 +388,8 @@ void setting_line(const char* name, const char* desc, const std::function<bool(f
         y = p.y + (h - block) * 0.5f;
     }
     dl->AddText(f, fs, ImVec2(p.x + inset, std::round(y)), kInk, name, nullptr, text_w - mark);
-    if (why) explanation(why, ImVec2(p.x + inset + ns.x + S(20), y + ns.y * 0.5f), ImVec2(p.x + inset, y + ns.y), whole);
+    if (why && explanation(why, ImVec2(p.x + inset + ns.x + why_r * 1.74f, y + ns.y * 0.5f), why_r, ImVec2(p.x + inset, y), ns.y, whole))
+        footer_desc = nullptr;  // not twice
     if (desc) dl->AddText(g_body, dfs, ImVec2(p.x + inset, std::round(y + ns.y)), kInkSoft, desc, nullptr, text_w);
     ImGui::GetStateStorage()->SetFloat(h_id, h);
     split.SetCurrentChannel(dl, 0);

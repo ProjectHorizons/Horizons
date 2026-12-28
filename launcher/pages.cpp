@@ -1005,10 +1005,11 @@ std::string version_text() {
     return text;
 }
 
-// A computer's open tab says it
-void settings_title(const char* name) {
-    if (kPhone) page_title(tr(name));
-    else heading("", nullptr);
+// `own_heading`: the page's settings start with a heading, which a computer needs no other over
+void settings_title(const char* name, bool own_heading = false) {
+    if (kPhone) return page_title(tr(name));
+    if (!g_banner.empty()) heading("", nullptr);
+    if (!own_heading) section_line(tr(name));
 }
 
 // A page of the catalogue as rows; its Special rows drawn by `special` (or left out).
@@ -1023,7 +1024,7 @@ void draw_settings(SettingsPage page, const std::function<void(const Setting&)>&
                 if (std::strcmp(s.key, "online.section.room") == 0) space(26);  // its first row says it
                 else if (std::strcmp(s.key, "online.section.rustendo") == 0) break;  // online_server_rows
                 else if (std::strcmp(s.key, "launcher.section") == 0) section_line(tr(s.key), {version_text()});
-                else if (std::strcmp(s.key, "tab.online") != 0) section_line(tr(s.key));  // the open tab does
+                else if (std::strcmp(s.key, "tab.online") != 0) section_line(tr(s.key));  // the page's title does
                 break;
             case SettingKind::Choice:
                 choice_row(label, desc, game_setting(s.key, s.fallback), s.choices(game_setting),
@@ -1186,7 +1187,7 @@ void page_game() {
 }
 
 void page_video() {
-    settings_title("tab.video");
+    settings_title("tab.video", true);
     draw_settings(SettingsPage::Video, [](const Setting& s) {
         if (std::string(s.key) != "aa") return;  // the picture's size now: the running game's (F1)
         // DLSS on the GPU the game last ran on (video.gpu_vendor, nvn_vk.cpp)
