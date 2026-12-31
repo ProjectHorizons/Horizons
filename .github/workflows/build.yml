@@ -3,8 +3,8 @@
 # ziglang.org checked against its SHA-256, and tools/shaders, the shader tool built here with .NET NativeAOT) with
 # acnh_prepare; nothing of the game. One per system, each built on the oldest one it should run on (about 100 MB
 # each, far under GitHub's 2 GB per release file), and the Android app (the APK, without the game). Run from the
-# Actions tab (Build > Run workflow); each package is an artifact of the run. A pull request is built when asked
-# (/build: build-command.yml), and pr-artifacts.yml comments the packages on it. A compiler cache
+# Actions tab (Build > Run workflow); each package is an artifact of the run. A pull request is built when asked, for
+# the platforms asked (/build: build-command.yml), and pr-artifacts.yml comments the packages on it. A compiler cache
 # (ccache, with the linker's of ThinLTO beside it) and vcpkg's binary cache keep what the last run compiled; the daily
 # run on the default branch saves the caches every pull request's build restores.
 name: Build
@@ -41,8 +41,11 @@ jobs:
     # A pull request's run builds nothing until /build re-runs it (build-command.yml).
     if: github.event_name != 'pull_request' || github.run_attempt > 1
     runs-on: ubuntu-24.04
+    permissions:
+      statuses: read
     outputs:
       version: ${{ steps.v.outputs.version }}
+      platforms: ${{ steps.p.outputs.platforms }}
     steps:
       - id: v
         env:
@@ -53,10 +56,22 @@ jobs:
           v=${INPUT:-${PR:+pr$PR-}${SHA::7}}
           [[ $v =~ ^[A-Za-z0-9._-]+$ ]] || { echo "version: letters, digits and . _ - only"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
+      # A re-run takes no inputs: build-command.yml leaves the platforms asked for in the commit's "/build" status.
+      - id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          p=
+          [ -z "$PR" ] || p=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" \
+                                --jq '.statuses[] | select(.context == "/build") | .description')
+          echo "platforms=${p:-windows, linux, android, macos, ios}" | tee -a "$GITHUB_OUTPUT"
 
   windows:
     name: Windows x64
     needs: version
+    if: contains(needs.version.outputs.platforms, 'windows')
     runs-on: windows-2022
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -137,6 +152,7 @@ jobs:
   ios:
     name: iOS arm64
     needs: version
+    if: contains(needs.version.outputs.platforms, 'ios')
     runs-on: macos-15-intel  # Apple Silicon runners (macos-15, macos-26) are often out of capacity; the newest Xcode (26: iOS 26 SDK, Metal 4) is picked below
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -178,6 +194,7 @@ jobs:
   macos:
     name: macOS arm64
     needs: version
+    if: contains(needs.version.outputs.platforms, 'macos')
     runs-on: macos-15-intel  # as iOS above; builds for arm64. Homebrew's libraries need macOS 15 (checked by the package script)
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -241,6 +258,7 @@ jobs:
   linux:
     name: Linux x64
     needs: version
+    if: contains(needs.version.outputs.platforms, 'linux')
     runs-on: ubuntu-22.04  # glibc 2.35: what the package runs on, and newer
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -310,6 +328,7 @@ jobs:
   android:
     name: Android arm64
     needs: version
+    if: contains(needs.version.outputs.platforms, 'android')
     runs-on: ubuntu-24.04  # the shader tool the APK carries is built on Linux (tools/android/build_android.sh)
     env:
       VERSION: ${{ needs.version.outputs.version }}
