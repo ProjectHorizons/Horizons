@@ -282,6 +282,11 @@ bool renderer_running() {
     return !g_renderers.empty();
 }
 
+bool renderer_open(uint64_t impl) {
+    std::lock_guard lk(g_renderers_lock);
+    return std::find(g_renderers.begin(), g_renderers.end(), impl) != g_renderers.end();
+}
+
 uint64_t renderer_vtable() {
     static uint64_t v = find_symbol(kRendererVtableSym);
     return v;
@@ -581,6 +586,7 @@ void audio_render_thread(CPU& c) {
         uint64_t t0 = plat::monotonic_ns();
         for (uint64_t impl : list) {
             std::lock_guard lk(g_render_system);
+            if (!renderer_open(impl)) continue;  // closed since the list was copied
             last_rc = keep_registers(c, [&] {
                 c.x[0] = impl;
                 call(c, execute_rendering());
@@ -656,6 +662,20 @@ void OpenAudioRenderer(CPU& c) {
     c.x[0] = rc;
 }
 
+// CloseAudioRenderer(AudioRendererHandle): the handle's first word is the renderer's object. The game frees the
+// renderer's memory once this returns, so it leaves the render thread's list first, between two renders.
+void CloseAudioRenderer(CPU& c) {
+    static uint64_t real = find_symbol("_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE");
+    const uint64_t impl = uint64_t(&as<AudioRendererObject>(c.x[0])->impl);
+    {
+        std::lock_guard lk(g_render_system);
+        std::lock_guard rk(g_renderers_lock);
+        const size_t removed = std::erase(g_renderers, impl);
+        log("audio: renderer closed, impl %llx%s", (unsigned long long)impl, removed ? "" : " (not in the list)");
+    }
+    call(c, real);
+}
+
 // The audio device (output) side: one stereo output that never changes.
 constexpr const char* kOutputName = "AudioTvOutput";
 
@@ -709,6 +729,7 @@ NX_HLE("_ZN2nn5audio11OpenAudioInEPNS0_7AudioInEPKcRKNS0_16AudioInParameterE", a
 NX_HLE("_ZN2nn5audio26InitializeAudioInParameterEPNS0_16AudioInParameterE", zero);
 NX_HLE("_ZN2nn5audio32CreateAudioRendererManagerByHipcEv", CreateAudioRendererManagerByHipc);
 NX_HLE("_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleEPNS_2os11SystemEventERKNS0_22AudioRendererParameterEPvm", OpenAudioRenderer);
+NX_HLE("_ZN2nn5audio18CloseAudioRendererENS0_19AudioRendererHandleE", CloseAudioRenderer);
 NX_HLE("__audio_render_thread", audio_render_thread);
 NX_HLE("_ZN2nn5audio3dsp20CommandListProcessor7ProcessEv", CommandListProcessorProcess);
 NX_HLE("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm", AudioRenderSystemUpdate);
