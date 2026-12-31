@@ -3,9 +3,10 @@
 # ziglang.org checked against its SHA-256, and tools/shaders, the shader tool built here with .NET NativeAOT) with
 # acnh_prepare; nothing of the game. One per system, each built on the oldest one it should run on (about 100 MB
 # each, far under GitHub's 2 GB per release file), and the Android app (the APK, without the game). Run from the
-# Actions tab (Build > Run workflow); each package is an artifact of the run. A pull request is built when asked (/build: build-command.yml), and pr-artifacts.yml comments the
-# packages on it. A compiler cache (ccache) and vcpkg's binary cache keep what the last run compiled; the daily run on
-# the default branch saves the caches every pull request's build restores.
+# Actions tab (Build > Run workflow); each package is an artifact of the run. A pull request is built when asked
+# (/build: build-command.yml), and pr-artifacts.yml comments the packages on it. A compiler cache
+# (ccache, with the linker's of ThinLTO beside it) and vcpkg's binary cache keep what the last run compiled; the daily
+# run on the default branch saves the caches every pull request's build restores.
 name: Build
 
 on:
@@ -121,6 +122,7 @@ jobs:
         run: |
           export PATH="/c/Program Files/LLVM/bin:$PATH"
           T=$(cygpath -m "$RUNNER_TEMP")
+          export NX_LTO_CACHE=$(cygpath -m "$GITHUB_WORKSPACE")/.ccache/thinlto  # saved with ccache's
           tools/release/package_release_win.sh "$VERSION" "$T/SDL3-$SDL3" \
               "$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/installed/x64-windows-static-md-release" \
               "$T/Vulkan-Headers-$VK_HEADERS/include"
@@ -150,7 +152,22 @@ jobs:
           sudo xcode-select -s "$x"; xcodebuild -version
       - name: Tools
         run: brew install ninja
+      - uses: actions/cache@v6
+        with:
+          path: private/ios/sdl
+          key: sdl3-ios-${{ hashFiles('tools/ios/package_ipa.sh') }}-${{ env.SDL3 }}
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ${{ github.job }}
+          install: binary  # Homebrew has no ccache for Intel Macs: it would compile it
+          max-size: 1G
+          evict-old-files: job  # keeps what this build used
       - name: Package
+        env:
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJC_COMPILER_LAUNCHER: ccache
+          CMAKE_OBJCXX_COMPILER_LAUNCHER: ccache
         run: tools/ios/package_ipa.sh "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
@@ -256,6 +273,7 @@ jobs:
           CXX: clang++-18
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          NX_LTO_CACHE: ${{ github.workspace }}/.ccache/thinlto  # saved with ccache's
         run: tools/release/package_release_linux.sh "$VERSION" "$RUNNER_TEMP/sdl3" "$RUNNER_TEMP/Vulkan-Headers-$VK_HEADERS/include"
       - uses: actions/upload-artifact@v7
         with:
@@ -319,6 +337,8 @@ jobs:
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          NX_LTO_CACHE: ${{ github.workspace }}/.ccache/thinlto  # saved with ccache's
+          CCACHE_COMPILERCHECK: content  # the NDK is installed anew each run: its clang never has the same time
           ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}  # a fork's pull request has none (docs/ANDROID.md)
           NX_ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
