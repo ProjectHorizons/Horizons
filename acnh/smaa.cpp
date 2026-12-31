@@ -3,7 +3,8 @@
 // the post effects' filter_aa is clear. The Switch 2 Edition runs an SMAA of its own in the same place (main+3c1ee00
 // there, before the UI is drawn). Two detours turn 3.0.3's on: FilterAA's init makes the lookup textures, and before
 // each post-effect draw the type, enable and filter_aa are set again (the env files are applied again on every scene
-// change). Read at start: the textures are made once, at boot.
+// change). A scene the game blends over the frame keeps it off: SMAA writes the scene opaque, and the menus' figures
+// would lose the background behind them. Read at start: the textures are made once, at boot.
 #include <cstdint>
 #include <string>
 
@@ -18,7 +19,7 @@ namespace nx {
 
 namespace {
 
-constexpr uint64_t kFilterAAInit = 0x393b6e0, kPostEffectsDraw = 0x3939550;
+constexpr uint64_t kFilterAAInit = 0x393b6e0, kPostEffectsDraw = 0x3939550, kGameToneMappingVtable = 0x48ba750;
 constexpr int32_t kSmaa = 2;
 
 void filter_aa_init(CPU& c, uint64_t address, Fn original, int) {
@@ -29,7 +30,9 @@ void filter_aa_init(CPU& c, uint64_t address, Fn original, int) {
 
 void post_effects_draw(CPU& c, uint64_t address, Fn original, int) {
     auto* p = as<agl::PostEffects>(c.x[0]);
-    p->aa.antialias_type = kSmaa, p->aa.enable = true, p->config->filter_aa = true;
+    const auto* effects = as<agl::SceneEffects>(c.x[3]);
+    const bool blends = effects->tone_mapping_vtable == kModuleBase + kGameToneMappingVtable && effects->tone_mapping->blends();
+    p->aa.antialias_type = kSmaa, p->aa.enable = true, p->config->filter_aa = !blends;
     static bool logged = false;
     if (!logged) {
         logged = true;

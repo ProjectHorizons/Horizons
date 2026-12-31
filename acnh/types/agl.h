@@ -68,6 +68,35 @@ struct PostEffects {
 static_assert(offsetof(PostEffects, config) == 0x8);
 static_assert(offsetof(PostEffects, aa) == 0x4a8);
 
+// A 3D scene of the game's: the stage, or the one the menus draw their figures in.
+struct Scene3D {
+    uint8_t _unk_0[0x28];
+    int32_t index;  // 0 the stage, 1 the menus' (main+1567c40)
+};
+static_assert(offsetof(Scene3D, index) == 0x28);
+
+// The game's own tone mapping of a scene (draw main+15672f0). It writes over the frame, or, for the menus' scene and
+// for captures, blends with what is there.
+struct ToneMapping {
+    uint8_t _unk_0[0x40];
+    Scene3D* scene;
+    uint8_t _unk_48[0x2c8];
+    bool capture;
+    bool blends() const { return capture || scene->index != 0; }
+};
+static_assert(offsetof(ToneMapping, scene) == 0x40);
+static_assert(offsetof(ToneMapping, capture) == 0x310);
+
+// The effects before the post effects, whose draw is given them too. The tone mapping is a delegate: the game's own
+// if its vtable says so, else agl's, which never blends (main+399b340).
+struct SceneEffects {
+    uint8_t _unk_0[0x2c8];
+    uint64_t tone_mapping_vtable;
+    ToneMapping* tone_mapping;
+};
+static_assert(offsetof(SceneEffects, tone_mapping_vtable) == 0x2c8);
+static_assert(offsetof(SceneEffects, tone_mapping) == 0x2d0);
+
 }  // namespace agl
 
 namespace agl::lyr {
