@@ -272,19 +272,27 @@ constexpr const char* kExecuteRenderingSym =
 // The in-process render system hands the client a readable handle of 0 for the renderer's event (there is no
 // kernel event behind it), so the SystemEvent the game waits on is ours: an InterProcessEventType keeps its
 // readable handle at +0x14 and its writable one at +0x18 (nn::os::detail::WaitInterProcessEvent, sdk+1305a0).
-std::shared_ptr<EventState> g_audio_frame = std::make_shared<EventState>();
+// One per renderer: the event clears itself for the first thread it wakes, so with a shared one the island's sound
+// thread and an SNES game's took each other's frames, and the SNES game's sound had gaps.
+struct Renderer {
+    uint64_t impl = 0;  // AudioRendererImpl*
+    std::shared_ptr<EventState> frame_done = std::make_shared<EventState>();
+    uint64_t renders = 0, renders_at_update = ~0ull;  // under g_pace_lock (AudioRenderSystemUpdate)
+};
+using RendererPtr = std::shared_ptr<Renderer>;
 
 std::mutex g_renderers_lock;
-std::vector<uint64_t> g_renderers;  // AudioRendererImpl*
+std::vector<RendererPtr> g_renderers;
 
 bool renderer_running() {
     std::lock_guard lk(g_renderers_lock);
     return !g_renderers.empty();
 }
 
-bool renderer_open(uint64_t impl) {
+RendererPtr open_renderer(uint64_t impl) {  // null: closed, or never opened
     std::lock_guard lk(g_renderers_lock);
-    return std::find(g_renderers.begin(), g_renderers.end(), impl) != g_renderers.end();
+    auto it = std::find_if(g_renderers.begin(), g_renderers.end(), [&](const auto& r) { return r->impl == impl; });
+    return it == g_renderers.end() ? nullptr : *it;
 }
 
 uint64_t renderer_vtable() {
@@ -442,25 +450,25 @@ void capture_device_sink(uint64_t address) {  // after Process
 // (EffectContext::UpdateStateByDspShared on a null effect). Both are serialized by this lock.
 std::mutex g_render_system;
 
-// One update per rendered frame, as on the console: an update copies the game's parameters and a new effect's
-// "initialize" status rides on exactly one of them. Our render thread signals the game's audio event every 5 ms
+// One update per rendered frame of its renderer, as on the console: an update copies the game's parameters and a new
+// effect's "initialize" status rides on exactly one of them. Our render thread signals the game's audio event every 5 ms
 // whether or not it rendered since the last update, so a sound thread that fell behind could update twice in a row:
 // the second update overwrites the status and the next render applies an uninitialized LightLimiter (null pointers
 // in ApplyLightLimiterEffect). An update waits (at most 1 s, outside the lock) until a render ran since the previous
 // one.
 std::mutex g_pace_lock;
 std::condition_variable g_pace_cv;
-uint64_t g_renders = 0, g_renders_at_update = ~0ull;
 
 void AudioRenderSystemUpdate(CPU& c) {
     static uint64_t real = find_symbol("_ZN2nn5audio6server17AudioRenderSystem6UpdateEPvmS3_mPKvm");
-    {
+    const RendererPtr r = open_renderer(c.x[0] - offsetof(AudioRendererImpl, system));
+    if (r) {
         std::unique_lock pk(g_pace_lock);
         static uint64_t waited = 0;
-        if (g_renders == g_renders_at_update && waited++ < 5) log("audio: update waits for a render");
+        if (r->renders == r->renders_at_update && waited++ < 5) log("audio: update waits for a render");
         // 1 s, not 50 ms: at boot, with every thread loading, a render can take longer. The render thread runs every
         // 5 ms: 1 s only bounds a stall.
-        if (!g_pace_cv.wait_for(pk, std::chrono::seconds(1), [] { return g_renders != g_renders_at_update; }))
+        if (!g_pace_cv.wait_for(pk, std::chrono::seconds(1), [&] { return r->renders != r->renders_at_update; }))
             log("audio: no render for 1 s since the last update: updating anyway");
     }
     std::lock_guard lk(g_render_system);
@@ -468,7 +476,7 @@ void AudioRenderSystemUpdate(CPU& c) {
     // Counted after the update, under the render lock (renders count themselves under it too): a render that began
     // before this update and ended after it no longer passes for one that used it.
     std::lock_guard pk(g_pace_lock);
-    g_renders_at_update = g_renders;
+    if (r) r->renders_at_update = r->renders;
 }
 
 void CommandListProcessorProcess(CPU& c) {
@@ -577,23 +585,23 @@ void audio_render_thread(CPU& c) {
         next += 5'000'000;
         int64_t wait = int64_t(next - plat::monotonic_ns());
         if (wait > 0) plat::sleep_coarse_ns(wait);  // late is fine: the schedule is absolute, the output buffered
-        std::vector<uint64_t> list;
+        std::vector<RendererPtr> list;
         {
             std::lock_guard lk(g_renderers_lock);
             list = g_renderers;
         }
         static uint64_t frames = 0, busy_ns = 0, last_rc = 0;
         uint64_t t0 = plat::monotonic_ns();
-        for (uint64_t impl : list) {
+        for (const auto& r : list) {
             std::lock_guard lk(g_render_system);
-            if (!renderer_open(impl)) continue;  // closed since the list was copied
+            if (!open_renderer(r->impl)) continue;  // closed since the list was copied
             last_rc = keep_registers(c, [&] {
-                c.x[0] = impl;
+                c.x[0] = r->impl;
                 call(c, execute_rendering());
                 return c.x[0];
             });
             std::lock_guard pk(g_pace_lock);  // counted under the render lock (AudioRenderSystemUpdate)
-            g_renders++;
+            r->renders++;
             g_pace_cv.notify_all();
         }
         busy_ns += plat::monotonic_ns() - t0;
@@ -601,7 +609,7 @@ void audio_render_thread(CPU& c) {
         if (++frames % 2000 == 0)
             log("audio: %llu frames rendered, %.1f us each, last result %llx", (unsigned long long)frames,
                 double(busy_ns) / 1000.0 / 2000.0, (unsigned long long)last_rc), busy_ns = 0;
-        g_audio_frame->signaled = true;
+        for (const auto& r : list) r->frame_done->signaled = true;
         notify_all();
     }
 }
@@ -633,14 +641,16 @@ void OpenAudioRenderer(CPU& c) {
     uint64_t handle = c.x[0];
     auto* sysev = as<SystemEvent>(c.x[1]);
     call(c, real);
-    if (c.x[0] == 0 && sysev->readable_handle == 0) {
+    uint64_t rc = c.x[0];
+    uint64_t impl = rc == 0 ? find_renderer(handle) : 0;
+    auto renderer = std::make_shared<Renderer>();
+    renderer->impl = impl;
+    if (rc == 0 && sysev->readable_handle == 0) {
         auto r = std::make_shared<KEvent>(), w = std::make_shared<KEvent>();
-        r->state = w->state = g_audio_frame;
+        r->state = w->state = renderer->frame_done;
         sysev->readable_handle = handle_add(r);
         sysev->writable_handle = handle_add(w);
     }
-    uint64_t rc = c.x[0];
-    uint64_t impl = rc == 0 ? find_renderer(handle) : 0;
     log("audio: renderer opened (result %llx), impl %llx", (unsigned long long)rc, (unsigned long long)impl);
     if (!impl) return;
     // ExecuteAudioRendererRendering only renders in the manual execution mode on the CPU rendering device
@@ -652,7 +662,7 @@ void OpenAudioRenderer(CPU& c) {
     *mode = {.execution_mode = 1, .rendering_device = 1};
     {
         std::lock_guard lk(g_renderers_lock);
-        g_renderers.push_back(impl);
+        g_renderers.push_back(renderer);
     }
     static bool started = false;
     if (!started) {
@@ -670,7 +680,7 @@ void CloseAudioRenderer(CPU& c) {
     {
         std::lock_guard lk(g_render_system);
         std::lock_guard rk(g_renderers_lock);
-        const size_t removed = std::erase(g_renderers, impl);
+        const size_t removed = std::erase_if(g_renderers, [&](const auto& r) { return r->impl == impl; });
         log("audio: renderer closed, impl %llx%s", (unsigned long long)impl, removed ? "" : " (not in the list)");
     }
     call(c, real);
