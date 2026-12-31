@@ -312,6 +312,7 @@ void head_turn(CPU& c) {
 
 // The game's main thread, once per drawn frame, for Android's scheduler and the thermal governor.
 void main_thread_frame() {
+    plat::frame_thread_tick(1);
     plat::perf_hint_thread();
     // Its CPU time, not the time passed, which also counts its waits for the replay and the GPU: frames late because of
     // the GPU would look like a busy CPU and keep the big cores at their top clock, heating the phone for nothing.
