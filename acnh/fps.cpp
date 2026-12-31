@@ -1066,7 +1066,10 @@ bool snowball_push(CPU& c) {
     const auto pose = [&] { return Pose{{player->x, player->y, player->z}, {0, player->yaw, 0}}; };
     if (update == 0) {
         last.from = pose();
-        if (!ball) {  // the push state leaves its own place out (zeros): asked as the push itself asks
+        // On from where the last push put the player: the ball has since nudged the player back, as it will again
+        if (last.result == 2 && last.span + 1 == span) {
+            last.from = last.to;
+        } else if (!ball) {  // the push state leaves its own place out (zeros): asked as the push itself asks
             const auto* at = as<float>(nvn::guest_call(c, kModuleBase + kLeaderPosition, {0}));
             const auto* turn = as<uint32_t>(nvn::guest_call(c, kModuleBase + kLeaderRotation, {0}));
             if (at && turn) last.from = {{at[0], at[1], at[2]}, {0, turn[1], 0}};
