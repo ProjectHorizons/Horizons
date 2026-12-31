@@ -1046,6 +1046,8 @@ bool state_component(CPU& c) {
     return snowball_part(c);
 }
 
+constexpr uint64_t kLeaderPosition = 0x242d9bc, kLeaderRotation = 0x242dec4;  // of the leading player, null for none
+
 // SnowBall push (main+21910b0, from the player's walk main+2318a58 and push main+234e27c): accelerates the ball and
 // returns 2 with where the player then stands behind it, which the caller moves the player to; 1 for a ball too
 // small, 0 for none. Once per 1/30 s too, the player taken there in k parts. Only the leading player calls it.
@@ -1064,6 +1066,11 @@ bool snowball_push(CPU& c) {
     const auto pose = [&] { return Pose{{player->x, player->y, player->z}, {0, player->yaw, 0}}; };
     if (update == 0) {
         last.from = pose();
+        if (!ball) {  // the push state leaves its own place out (zeros): asked as the push itself asks
+            const auto* at = as<float>(nvn::guest_call(c, kModuleBase + kLeaderPosition, {0}));
+            const auto* turn = as<uint32_t>(nvn::guest_call(c, kModuleBase + kLeaderRotation, {0}));
+            if (at && turn) last.from = {{at[0], at[1], at[2]}, {0, turn[1], 0}};
+        }
         {
             At30Hz in;
             call_past_gate(c, kModuleBase + entry);
