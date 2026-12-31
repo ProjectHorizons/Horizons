@@ -15,7 +15,8 @@ TAG=mesa-26.2.5
 PY=$(ls /opt/homebrew/bin/python3.1[0-9] 2>/dev/null | sort -V | tail -1)
 [ -x private/venv-mesa/bin/python ] || "${PY:-python3}" -m venv private/venv-mesa
 export PATH=/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:$PWD/private/venv-mesa/bin:$PATH
-private/venv-mesa/bin/pip install -q meson mako pyyaml packaging
+# meson 1.13 refuses the -static-libstdc++ below (-Werror in its compiler check)
+private/venv-mesa/bin/pip install -q meson==1.12.1 mako pyyaml packaging
 if [ "$(uname)" = Darwin ]; then HOST=darwin-x86_64; DEF_SDK=$HOME/Library/Android/sdk; else HOST=linux-x86_64; DEF_SDK=$HOME/Android/Sdk; fi
 NDK=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$DEF_SDK}}/ndk/28.2.13676358
 TC=$NDK/toolchains/llvm/prebuilt/$HOST/bin
