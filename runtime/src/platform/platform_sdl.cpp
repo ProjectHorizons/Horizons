@@ -806,7 +806,7 @@ int vulkan_create_surface(void* instance, void* native_window, uint64_t* surface
         reinterpret_cast<PFN_vkGetInstanceProcAddr>(gipa)(static_cast<VkInstance>(instance), "vkCreateMetalSurfaceEXT"));
     if (!create) return VK_ERROR_EXTENSION_NOT_PRESENT;
     VkMetalSurfaceCreateInfoEXT ci{VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT};
-    ci.pLayer = static_cast<const CAMetalLayer*>(native_window);
+    ci.pLayer = static_cast<CAMetalLayer*>(native_window);
     VkSurfaceKHR s = VK_NULL_HANDLE;
     VkResult r = create(static_cast<VkInstance>(instance), &ci, nullptr, &s);
     *surface = reinterpret_cast<uint64_t>(s);

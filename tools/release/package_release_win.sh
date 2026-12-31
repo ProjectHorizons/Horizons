@@ -27,7 +27,13 @@ git diff --quiet HEAD -- || { echo "uncommitted changes: commit first (the packa
 BUILD=private/release/build-win
 OUT=private/release/ProjectHorizons-$VER-windows-x64
 rm -rf "${OUT:?}" "$OUT.zip"
-mkdir -p "$OUT"
+R=$OUT/ProjectHorizons
+mkdir -p "$R/tools"
+# The shader tool (below, "the preparation's tools"), beside the compilation: it mostly waits for NuGet. vcvars'
+# Platform=x64 is no MSBuild property here.
+PY=${PYTHON:-$(command -v python || command -v python3)}
+env -u Platform -u PLATFORM "$PY" tools/build_shader_tool.py win-x64 "$R/tools/shaders" &
+SHADERS=$!
 
 # Dear ImGui (the launcher, and the player's settings screen: without it a stub), as tools/setup_acnh.py fetches it.
 IMGUI=private/third_party/imgui
@@ -57,19 +63,19 @@ get dlss/bin/nvngx_dlss.dll "$DLSS_URL/lib/Windows_x86_64/rel/nvngx_dlss.dll"
 
 echo "== launcher and player (clang-cl)"
 # Configured every time: CMake looks for the FidelityFX and DLSS SDKs when it configures.
+# The player alone again for x86-64-v2, configured meanwhile (one core).
+cmake -S . -B "$BUILD-v2" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
+        -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON -DNX_LAUNCHER=OFF \
+        -DNX_X86_LEVEL=v2 "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null &
+V2=$!
 cmake -S . -B "$BUILD" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
         -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON \
         "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
-# the player alone again for x86-64-v2
 echo "== player for CPUs without AVX2"
-cmake -S . -B "$BUILD-v2" -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl \
-        -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release -DNX_GAME_FROM_FOLDER=ON -DNX_LAUNCHER=OFF \
-        -DNX_X86_LEVEL=v2 "-DCMAKE_PREFIX_PATH=$SDL;$MOVIE" "-DNX_VULKAN_INCLUDE=$VKH" >/dev/null
+wait $V2
 cmake --build "$BUILD-v2" --target acnh
 
-R=$OUT/ProjectHorizons
-mkdir -p "$R"
 cp "$BUILD/Project Horizons Launcher.exe" "$R/Project Horizons Launcher.exe"
 cp "$BUILD/acnh.exe" "$R/acnh.exe"
 cp "$BUILD-v2/acnh.exe" "$R/acnh_compat.exe"
@@ -106,13 +112,11 @@ echo "== the preparation's tools"
 # tools/zig/zig.exe (zig, trimmed to the four targets, with the sizes.txt the preparation checks it against and the C++
 # runtime of the game's library built, which takes some minutes) and
 # tools/shaders/spirv_harness.exe (the shader tool, NativeAOT: no .NET needed where it runs). zig is kept between runs
-# in private/release/zig-x86_64-windows. vcvars' Platform=x64 is no MSBuild property here.
-PY=${PYTHON:-$(command -v python || command -v python3)}
+# in private/release/zig-x86_64-windows.
 ZIG=private/release/zig-x86_64-windows
 grep -qs runtime/windows-x64/link.txt "$ZIG/sizes.txt" || "$PY" tools/fetch_zig.py x86_64-windows "$ZIG"
-mkdir -p "$R/tools"
 cp -a "$ZIG" "$R/tools/zig"
-env -u Platform -u PLATFORM "$PY" tools/build_shader_tool.py win-x64 "$R/tools/shaders"
+wait $SHADERS
 [ -f "$R/tools/zig/zig.exe" ] && [ -f "$R/tools/shaders/spirv_harness.exe" ] || { echo "the preparation's tools are missing"; exit 1; }
 # iPhone: the game library into the iOS player's IPA (tools/ios/README.md)
 mkdir -p "$R/tools/ios"

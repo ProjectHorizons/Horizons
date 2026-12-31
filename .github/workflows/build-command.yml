@@ -1,7 +1,9 @@
 # "/build" commented on a pull request builds the packages of its last commit (build.yml), when the pull request's
-# author or someone who can write to the repository asks. It re-runs that commit's Build run, which builds only when
-# re-run: the build stays a pull_request run, with the pull request's own token and caches (a fork's: read-only).
-# Nothing of the pull request is checked out or run here. A new push needs /build again.
+# author or someone who can write to the repository asks: Windows, Linux and Android. "/build all" builds macOS and iOS
+# too (GitHub has few Macs, and slow ones), "/build windows,ios" those it names. It re-runs that commit's Build run,
+# which builds only when re-run: the build stays a pull_request run, with the pull request's own token and caches (a
+# fork's: read-only). Nothing of the pull request is checked out or run here. A new push needs /build again.
+# Another /build of the same commit replaces its packages (GitHub deletes a re-run's earlier artifacts).
 name: Build command
 
 on:
@@ -10,6 +12,7 @@ on:
 
 permissions:
   actions: write        # re-runs Build
+  statuses: write       # tells it the platforms
   pull-requests: write  # answers the comment
 
 jobs:
@@ -23,7 +26,8 @@ jobs:
           script: |
             const {owner, repo} = context.repo;
             const comment = context.payload.comment;
-            if (comment.body.trim() !== '/build') return;
+            const asked = comment.body.trim().toLowerCase().match(/^\/build(?:\s+(.*))?$/);
+            if (!asked) return;
             const pr = (await github.rest.pulls.get({owner, repo, pull_number: context.issue.number})).data;
             const reply = body => github.rest.issues.createComment({owner, repo, issue_number: pr.number, body});
             const react = content => github.rest.reactions.createForIssueComment({owner, repo, comment_id: comment.id,
@@ -37,6 +41,11 @@ jobs:
                 return reply('Only the pull request\'s author or someone who can write here can ask for a build.');
               }
             }
+            const all = ['windows', 'linux', 'android', 'macos', 'ios'];
+            const names = (asked[1] ?? 'windows,linux,android').split(/[\s,]+/).filter(Boolean);
+            if (!names.length || names.some(n => n !== 'all' && !all.includes(n)))
+              return reply(`Platforms: \`${all.join('`, `')}\` or \`all\`, as in \`/build windows,android\`.`);
+            const platforms = names.includes('all') ? all : all.filter(p => names.includes(p));
             const sha = pr.head.sha;
             // a push's run appears a few seconds after it; one that only changed files Build skips (its paths-ignore)
             // never does
@@ -48,6 +57,9 @@ jobs:
               const short = sha.slice(0, 7);
               if (!run && wait >= 3) return reply(`No Build run of ${short}: its changes are all files Build skips.`);
               if (run?.status === 'completed') {
+                // read by build.yml's Version job, the only part of a re-run that can be told anything
+                await github.rest.repos.createCommitStatus({owner, repo, sha, state: 'success', context: '/build',
+                                                            description: platforms.join(', ')});
                 await github.rest.actions.reRunWorkflow({owner, repo, run_id: run.id});
                 return react('rocket');
               }
