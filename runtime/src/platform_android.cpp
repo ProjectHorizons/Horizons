@@ -1640,10 +1640,14 @@ extern "C" void android_main(android_app* app) {
     for (;;) {
         int events;
         android_poll_source* src;
-        while (ALooper_pollOnce(started ? 0 : 50, nullptr, &events, reinterpret_cast<void**>(&src)) >= 0) {
+        // An event wakes it at once; the checks below can wait a turn
+        int wait_ms = started ? 16 : 50, got;
+        while ((got = ALooper_pollOnce(wait_ms, nullptr, &events, reinterpret_cast<void**>(&src))) >= 0) {
+            wait_ms = 0;
             if (src) src->process(app, src);
             if (app->destroyRequested) nx::log_flush(), _exit(0);
         }
+        if (got == ALOOPER_POLL_ERROR) sleep_ns(2'000'000);  // it did not wait
         if (!started && g_window) {
             started = true;
 #ifdef NX_PGO_GENERATE
@@ -1651,7 +1655,6 @@ extern "C" void android_main(android_app* app) {
 #endif
             start_thread(game_thread, nullptr, 256ull << 20);  // the guest main thread; deep host recursion
         }
-        if (started) sleep_ns(2'000'000);
         // The phone's keyboard while one of the settings screen's text fields is being edited (TextInput.java). It is
         // asked for once the edit has lasted a moment with no finger on the screen (a drag that starts on the field
         // scrolls the page and ends the edit: the keyboard would flash), and again after each later tap that leaves the

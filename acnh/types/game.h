@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "agl.h"
+#include "bcsv.h"
 #include "lp.h"
 #include "nn.h"
 #include "sead.h"
@@ -949,6 +950,117 @@ struct ItemAccessor {
     const uint8_t* row;  // in ItemParam, null for no item
 };
 static_assert(offsetof(ItemAccessor, row) == 0x10);
+
+struct GridPos {
+    const void* vtable;
+    int32_t x, z;
+};
+
+struct GridArea {
+    const void* vtable;
+    GridPos min, max;  // both inside
+};
+static_assert(sizeof(GridArea) == 0x28);
+
+constexpr uint8_t kItemWrapped = 3;  // in FieldItem's flags: the kind of paper, 0 for none
+
+// An item as the save holds it
+struct FieldItem {
+    uint16_t id;
+    uint8_t _unk_2;
+    uint8_t flags;
+    uint32_t _unk_4;
+};
+static_assert(sizeof(FieldItem) == 8);
+
+struct FieldItemLayer {
+    struct Cells {
+        uint8_t _unk_0[8];
+        int32_t width, depth;
+        uint32_t count;
+        const FieldItem* items;  // column by column
+        GridPos origin;
+    };
+    struct Hidden {  // a bit per cell, row by row: its item is read as none
+        const uint32_t* bits;
+        int32_t count;
+        uint8_t _unk_c[4];
+        uint32_t width, depth;
+    };
+    uint8_t _unk_0[0x10];
+    int32_t origin_x, origin_z;
+    uint8_t _unk_18[0x10];
+    const uint64_t* save;  // vtable of what holds the items in the save: the grid, ?, whether there is one
+    uint8_t _unk_30[0xa8];
+    Cells copy;  // made afresh for who goes over all of them
+    uint8_t _unk_108[0x28];
+    Cells buffers[2];
+    uint8_t _unk_190[8];
+    uint32_t in_use;
+    uint8_t _unk_19c[0x1c];
+    Hidden hidden;
+};
+static_assert(sizeof(FieldItemLayer::Cells) == 0x30 && offsetof(FieldItemLayer::Cells, items) == 0x18);
+static_assert(offsetof(FieldItemLayer, save) == 0x28 && offsetof(FieldItemLayer, copy) == 0xd8);
+static_assert(offsetof(FieldItemLayer, buffers) == 0x130 && offsetof(FieldItemLayer, in_use) == 0x198);
+static_assert(offsetof(FieldItemLayer, hidden) == 0x1b8 && offsetof(FieldItemLayer::Hidden, width) == 0x10);
+
+// The items that lie in the field or in a room
+struct FieldItems {
+    struct Slot {
+        uint8_t _unk_0[8];
+        const FieldItemLayer* layer;
+    };
+    uint8_t _unk_0[0x38];
+    GridArea area;
+    const void* ptr_60[8];  // a layer is read only where its own is not null
+    uint8_t _unk_a0[0x28];
+    Slot layers[8];
+};
+static_assert(offsetof(FieldItems, ptr_60) == 0x60 && offsetof(FieldItems, layers) == 0xc8);
+
+struct FieldItemMgr {
+    uint8_t _unk_0[0x30];
+    const FieldItems* others[0x39];  // by map, from 1
+    const FieldItems* field;  // map 0
+};
+static_assert(offsetof(FieldItemMgr, field) == 0x1f8);
+
+struct ItemTables {
+    uint8_t _unk_0[0x57e58];
+    const bcsv::KeyedTable* items;  // by item id
+};
+static_assert(offsetof(ItemTables, items) == 0x57e58);
+
+// Which outdoor furniture has an actor (FtrActorMgrModeOutdoor)
+struct OutdoorFurnitureManager {
+    struct View {
+        GridArea area;
+        float slope;  // how much narrower it is at each side with every row, 0 for a rectangle
+    };
+    uint8_t _unk_0[0x16d68];
+    GridArea cells;  // what the search goes over
+    uint8_t _unk_16d90[8];
+    View view;
+    uint8_t _unk_16dc8[0x60];
+    GridArea around;
+    uint8_t _unk_16e50[0xf70];
+    int32_t around_off;  // 1: not looked at
+};
+static_assert(offsetof(OutdoorFurnitureManager, cells) == 0x16d68);
+static_assert(offsetof(OutdoorFurnitureManager, view.slope) == 0x16dc0);
+static_assert(offsetof(OutdoorFurnitureManager, around) == 0x16e28);
+static_assert(offsetof(OutdoorFurnitureManager, around_off) == 0x17dc0);
+
+// On the stack of its search
+struct FurnitureSearch {
+    const GridPos* min;  // the manager's cells.min
+    const GridPos* max;
+    GridPos at;  // from max to min, x first
+    const void* map_vtable;
+    uint32_t map;
+};
+static_assert(offsetof(FurnitureSearch, at) == 0x10 && offsetof(FurnitureSearch, map) == 0x28);
 
 struct ActorMultiResArrayLook {
     uint8_t _unk_0[0x1390];

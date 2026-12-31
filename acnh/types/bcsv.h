@@ -60,4 +60,12 @@ static_assert(offsetof(Table, ordered_count) == 0x1c0);
 static_assert(offsetof(Table, row_to_ordered) == 0x1c8);
 static_assert(sizeof(Table) == 0x1d8);
 
+// One whose rows are also found by a number of their own (an item's id): null where no row has it
+struct KeyedTable : Table {
+    sead::Buffer<const uint8_t*> rows_by_key;  // from min_key on
+    uint8_t _unk_1e8[0x10];
+    uint16_t min_key;
+};
+static_assert(sizeof(KeyedTable) == 0x200);
+
 }  // namespace bcsv

@@ -44,6 +44,8 @@ bool set_detour(uint64_t address, DetourFn fn, int slot) {
     return true;
 }
 
+bool has_detour(uint64_t address) { return g_detours.load(std::memory_order_acquire)->contains(address); }
+
 void call_past_detour(CPU& c, uint64_t address, Fn fn) {
     t_past_detour = address;
     fn(c);

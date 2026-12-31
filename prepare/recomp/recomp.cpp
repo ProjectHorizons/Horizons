@@ -160,7 +160,8 @@ RecompResult recompile(const RecompOptions& opt) {
         h += "\n";
         // hidden: read where it is, not through a pointer the linker fills in
         for (size_t b = 0; b < hooked.size(); b++) h += cat("extern __attribute__((visibility(\"hidden\"))) uint8_t ", hooked_name(b), "[];\n");
-        h += "bool nx_detour(nx::CPU& c, uint64_t pc);\n\n";
+        h += "bool nx_detour(nx::CPU& c, uint64_t pc);\nvoid nx_hook(nx::CPU& c, uint64_t pc);\n"
+             "void nx_hook_entry(nx::CPU& c, uint64_t pc, bool& run);\n\n";
         // An indirect call that mostly goes to one function: a branch the processor predicts instead of a table lookup.
         // An inline function, so that the caller's control flow, which the branch counts go by, stays the same.
         // Guarded: a precompiled header zig kept from another folder is not this file to #pragma once.

@@ -265,12 +265,6 @@ std::string Emitter::function(const Function& f) {
         last_term = mn == "b" || mn == "br" || mn == "ret" || mn == "udf" || mn == "brk" || ends_with(stmt, "return; }");
     }
     std::vector<std::string> out = {cat("void ", fn(f.start), "(nx::CPU& NX_RESTRICT c) {")};
-    for (uint64_t h : hooks)
-        if (f.start < h && h < f.end) {
-            out.push_back("    void nx_hook(nx::CPU&, uint64_t);");
-            break;
-        }
-    if (hooks.count(f.start)) out.push_back("    void nx_hook_entry(nx::CPU&, uint64_t, bool&);");
     const auto& sj = setjmp_sites;
     if (!sj.empty()) {
         // functions that call setjmp run inside a try: a longjmp on one of their buffers resumes after the call
@@ -301,14 +295,16 @@ std::string Emitter::function(const Function& f) {
     rule_check_spans();
     out = regcache_apply(std::move(out), clobbers, live, f.start);
     if (!comments) std::erase(out, "    ;");
-    if (!called.empty()) {
-        std::vector<std::string> decls;
-        for (const std::string& f : called) decls.push_back(f + "(nx::CPU&)");
-        out.insert(out.begin() + 1, cat("    void ", join(decls, ", "), ";"));
-    }
     // a mod's hook on this function (detours.cpp): before the registers are copied to locals
     out.insert(out.begin() + 1, cat("    if (", prefix, "_hooked_", dec(int64_t(f.start / HOOKED_BLOCK)), "[", dec(int64_t(index.at(f.start))),
                                     "] && nx_detour(c, ", B, " + ", hxu(f.start), "ull)) [[unlikely]] return;"));
+    // Before the function: clang takes a declaration inside it for a branch, one never taken, and by the last one of them
+    // how often the function runs, so hot code was built as cold.
+    if (!called.empty()) {
+        std::vector<std::string> decls;
+        for (const std::string& f : called) decls.push_back(f + "(nx::CPU&)");
+        out.insert(out.begin(), cat("void ", join(decls, ", "), ";"));
+    }
     return join(out, "\n");
 }
 

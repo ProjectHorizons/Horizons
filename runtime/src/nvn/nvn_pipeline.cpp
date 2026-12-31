@@ -517,11 +517,25 @@ const ProgramLayout& program_layout(const std::vector<const ShaderInfo*>& stages
     static PerThread<const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*> last_pt;  // entries stay
     auto& last = *last_pt;
     if (last && last->first == stages) return last->second;  // runs of draws use one program
+    // Programs of two stages (nearly all) by the stages' addresses: the map's compares walk vectors all over memory.
+    struct Pair {
+        const ShaderInfo *a = nullptr, *b = nullptr;
+        const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>* entry = nullptr;
+    };
+    static PerThread<TlsArray<Pair, 1024>> pairs_pt;
+    Pair* pair = nullptr;
+    if (stages.size() == 2) {
+        const uint64_t h = (uintptr_t(stages[0]) * 3 ^ uintptr_t(stages[1])) * 0x9E3779B97F4A7C15ull;
+        pair = &(*pairs_pt)[h >> 54];
+        if (pair->entry && pair->a == stages[0] && pair->b == stages[1]) return (last = pair->entry)->second;
+    }
     static PerThread<std::map<std::vector<const ShaderInfo*>, const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*>*> front_pt;
     auto& front = *front_pt;
     if (!front) front = new std::map<std::vector<const ShaderInfo*>, const std::pair<const std::vector<const ShaderInfo*>, ProgramLayout>*>();
-    if (auto f = front->find(stages); f != front->end()) return (last = f->second)->second;
-    return ((*front)[stages] = last = &shared_layout(stages))->second;
+    if (auto f = front->find(stages); f != front->end()) last = f->second;
+    else (*front)[stages] = last = &shared_layout(stages);
+    if (pair) *pair = {stages[0], stages[1], last};
+    return last->second;
 }
 
 // ---- graphics pipelines ---------------------------------------------------------------------------------------------
@@ -1676,8 +1690,8 @@ void pipeline_begin_submit() {
 
 PerThread<uint64_t[6]> g_not_ready;  // why sampled_ready said no: no image, dirty, texel writes, rendered, not uploaded, layout
 
-bool sampled_ready(uint64_t texture) {
-    Texture* t = get<Texture>(texture);
+bool sampled_ready(uint64_t texture, Texture* t) {
+    if (!t) t = get<Texture>(texture);
     if (!t || !t->image) return (*g_not_ready)[0]++, false;  // no image yet (missing textures are the caller's)
     check_linear_content(*t);
     // Written behind the GPU (textures_written): even a rendered image is uploaded, outside the pass.
@@ -1730,14 +1744,14 @@ void keep_game_size(Texture& t) {
     }
 }
 
-GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture) {
-    Texture* t = get<Texture>(texture);
+GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture, Texture* t) {
+    if (!t) t = get<Texture>(texture);
     // A screen target written behind the GPU (textures_written: Happy Home Paradise decodes each photo's JPEG into a
     // 960x540 one) holds the game's size in guest memory: widened, it was cleared instead of uploaded (blank photos).
     if (t && t->uw && !(*t_parallel_worker) && t->dirty.load(std::memory_order_acquire) &&
         t->written_behind.load(std::memory_order_acquire))
         keep_game_size(*t);
-    GpuImage* img = t ? image_of(texture) : nullptr;
+    GpuImage* img = t ? image_of(texture, t) : nullptr;
     if (!img) return nullptr;
     // A parallel replay worker (docs/PARALLEL_REPLAY.md) only samples what needs nothing done: an upload, texel
     // writes or a first clear are the replay thread's.
@@ -1751,8 +1765,11 @@ GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture) {
         img->rendered = false;  // the CPU's bytes replace what the GPU drew (textures_written)
         img->texels = false;
     }
-    bool dirty = t->dirty.exchange(false);
-    uint64_t dirty_lo = t->dirty_lo.exchange(UINT64_MAX), dirty_hi = t->dirty_hi.exchange(0);
+    // Nearly every texture of every draw is clean. A range being marked is taken with its `dirty`, which mark_dirty sets
+    // last.
+    bool dirty = t->dirty.load(std::memory_order_acquire) && t->dirty.exchange(false);
+    uint64_t dirty_lo = UINT64_MAX, dirty_hi = 0;
+    if (dirty) dirty_lo = t->dirty_lo.exchange(UINT64_MAX), dirty_hi = t->dirty_hi.exchange(0);
     if (dirty_hi <= dirty_lo) dirty_lo = 0, dirty_hi = UINT64_MAX;  // marked without a range: all of it
     static const bool reupload = std::getenv("NX_TEXELS_REUPLOAD") != nullptr;  // bisecting: uploaded whole
     bool upload = !img->rendered && (!img->uploaded || (dirty && (!img->texels || reupload)));
@@ -1797,9 +1814,9 @@ GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture) {
 }
 
 VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape& shape, const ViewInfo* view,
-                         VkImageLayout* layout) {
+                         VkImageLayout* layout, Texture* t) {
     *layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    GpuImage* img = sampled_depth_redirect(temporal_sample_redirect(ensure_contents(cb, texture)));  // upscaling: the tonemap's input; a draw's own depth: a copy
+    GpuImage* img = sampled_depth_redirect(temporal_sample_redirect(ensure_contents(cb, texture, t)));  // upscaling: the tonemap's input; a draw's own depth: a copy
     static uint64_t no_image = 0, incompatible = 0;
     if (!img) {
         if (++no_image % 100000 == 1) log("nvn/vk: dummy sampled: %llu with no image, %llu with an incompatible view",
@@ -1816,7 +1833,7 @@ VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape&
     static const bool pool_any = std::getenv("NX_POOL_SWIZZLE_ANY") != nullptr;
     ViewInfo vi = view ? *view : ViewInfo{};
     if (!vi.swizzle && !img->alpha_from_r)
-        if (Texture* t = get<Texture>(texture)) {
+        if (t || (t = get<Texture>(texture))) {
             uint32_t s = pool_any || !view ? t->pool_swizzle.load() : 0u;
             if (!s)
                 for (int k = 0; k < 4; k++) s |= uint32_t(std::min<uint8_t>(t->swizzle[k], 5)) << (8 * k);

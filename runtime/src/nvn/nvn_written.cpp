@@ -227,8 +227,9 @@ bool draw_inputs(VkCommandBuffer cb, const ShaderInfo* vs, bool indexed, const C
     // uploads after it. Zeros up to the last instance instead.
     // shortcut: instance streams only (per-vertex streams never ran past in NX_CHECK_VERTS), and a range inside a
     // larger compute-written one reads that one's bytes; widen if NX_CHECK_VERTS logs either.
+    // Streams given by the caller: those of the last draw of the same state, none of them an instance stream.
     uint64_t need[15] = {};
-    for (const ShaderIo& io : vs->refl.inputs)
+    if (!in.used) for (const ShaderIo& io : vs->refl.inputs)
         if (io.location < (*g_state).attribs.size() && (*g_state).attribs[io.location].stream < 15) {
             const VertexAttrib& a = (*g_state).attribs[io.location];
             in.used |= 1u << a.stream;

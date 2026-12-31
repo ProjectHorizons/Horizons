@@ -45,20 +45,10 @@ namespace {
 
 PerThread<bool> g_rendering;
 PerThread<bool> g_render_pass;
-PerThread<bool> g_vertex_pending;  // a narrow pass-end barrier since the last one that covers vertex stages
-PerThread<uint64_t> g_pass_serial, g_vertex_visible_at;  // pass ends so far; the serial a full barrier covered
+PerThread<uint64_t> g_pass_serial;        // passes and transfer clears so far (targets_written)
+PerThread<uint64_t> g_vertex_visible_at;  // the serial of the last one whose writes vertex stages may read
 PerThread<uint64_t> g_vertex_barriers;
-
-// Off by default (NX_PASS_BARRIER_NARROW=1 turns it on): it showed a timing-dependent hazard (a black band over the
-// background in some frames).
-bool narrow_pass_barrier() {
-    static const bool on = std::getenv("NX_PASS_BARRIER_NARROW") != nullptr;
-    return on;
-}
-
-// A vertex shader sampling a rendered image after a narrow pass-end barrier: the pass ends (it cannot take a barrier
-// inside) and the writes so far are made visible to the vertex stages.
-void vertex_read_barrier(VkCommandBuffer cb, const ShaderInfo* vs);  // the open pass is a render pass object (nvn_renderpass.cpp), not dynamic rendering
+PerThread<bool> g_storage_written;  // by a draw of this submit: later vertex shaders may read that buffer
 PerThread<Targets> g_pass;           // what the open pass renders to
 PerThread<GpuImage* [9]> g_pass_images;  // their images (8: depth), resolved once per pass for gather_textures
 PerThread<uint32_t> g_pass_written;  // targets the open pass's draws wrote: bit c colour c, bit 8 depth
@@ -356,22 +346,31 @@ void dispatch(VkCommandBuffer cb, const Cmd& c) {
     (*g_stats).dispatches++;
 }
 
-void vertex_read_barrier(VkCommandBuffer cb, const ShaderInfo* vs) {
-    if (!(*g_vertex_pending) || !vs) return;
-    bool reads = false;
-    for (size_t k = 0; k < (*g_textures).bindings.size() && !reads; k++)
-        if ((*g_textures).bindings[k].first == vs && k < (*g_textures).resolved.size() && (*g_textures).resolved[k].texture)
-            if (GpuImage* img = image_of((*g_textures).resolved[k].texture))
-                reads = img->rendered && img->rendered_at > (*g_vertex_visible_at);
-    if (!reads) return;
-    draw_end_rendering(cb, 1);
+// What passes and transfer clears wrote so far, made visible to `readers`.
+void written_barrier(VkCommandBuffer cb, VkPipelineStageFlags readers) {
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-                       VK_ACCESS_SHADER_WRITE_BIT;
-    mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    p_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT, 0, 1, &mb, 0,
-                           nullptr, 0, nullptr);
-    (*g_vertex_pending) = false, (*g_vertex_barriers)++, (*g_vertex_visible_at) = (*g_pass_serial);
+                       VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    p_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, readers, 0, 1, &mb,
+                           0, nullptr, 0, nullptr);
+    if (readers & (VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT))
+        (*g_vertex_visible_at) = (*g_pass_serial);
+}
+
+// Right before a draw's pass begins or goes on: its vertex shader samples a written image for the first time. If vertex
+// stages did not wait for that write, the pass ends for a barrier; they wait for every later one (targets_written).
+void vertex_read_barrier(VkCommandBuffer cb, const ShaderInfo* vs) {
+    if ((*g_vertex_visible_at) == (*g_pass_serial)) return;
+    bool reads = false;
+    for (size_t k = 0; k < (*g_textures).bindings.size(); k++)
+        if ((*g_textures).bindings[k].first == vs && (*g_textures).resolved[k].texture)
+            if (GpuImage* img = image_of((*g_textures).resolved[k].texture))
+                img->vertex_sampled = true, reads |= img->rendered_at > (*g_vertex_visible_at);
+    if (!reads) return;
+    pass_end_only(cb, 1);
+    written_barrier(cb, VK_PIPELINE_STAGE_VERTEX_SHADER_BIT);
+    (*g_vertex_barriers)++;
 }
 
 // NX_DRAW_TIMING=1: where a draw's CPU time goes, by part (the timer register, ~40 ns ticks on Apple silicon; averaged
@@ -407,7 +406,7 @@ void draw_part(int k) {
 namespace {
 
 // The draw's viewport and scissor: the guest's, scaled to a screen target.
-void draw_viewport(float ui_x, VkViewport& vp, VkRect2D& sc) {
+void make_viewport(float ui_x, VkViewport& vp, VkRect2D& sc) {
     vp = VkViewport{0, 0, float((*g_pass_extent).width), float((*g_pass_extent).height), 0, 1};
     if ((*g_state).has_viewport)
         vp = {float((*g_state).viewport[0]), float((*g_state).viewport[1]), float((*g_state).viewport[2]),
@@ -449,6 +448,29 @@ void draw_viewport(float ui_x, VkViewport& vp, VkRect2D& sc) {
         }
     }
     vp.y += vp.height, vp.height = -vp.height;
+}
+
+// Asked for up to three times a draw, and runs of draws have the same one: the last answer is kept.
+void draw_viewport(float ui_x, VkViewport& vp, VkRect2D& sc) {
+    struct Last {
+        int32_t viewport[4], scissor[4];
+        float depth[2], ui_x, sx, sy;
+        VkExtent2D extent;
+        uint32_t flags;  // 0: nothing kept
+        VkViewport vp;
+        VkRect2D sc;
+    };
+    static_assert(offsetof(Last, vp) == 64);  // no padding in what is compared
+    static PerThread<Last> last_pt;
+    Last& last = *last_pt;
+    const State& s = *g_state;
+    Last now;
+    std::memcpy(now.viewport, s.viewport, sizeof now.viewport), std::memcpy(now.scissor, s.scissor, sizeof now.scissor);
+    now.depth[0] = s.depth_near, now.depth[1] = s.depth_far, now.ui_x = ui_x;
+    now.sx = (*g_uw).sx, now.sy = (*g_uw).sy, now.extent = *g_pass_extent;
+    now.flags = 1u | uint32_t(s.has_viewport) << 1 | uint32_t(s.has_scissor) << 2 | uint32_t((*g_uw).on) << 3;
+    if (std::memcmp(&now, &last, offsetof(Last, vp)) != 0) make_viewport(ui_x, now.vp, now.sc), last = now;
+    vp = last.vp, sc = last.sc;
 }
 
 // The end of a draw, shared by the full path and the fast path: vertex buffers, viewport and scissor (scaled to a
@@ -619,6 +641,7 @@ struct Prepared {
     float ui_x = 0;
     PipelineKey key{};      // the pipeline's key (draw merging builds the instanced variant from it)
     bool merge_ok = false;  // no per-instance vertex streams: its draws may be merged
+    uint32_t streams = 0;   // DrawInputs::used
     struct Tex {
         Texture* tex;
         GpuImage* img;
@@ -672,12 +695,10 @@ struct Merge {
         const uint8_t* p;
         uint32_t size;
     } src[2][kMergeMax];
-    // Run continuation (merge_continues): the data the run's last draw was built from. A next draw that binds the same
-    // but the run's blocks is counted in without building its sets and inputs again.
+    // Run continuation (merge_continues): the data the run's last draw was built from. A next draw that rebinds
+    // (State::rebound) only the run's blocks is counted in without building its sets and inputs again.
     uint64_t epoch = 0, a0 = 0;
-    Range uniforms[2][18], storage[2][16], vertex_buffers[16];  // stages 0 and 1 (nvn_sets.cpp's api_stage)
-    int32_t viewport[4] = {}, scissor[4] = {};
-    bool has_viewport = false, has_scissor = false;
+    Range uniforms[18];  // the vertex stage's
     bool motion = false;  // temporal AA's object motion: the run's first draw's push constants
     MotionPushBytes mp;
 };
@@ -761,12 +782,9 @@ void merge_flush() {
 }
 
 void merge_snapshot(Merge& m, const Cmd& c) {
-    const State& s = *g_state;
-    std::memcpy(m.uniforms, s.uniforms, sizeof m.uniforms);
-    std::memcpy(m.storage, s.storage, sizeof m.storage);
-    std::memcpy(m.vertex_buffers, s.vertex_buffers, sizeof m.vertex_buffers);
-    std::memcpy(m.viewport, s.viewport, sizeof m.viewport), std::memcpy(m.scissor, s.scissor, sizeof m.scissor);
-    m.has_viewport = s.has_viewport, m.has_scissor = s.has_scissor;
+    State& s = *g_state;
+    std::memcpy(m.uniforms, s.uniforms[0], sizeof m.uniforms);
+    s.rebound = 0;
     m.epoch = *g_upload_epoch, m.a0 = c.a[0];
 }
 
@@ -790,17 +808,12 @@ bool merge_continues(VkCommandBuffer cb, const Targets& t, const Prepared& prep,
         c.i[3] > 1 || (indexed && c.a[0] != m.a0) || m.epoch != *g_upload_epoch)
         return false;
     const State& s = *g_state;
+    uint64_t blocks = 0;
     for (uint32_t j = 0; j < m.nb; j++) {
         if (uint64_t(m.n + 1) * m.range[j] > 0x10000) return false;  // maxUniformBufferRange
-        m.uniforms[0][m.bank[j]] = s.uniforms[0][m.bank[j]];
+        blocks |= 1ull << m.bank[j];
     }
-    if (std::memcmp(m.uniforms, s.uniforms, sizeof m.uniforms) != 0 ||
-        std::memcmp(m.storage, s.storage, sizeof m.storage) != 0 ||
-        std::memcmp(m.vertex_buffers, s.vertex_buffers, sizeof m.vertex_buffers) != 0 ||
-        std::memcmp(m.viewport, s.viewport, sizeof m.viewport) != 0 ||
-        std::memcmp(m.scissor, s.scissor, sizeof m.scissor) != 0 || m.has_viewport != s.has_viewport ||
-        m.has_scissor != s.has_scissor)
-        return false;
+    if (s.rebound & ~blocks) return false;
     for (uint32_t j = 0; j < m.nb; j++)
         if (!merge_source(m, j, s.uniforms[0][m.bank[j]])) return false;
     if (m.epoch != *g_upload_epoch) return false;  // a late write-back
@@ -889,7 +902,7 @@ bool merge_extends(VkCommandBuffer cb, const Targets& t, const Prepared& prep, b
         m.nb = nb;
         m.n = 0;  // the first draw's blocks, as the snapshot taken with it has them
         for (uint32_t j = 0; j < nb; j++)
-            if (!merge_source(m, j, m.uniforms[0][m.bank[j]])) return m.n = 1, why(15);
+            if (!merge_source(m, j, m.uniforms[m.bank[j]])) return m.n = 1, why(15);
         m.n = 1;
     } else {
         for (uint32_t k = 0; k < rs.noff; k++)
@@ -915,7 +928,7 @@ bool fast_draw_on() {
         if (e && e[0] == '0') return false;
         // Debug features that work per draw (snapshots, traces, overrides) need the full path.
         for (const char* v : {"NX_SNAP_FS", "NX_SNAP_FS_BEFORE", "NX_SNAP_FOLLOW", "NX_DUMP_ON_FS", "NX_DUMP_ON_TARGET",
-                              "NX_DUMP_DRAW_TEXTURES", "NX_TRACE_DRAWS", "NX_DRAW_SLOW", "NX_PASS_BARRIER_NARROW",
+                              "NX_DUMP_DRAW_TEXTURES", "NX_TRACE_DRAWS", "NX_DRAW_SLOW",
                               "NX_SWAP_FS", "NX_SKIP_FS", "NX_UW_TRACE", "NX_DRAW_TIMING", "NX_TRACE_SKIN"})
             if (const char* x = std::getenv(v); x && *x) return false;
         return sets_cache_enabled();
@@ -973,7 +986,7 @@ GpuImage* sampled_bound_depth(const Targets& tt) {
     GpuImage* d = tt.depth && !(*g_state).depth.depth_write ? image_of(tt.depth) : nullptr;
     if (d)
         for (const ResolvedTexture& r : (*g_textures).resolved)
-            if (r.texture && image_of(r.texture) == d) return d;
+            if (r.texture && image_of(r.texture, r.object) == d) return d;
     return nullptr;
 }
 
@@ -1055,9 +1068,10 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
             return false;
         };
         sets_keep_texture_set(prep.set2);
-        build_sets(cb, *prep.shaders, *prep.layout);
+        if (!rebuild_sets(cb, *prep.shaders, *prep.layout)) build_sets(cb, *prep.shaders, *prep.layout);
         if (*t_bail) return give_up();
         DrawInputs in;
+        if (prep.merge_ok) in.used = prep.streams;
         if (!draw_inputs_shared(cb, prep.vs, indexed, c, in)) {
             (*g_stats).no_indices++;
             return give_up();
@@ -1214,7 +1228,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         GpuImage* dimg = image_of(t.depth);
         if (!dimg) return t;
         for (const ResolvedTexture& r : (*g_textures).resolved)
-            if (r.texture && image_of(r.texture) == dimg) {
+            if (r.texture && image_of(r.texture, r.object) == dimg) {
                 static uint64_t n = 0;
                 if (n++ == 0) log("nvn: a pass samples its own unused depth image: drawn without it (#50)");
                 detached = t, detached.depth = 0;
@@ -1249,7 +1263,6 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         }
         if ((*g_state).depth.depth_write) temporal_note_depth(di);
     }
-    vertex_read_barrier(cb, vs);
     // Is this draw's target a scaled screen target (viewport, scissor, render scale, UI squeeze; nvn_ultrawide.cpp)
     (*g_uw) = UwTarget{};
     GpuImage* wi = nullptr;
@@ -1307,6 +1320,8 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
     check_vertex_ranges(vs, fs, indexed, c, in);  // NX_CHECK_VERTS (nvn_written.cpp)
     if ((*t_bail)) return false;
     draw_part(2);
+    if (gathered & kWritesStorage) (*g_storage_written) = true;
+    if (gathered & kVertexSamples) vertex_read_barrier(cb, vs);
     if (!(*g_rendering)) {
         if (gpu_profile_on()) {
             GpuImage* img = t.color_count && t.colors[0] ? image_of(t.colors[0]) : nullptr;
@@ -1498,7 +1513,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
 
     *g_draw_layout = layout.layout;
     draw_issue(cb, t, indexed, c, in, vs, fs, ui_x);
-    if (fs && temporal_is_tonemap(fs->hash)) temporal_tonemap_done();  // the upscaled picture read (temporal_sample_redirect)
+    if (fs && temporal_is_tonemap(fs->hash)) temporal_tonemap_done(), sets_forget_built();  // the upscaled picture read (temporal_sample_redirect)
     // AMD frame generation's HUD-less picture: the tonemap's output before the UI goes over it (nvn_temporal.cpp).
     if (fs && ffx_fg_on() && temporal_is_tonemap(fs->hash) && t.color_count && t.colors[0])
         if (GpuImage* screen = image_of(t.colors[0])) {
@@ -1509,7 +1524,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         }
     // Prepared for the next draws of the same state (the fast path above). Not when anything here was pending
     // (uploads, layout changes, a sampled target of this pass, pending clears) or debug overrides changed the shaders.
-    if (!gathered && !data_dep && swapped.empty() && *g_rendering && !*t_bail && fast_draw_on()) {
+    if (!(gathered & ~kVertexSamples) && !data_dep && swapped.empty() && *g_rendering && !*t_bail && fast_draw_on()) {
         prep.valid = true;
         prep.gen = *g_state_gen, prep.uw_gen = uw_generation(), prep.cb = cb, prep.mode = mode;
         prep.t = t, prep.tt = tt;
@@ -1517,6 +1532,7 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         prep.set2 = sets_texture_set();
         prep.ui_x = ui_x;
         prep.key = key;
+        prep.streams = in.used;
         prep.merge_ok = !motion_draw(vs);  // object motion: push constants of each draw's own
         for (uint32_t s = 0; s < 16; s++) prep.merge_ok &= key.streams[s].divisor == 0;
         prep.textures.clear(), prep.handles.clear();
@@ -1524,8 +1540,8 @@ bool draw(VkCommandBuffer cb, const Targets& t, uint32_t mode, bool indexed, con
         for (size_t k = 0; k < dt.resolved.size(); k++) {
             const ResolvedTexture& r = dt.resolved[k];
             if (r.texture) {
-                Texture* tx = get<Texture>(r.texture);
-                GpuImage* img = tx ? image_of(r.texture) : nullptr;
+                Texture* tx = r.object ? r.object : get<Texture>(r.texture);
+                GpuImage* img = tx ? image_of(r.texture, tx) : nullptr;
                 if (!tx || !img) {
                     prep.valid = false;
                     break;
@@ -1604,7 +1620,7 @@ void draw_timing_submit();
 // same submit, which keeps them (they are valid for the whole submit).
 void draw_begin_worker(bool fresh) {
     (*g_rendering) = false;
-    (*g_vertex_pending) = false, (*g_vertex_visible_at) = (*g_pass_serial);
+    (*g_vertex_visible_at) = (*g_pass_serial);
     (*g_bound) = Bound{}, (*g_bound_gen)++;
     (*g_pass_written) = 0;
     (*g_uw) = UwTarget{};
@@ -1615,7 +1631,7 @@ void draw_begin_worker(bool fresh) {
 void draw_begin_submit() {
     draw_timing_submit();
     (*g_rendering) = false;
-    (*g_vertex_pending) = false, (*g_vertex_visible_at) = (*g_pass_serial);  // each command buffer begins with a full barrier
+    (*g_storage_written) = false;
     (*g_bound) = Bound{}, (*g_bound_gen)++;  // a new command buffer
     submit_lists_reset();
     sets_begin_submit();
@@ -1645,7 +1661,7 @@ void draw_log_stats() {
         for (int k = 0; k < 21; k++) w += " " + std::to_string((*g_merge_why)[k]), (*g_merge_why)[k] = 0;
         log("nvn: draw merging refused by reason:%s", w.c_str());
     }
-    if ((*g_vertex_barriers)) log("nvn passes: %llu vertex-read barriers (G4)", (unsigned long long)(*g_vertex_barriers));
+    if ((*g_vertex_barriers)) log("nvn passes: %llu vertex-read barriers", (unsigned long long)(*g_vertex_barriers));
     dedup_log();
     render_pass_log();
     written_log();
@@ -1671,6 +1687,24 @@ void draw_log_stats() {
         (unsigned long long)t.breaks_textures, (unsigned long long)t.breaks_targets, (unsigned long long)t.dispatches);
 }
 
+// The barrier after a pass or a transfer clear wrote `images` (bit k of `which`: the k-th). The vertex work of later
+// passes does not wait for it, unless it may read what was written: a tile GPU bins ahead.
+void targets_written(VkCommandBuffer cb, GpuImage* const* images, uint32_t which) {
+    static const bool no_barrier = std::getenv("NX_NO_PASS_BARRIER") != nullptr;  // bisecting
+    // Temporal AA: vertex shaders write a motion history. Parallel replay: the serials are each thread's own.
+    bool vertex_waits = temporal_on() || parallel_replay_on() || (*g_storage_written);
+    (*g_pass_serial)++;
+    for (uint32_t k = 0; which >> k; k++)
+        if (GpuImage* img = which >> k & 1 ? images[k] : nullptr)
+            img->rendered_at = (*g_pass_serial), vertex_waits |= img->vertex_sampled;
+    if (no_barrier) return;
+    written_barrier(cb, vertex_waits ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
+                                     : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                           VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
+                                           VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                           VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
+}
+
 void pass_end_only(VkCommandBuffer cb, int reason) {
     if (!(*g_rendering)) return;
     merge_flush();
@@ -1682,29 +1716,9 @@ void pass_end_only(VkCommandBuffer cb, int reason) {
     (*g_rendering) = false;
     // What the pass wrote is read by what follows (sampled, copied, loaded by the next pass), and what it sampled may
     // be rendered over next. The images stay GENERAL, so transition() records no barrier. Some drivers order passes
-    // anyway; NVIDIA overlaps them, and later passes read half-written tiles. NX_NO_PASS_BARRIER=1: none (bisecting).
-    // Narrow (NX_PASS_BARRIER_NARROW=1): the later stages only, so the next pass's vertex work and binning may start
-    // while this one finishes. A draw whose vertex shader samples a rendered image gets a barrier of its own first
-    // (vertex_read_barrier). By default ALL_COMMANDS.
-    static const bool no_barrier = std::getenv("NX_NO_PASS_BARRIER") != nullptr;
-    if (!no_barrier) {
-        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-                           VK_ACCESS_SHADER_WRITE_BIT;
-        mb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-        VkPipelineStageFlags dst = narrow_pass_barrier()
-                                       ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-                                             VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT |
-                                             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
-                                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
-                                       : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-        p_vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT, dst, 0, 1, &mb, 0, nullptr, 0, nullptr);
-        (*g_vertex_pending) |= narrow_pass_barrier();
-    }
-    (*g_pass_serial)++;
-    for (uint32_t k = 0; k < 9; k++)  // this pass's targets only (the other slots may name freed images)
-        if ((k < (*g_pass).color_count || (k == 8 && (*g_pass).depth)) && (*g_pass_images)[k])
-            (*g_pass_images)[k]->rendered_at = (*g_pass_serial);
+    // anyway; NVIDIA overlaps them, and later passes read half-written tiles.
+    // This pass's targets only: the other slots may name freed images.
+    targets_written(cb, *g_pass_images, ((1u << (*g_pass).color_count) - 1) | ((*g_pass).depth ? 1u << 8 : 0));
     gpu_profile_mark(cb, "outside passes (clears, uploads, copies)");
     gpu_checkpoint(cb, "after a pass (clears, uploads, copies)");
 }

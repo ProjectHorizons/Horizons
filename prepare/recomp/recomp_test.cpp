@@ -377,7 +377,11 @@ void own_registers() {
     likely.replace(likely.find(any), any.size(), "nx_likely<t_00000040>(c, NX_BASE + 0x40ull, ");
     e.likely[0x14] = {"t_00000040", 0x40};
     out[0x00] = e.function(an.functions[0]);
-    check(stmt(0x00, "nx_likely<") == likely && has(0x00, "t_00000040(nx::CPU&)"), "a likely target: " + stmt(0x00, "nx_likely<"));
+    check(stmt(0x00, "nx_likely<") == likely, "a likely target: " + stmt(0x00, "nx_likely<"));
+    // declared before the function: a declaration inside it makes clang take the function for one that never runs (emit.cpp)
+    const std::string declared = "void t_00000040(nx::CPU&), t_00000048(nx::CPU&);\nvoid t_00000000(nx::CPU& NX_RESTRICT c) {\n";
+    check(out[0x00].compare(0, declared.size(), declared) == 0 && out[0x00].find("(nx::CPU&", declared.size()) == std::string::npos,
+          "the declarations come first: " + out[0x00].substr(0, 200));
 }
 
 // A PLT stub calls what it reaches in another module by name too, when it is known
@@ -396,7 +400,7 @@ void stubs() {
     check(e.function(an.functions[0]).find(" nx::call(c, x17); return; }") != std::string::npos, "a stub");
     e.likely[0xc] = {"sdk_00001000", 0x10001000};
     const std::string text = e.function(an.functions[0]);
-    check(text.find("void sdk_00001000(nx::CPU&);") != std::string::npos &&
+    check(text.find("void sdk_00001000(nx::CPU&);\n") == 0 &&
               text.find(" nx_likely<sdk_00001000>(c, NX_BASE + 0x10001000ull, x17); return; }") != std::string::npos,
           "a stub of a known function: " + text);
 }

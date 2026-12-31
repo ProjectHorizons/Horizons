@@ -370,6 +370,10 @@ bool reflect_spirv(const uint32_t* words, size_t count, ShaderReflection& out, s
     auto by_location = [](const ShaderIo& a, const ShaderIo& b) {
         return a.location != b.location ? a.location < b.location : a.component < b.component;
     };
+    for (DescriptorBinding& b : out.bindings) {
+        out.scale_count += b.set == 2 || b.set == 3;
+        for (const DescriptorBinding& o : out.bindings) b.rank += o.set == 2 && o.binding < b.binding;
+    }
     std::sort(out.inputs.begin(), out.inputs.end(), by_location);
     std::sort(out.outputs.begin(), out.outputs.end(), by_location);
     return true;

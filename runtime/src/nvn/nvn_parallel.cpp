@@ -435,7 +435,7 @@ bool parallel_replay_on() {
         if (!(e && e[0] == '1')) return false;
         // Debug features record into the replay thread's command buffer or keep order-dependent state.
         for (const char* v : {"NX_SNAP_FS", "NX_SNAP_FS_BEFORE", "NX_SNAP_FOLLOW", "NX_DUMP_ON_FS", "NX_DUMP_ON_TARGET",
-                              "NX_DUMP_DRAW_TEXTURES", "NX_TRACE_DRAWS", "NX_DRAW_SLOW", "NX_PASS_BARRIER_NARROW",
+                              "NX_DUMP_DRAW_TEXTURES", "NX_TRACE_DRAWS", "NX_DRAW_SLOW",
                               "NX_COMPUTE_SEPARATE", "NX_DRAW_TIMING", "NX_TRACE_CMDS", "NX_VK_DEFER"})
             if (const char* x = std::getenv(v); x && *x && !(std::strcmp(v, "NX_VK_DEFER") == 0 && x[0] == '0')) {
                 log("nvn/vk: parallel replay off: %s is set", v);

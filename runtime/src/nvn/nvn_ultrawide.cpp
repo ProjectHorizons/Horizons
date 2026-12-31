@@ -645,8 +645,11 @@ const Pane* child(const Pane* p, const char* name) {
 // NX_UW_LAYOUT_TRACE: what is done to a pane, once per kind.
 bool traced(const char* kind, const Pane* p) {
     static const bool on = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
-    static std::set<std::pair<const char*, const Pane*>> seen;  // under g_pane_lock
-    return on && seen.emplace(kind, p).second;
+    if (!on) return false;
+    static std::mutex lock;
+    static std::set<std::pair<const char*, const Pane*>> seen;
+    std::lock_guard lk(lock);
+    return seen.emplace(kind, p).second;
 }
 void trace_tree(const Pane* p, int depth) {
     log("uwtree %*s%-24s vt +%llx base %02x flags %02x pos %.0f,%.0f size %.0fx%.0f scale %.2f,%.2f global %.0f,%.0f "
@@ -711,8 +714,12 @@ bool fix_root(Pane* p, PaneFix& fix, float kx) {
     const float want[2] = {kx, 1.0f};
     follow(p, p->size, fix.set, fix.base, want);
     static const bool trace = std::getenv("NX_UW_LAYOUT_TRACE") != nullptr;
-    static std::map<const Pane*, int> calls;  // its tree after its first animations
-    if (trace && ++calls[p] == 60) trace_tree(p, 0);
+    if (trace) {  // its tree after its first animations
+        static std::mutex lock;
+        static std::map<const Pane*, int> calls;
+        std::lock_guard lk(lock);
+        if (++calls[p] == 60) trace_tree(p, 0);
+    }
     return true;
 }
 
@@ -859,25 +866,37 @@ void pane_calculate(CPU& c) {
     const bool group = up && !key_hint(p) && !key_hint(up) && (vt == kNullVtable || vt == kGameNullVtable || edge);
     const bool align = up && vt == kAlignVtable;
     if (up && !picture && !group && !align) return;
-    touched = true;
-    std::lock_guard lk(g_pane_lock);
-    auto it = g_panes.find(c.x[0]);
-    if (k == 1.0f && it == g_panes.end()) return;
-    PaneFix& fix = it != g_panes.end() ? it->second : g_panes[c.x[0]];
+    if (!touched.load(std::memory_order_relaxed)) touched = true;
+    // The game calculates several layouts at once, a thread each: the lock is held for the map alone, and a copy of
+    // the pane's fix worked on (only the thread calculating the pane touches it).
+    PaneFix fix;
+    bool had, in_layout = false;
+    float layout_size[2];
+    {
+        std::lock_guard lk(g_pane_lock);
+        const auto it = g_panes.find(c.x[0]);
+        had = it != g_panes.end();
+        if (k == 1.0f && !had) return;
+        if (had) fix = it->second;
+        if (const Above a = up ? above(p) : Above{}; a.root && !a.fixed)
+            in_layout = true, std::copy_n(a.root->base, 2, layout_size);
+    }
     const float kx = std::max(1.0f, k), ty = std::max(1.0f, 1.0f / k);
     bool keep;
     if (!up) {
         keep = fix_root(p, fix, kx);
     } else {
-        const Above a = above(p);
-        const float* layout = a.root && !a.fixed ? a.root->base : nullptr;  // null: left to the pane above
+        const float* layout = in_layout ? layout_size : nullptr;  // null: left to the pane above
         const Wipe wipe = layout && !group && !align ? wipe_of(p) : Wipe::None;
         if (align) keep = fix_align(p, fix, layout, kx);
         else if (group) keep = fix_edge(p, fix, layout, kx, edge);
         else if (wipe != Wipe::None) fix_wipe(wipe, p, fix, layout, kx, ty), keep = k != 1.0f;
         else keep = fix_cover(p, fix, layout, kx, ty);
     }
-    if (!keep) g_panes.erase(c.x[0]);
+    if (!keep && !had) return;
+    std::lock_guard lk(g_pane_lock);
+    if (keep) g_panes[c.x[0]] = fix;
+    else g_panes.erase(c.x[0]);
 }
 }  // namespace
 NX_HOOK(0x27d4c0, pane_calculate);

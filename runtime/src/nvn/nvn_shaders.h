@@ -166,6 +166,7 @@ struct DescriptorBinding {
     uint32_t count = 1;  // array length; 0 = runtime array
     std::string name;    // OpName, e.g. "fp_c3", "fp_t_tcb_8", "fp_t_cb7_20", "cp_s0", "cp_i_cb2_4A_r32ui"
     ImageShape image;    // texture and image bindings
+    uint16_t rank = 0;   // how many textures of the stage have a lower binding: its place in the render scales
     NvnMeaning nvn;
 };
 
@@ -184,6 +185,7 @@ struct ShaderReflection {
     std::vector<ShaderIo> inputs, outputs;         // Location-decorated Input/Output variables (not built-ins)
     std::vector<uint32_t> builtins_in, builtins_out;  // SPIR-V BuiltIn values (on variables or block members)
     bool uses_support_buffer = false;
+    uint16_t scale_count = 0;                      // textures and images: the stage's places in the render scales
 
     const DescriptorBinding* find(uint32_t set, uint32_t binding) const;
 };

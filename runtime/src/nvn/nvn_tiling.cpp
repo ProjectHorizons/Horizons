@@ -31,15 +31,16 @@ uint32_t row_start(uint32_t y) { return (y >> 1) * 64 + (y & 1) * 16; }
 
 inline void copy16(uint8_t* d, const uint8_t* s) { std::memcpy(d, s, 16); }
 
+inline void copy_row(const uint8_t* s, uint8_t* dst) {
+    copy16(dst, s);
+    copy16(dst + 16, s + 32);
+    copy16(dst + 32, s + 256);
+    copy16(dst + 48, s + 288);
+}
+
 // A whole GOB: 8 rows of 64 bytes. The common case, fully unrolled by the compiler.
 inline void copy_gob(const uint8_t* gob, uint8_t* dst, uint64_t pitch) {
-    for (uint32_t y = 0; y < kGobHeight; y++, dst += pitch) {
-        const uint8_t* s = gob + row_start(y);
-        copy16(dst, s);
-        copy16(dst + 16, s + 32);
-        copy16(dst + 32, s + 256);
-        copy16(dst + 48, s + 288);
-    }
+    for (uint32_t y = 0; y < kGobHeight; y++, dst += pitch) copy_row(gob + row_start(y), dst);
 }
 
 // The edges: the bottom GOB row of a level whose height is not a multiple of 8, and the rightmost GOB of a level whose
@@ -64,7 +65,7 @@ uint64_t block_linear_size(uint32_t width_blocks, uint32_t height_blocks, uint32
 
 void deswizzle_block_linear(const uint8_t* src, uint8_t* dst, uint32_t width_blocks, uint32_t height_blocks,
                             uint32_t depth, uint32_t bytes_per_block, uint32_t block_height_gobs,
-                            uint32_t block_depth_gobs) {
+                            uint32_t block_depth_gobs, bool in_rows) {
     if (!src || !dst || !width_blocks || !height_blocks || !depth || !bytes_per_block) return;
     const uint32_t bh_shift = gob_shift(block_height_gobs), bd_shift = gob_shift(block_depth_gobs);
     const uint32_t bh_mask = (1u << bh_shift) - 1, bd_mask = (1u << bd_shift) - 1;
@@ -86,6 +87,14 @@ void deswizzle_block_linear(const uint8_t* src, uint8_t* dst, uint32_t width_blo
             const uint8_t* s = zsrc + (gy >> bh_shift) * block_row + (uint64_t(gy & bh_mask) << 9);
             uint8_t* d = zdst + y * pitch;
             const uint32_t rows = std::min<uint32_t>(kGobHeight, height_blocks - y);
+            if (in_rows) {
+                for (uint32_t r = 0; r < rows; r++, d += pitch) {
+                    const uint8_t* row = s + row_start(r);
+                    for (uint64_t gx = 0; gx < full_gobs; gx++) copy_row(row + gx * block, d + gx * kGobWidth);
+                    if (tail) copy_gob_part(row + full_gobs * block, d + full_gobs * kGobWidth, pitch, 1, tail);
+                }
+                continue;
+            }
             if (rows == kGobHeight) {
                 for (uint64_t gx = 0; gx < full_gobs; gx++) copy_gob(s + gx * block, d + gx * kGobWidth, pitch);
             } else {
@@ -161,14 +170,15 @@ std::vector<LinearLevel> deswizzle_texture(const uint8_t* tiled, uint64_t tiled_
     return t.levels;
 }
 
-void deswizzle_layout(const uint8_t* tiled, const TextureLayout& t, uint32_t bytes_per_block, uint8_t* dst) {
+void deswizzle_layout(const uint8_t* tiled, const TextureLayout& t, uint32_t bytes_per_block, uint8_t* dst,
+                      bool in_rows) {
     // Level-major output (all layers of level 0, then of level 1, ...) while the source is layer-major: each
     // (level, layer) is still one contiguous source range, so the order of the walk does not matter for reads.
     for (const LinearLevel& l : t.levels) {
         for (uint32_t layer = 0; layer < t.layers; layer++) {
             deswizzle_block_linear(tiled + layer * t.tiled_layer_stride + l.tiled_offset,
                                    dst + l.offset + layer * l.layer_size, l.width_blocks, l.height_blocks, 1,
-                                   bytes_per_block, l.block_height_gobs, 1);
+                                   bytes_per_block, l.block_height_gobs, 1, in_rows);
         }
     }
 }

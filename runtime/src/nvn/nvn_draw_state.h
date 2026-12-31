@@ -20,6 +20,9 @@ struct Range {
 struct State {
     uint64_t program = 0;
     Range uniforms[kStages][18], storage[kStages][16], vertex_buffers[16];
+    // What changed since draw merging last looked (merge_snapshot): bit k, the vertex stage's uniform bank k; bit 63,
+    // any other buffer a draw reads, the viewport or the scissor.
+    uint64_t rebound = ~0ull;
     uint64_t textures[kStages][32] = {};  // NVN texture handles by sampler binding
     uint64_t images[kStages][16] = {};    // NVN image handles by image binding (BindImage)
     uint64_t texture_pool = 0, sampler_pool = 0;
@@ -130,6 +133,7 @@ bool draw_slow(uint32_t what);
 // What a texture binding of the draw being replayed samples.
 struct ResolvedTexture {
     uint64_t texture = 0;  // guest NVNtexture*; 0: nothing behind the binding (the dummy)
+    Texture* object = nullptr;  // get<Texture>(texture), when the handle cache has it
     SamplerInfo sampler;
     ViewInfo view;
     VkSampler vk_sampler = VK_NULL_HANDLE;  // sampler_for(sampler, shadow) when the handle cache has it
@@ -140,9 +144,13 @@ struct DrawTextures {
     std::vector<ResolvedTexture> resolved;
 };
 extern PerThread<DrawTextures> g_textures;  // filled by gather_textures, read by build_sets and the traces of the same draw
-enum : uint32_t { kNeedBreak = 1, kSampledPending = 2 };
+enum : uint32_t { kNeedBreak = 1, kSampledPending = 2, kVertexSamples = 4, kWritesStorage = 8 };
 uint32_t gather_textures(const std::vector<const ShaderInfo*>& shaders);
 void build_sets(VkCommandBuffer cb, const std::vector<const ShaderInfo*>& shaders, const ProgramLayout& layout);
+// build_sets for a draw of the same state as the last one built (the draw fast path): only the uniform blocks bound
+// elsewhere since are resolved again. False: build_sets has to run.
+bool rebuild_sets(VkCommandBuffer cb, const std::vector<const ShaderInfo*>& shaders, const ProgramLayout& layout);
+void sets_forget_built();  // the next draw's sets are built in full
 // vkUpdateDescriptorSets for what build_sets made, then the sets bound at `point`.
 void bind_sets(VkCommandBuffer cb, VkPipelineBindPoint point, const ProgramLayout& layout);
 // The draw fast path (nvn_draw.cpp): the next build_sets/bind_sets keep this texture set (set 2) instead of building
@@ -167,7 +175,9 @@ struct BufferWrite {
 };
 uint32_t sets_set0_writes(BufferWrite* out, uint32_t max);
 // A uniform block binding's buffer (as build_sets makes it) from the range bound for it.
-VkDescriptorBufferInfo uniform_info(VkCommandBuffer cb, const ShaderInfo* s, const DescriptorBinding& b, const Range& r);
+// `keeps`: set when the same range gives the same buffer for as long as the upload epoch stands.
+VkDescriptorBufferInfo uniform_info(VkCommandBuffer cb, const ShaderInfo* s, const DescriptorBinding& b, const Range& r,
+                                    bool* keeps = nullptr);
 VkDescriptorSet sets_write_set(VkDescriptorSetLayout layout, const BufferWrite* w, uint32_t n);  // NX_SET_CACHE (the fast path needs it)
 Upload zero_stream();  // 64 zero bytes for vertex binding 15
 // draw_inputs, with 16- and 32-bit indices through dedup_upload.

@@ -18,7 +18,7 @@
 // NX_PIPELINED_NO_SPLIT=1: no split (a submit with write-backs is waited for whole).
 //
 // Chunks: a submit's replay is also queued in parts while it is recorded, at the first point with no render pass open
-// after NX_SUBMIT_CHUNK_DRAWS draws (at twice that, a pass is ended for it), so the GPU starts on a frame a few
+// after NX_SUBMIT_CHUNK_DRAWS draws, so the GPU starts on a frame a few
 // milliseconds into its replay instead of at its end (or at the split). At most kMaxParts command buffers per submit;
 // each begins with the barrier that orders it after everything queued before.
 // Default 150 on Android, 0 (off) elsewhere: MoltenVK encodes Metal inside each vkQueueSubmit.
@@ -397,7 +397,9 @@ bool late_copy(VkCommandBuffer cb, const uint8_t* p, uint64_t size, VkBuffer to,
         // particles are moved by a compute shader while the game writes each new drop's birth time beside them, and a
         // whole copy would put old births back over the new ones. NX_LATE_COPY_WHOLE=1: the whole range.
         static const bool whole = std::getenv("NX_LATE_COPY_WHOLE") != nullptr;
-        std::vector<VkBufferCopy> runs;
+        static PerThread<std::vector<VkBufferCopy>> kept;  // its memory: grown run by run otherwise
+        std::vector<VkBufferCopy>& runs = *kept;
+        runs.clear();
         const uint64_t src0 = uint64_t(r.from - g_ring_ptr), dst0 = to_offset;
         if (whole || !r.before || r.before->size() < r.size || (lo - r.p) % 4 || (hi - lo) % 4) {
             runs.push_back({src0 + uint64_t(lo - r.p), dst0 + uint64_t(lo - p), uint64_t(hi - lo)});
@@ -685,7 +687,9 @@ VkCommandBuffer frame_chunk(VkCommandBuffer cb, uint64_t draws, bool pass_open) 
     if (g_chunk_draws == UINT64_MAX) return cb;  // frame_pass_part cuts
     if (g_chunk_from == UINT64_MAX) g_chunk_from = draws;
     uint64_t since = draws - g_chunk_from;
-    if (since < g_chunk_draws || (pass_open && since < 2 * g_chunk_draws)) return cb;
+    // An open pass is never ended for it: its targets would be stored and loaded again. On a Mali-G57 the shadow map
+    // (2048x2048) cut in four, and the scene's and reflections' passes, took 13% of the frame's GPU cycles.
+    if (pass_open || since < g_chunk_draws) return cb;
     g_stats.chunks++;
     return next_part(*s);
 }
@@ -908,7 +912,9 @@ static Upload spill(uint64_t size, uint64_t align) {
 Upload upload_locked(uint64_t size, uint64_t align) {
     // The parallel replay's workers allocate here too (docs/PARALLEL_REPLAY.md); a full ring is only waited for by the
     // replay thread: a worker gets scratch memory (its chunk is replayed again by the replay thread).
-    std::lock_guard lk(g_upload_lock);
+    // Without them the GPU lock, which every caller holds, is enough: this one would wait for the last copy to land.
+    std::unique_lock lk(g_upload_lock, std::defer_lock);
+    if (parallel_replay_on()) lk.lock();
     uint64_t at = (g_head + align - 1) & ~(align - 1);
     if (at % g_ring_size + size > g_ring_size) at += g_ring_size - at % g_ring_size;  // never split: the next lap
     if (at + size > g_tail + g_ring_size && worker_bail("upload ring full")) {

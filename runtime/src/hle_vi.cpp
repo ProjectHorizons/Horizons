@@ -108,7 +108,10 @@ void nv_noop(CPU&) {}
 // SystemEvent (AttachSystemEvent with our read/write handles, auto clear: each wait consumes one vsync).
 std::shared_ptr<EventState> g_vsync = std::make_shared<EventState>();
 
+uint32_t g_untaken = 0;  // ticks in a row the game did not wait for (on the island: all); the vsync thread's own
+
 void signal_vsync() {
+    g_untaken = g_vsync->signaled ? g_untaken + 1 : 0;
     g_vsync->signaled = true;
     notify_all();
 }
@@ -220,7 +223,8 @@ void vsync_thread() {
         for (;;) {
             next += display_period_ns();
             const uint64_t now = plat::monotonic_ns();
-            if (int64_t d = int64_t(next - now); d > 0) plat::sleep_ns(d);
+            // To the point only while the game takes the ticks: sleep_ns spins through its last 0.5 ms on Windows
+            if (int64_t d = int64_t(next - now); d > 0) g_untaken < 60 ? plat::sleep_ns(d) : plat::sleep_coarse_ns(d);
             signal_vsync();
             if (!vblanks) continue;
             if (measuring.joinable()) {

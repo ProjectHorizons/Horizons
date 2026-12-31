@@ -20,10 +20,11 @@ constexpr uint32_t kGobWidth = 64, kGobHeight = 8, kGobSize = 512;
 // format's 4x4 (or ASTC NxM) block counts as one. block_height_gobs and block_depth_gobs are powers of two.
 // `src` must hold the whole level: div_up(height_blocks, 8 * block_height_gobs) rows of blocks, each
 // div_up(width_blocks * bytes_per_block, 64) blocks of 512 * block_height_gobs * block_depth_gobs bytes, times
-// div_up(depth, block_depth_gobs); block_linear_size() computes it.
+// div_up(depth, block_depth_gobs); block_linear_size() computes it. `in_rows`: the same bytes, written a whole linear
+// row at a time: for write-combined memory.
 void deswizzle_block_linear(const uint8_t* src, uint8_t* dst, uint32_t width_blocks, uint32_t height_blocks,
                             uint32_t depth, uint32_t bytes_per_block, uint32_t block_height_gobs,
-                            uint32_t block_depth_gobs);
+                            uint32_t block_depth_gobs, bool in_rows = false);
 
 // Bytes deswizzle_block_linear reads for such a level (GOB-aligned width, block-aligned height and depth).
 uint64_t block_linear_size(uint32_t width_blocks, uint32_t height_blocks, uint32_t depth, uint32_t bytes_per_block,
@@ -77,7 +78,8 @@ std::vector<LinearLevel> deswizzle_texture(const uint8_t* tiled, uint64_t tiled_
 
 // Untiles every level of every layer of `t` (block_linear_layout) into `dst`, t.linear_size bytes; the caller has
 // checked that `tiled` holds t.tiled_size bytes. The gaps between levels are left as they were.
-void deswizzle_layout(const uint8_t* tiled, const TextureLayout& t, uint32_t bytes_per_block, uint8_t* dst);
+void deswizzle_layout(const uint8_t* tiled, const TextureLayout& t, uint32_t bytes_per_block, uint8_t* dst,
+                      bool in_rows = false);
 
 struct RowRun {
     uint64_t first = 0, end = 0;  // rows [first, end)

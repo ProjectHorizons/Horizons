@@ -86,6 +86,7 @@ struct Texture;
 struct ReplaySlot {
     uint64_t guest = 0, serial = 0;
     void* object = nullptr;
+    uint64_t retired = 0;  // lasting_retired() before the lookup (Lasting types)
 };
 struct ReplayTls {
     uint64_t mark = 0;    // the replaying thread's mark; 0 outside a replay
@@ -150,12 +151,20 @@ T* get(uint64_t guest) {
         }
         ReplaySlot& s = table[replay_slot_index(guest)];
         if (s.serial == serial && s.guest == guest) return static_cast<T*>(s.object);
+        uint64_t retired = 0;
+        if constexpr (std::is_base_of_v<Lasting, T>) {
+            retired = lasting_retired();
+            // None retired since an earlier replay's lookup: this one would find the same.
+            if (s.object && s.guest == guest && s.retired == retired) return s.serial = serial, static_cast<T*>(s.object);
+        }
         T* p;
         {
             std::shared_lock lk(objects_lock());
             p = dynamic_cast<T*>(find_object(guest, tl.mark));
+            if constexpr (std::is_base_of_v<Lasting, T>)
+                if (p != find_object(guest, 0)) retired = ~0ull;  // an older one: for this replay only
         }
-        if (p) s = {guest, serial, p};
+        if (p) s = {guest, serial, p, retired};
         return p;
     }
     if constexpr (std::is_base_of_v<Lasting, T>)

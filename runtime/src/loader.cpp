@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <string>
@@ -374,11 +375,20 @@ std::string describe(uint64_t addr) {
     }
     uint64_t off = addr - m->base;
     // Nearest preceding function symbol.
+    static std::mutex mutex;
+    static std::map<const ModuleInfo*, std::vector<const Symbol*>> functions;  // by address
     const Symbol* best = nullptr;
-    for (size_t k = 0; k < m->info->symbol_count; k++) {
-        const Symbol& s = m->info->symbols[k];
-        if (s.imported || s.type != 2 || s.value > off) continue;
-        if (!best || s.value > best->value) best = &s;
+    {
+        std::lock_guard lock(mutex);
+        auto [it, fresh] = functions.try_emplace(m->info);
+        auto& list = it->second;
+        if (fresh) {
+            for (size_t k = 0; k < m->info->symbol_count; k++)
+                if (const Symbol& s = m->info->symbols[k]; !s.imported && s.type == 2) list.push_back(&s);
+            std::stable_sort(list.begin(), list.end(), [](auto* a, auto* b) { return a->value < b->value; });
+        }
+        auto after = std::partition_point(list.begin(), list.end(), [&](auto* s) { return s->value <= off; });
+        if (after != list.begin()) best = *(after - 1);
     }
     if (best && off - best->value < 0x10000)
         snprintf(buf, sizeof buf, "%s+%llx (%s+%llx)", m->info->name, (unsigned long long)off, best->name,

@@ -8,6 +8,7 @@
 // moves an app's threads between cpusets). Unset: 1. 0: the scheduler decides.
 #include <atomic>
 #include <algorithm>
+#include <functional>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -72,6 +73,17 @@ const Cpus& cpus() {
             }
             freq.push_back(f);
         }
+        // Cores of one clock can still differ (Unisoc T616: Cortex-A55 and A75, all 1.6 GHz): then the kernel's capacity.
+        if (std::adjacent_find(freq.begin(), freq.end(), std::not_equal_to<>()) == freq.end())
+            for (size_t k = 0; k < freq.size(); k++) {
+                char path[96];
+                std::snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%zu/cpu_capacity", k);
+                if (FILE* fp = std::fopen(path, "r")) {
+                    long v = 0;
+                    if (std::fscanf(fp, "%ld", &v) == 1) freq[k] = v * 1000;
+                    std::fclose(fp);
+                }
+            }
         std::vector<long> distinct = freq;
         std::sort(distinct.begin(), distinct.end());
         distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());

@@ -50,7 +50,8 @@ struct GpuImage {
     bool storage = false;          // created with VK_IMAGE_USAGE_STORAGE_BIT (compute shaders write it)
     bool mutable_format = true;    // views may use another format (MUTABLE_FORMAT; nvn_image.cpp, ubwc_flags)
     VkFormat other_view = VK_FORMAT_UNDEFINED;  // the only other format of its views, when the image was made with a list
-    uint64_t rendered_at = 0;      // the pass-end serial of the last pass that rendered into it (nvn_draw.cpp)
+    uint64_t rendered_at = 0;      // the serial of the last pass or clear that wrote it (targets_written, nvn_draw.cpp)
+    bool vertex_sampled = false;   // a vertex shader sampled it: writes to it are made visible to vertex stages at once
     // An R8 texture always read as (1, 1, 1, R) (a glyph cache): stored as RGBA8 (255, 255, 255, R) and sampled
     // without swizzle: MoltenVK returns alpha 0 for that view swizzle on a 2D-array view.
     bool alpha_from_r = false;
@@ -87,7 +88,7 @@ VkPhysicalDevice pick_physical_device(const std::vector<VkPhysicalDevice>& devic
 uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want);
 
 // The image behind an NVN texture (guest NVNtexture*), made on first use.
-GpuImage* image_of(uint64_t texture);
+GpuImage* image_of(uint64_t texture, Texture* t = nullptr);  // t: get<Texture>(texture), when at hand
 // Presents replayed so far (the replay thread's frames, in queue order with the submits).
 extern uint64_t g_replay_presents;
 // NX_1D_IMAGES=1 (bisecting, nvn_pipeline.cpp): NVN 1D and 1D-array textures as Vulkan 1D images. By default they
@@ -276,6 +277,7 @@ bool pipelined();  // NX_PIPELINED: fences not waited for, write-backs copied be
 // The extensions and memory types that the Android path depends on, logged once (nvn_caps.cpp).
 void log_device_caps(VkPhysicalDevice physical, const std::vector<VkExtensionProperties>& extensions);
 uint32_t upload_memory_type(uint32_t bits);  // the upload ring's memory type (nvn_caps.cpp)
+bool upload_in_rows();  // untile into the upload ring a row at a time (nvn_caps.cpp)
 bool native_r11g11b10();  // NVN 0x3f as B10G11R11_UFLOAT (nvn_caps.cpp; Android)
 bool ubwc_flags();  // MUTABLE_FORMAT only with a format list (nvn_caps.cpp; not on Apple)
 void frame_init(VkCommandPool pool, uint32_t family, VkBuffer ring, uint8_t* ring_ptr, uint64_t ring_size);
@@ -391,6 +393,7 @@ void begin_render_pass(VkCommandBuffer cb, uint32_t count, const VkFormat* forma
 void forget_framebuffers(VkImageView view);
 void render_pass_log();
 void pass_end_only(VkCommandBuffer cb, int reason);  // draw_end_rendering without the pending clears
+void targets_written(VkCommandBuffer cb, GpuImage* const* images, uint32_t which);  // the barrier after those writes
 bool pass_open_on(const Targets& t);
 VkExtent2D pass_extent();
 void pass_begin(VkCommandBuffer cb, const Targets& t);

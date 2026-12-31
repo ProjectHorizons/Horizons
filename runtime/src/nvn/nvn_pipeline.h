@@ -173,10 +173,10 @@ VkImageView storage_view(VkCommandBuffer cb, uint64_t texture, const ImageShape&
 // `view`: the texture pool entry's view (levels, layers, swizzle), if any. `layout` gets the layout to sample in:
 // images the GPU renders stay GENERAL (a bloom chain samples one level while rendering another).
 VkImageView sampled_view(VkCommandBuffer cb, uint64_t texture, const ImageShape& shape, const ViewInfo* view,
-                         VkImageLayout* layout);
+                         VkImageLayout* layout, Texture* t = nullptr);
 // The image behind a texture with its contents in place (uploaded, CPU writes applied, never-written ones cleared);
 // null for an unknown texture. Records transfers: outside render passes.
-GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture);
+GpuImage* ensure_contents(VkCommandBuffer cb, uint64_t texture, Texture* t = nullptr);
 // A resized screen target (nvn_ultrawide.cpp) back at the game's size, its image made again: the CPU fills its memory
 // (a buffer copy into it, a JPEG decoded into it). Replay thread only.
 void keep_game_size(Texture& t);
@@ -198,7 +198,7 @@ VkFormat view_format(const GpuImage& img, uint32_t nvn);
 // Destroys the cached views of an image about to be freed.
 void forget_image_views(const GpuImage& img);
 // True when sampled_view() would need no transfer or layout change (it can then be called inside a render pass).
-bool sampled_ready(uint64_t texture);
+bool sampled_ready(uint64_t texture, Texture* t = nullptr);
 void pipeline_begin_submit();  // per-submit state (the content checks of pitch-linear textures)
 VkImageViewType view_type(const ImageShape& shape);  // the view type a shader's image declaration samples
 bool dummy_ready(const ImageShape& shape);

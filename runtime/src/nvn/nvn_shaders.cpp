@@ -339,8 +339,7 @@ void load_resources(Cache& k) {  // under k.lock
 // The scans the replay would otherwise make per draw, then the words dropped.
 void finish(ShaderInfo& info) {
     info.dynamic_uniforms = dynamic_uniform_bindings(&info);
-    // Only a compute stage's writes go back to guest memory (build_sets), so only compute needs the scan.
-    info.written_storage = info.stage == ShaderStage::Compute ? written_storage_bindings(&info) : 0;
+    info.written_storage = written_storage_bindings(&info);
     uniform_read_extents(info.spirv, info.uniform_extent);
     // NX_DEPTH_PASS_COLOUR=1: an effect's depth pass writes its yellow too (A/B).
     static const bool depth_pass_colour = std::getenv("NX_DEPTH_PASS_COLOUR") && std::getenv("NX_DEPTH_PASS_COLOUR")[0] == '1';

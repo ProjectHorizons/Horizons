@@ -1,7 +1,7 @@
 #version 450
-// The touch controls alone, drawn over a picture FSR's sharpening, FXAA or the HDR shader already put on the target:
-// those shaders do not draw them, and the controls vanished on Android with any of them on. White (crop.x: 1 in SDR,
-// the UI's white as the HDR target encodes it), with the circles' coverage as alpha, blended over the target (src
+// One touch control, drawn over the picture already on the target, with the scissor around its circle: most of the
+// screen has no control, and testing them at every pixel took 3% of a Mali-G57's fragment work. White (crop.x: 1 in SDR,
+// the UI's white as the HDR target encodes it), with the circle's coverage as alpha, blended over the target (src
 // alpha, 1 - src alpha): the same result as present.frag's mix() of each circle. Same set and push constants.
 layout(set = 0, binding = 0) uniform sampler2D src;
 layout(set = 0, binding = 1) uniform Overlay {
@@ -13,7 +13,7 @@ layout(push_constant) uniform P {
     vec4 rot;   // mat2 columns (x, y) (z, w)
     vec4 off;   // xy: rot offset; z: number of circles; w: target width / height (upright)
     vec4 box;
-    vec4 crop;  // x: the target's white
+    vec4 crop;  // x: the target's white; y: which circle
 } p;
 // The button's letters: at most two, 5x7 pixels each, centred in its circle. `code` is (first + 1) | (second + 1)
 // << 8 into "ABXYRLZ+-" (platform_android_input.cpp), 0: none; `l` the position from the circle's centre in radii (y down).
@@ -36,23 +36,13 @@ layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
 void main() {
     vec2 up = mat2(p.rot.xy, p.rot.zw) * uv + p.off.xy;
-    ivec2 g = clamp(ivec2(up * vec2(8.0, 4.0)), ivec2(0), ivec2(7, 3));
-    int ci = g.y * 8 + g.x;
-    uint m = p.off.z > 0.0 ? ov.cell[ci >> 2][ci & 3] : 0u;
-    if (m == 0u) discard;
-    float a = 0.0;
-    while (m != 0u) {
-        int i = findLSB(m);
-        m &= m - 1u;
-        vec4 s = ov.shape[i];
-        float d = length(vec2((up.x - s.x) * p.off.w, up.y - s.y));
-        if (d < s.z) {
-            vec2 l = vec2((up.x - s.x) * p.off.w, up.y - s.y) / s.z;
-            a += (1.0 - a) * (label_at(ov.label[i >> 2][i & 3], l) ? min(1.0, s.w * 3.0) : s.w);
-        }
-        else if (d < s.z + 0.005)
-            a += (1.0 - a) * min(1.0, s.w * 3.0);
-    }
-    if (a <= 0.0) discard;
+    int i = int(p.crop.y);
+    vec4 s = ov.shape[i];
+    vec2 v = vec2((up.x - s.x) * p.off.w, up.y - s.y);
+    float d = length(v), a = 0.0;
+    if (d < s.z)
+        a = label_at(ov.label[i >> 2][i & 3], v / s.z) ? min(1.0, s.w * 3.0) : s.w;
+    else if (d < s.z + 0.005)
+        a = min(1.0, s.w * 3.0);
     color = vec4(vec3(p.crop.x), a);
 }

@@ -31,6 +31,7 @@ void mods_set_setting(size_t index, double value);
 // `fn` finds the arguments in the CPU, but no x19-x28 or v8-v15 of the caller's (prepare/recomp/liveness.h)
 using DetourFn = void (*)(CPU&, uint64_t address, Fn original, int slot);
 bool set_detour(uint64_t address, DetourFn fn, int slot);
+bool has_detour(uint64_t address);
 // The function itself, from its detour
 void call_past_detour(CPU& c, uint64_t address, Fn fn);
 // The same, from a gate (NX_GATE) at its first instruction, which runs inside the detour if there is one

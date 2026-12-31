@@ -95,6 +95,8 @@ built "cold" (`opt_flags()`), quicker to compile. A function the list misses onl
 After its offset a line can carry how often each of the function's branches was taken, which clang lays the code out by
 (`gamelib/branch_profile.h`): `tools/hot_profile.py` writes them from play with a library prepared with `NX_GL_COUNT=1`.
 One count serves every platform; a function whose control flow a recompiler change altered is built as one without.
+The counts also go by the order of clang's counters: a declaration inside a function takes one, so the recompiler puts
+none there.
 An indirect call that mostly goes to one function calls it by name when that is the target (`nx_likely`), and any other
 through `nx::call` as before: `gamelib/calls/<build id>.txt` lists them, made by `tools/hot_calls.py` from play.
 From the Importer's `src/gamelib/` (its runtime copies were identical to `runtime/`), without its package repair:

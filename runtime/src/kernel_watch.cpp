@@ -131,7 +131,8 @@ static void watchdog(void*) {
 
 // Stalls: while no frame comes for more than 60 ms, sample where every guest thread is (its lr, every 5 ms); a
 // stall over 100 ms (NX_STALL_MS=<ms>: that long, sampling from 3/5 of it) is logged with each thread's most frequent
-// place, to tell what the frame waited for.
+// place, to tell what the frame waited for. Where every frame takes that long (a weak phone), only one of twice the
+// usual time is a stall: sampling and logging them all cost it frames.
 // NX_THREAD_DUMP_AT=<seconds>: once, every guest thread's call chain (frame-pointer walk), to see what a stuck game
 // waits for.
 // A guest thread's callers past its lr, by the frame-pointer chain: " < main+... < main+...".
@@ -165,6 +166,7 @@ static void stall_sampler(void*) {
     uint64_t dump_at = dump_env ? plat::monotonic_ns() + uint64_t(std::atof(dump_env) * 1e9) : 0;
     static const uint64_t report_ms = std::getenv("NX_STALL_MS") ? std::strtoull(std::getenv("NX_STALL_MS"), nullptr, 10) : 100;
     const uint64_t sample_ns = report_ms * 600'000;
+    uint64_t usual = 0;  // a frame's time of late, ns
     uint64_t last_frame = 0, since = plat::monotonic_ns();
     std::map<std::pair<uint64_t, uint64_t>, uint32_t> hits;  // (thread id, guest lr) -> samples
     // The callers of a place in the game's own code, as first sampled: an lr alone names only the call the thread
@@ -177,7 +179,7 @@ static void stall_sampler(void*) {
         if (dump_at && now >= dump_at) dump_threads(), dump_at = 0;
         if (f != last_frame || plat::window_minimized()) {
             uint64_t ms = (now - since) / 1'000'000;
-            if (last_frame && ms > report_ms && !hits.empty()) {
+            if (last_frame && ms > report_ms && now - since > 2 * usual && !hits.empty()) {
                 log("stall: %llu ms without a frame after frame %llu; where the threads were:", (unsigned long long)ms,
                     (unsigned long long)last_frame);
                 std::map<uint64_t, std::pair<uint64_t, uint32_t>> top;  // thread -> (lr, samples)
@@ -192,11 +194,13 @@ static void stall_sampler(void*) {
             }
             hits.clear();
             chains.clear();
+            // One long stall counts as twice the usual at most, or the next ones would pass for usual.
+            if (last_frame) usual = usual ? (usual * 7 + std::min(now - since, 2 * usual)) / 8 : now - since;
             last_frame = f;
             since = now;
             continue;
         }
-        if (!f || now - since < sample_ns) continue;
+        if (!f || now - since < std::max(sample_ns, usual * 3 / 2)) continue;
         std::lock_guard al(g_all_lock);
         for (auto& w : g_all)
             if (auto t = w.lock(); t && t->started && !t->exited) {

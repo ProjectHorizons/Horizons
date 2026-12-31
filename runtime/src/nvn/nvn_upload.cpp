@@ -220,7 +220,7 @@ bool upload_astc_gpu(VkCommandBuffer cb, const Texture& t, GpuImage& img, uint32
     VkDescriptorSet set = descriptor_set(dec->set);
     if (!set) return false;
     Upload in = texture_stage(lay.linear_size);
-    deswizzle_layout(reinterpret_cast<const uint8_t*>(t.memory), lay, bytes, in.ptr);
+    deswizzle_layout(reinterpret_cast<const uint8_t*>(t.memory), lay, bytes, in.ptr, upload_in_rows());
     const uint64_t t0 = plat::monotonic_ns();
     Upload u = texture_stage(size);
     const uint64_t in_base = in.offset & ~255ull, out_base = u.offset & ~255ull;
@@ -416,7 +416,7 @@ void upload_texture(VkCommandBuffer cb, const Texture& t, GpuImage& img, uint64_
                                                 t.block_height_gobs);
         if (!lay.levels.empty() && lay.tiled_size <= t.storage_size) {
             Upload u = texture_stage(lay.linear_size);
-            deswizzle_layout(reinterpret_cast<const uint8_t*>(t.memory), lay, bytes, u.ptr);
+            deswizzle_layout(reinterpret_cast<const uint8_t*>(t.memory), lay, bytes, u.ptr, upload_in_rows());
             if (const uint64_t p1 = plat::monotonic_ns(); p1 - p0 > 4'000'000) {
                 static int logged = 0;
                 if (logged++ < 60)

@@ -106,4 +106,18 @@ uint32_t upload_memory_type(uint32_t bits) {
     return memory_type(bits, plain);
 }
 
+// Only x86, where it was measured: write-combined memory takes rows in order faster, cached memory slower.
+bool upload_in_rows() {
+#if defined(__x86_64__) || defined(_M_X64)
+    static const bool on = [] {
+        VkPhysicalDeviceMemoryProperties mp{};
+        p_vkGetPhysicalDeviceMemoryProperties(vk_physical(), &mp);
+        return !(mp.memoryTypes[upload_memory_type(~0u)].propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+    }();
+    return on;
+#else
+    return false;
+#endif
+}
+
 }  // namespace nx::nvn

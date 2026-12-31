@@ -8,7 +8,6 @@
 // thread at a time. A call whose structures this file cannot copy (a pNext chain) drains and runs in place.
 #include <algorithm>
 #include <atomic>
-#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -20,6 +19,7 @@
 #include <pthread/qos.h>
 #endif
 
+#include "nvn_call_ring.h"
 #include "nvn_vk.h"
 #include "platform.h"
 
@@ -46,20 +46,9 @@ uint64_t ring_bytes() {
     }();
     return n;
 }
-#define kRingBytes ring_bytes()
-uint8_t* g_ring = nullptr;
-std::atomic<uint64_t> g_head{0}, g_tail{0};  // bytes written by the replay thread / executed by the recorder
-std::atomic<bool> g_sleeping{false};
-std::mutex g_lock;
-std::condition_variable g_cv;
+CallRing g_calls;  // idle until vk_defer_install gives it memory
 thread_local bool t_defer = false;  // this thread is replaying inside a VkDeferScope
 uint64_t g_deferred_calls = 0, g_fallbacks = 0, g_drains = 0;
-
-using Exec = void (*)(const uint8_t* payload);
-struct Header {
-    Exec exec;      // null: skip to the start of the ring
-    uint32_t size;  // header + payload, 16-byte multiple
-};
 
 // The real entry points, called by the recorder (or in place).
 struct Real {
@@ -85,75 +74,17 @@ void recorder() {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);  // a performance core, as the replay thread
 #endif
     cpu_profile_register("vk_recorder");
-    uint64_t tail = g_tail.load(std::memory_order_relaxed);
     for (;;) {
         plat::frame_helper_tick();
-        uint64_t head = g_head.load(std::memory_order_acquire);
-        if (head == tail) {
-            // A short spin, then sleep until enough is waiting (publish), a submit or a drain.
-            for (int k = 0; k < 200 && head == tail; k++) head = g_head.load(std::memory_order_acquire);
-            if (head == tail) {
-                std::unique_lock lk(g_lock);
-                g_sleeping.store(true, std::memory_order_seq_cst);
-                g_cv.wait(lk, [&] { return g_head.load(std::memory_order_seq_cst) != tail; });
-                g_sleeping.store(false, std::memory_order_relaxed);
-                continue;
-            }
-        }
-        while (tail != head) {
-            const Header* h = reinterpret_cast<const Header*>(g_ring + tail % kRingBytes);
-            if (h->exec) h->exec(reinterpret_cast<const uint8_t*>(h + 1));
-            tail += h->size;
-            g_tail.store(tail, std::memory_order_release);
-        }
-        // A drain may be waiting. The lock orders the tail before its check: between its check and its wait, a
-        // notify without the lock was lost and the drain slept out its timeout (1 ms with the timer's resolution).
-        { std::lock_guard lk(g_lock); }
-        g_cv.notify_all();
+        g_calls.run();
     }
 }
 
-void wake() {
-    if (g_sleeping.load(std::memory_order_seq_cst)) {
-        std::lock_guard lk(g_lock);
-        g_cv.notify_all();
-    }
-}
+uint8_t* reserve(CallRing::Exec exec, size_t bytes) { return g_calls.reserve(exec, bytes); }
 
-// Room for `bytes` of payload; the caller fills it and calls publish(). Never straddles the end of the ring.
-uint8_t* g_reserved = nullptr;
-uint64_t g_reserved_size = 0;
-uint8_t* reserve(Exec exec, size_t bytes) {
-    const uint64_t size = (sizeof(Header) + bytes + 15) & ~15ull;
-    uint64_t head = g_head.load(std::memory_order_relaxed);
-    uint64_t at = head % kRingBytes;
-    if (at + size > kRingBytes) {  // skip to the start
-        const uint64_t skip = kRingBytes - at;
-        while (head + skip + size - g_tail.load(std::memory_order_acquire) > kRingBytes) std::this_thread::yield();
-        Header* h = reinterpret_cast<Header*>(g_ring + at);
-        h->exec = nullptr, h->size = uint32_t(skip);
-        head += skip;
-        g_head.store(head, std::memory_order_release);
-        at = 0;
-    }
-    while (head + size - g_tail.load(std::memory_order_acquire) > kRingBytes) wake(), std::this_thread::yield();
-    Header* h = reinterpret_cast<Header*>(g_ring + at);
-    h->exec = exec, h->size = uint32_t(size);
-    g_reserved_size = size;
-    return g_reserved = reinterpret_cast<uint8_t*>(h + 1);
-}
-
-void publish() {
-    const uint64_t head = g_head.load(std::memory_order_relaxed) + g_reserved_size;
-    g_head.store(head, std::memory_order_seq_cst);
+void publish(bool submit = false) {
+    g_calls.publish(submit);
     g_deferred_calls++;
-    // The replay makes a call about every microsecond (~5300 a frame on the island) and the recorder runs them much
-    // faster, so it is always caught up: woken for each call, both sides paid a syscall per call; kept awake by
-    // spinning between calls, it took ~65% of a core. Woken 64 KB at a time (or by a submit or a drain), it sleeps
-    // in between (~15% of a core). Island at 120, 16 processes of background load: 108-110 -> 114-117 fps, process CPU 3.6 -> 3.0
-    // cores; without the load the same 120 fps and replay time.
-    // 256 KB at a time and no wake at the submit, the replay waited longer for it at its end: 4.98 ms, 4.68 so.
-    if (head - g_tail.load(std::memory_order_relaxed) >= 64 << 10) wake();
 }
 
 // A bump allocator over a reserved payload: the call's arguments, then copies of what they point to.
@@ -180,7 +111,7 @@ size_t bytes_of(uint32_t n) { return (sizeof(T) * n + 7) & ~size_t(7); }
 template <typename T>
 size_t bytes_of() { return (sizeof(T) + 7) & ~size_t(7); }
 
-bool deferring() { return t_defer && g_ring; }
+bool deferring() { return t_defer && g_calls.ring; }
 
 // ---- wrappers ---------------------------------------------------------------------------------------------------
 // Each: deferred when this thread replays (args copied into the ring), else the real call.
@@ -349,8 +280,8 @@ VKAPI_ATTR VkResult VKAPI_CALL W_QueueSubmit(VkQueue q, uint32_t n, const VkSubm
     a->si.pWaitSemaphores = w.array(s->pWaitSemaphores, s->waitSemaphoreCount);
     a->si.pWaitDstStageMask = w.array(s->pWaitDstStageMask, s->waitSemaphoreCount);
     a->si.pSignalSemaphores = w.array(s->pSignalSemaphores, s->signalSemaphoreCount);
-    publish();
-    wake();  // the GPU can start on it
+    publish(true);
+    g_calls.wake();  // the GPU can start on it
     return VK_SUCCESS;
 }
 
@@ -597,7 +528,7 @@ bool enabled() {
 
 // After the device's functions are loaded: the wrappers take the place of the entry points they cover.
 void vk_defer_install() {
-    if (!enabled() || g_ring) return;
+    if (!enabled() || g_calls.ring) return;
 #define SWAP(name)                         \
     R.name = p_vk##name;                   \
     if (R.name) p_vk##name = W_##name;
@@ -613,28 +544,19 @@ void vk_defer_install() {
     SWAP(QueuePresentKHR) SWAP(DestroyImageView) SWAP(DestroyImage) SWAP(DestroyBuffer) SWAP(DestroyFramebuffer)
     SWAP(DestroySampler) SWAP(DestroyPipeline) SWAP(FreeMemory) SWAP(DestroyRenderPass)
 #undef SWAP
-    g_ring = static_cast<uint8_t*>(std::malloc(kRingBytes));
+    g_calls.bytes = ring_bytes();
+    g_calls.ring = static_cast<uint8_t*>(std::malloc(g_calls.bytes));
     std::thread(recorder).detach();
     log("nvn/vk: Vulkan recording on its own thread (NX_VK_DEFER)");
 }
 
 void vk_defer_drain() {
-    if (!g_ring) return;
-    const uint64_t head = g_head.load(std::memory_order_seq_cst);
-    if (g_tail.load(std::memory_order_acquire) == head) return;
-    g_drains++;
-    wake();
-    for (int k = 0; g_tail.load(std::memory_order_acquire) != head; k++)
-        if (k > 1000) {
-            std::unique_lock lk(g_lock);
-            g_cv.wait_for(lk, std::chrono::microseconds(200),
-                          [&] { return g_tail.load(std::memory_order_acquire) == head; });
-        }
+    if (g_calls.ring && !g_calls.empty()) g_drains++, g_calls.drain();
 }
 
 bool vk_defer_active() { return deferring(); }
 
-VkDeferScope::VkDeferScope() : on_(g_ring != nullptr) {
+VkDeferScope::VkDeferScope() : on_(g_calls.ring != nullptr) {
     if (on_) t_defer = true;
 }
 VkDeferScope::~VkDeferScope() {

@@ -54,6 +54,14 @@ bool binds_bound(const State& s, const Cmd& c, const CmdList& list) {
     }
 }
 
+constexpr uint64_t kReboundOther = 1ull << 63;
+
+void rebind(State& s, Range& at, Range to, uint64_t bit) {
+    if (at.address != to.address || at.size != to.size) at = to, s.rebound |= bit;
+}
+
+uint64_t uniform_bit(int stage, int bank) { return stage == 0 ? 1ull << bank : kReboundOther; }
+
 }  // namespace
 
 void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const Targets& targets) {
@@ -93,6 +101,7 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
     };
     switch (c.op) {
         case Cmd::SetViewport:
+            if (!s.has_viewport || std::memcmp(s.viewport, c.i, sizeof s.viewport) != 0) s.rebound |= kReboundOther;
             std::memcpy(s.viewport, c.i, sizeof s.viewport), s.has_viewport = true;
             break;
         case Cmd::SetRasterizerDiscard: s.rasterizer_discard = c.n != 0; break;
@@ -102,6 +111,7 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
         case Cmd::DispatchCompute: dispatch_call(cb, c); break;
         case Cmd::SetRenderEnable: s.render_enable = c.a[0] ? render_condition(c) : c.n != 0; break;
         case Cmd::SetScissor:
+            if (!s.has_scissor || std::memcmp(s.scissor, c.i, sizeof s.scissor) != 0) s.rebound |= kReboundOther;
             std::memcpy(s.scissor, c.i, sizeof s.scissor), s.has_scissor = true;
             break;
         case Cmd::SetDepthRange:
@@ -109,10 +119,12 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
             break;
         case Cmd::BindProgram: s.program = c.a[0]; break;
         case Cmd::BindUniformBuffer:
-            if (c.i[0] >= 0 && c.i[0] < kStages && c.i[1] >= 0 && c.i[1] < 18) s.uniforms[c.i[0]][c.i[1]] = {c.a[0], c.a[1]};
+            if (c.i[0] >= 0 && c.i[0] < kStages && c.i[1] >= 0 && c.i[1] < 18)
+                rebind(s, s.uniforms[c.i[0]][c.i[1]], {c.a[0], c.a[1]}, uniform_bit(c.i[0], c.i[1]));
             break;
         case Cmd::BindStorageBuffer:
-            if (c.i[0] >= 0 && c.i[0] < kStages && c.i[1] >= 0 && c.i[1] < 16) s.storage[c.i[0]][c.i[1]] = {c.a[0], c.a[1]};
+            if (c.i[0] >= 0 && c.i[0] < kStages && c.i[1] >= 0 && c.i[1] < 16)
+                rebind(s, s.storage[c.i[0]][c.i[1]], {c.a[0], c.a[1]}, kReboundOther);
             break;
         case Cmd::BindDeferred: {
             const DeferredValues* dv = current_deferred();
@@ -129,8 +141,10 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
                 int slot = c.i[1] + int(k);
                 if (c.mask == 0 && slot >= 0 && slot < 32) s.textures[st][slot] = value(0);
                 if (c.mask == 1 && slot >= 0 && slot < 16) s.images[st][slot] = value(0);
-                if (c.mask == 2 && slot >= 0 && slot < 18) s.uniforms[st][slot] = {value(0), value(1)};
-                if (c.mask == 3 && slot >= 0 && slot < 16) s.storage[st][slot] = {value(0), value(1)};
+                if (c.mask == 2 && slot >= 0 && slot < 18)
+                    rebind(s, s.uniforms[st][slot], {value(0), value(1)}, uniform_bit(st, slot));
+                if (c.mask == 3 && slot >= 0 && slot < 16)
+                    rebind(s, s.storage[st][slot], {value(0), value(1)}, kReboundOther);
             }
             break;
         }
@@ -138,7 +152,7 @@ void draw_command(VkCommandBuffer cb, const Cmd& c, const CmdList& list, const T
             if (c.i[0] >= 0 && c.i[0] < kStages && c.i[1] >= 0 && c.i[1] < 32) s.textures[c.i[0]][c.i[1]] = c.a[0];
             break;
         case Cmd::BindVertexBuffer:
-            if (c.i[0] >= 0 && c.i[0] < 16) s.vertex_buffers[c.i[0]] = {c.a[0], c.a[1]};
+            if (c.i[0] >= 0 && c.i[0] < 16) rebind(s, s.vertex_buffers[c.i[0]], {c.a[0], c.a[1]}, kReboundOther);
             break;
         case Cmd::SetTexturePool: s.texture_pool = c.a[0]; break;
         case Cmd::SetSamplerPool: s.sampler_pool = c.a[0]; break;

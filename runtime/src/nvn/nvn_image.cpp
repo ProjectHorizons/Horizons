@@ -178,8 +178,8 @@ void image_memory_free(GpuImage& img) {
     g_blocks.erase(it);
 }
 
-GpuImage* image_of(uint64_t guest) {
-    Texture* t = get<Texture>(guest);
+GpuImage* image_of(uint64_t guest, Texture* t) {
+    if (!t) t = get<Texture>(guest);
     if (!t) return nullptr;
     if ((*t_parallel_worker)) {  // only an image already made: a new one is the replay thread's (docs/PARALLEL_REPLAY.md)
         if ((t->uw && t->uw_gen != uw_generation()) || !t->image) return worker_bail("image to make"), nullptr;

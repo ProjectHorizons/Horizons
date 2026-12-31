@@ -63,10 +63,12 @@ bool selftest() {
                     }
                     want[(uint64_t(z) * h + y) * pitch + x] = src[a];
                 }
-        deswizzle_block_linear(src.data(), got.data(), w, h, d, bpb, bh, bd);
-        cases++;
-        if (got != want) {
-            if (failures++ < 10) std::printf("MISMATCH w=%u h=%u d=%u bpb=%u bh=%u bd=%u\n", w, h, d, bpb, bh, bd);
+        for (bool in_rows : {false, true}) {
+            got.assign(got.size(), 0xCD);
+            deswizzle_block_linear(src.data(), got.data(), w, h, d, bpb, bh, bd, in_rows);
+            cases++;
+            if (got != want && failures++ < 10)
+                std::printf("MISMATCH w=%u h=%u d=%u bpb=%u bh=%u bd=%u in_rows=%d\n", w, h, d, bpb, bh, bd, in_rows);
         }
     }
     std::printf("selftest: %d cases, %d failures\n", cases, failures);
