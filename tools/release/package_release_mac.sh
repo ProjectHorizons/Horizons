@@ -16,7 +16,7 @@ export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-15.0}
 VER=${1:?usage: tools/release/package_release_mac.sh <version>}
 [ "$(uname)" = Darwin ] || { echo "macOS only"; exit 1; }
 git diff --quiet HEAD -- || { echo "uncommitted changes: commit first (the package is made from HEAD)"; exit 1; }
-BREW=$(brew --prefix)
+BREW=${BREW:-$(brew --prefix)}  # on an Intel Mac: a folder of arm64 libraries (.github/workflows/build.yml)
 BUILD=private/release/build-mac
 OUT=private/release/ProjectHorizons-$VER-macOS-arm64
 rm -rf "${OUT:?}" "$OUT.zip"
@@ -30,7 +30,7 @@ IMGUI=private/third_party/imgui
 echo "== launcher and player"
 [ -f "$BUILD/CMakeCache.txt" ] ||
   cmake -S . -B "$BUILD" -G Ninja -DNX_GEN_DIR="$PWD/$BUILD/no-gen" -DCMAKE_BUILD_TYPE=Release \
-        -DNX_GAME_FROM_FOLDER=ON -DCMAKE_PREFIX_PATH="$BREW" >/dev/null
+        -DNX_GAME_FROM_FOLDER=ON -DCMAKE_PREFIX_PATH="$BREW" -DCMAKE_OSX_ARCHITECTURES=arm64 >/dev/null
 cmake --build "$BUILD" --target projecthorizons_launcher acnh acnh_prepare
 
 R=$OUT/ProjectHorizons

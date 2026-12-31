@@ -178,7 +178,7 @@ jobs:
   macos:
     name: macOS arm64
     needs: version
-    runs-on: macos-15  # GitHub dropped macos-14; Homebrew's libraries here need macOS 15 (checked by the package script)
+    runs-on: macos-15-intel  # as iOS above; builds for arm64. Homebrew's libraries need macOS 15 (checked by the package script)
     env:
       VERSION: ${{ needs.version.outputs.version }}
       NX_RELEASE_VERSION: ${{ needs.version.outputs.version }}  # the version the programs show (#76)
@@ -188,7 +188,30 @@ jobs:
         with:
           fetch-depth: 0
       - name: Tools
-        run: brew install ninja sdl3 molten-vk vulkan-loader vulkan-headers libvpx libvorbis
+        run: |
+          brew install ninja
+          # Homebrew's arm64 libraries, unpacked where an Apple Silicon Mac has them: brew here knows only Intel's
+          libs="sdl3 molten-vk vulkan-loader vulkan-headers libvpx libvorbis libogg"
+          sudo install -d -o "$USER" /opt/homebrew /opt/homebrew/{Cellar,opt,include,lib}
+          cd /opt/homebrew
+          for f in $libs; do
+            read -r url sha < <(curl -fsSL "https://formulae.brew.sh/api/formula/$f.json" |
+                                jq -r '.bottle.stable.files | .arm64_sequoia // .all | "\(.url) \(.sha256)"')
+            curl -fsSL -H "Authorization: Bearer QQ==" -o bottle.tar.gz "$url"  # the registry's token for everyone
+            echo "$sha  bottle.tar.gz" | shasum -a 256 -c
+            tar -xzf bottle.tar.gz -C Cellar
+            ln -s "../Cellar/$f/$(ls "Cellar/$f")" "opt/$f"
+          done
+          chmod -R u+w Cellar
+          place='s|@@HOMEBREW_CELLAR@@|/opt/homebrew/Cellar|g; s|@@HOMEBREW_PREFIX@@|/opt/homebrew|g'
+          grep -rlI '@@HOMEBREW_' Cellar | while read -r f; do sed -i '' "$place" "$f"; done
+          find Cellar -name '*.dylib' -type f | while read -r f; do
+            install_name_tool -id "$(otool -D "$f" | tail -1 | sed "$place")" "$f"
+            for dep in $(otool -L "$f" | awk '/@@HOMEBREW_/ {print $1}'); do
+              install_name_tool -change "$dep" "$(sed "$place" <<<"$dep")" "$f"
+            done
+          done
+          for f in $libs; do for d in include lib; do [ ! -d "opt/$f/$d" ] || cp -R "opt/$f/$d/." "$d/"; done; done
       - uses: actions/setup-dotnet@v5  # the shader tool (NativeAOT, with Xcode's command line tools)
         with:
           dotnet-version: ${{ env.DOTNET }}
@@ -199,12 +222,15 @@ jobs:
       - uses: hendrikmuhs/ccache-action@v1.2
         with:
           key: ${{ github.job }}
+          install: binary  # Homebrew has no ccache for Intel Macs: it would compile it
           max-size: 1G
           evict-old-files: job  # keeps what this build used
       - name: Package
         env:
           CMAKE_C_COMPILER_LAUNCHER: ccache
           CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          BREW: /opt/homebrew
+          PKG_CONFIG_LIBDIR: /opt/homebrew/lib/pkgconfig
         run: tools/release/package_release_mac.sh "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
