@@ -37,6 +37,9 @@ constexpr uint64_t kEffectLinks = 0x59ec208;         // the effects' XLinkSystem
 constexpr uint64_t kParamRegistry = 0x4ab2f58;       // the pointer to the parameter sets by id
 constexpr uint64_t kDefaultTuning = 0x53f1368;       // the player's default parameter set, built in place
 constexpr uint64_t kDefaultTuningGuard = 0x53f4258;  // ... and its static guard
+constexpr uint64_t kPlayAnimationEvents = 0x16277f0;  // (HumanBody::animation_events, user)
+constexpr uint64_t kPlayNamedRequests = 0x16343f0;    // HumanXLinkRequests_Play(HumanBody::named_requests, user)
+constexpr uint64_t kPlaySoundByName = 0x373ed30;      // (user, name, hold), its handles at x8
 constexpr uint64_t kVillagerUpdateReturn = 0x1d59e68;  // after the villager update's call to its state machine
 constexpr uint64_t kPlayerFirstState = 0x228f188;      // the update of a player's state 0, cHide
 constexpr uint64_t kFramework = 0x59ec718;             // the pointer to the game's framework
@@ -1313,9 +1316,9 @@ void human_one_shots(CPU& c) {
     if (!body) return;
     const uint64_t user = as<acnh::SoundObjectArgs>(c.x[1])->user;
     c.x[0] = reinterpret_cast<uint64_t>(body->animation_events), c.x[1] = user;
-    guest_call(c, kModuleBase + 0x16277f0);
+    guest_call(c, kModuleBase + kPlayAnimationEvents);
     c.x[0] = reinterpret_cast<uint64_t>(body->named_requests), c.x[1] = user;
-    guest_call(c, kModuleBase + 0x16343f0);
+    guest_call(c, kModuleBase + kPlayNamedRequests);
 }
 
 // A villager drops its named requests of the update before at 30 Hz only, with its AI: a one-shot already played would
@@ -1336,7 +1339,7 @@ void ftr_moment(CPU& c) {
     uint64_t handles[4];
     c.x[0] = args.user, c.x[1] = reinterpret_cast<uint64_t>(moment), c.x[2] = 0;
     c.x[8] = reinterpret_cast<uint64_t>(handles);
-    guest_call(c, kModuleBase + 0x373ed30);
+    guest_call(c, kModuleBase + kPlaySoundByName);
 }
 
 void sound_object_update(CPU& c) {  // blr x8: the sound object's vt+0x1a0, its result unused

@@ -664,21 +664,15 @@ static_assert(offsetof(InteriorEdit, clamp_correction) == 0xae8);
 static_assert(offsetof(InteriorEdit, clamp_frames) == 0xaf4);
 static_assert(offsetof(InteriorEdit, surface) == 0xb28);
 
-// Where main+13c7f10 finds the house room the editor's walls belong to: [main+4ab2720]
-struct LayoutOwner {
-    uint8_t _unk_0[0x330];
-    uint64_t layout;      // none: the default room info
-    uint32_t layout_key;  // looked up in [main+4ab2640] (its vtable slot 3) for the name to hash
+// The stage in play ("MainField", "Boot", "InvalidStage", ...)
+struct Stage {
+    static constexpr uint64_t kCurrent = 0x54cdaf8;
+    static constexpr uint64_t kDefault = 0x54c04a0;  // read in its place while the scene is not a stage
+    sead::SafeString name;
+    uint8_t _unk_10[0x28];
+    uint32_t hash;  // MurmurHash3 of its name
 };
-static_assert(offsetof(LayoutOwner, layout) == 0x330);
-static_assert(offsetof(LayoutOwner, layout_key) == 0x338);
-
-// main+54c04a0, or [main+4ac3a80] when that name hashes to 0x758f7eaf (main+13c7f68)
-struct RoomInfo {
-    uint8_t _unk_0[0x38];
-    uint32_t room;  // the wall functions' third argument (main+143e6b0, main+143e900)
-};
-static_assert(offsetof(RoomInfo, room) == 0x38);
+static_assert(offsetof(Stage, hash) == 0x38);
 
 // [main+4ca7238], the island's weather (modkit's types.Env), in the save as it is in memory (+0x651f0 is its
 // SaveWeather). There from the first frame with the game's defaults: hemisphere 0, and UpdateTime and UniqId filled, so
@@ -755,10 +749,19 @@ static_assert(offsetof(RollingNumber, finished) == 0x2a0 && offsetof(SliderBar, 
 // The scene manager task (made at main+5c8bd0, its calc main+3b3e8b0): 0 while it makes the next scene, 1 and 2 while
 // that scene runs (it ends in 2), 3 as it is destroyed; the scene is made again at the same address
 struct SceneMgr {
-    uint8_t _unk_0[0x690];
+    static constexpr uint64_t kInstance = 0x59ed670;  // SceneMgr*
+    static constexpr uint64_t kNames = 0x59ed668;     // an object whose vtable[3] gives a scene's name by its key
+    static constexpr uint32_t kStage = 0x758f7eaf;    // the hash of "Stage", the scene a stage is played in
+    uint8_t _unk_0[0x330];
+    const uint8_t* scene;  // null: none
+    uint32_t scene_key;
+    uint8_t _unk_33c[0x354];
     int32_t state;
+    uint8_t _unk_694[0x44];
+    const uint64_t** fader;  // a SceneMgrFaderDefault
 };
-static_assert(offsetof(SceneMgr, state) == 0x690);
+static_assert(offsetof(SceneMgr, scene) == 0x330 && offsetof(SceneMgr, scene_key) == 0x338);
+static_assert(offsetof(SceneMgr, state) == 0x690 && offsetof(SceneMgr, fader) == 0x6d8);
 
 // A talking actor's voice: the sound object with vtable main+4a49df8, whose vt+0x278 (main+369d774) hands the letters
 // to the Animalese sequencer (main+28b4be0). Its input holds the letters the message window typed in this update

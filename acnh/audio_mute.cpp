@@ -43,7 +43,7 @@ struct SoundGroup {
 static_assert(offsetof(SoundGroup, name) == 0x8);
 static_assert(offsetof(SoundGroup, volume) == 0xa0);
 
-// GOT entry of the sound singleton, whose +0x18 is the SoundGroupMgr (main+2910f50 hands it to the lookup)
+// GOT entry of aal::System's instance, whose +0x18 is the SoundGroupMgr (main+2910f50 hands it to the lookup)
 constexpr uint64_t kSoundSystem = 0x4ac3ee8;
 
 enum Kind { kMusic, kEffects, kDialog, kNone };

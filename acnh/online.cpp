@@ -32,7 +32,6 @@ constexpr uint64_t kFixedSafeString128 = 0x47fc708;  // sead::FixedSafeString<12
 constexpr uint64_t kKeyboardMgr = 0x5639190;  // SoftwareKeyboardMgr*
 constexpr uint64_t kNet = 0x527d558;          // NetSingleton*
 constexpr uint64_t kEnv = 0x4ca7238;          // Env*
-constexpr uint64_t kGrowUpHold = 0x59ed670;  // GrowUpHold*: the selector's first check (growup_selector)
 constexpr uint64_t kGateOpen = 0x4ac1240;     // a pointer to the gate's flags: +8 bit 0 set once OpenVillageGate ran
 // The Dodo Code of the session hosted or searched: 'XXXXX' until the gate opens (main+1c4c290), then the server's code
 // (main+1c54ad0); a search copies the code searched in (main+1c4c4e0). The message tag that shows it reads it here
@@ -44,7 +43,7 @@ constexpr uint64_t kIsPlayerLocked = 0x9738a0;  // bool isPlayerLocked(u8* playe
 // The GrowUp selector, bool(this): starts System_GrowUp/<InGame, AfterNet, NewGame, Continue or Title>
 constexpr uint64_t kGrowUpSelector = 0x61b680;
 constexpr uint64_t kGrowUpMode = 0x4bd0220;  // +4: 2 New Game, 3 Continue, as the title chose
-constexpr uint32_t kAfterNetStages[] = {0x55b5d9de, 0xd0e53f94};  // the stage hashes the selector takes AfterNet for
+constexpr uint32_t kAfterNetStages[] = {0x55b5d9de, 0xd0e53f94};  // MainFieldDemoLandingNet, NetDemo
 
 uint64_t g_main;
 
@@ -173,20 +172,15 @@ void frame(CPU& c) {
     auto_open(c, h);
 }
 
-// The selector (main+61b680) first launches nothing when the name at +0x338 (through [main+59ed668]'s vtable +0x18)
-// hashes to 0x758f7eaf and byte +0x782 of the object at +0x330 is set. Only the byte is read here: while it is set
-// the selector is left to itself, and a join waits for the island.
-struct GrowUpHold {
-    uint8_t unknown[0x330];
-    const uint8_t* state;
-};
-static_assert(offsetof(GrowUpHold, state) == 0x330);
+// The selector first launches nothing when the scene is "Stage" and this byte of it is set. Only the byte is read here:
+// while it is set the selector is left to itself, and a join waits for the island.
+constexpr uint64_t kSceneHoldsGrowUp = 0x782;
 
 // Continue on the title with a join waiting: our JoinFromTitle in place of System_GrowUp/Continue, so the player's own
 // island never loads first. The other entries the selector picks are left to it, in its order.
 void growup_selector(CPU& c, uint64_t address, Fn original, int) {
-    const auto* hold = global<GrowUpHold>(kGrowUpHold);
-    if ((hold && hold->state && hold->state[0x782]) || !online_flows_served())
+    const auto* scenes = global<acnh::SceneMgr>(acnh::SceneMgr::kInstance);
+    if ((scenes && scenes->scene && scenes->scene[kSceneHoldsGrowUp]) || !online_flows_served())
         return call_past_detour(c, address, original);
     const auto* locks = global<uint8_t>(kControlLocks);
     const uint32_t stage = *as<uint32_t>(main_base() + kStageHash);

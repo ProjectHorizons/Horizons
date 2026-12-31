@@ -26,9 +26,9 @@ inline uint64_t guest_call(CPU& c, uint64_t fn, std::initializer_list<uint64_t> 
     return result;
 }
 
-// The stage in play ("MainField", "Boot", "InvalidStage", ...): a sead::SafeString at main+54cdaf8
+// acnh::Stage's name, "" for none
 inline std::string stage_name(uint64_t main) {
-    const char* name = as<sead::SafeString>(main + 0x54cdaf8)->string_top;
+    const char* name = as<acnh::Stage>(main + acnh::Stage::kCurrent)->name.string_top;
     return name ? name : "";
 }
 
