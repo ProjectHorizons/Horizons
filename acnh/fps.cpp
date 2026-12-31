@@ -773,6 +773,34 @@ bool pitfall_struggle(CPU& c) {
     return false;
 }
 
+// Whether a player asks for an action in this update (main+246a4b8(x0 the player's index, w1 the action)): a villager's
+// AI asks it, to be spoken to about a shop's item or a fitting room. At 30 Hz that missed what was asked for in the
+// updates in between, so it is told of those too. Each player's, the latest first:
+constexpr uint64_t kPlayerAsksFor = 0x246a4b8;
+struct EarlierActions {
+    const acnh::PlayerActor* player;
+    uint64_t tick;
+    uint64_t asked[3];  // k - 1 at 120
+} g_earlier_actions[8];
+
+// As the player's update starts: its actions are still those of the update before
+void keep_actions(const acnh::PlayerActor* player) {
+    auto& [of, tick, asked] = g_earlier_actions[player->index];
+    const uint64_t now = fps::tick();
+    if (std::exchange(of, player) != player || tick + 1 < now) std::fill(std::begin(asked), std::end(asked), 0);
+    tick = now;
+    std::copy_backward(std::begin(asked), std::end(asked) - 1, std::end(asked));
+    asked[0] = player->input_locked ? 0 : player->pressed_actions;
+}
+void player_asks_for(CPU& c, uint64_t address, Fn original, int) {
+    const uint32_t index = *as<uint8_t>(c.x[0]), action = uint32_t(c.x[1]);
+    call_past_detour(c, address, original);
+    if (!t_30hz || c.x[0] & 1 || index >= std::size(g_earlier_actions) || action >= 64) return;
+    const EarlierActions& e = g_earlier_actions[index];
+    if (!e.player || e.tick + 1 < fps::tick() || e.player->input_locked) return;
+    for (int i = 0; i < fps::k() - 1; i++) c.x[0] |= e.asked[i] >> action & 1;
+}
+
 // What a player's blow tells the insects near it (a tree shaken, a rock hit): a flag that player's next update clears
 // (main+2216fa4). The insects move once per 1/30 s, so it stays that long. x8 = the player, above 7: none is cleared.
 void keep_shocks(CPU& c) {
@@ -780,6 +808,7 @@ void keep_shocks(CPU& c) {
     static uint8_t seen[8][5] = {};
     const uint32_t player = uint32_t(c.x[8]);
     if (fps::k() == 1 || player > 7) return;
+    keep_actions(as<acnh::PlayerActor>(c.x[19]));
     for (int i = 0; i < 5; i++) {
         uint8_t& flag = shocks[player].shocks[i].set;
         uint8_t& times = seen[player][i];
@@ -1405,5 +1434,10 @@ NX_GATE(0x3b036bc, on_first_tick);  // EnlTask calc
 NX_GATE(0x3b0291c, on_first_tick);  // EnlTask::calcAfterScene
 NX_GATE(0x1b87374, on_first_tick);  // NetFramework::preSceneCalc
 NX_GATE(0x1b87a90, on_first_tick);  // NetFramework::postSceneCalc
+
+void player_actions_install(uint64_t main) {  // game.cpp, 3.0.3 only
+    if (!set_detour(main + kPlayerAsksFor, player_asks_for, 0))
+        log("acnh: villagers at 30 Hz miss button presses: no function at main+%llx", (unsigned long long)kPlayerAsksFor);
+}
 
 }  // namespace nx

@@ -478,14 +478,18 @@ struct LureTarget {
 struct PlayerActor {
     uint8_t _unk_0[0xed4];
     uint32_t pressed;  // the buttons that went down in this update
-    uint8_t _unk_ed8[0xa28];
+    uint64_t pressed_actions;  // a bit for each action asked for in this update, as others see it (main+246a4b8)
+    uint8_t _unk_ee0[0x8cc];
+    bool input_locked;  // others see none
+    uint8_t _unk_17ad[0x153];
     LureTarget lure_target;
     uint8_t _unk_190a[0x2fa];
     uint32_t state_frames;  // updates its state has run, counted up after each (each state's wrapper, main+22b1f60)
     uint8_t _unk_1c08[0x2e0];
     uint8_t index;  // of the 8 players (main+2216f04)
 };
-static_assert(offsetof(PlayerActor, pressed) == 0xed4);
+static_assert(offsetof(PlayerActor, pressed) == 0xed4 && offsetof(PlayerActor, pressed_actions) == 0xed8);
+static_assert(offsetof(PlayerActor, input_locked) == 0x17ac);
 static_assert(offsetof(PlayerActor, lure_target) == 0x1900);
 static_assert(offsetof(PlayerActor, state_frames) == 0x1c04 && offsetof(PlayerActor, index) == 0x1ee8);
 static_assert(offsetof(PlayerActor, lure_target) + offsetof(LureTarget, z) == 0x1906);
