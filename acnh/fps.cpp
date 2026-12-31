@@ -606,10 +606,22 @@ struct PutMarks {
     }
 };
 
+// Actors that nothing may push (a finished snowman's head, a hidden villager) ask for it in every update. Asked at
+// 30 Hz it has to last the 1/30 s, or their own neighbours push them away in between. Called after such a part of an
+// actor's code, run or skipped.
+constexpr uint8_t kLeftOut = 1, kStaysLeftOut = 0x80;  // ours, a bit the game has no use for
+void keep_left_out(const acnh::Actor* actor) {
+    if (!actor || !actor->collider || !actor->collider->shape) return;
+    uint8_t& flags = actor->collider->shape->flags;
+    if (fps::first_tick()) flags = flags & kLeftOut ? flags | kStaysLeftOut : flags & ~kStaysLeftOut;
+    else if (flags & kStaysLeftOut) flags |= kLeftOut;
+}
+
 // A part of a villager's code on the first update of each 1/30 s, run here under t_30hz; skipped on the others
 bool villager_at_30hz(CPU& c, const acnh::Actor* villager, int part) {
     if (t_30hz || fps::k() == 1) return true;
     if (!fps::first_tick()) {
+        keep_left_out(villager);
         c.x[0] = 0;
         return false;
     }
@@ -621,6 +633,7 @@ bool villager_at_30hz(CPU& c, const acnh::Actor* villager, int part) {
             if (const auto* layer = layers->entries[i].layer; layer && layer->marks) put.emplace_back(layer->marks, part);
     At30Hz in;
     call_past_gate(c, kModuleBase + entry);
+    keep_left_out(villager);
     return false;
 }
 bool villager_calc(CPU& c) { return villager_at_30hz(c, as<acnh::Actor>(c.x[0]), 0); }
@@ -1036,9 +1049,15 @@ bool actor_stage(CPU& c) { return pose_stage(c, as<acnh::Actor>(c.x[0])->body); 
 // push the ball back out of a wall once per 1/30 s. The rolling follows the shown position by itself (main+2181b20).
 constexpr uint64_t kSnowBallVtable = 0x497c7a0;
 bool is_snowball(const acnh::Actor* a) { return a && a->vtable == kModuleBase + kSnowBallVtable; }
+bool snowball_stage(CPU& c, const acnh::Actor* ball) {
+    if (pose_stage(c, ball->body)) return true;
+    keep_left_out(ball);
+    return false;
+}
+bool snowball_calc(CPU& c) { return snowball_stage(c, as<acnh::Actor>(c.x[0])); }
 bool snowball_part(CPU& c) {
     const acnh::Actor* actor = as<acnh::ActorComponent>(c.x[0])->actor;
-    return !is_snowball(actor) || pose_stage(c, actor->body);
+    return !is_snowball(actor) || snowball_stage(c, actor);
 }
 // Every actor's state machine component. One gate: a hook on a gated address never runs.
 bool state_component(CPU& c) {
@@ -1136,7 +1155,7 @@ NX_GATE("%FishActionMuseumRoundsSwimming.14", component_stage);
 NX_GATE("%FishActionMuseumSwimAndWait.14", component_stage);
 NX_GATE("%FishMuseumGhostActor.13", actor_stage);
 
-NX_GATE("%ObjectSnowBallActor.13", actor_stage);
+NX_GATE("%ObjectSnowBallActor.13", snowball_calc);
 NX_GATE(0x66acfc, state_component);
 NX_GATE(0x837350, snowball_part);  // ground check
 NX_GATE(0x21910b0, snowball_push);

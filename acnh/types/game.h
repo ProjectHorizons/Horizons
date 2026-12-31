@@ -326,16 +326,31 @@ static_assert(offsetof(ActorBody, position) == 0x278);
 static_assert(offsetof(ActorBody, previous) == 0x284);
 static_assert(offsetof(ActorBody, rotation) == 0x2b0);
 
+// What pushes actors out of each other (ColActorComponentObjCheckCylinder)
+struct CollisionShape {
+    uint8_t _unk_0[0x18];
+    uint8_t flags;  // 1: left out of this update's collisions, cleared in every update; 2: pushed in this one
+};
+static_assert(offsetof(CollisionShape, flags) == 0x18);
+struct ActorCollider {
+    uint8_t _unk_0[0x278];
+    CollisionShape* shape;
+};
+static_assert(offsetof(ActorCollider, shape) == 0x278);
+
 struct ActorLook;
 struct Actor {
     uint64_t vtable;
     uint8_t _unk_8[0x58];
     ActorLook* look;
     ActorBody* body;
-    uint8_t _unk_70[0x1dc];
+    uint8_t _unk_70[0x20];
+    ActorCollider* collider;  // null for none
+    uint8_t _unk_98[0x1b4];
     int32_t group;  // by its kind; the actors are updated a group after the other
 };
 static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68 && offsetof(Actor, group) == 0x24c);
+static_assert(offsetof(Actor, collider) == 0x90);
 
 // Where the threads of a stage of the actors' update meet; the last one lets the others go
 struct StageEnd {
