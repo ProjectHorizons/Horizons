@@ -30,7 +30,7 @@ bool mouse_take_wheel(float& notches);
 using acnh::CanvasCursor;
 using acnh::DesignEdit;
 using acnh::GuiTouchManager;
-using acnh::MyDesignEditCanvasCtrl;
+using acnh::MyDesignEditCanvasCtrlSeq;
 using acnh::ScrollBtnListCtrl;
 using acnh::TouchNode;
 using acnh::TouchSlot;
@@ -339,12 +339,12 @@ void focus_input(CPU& c) {
 
 // ---- the design editor -------------------------------------------------------------------------------------------
 
-// Vtables (main+): the delegates of a page's button, MyDesignEditPage, MyDesignEditCanvasCtrl and its
+// Vtables (main+): the delegates of a page's button, MyDesignEditPage, MyDesignEditCanvasCtrlSeq and its
 // delegates. Other versions' objects have none of them.
 constexpr uint64_t kPageButton = 0x4a5efe8, kMyDesignEditPage = 0x49f2b70;
-constexpr uint64_t kCanvasCtrl = 0x4a00868, kCanvasCtrlDelegate = 0x4a00b30;
+constexpr uint64_t kCanvasCtrlSeq = 0x4a00868, kCanvasCtrlSeqDelegate = 0x4a00b30;
 
-MyDesignEditCanvasCtrl* canvas_of(const KeyHandler* h) {
+MyDesignEditCanvasCtrlSeq* canvas_of(const KeyHandler* h) {
     auto is = [](const uint64_t* vtable, uint64_t offset) { return uint64_t(vtable) == kModuleBase + offset; };
     auto* button = static_cast<const sead::Delegate*>(h->event_delegates[0].object);
     if (!button || !is(button->vtable, kPageButton)) return nullptr;
@@ -354,10 +354,10 @@ MyDesignEditCanvasCtrl* canvas_of(const KeyHandler* h) {
 
     for (int k = 0; k < page->delegates_per_event * page->event_count; k++) {
         const sead::Delegate& d = page->delegates[k];
-        if (!is(d.vtable, kCanvasCtrlDelegate)) continue;
+        if (!is(d.vtable, kCanvasCtrlSeqDelegate)) continue;
 
-        auto* ctrl = static_cast<MyDesignEditCanvasCtrl*>(d.object);
-        if (ctrl && is(ctrl->vtable, kCanvasCtrl)) return ctrl;
+        auto* ctrl = static_cast<MyDesignEditCanvasCtrlSeq*>(d.object);
+        if (ctrl && is(ctrl->vtable, kCanvasCtrlSeq)) return ctrl;
     }
 
     return nullptr;

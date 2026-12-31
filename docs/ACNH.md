@@ -115,7 +115,7 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
   - The message window: its page turner (class main+0x49fc8f0) has button handlers (main+3c4b20c; A and B) that
     are on only while a page is fully shown and waits (the ▼). A click then, one no list item took, presses A
     (hook on main+3c4b20c). With no message waiting, a click in the world does nothing.
-  - The design editor's canvas (MyDesignEditCanvasCtrl): the same hook, on the A handler of the
+  - The design editor's canvas (MyDesignEditCanvasCtrlSeq): the same hook, on the A handler of the
     editor's page, moves the pen to the mouse as the touch reader would and sets the flag holding A
     sets while a press that began on the canvas lasts, from its second frame on. The tool decides
     whether its pen moves (its vtable slot 12).

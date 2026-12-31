@@ -134,7 +134,7 @@ struct DesignEdit {
 };
 static_assert(offsetof(DesignEdit, tools) == 0x900);
 
-struct MyDesignEditCanvasCtrl {
+struct MyDesignEditCanvasCtrlSeq {
     const uint64_t* vtable;
     uint8_t _unk_8[0x268];
     CanvasCursor* cursor;
@@ -145,10 +145,10 @@ struct MyDesignEditCanvasCtrl {
     uint8_t _unk_2ef[0x101];
     bool draw;  // set on each frame A is held (main+300ab74), cleared after the canvas took it
 };
-static_assert(offsetof(MyDesignEditCanvasCtrl, cursor) == 0x270);
-static_assert(offsetof(MyDesignEditCanvasCtrl, edit) == 0x288);
-static_assert(offsetof(MyDesignEditCanvasCtrl, active) == 0x2ee);
-static_assert(offsetof(MyDesignEditCanvasCtrl, draw) == 0x3f0);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, cursor) == 0x270);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, edit) == 0x288);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, active) == 0x2ee);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, draw) == 0x3f0);
 
 // A page of the game's UI: what its buttons run
 struct ViewPage {
