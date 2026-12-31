@@ -12,8 +12,8 @@
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
-#include "mods.h"
-#include "nookkit.h"
+#include "mods/mods.h"
+#include "mods/nookkit.h"
 
 namespace nx {
 

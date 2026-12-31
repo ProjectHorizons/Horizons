@@ -195,8 +195,8 @@ af2f88  # Kapp'n's song skipped by holding a button (main+af2e38): cmp w8, #0x50
 31c3fa8  # guiTouchManager::update (main+31c3b60) before its hit tests, x24 = the manager (pointer.cpp)
 3c48c70  # focus manager input entry (pointer.cpp)
 3c4b20c  # button handler input entry (pointer.cpp)
-33f5208  # amiibo camp gate entry, x0 = host (runtime/src/acnh_amiibo_hook.cpp)
-33f5340  # amiibo camp gate epilogue, w0 = the result (runtime/src/acnh_amiibo_hook.cpp)
+33f5208  # amiibo camp gate entry, x0 = host (runtime/src/nfc/acnh_amiibo_hook.cpp)
+33f5340  # amiibo camp gate epilogue, w0 = the result (runtime/src/nfc/acnh_amiibo_hook.cpp)
 
 # Frame-rate rules (prepare/recomp/emit_fps.cpp). Made from a static study of main 3.0.3;
 # every line is checked by the recompiler against the instruction it names.

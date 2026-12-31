@@ -9,6 +9,8 @@
 #include <functional>
 #include <string>
 
+#include "util/files.h"
+
 namespace nx::prepare {
 
 struct PakProgress {
@@ -48,7 +50,7 @@ public:
 
 private:
     std::string out_, part_;
-    FILE* f_ = nullptr;
+    nx::File f_;
     bool done_ = false;
     uint64_t written_ = 0;
 };

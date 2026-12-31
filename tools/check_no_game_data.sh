@@ -22,7 +22,7 @@ while IFS= read -r f; do
       echo "BLOCKED (game/derived file type): $f"; bad=1; continue ;;
   esac
   case "$lf" in
-    android/res/mipmap-*/*.png) continue ;;  # the launcher icon (the emblem, tools/make_emblem.py)
+    android/res/mipmap-*/*.png) continue ;;  # the launcher icon (the emblem, tools/generate/make_emblem.py)
     assets/projecthorizons.png|assets/projecthorizons.ico|assets/projecthorizons.icns) continue ;;  # the same
     assets/icons/*.png|assets/ui_icons/*.png) continue ;;  # our own drawings (docs/UI_DESIGN.md)
     acnh/eventflow/ph_online.bfevfl) continue ;;  # our own flow, compiled from PH_Online.evfl beside it

@@ -10,6 +10,7 @@
 
 #include "launcher.h"
 #include "touch.h"
+#include "util/files.h"
 #if defined(__ANDROID__)
 #include <SDL3/SDL.h>
 
@@ -27,7 +28,6 @@ namespace fs = std::filesystem;
 
 namespace {
 
-fs::path u8p(const std::string& p) { return fs::path(reinterpret_cast<const char8_t*>(p.c_str())); }
 std::string s8(const fs::path& p) {
     const std::u8string s = p.generic_u8string();
     return std::string(s.begin(), s.end());
@@ -39,7 +39,7 @@ std::string beside(std::initializer_list<const char*> rels) {
     if (dir.empty()) return "";
     std::error_code ec;
     for (const char* r : rels) {
-        const fs::path p = u8p(dir) / u8p(r);
+        const fs::path p = nx::u8_path(dir) / nx::u8_path(r);
         if (fs::is_regular_file(p, ec)) return s8(fs::weakly_canonical(p, ec));
     }
     return "";
@@ -74,7 +74,7 @@ const PrepareTools& prepare_tools(bool recheck) {
 #if defined(NX_LAUNCHER_PREPARE)
     if (t.zig.empty())
         t.problem = "tools/zig (the compiler of the game's code) is not beside the launcher";
-    else if (std::error_code ec; t.shader_tool.empty() || !fs::is_regular_file(u8p(t.shader_tool), ec))
+    else if (std::error_code ec; t.shader_tool.empty() || !fs::is_regular_file(nx::u8_path(t.shader_tool), ec))
         t.problem = "tools/shaders (the shader converter) is not beside the launcher";
 #else
     t.problem = "this launcher was built without the preparation";
@@ -120,7 +120,7 @@ bool prepare_library_stale(const std::string& folder) {
 #if defined(NX_LAUNCHER_PREPARE)
     const std::string host = gl::host_target();
     if (host.empty()) return false;
-    std::ifstream f(u8p(folder) / "game" / host / "abi.txt");
+    std::ifstream f(nx::u8_path(folder) / "game" / host / "abi.txt");
     std::string abi;
     return (f >> abi) && abi != gl::abi();
 #else
@@ -271,7 +271,7 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
 #if defined(__ANDROID__)
     g_options = o;
     std::error_code none;
-    fs::remove(u8p(unseen_file()), none);
+    fs::remove(nx::u8_path(unseen_file()), none);
 #else
     if (!prep::start(o)) return error = "already running", false;
 #endif
@@ -287,8 +287,8 @@ bool prepare_start(const PrepareArgs& a, std::string& error) {
 #endif
     if (g_log.is_open()) g_log.close();
     std::error_code ec;
-    fs::create_directories(u8p(parent_dir(prepare_log_path())), ec);
-    g_log.open(u8p(prepare_log_path()), std::ios::trunc);
+    fs::create_directories(nx::u8_path(parent_dir(prepare_log_path())), ec);
+    g_log.open(nx::u8_path(prepare_log_path()), std::ios::trunc);
     std::string what;
     for (const std::string& i : a.inputs) what += " \"" + i + "\"";
     for (const std::string& d : a.dlc) what += " --dlc \"" + d + "\"";
@@ -338,7 +338,7 @@ void prepare_run([[maybe_unused]] const std::string& error, [[maybe_unused]] con
 std::string prepare_unseen() {
     std::string folder;
 #if defined(__ANDROID__) && defined(NX_LAUNCHER_PREPARE)
-    const fs::path file = u8p(unseen_file());
+    const fs::path file = nx::u8_path(unseen_file());
     if (std::ifstream f(file); f) std::getline(f, folder);
     std::error_code ec;
     fs::remove(file, ec);
@@ -392,7 +392,7 @@ PrepareState prepare_state() {
 #if defined(__ANDROID__)
             if (s.rc == 0) {  // the app may be closed by now: the next start finds the game
                 save_game_folder(s.out);
-                std::ofstream(u8p(unseen_file())) << s.out << "\n";
+                std::ofstream(nx::u8_path(unseen_file())) << s.out << "\n";
             }
 #endif
         }

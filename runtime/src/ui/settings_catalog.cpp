@@ -7,9 +7,9 @@
 #include <mutex>
 #include <thread>
 
-#include "config_presets.h"
-#include "platform.h"
-#include "rustendo_client.h"
+#include "core/config_presets.h"
+#include "platform/platform.h"
+#include "net/rustendo_client.h"
 #include "ui/i18n.h"
 
 namespace nx::ui {

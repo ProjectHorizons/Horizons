@@ -5,12 +5,12 @@
 *.py text eol=lf
 
 # Generated (their headers name the generator): collapsed in diffs and left out of GitHub's language stats.
-runtime/src/vk_gen.* linguist-generated
+runtime/src/nvn/vk/vk_gen.* linguist-generated
 runtime/src/ui/ui_cjk_font.cpp linguist-generated
 runtime/src/ui/IconsLucide.h linguist-generated
 runtime/src/**/*_spirv.inc linguist-generated
-runtime/src/nvn/nvn_pq_icc.inc linguist-generated
-runtime/src/app_icon_rgba.inc linguist-generated
+runtime/src/nvn/shaders/inc/nvn_pq_icc.inc linguist-generated
+runtime/src/platform/app_icon_rgba.inc linguist-generated
 modkit/types/acnh/classes.luau linguist-generated
 modkit/types/acnh/events.luau linguist-generated
 modkit/types/acnh/pages.luau linguist-generated

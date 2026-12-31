@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <fstream>
 
-#include "sha256.h"
+#include "util/sha256.h"
 
 static const char* const kKnownProfile = "45e61294da8c257a542a80c180d54c495b5d2278575dfb7367fd22cd22a34fdf";
 

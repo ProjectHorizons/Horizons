@@ -12,10 +12,10 @@
 #include <mutex>
 #include <thread>
 
-#include "android_java.h"
+#include "platform/android_java.h"
 #include "pages.h"
 #include "prepare_job.h"
-#include "save_log.h"
+#include "saves/save_log.h"
 #include "touch.h"
 #include "ui/i18n.h"
 

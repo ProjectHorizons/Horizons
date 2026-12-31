@@ -1,6 +1,6 @@
 // An imported GPU driver put in drivers/ (Picker.java), where the game loads the first .so file (custom_driver_file in
 // platform_android.cpp: its name ends in a lowercase ".so", sorted by the names' bytes). Nothing of Android is used
-// here: tests/DriverFileTest.java runs it on a PC. A phone's shared storage ignores case in names ("A.so" and "a.so" are
+// here: tests/platform/DriverFileTest.java runs it on a PC. A phone's shared storage ignores case in names ("A.so" and "a.so" are
 // one file there) and the app's own folder does not, so this works on both without asking which one it is.
 package io.github.projecthorizons;
 

@@ -8,11 +8,10 @@
 #include <cstring>
 
 #include "io_util.h"
-#include "sha256.h"
+#include "util/sha256.h"
 
 namespace nx::prepare {
 
-using detail::rd32;
 
 namespace {
 
@@ -143,14 +142,14 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out, uint64_t max_
     std::error_code ec;
     const uintmax_t size = std::filesystem::file_size(detail::u8(path), ec);
     if (!ec && size <= max_size) out.reserve(size_t(size));
-    FILE* f = detail::open_file(detail::u8(path), "rb");
+    const detail::File f = detail::open_file(detail::u8(path), "rb");
     if (!f) return false;
     uint8_t buf[1 << 16];
     bool ok = true;
     for (;;) {
-        size_t n = std::fread(buf, 1, sizeof buf, f);
+        size_t n = std::fread(buf, 1, sizeof buf, f.get());
         if (n == 0) {
-            ok = !std::ferror(f);
+            ok = !std::ferror(f.get());
             break;
         }
         if (out.size() + n > max_size) {
@@ -159,7 +158,6 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out, uint64_t max_
         }
         out.insert(out.end(), buf, buf + n);
     }
-    std::fclose(f);
     return ok;
 }
 

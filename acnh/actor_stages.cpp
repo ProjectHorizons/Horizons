@@ -13,8 +13,8 @@
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
-#include "kernel.h"
-#include "mods.h"
+#include "core/kernel.h"
+#include "mods/mods.h"
 
 namespace nx {
 

@@ -6,6 +6,23 @@
 
 namespace nx::mtl {
 
+Stage stage_of(const std::vector<uint32_t>& w) {
+    for (size_t i = 5; i < w.size();) {
+        const uint32_t len = w[i] >> 16, op = w[i] & 0xffff;
+        if (!len) break;
+        if (op == 15 && len > 1) {  // OpEntryPoint: its execution model
+            switch (w[i + 1]) {
+                case 0: return Stage::Vertex;
+                case 4: return Stage::Fragment;
+                case 5: return Stage::Compute;
+                default: return Stage::Geometry;  // geometry and tessellation: no Metal stage
+            }
+        }
+        i += len;
+    }
+    return Stage::Vertex;
+}
+
 MslShader msl_from_spirv(const std::vector<uint32_t>& spirv, Stage stage) {
     MslShader out;
     if (stage == Stage::Geometry) {

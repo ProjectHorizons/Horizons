@@ -1,4 +1,4 @@
-// romfs.pak: a RomFS folder in one file, read by the runtime instead of the loose files (runtime/src/hle_fs.cpp,
+// romfs.pak: a RomFS folder in one file, read by the runtime instead of the loose files (runtime/src/hle/hle_fs.cpp,
 // "packed RomFS"). Byte for byte what tools/pack_romfs.py writes for the same folder.
 //
 // Format: "NXRP", u32 version 1, u32 count; per file u16 path length, the UTF-8 path ('/' separated, relative to the

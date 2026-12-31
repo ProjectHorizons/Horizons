@@ -30,7 +30,7 @@ constexpr uint64_t REF_BASE = 0x4000000000ull;  // where --base addresses are me
 // open_if_changed: writes the file unless it already holds exactly this text
 void write_if_changed(const std::string& path, const std::string& text) {
     {
-        std::ifstream f(upath(path), std::ios::binary);
+        std::ifstream f(nx::u8_path(path), std::ios::binary);
         if (f) {
             std::ostringstream ss;
             ss << f.rdbuf();
@@ -39,13 +39,13 @@ void write_if_changed(const std::string& path, const std::string& text) {
     }
     std::string tmp = path + ".part";
     {
-        std::ofstream o(upath(tmp), std::ios::binary | std::ios::trunc);
+        std::ofstream o(nx::u8_path(tmp), std::ios::binary | std::ios::trunc);
         if (!o) throw std::runtime_error("cannot write " + path);
         o << text;
         if (!o.flush()) throw std::runtime_error("cannot write " + path);
     }
     std::error_code ec;
-    std::filesystem::rename(upath(tmp), upath(path), ec);
+    std::filesystem::rename(nx::u8_path(tmp), nx::u8_path(path), ec);
     if (ec) throw std::runtime_error("cannot write " + path + " (" + ec.message() + ")");
 }
 
@@ -98,7 +98,7 @@ RecompResult recompile(const RecompOptions& opt) {
     for (size_t k = 0; k < notes.size() && k < 200; k++) log(notes[k]);
     Saves saves;
     std::future<Clobbers> changed = std::async(std::launch::async, [&] { return analyze_clobbers(an, &saves); });
-    std::filesystem::create_directories(upath(opt.out_dir));
+    std::filesystem::create_directories(nx::u8_path(opt.out_dir));
     std::set<uint64_t> hooks;
     std::map<uint64_t, std::vector<Rule>> rules;
     std::vector<std::pair<std::string, uint64_t>> named;  // the hooks file's names, for the runtime (table.cpp)
@@ -106,7 +106,7 @@ RecompResult recompile(const RecompOptions& opt) {
         std::istringstream text(opt.hooks_text);
         std::ifstream hf;
         if (!opt.hooks.empty()) {
-            hf.open(upath(opt.hooks));
+            hf.open(nx::u8_path(opt.hooks));
             if (!hf) throw std::runtime_error("cannot open " + opt.hooks);
         }
         std::istream& in = opt.hooks.empty() ? static_cast<std::istream&>(text) : hf;
@@ -178,7 +178,7 @@ RecompResult recompile(const RecompOptions& opt) {
     for (const Function& f : funcs) emitted.push_back(f.start);
     const auto files = translation_units(emitted, opt.hot);
     const std::vector<std::pair<std::string, std::vector<size_t>>> chunks(files.begin(), files.end());
-    for (const auto& old : std::filesystem::directory_iterator(upath(opt.out_dir))) {
+    for (const auto& old : std::filesystem::directory_iterator(nx::u8_path(opt.out_dir))) {
         std::string nm = old.path().filename().string();
         const size_t digits = starts_with(nm, "hot_") ? 4 : 5;
         bool code = (digits == 4 || starts_with(nm, "code_")) && ends_with(nm, ".cpp") && nm.size() > digits + 4;
@@ -325,7 +325,7 @@ RecompResult recompile(const RecompOptions& opt) {
             std::snprintf(b, sizeof b, "%8llu ", (unsigned long long)n);
             r += b + mn + "\n";
         }
-        std::ofstream(upath(opt.out_dir + "/report.txt"), std::ios::binary | std::ios::trunc) << r;
+        std::ofstream(nx::u8_path(opt.out_dir + "/report.txt"), std::ios::binary | std::ios::trunc) << r;
     }
     log("done: " + std::to_string(chunks.size()) + " files, handled " + std::to_string(handled) + ", unhandled " +
         std::to_string(total_unhandled) + " (" + fmt_s(since()) + "s)");

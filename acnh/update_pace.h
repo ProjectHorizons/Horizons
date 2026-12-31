@@ -1,5 +1,5 @@
 // How many game updates a drawn frame runs above 30 a second, which rate the machine holds, and what k updates for one
-// need besides smaller steps (fps.cpp). No OS calls here: tests/pacing_test.cpp.
+// need besides smaller steps (fps.cpp). No OS calls here: tests/nvn/pacing_test.cpp.
 #pragma once
 #include <algorithm>
 #include <cstdint>

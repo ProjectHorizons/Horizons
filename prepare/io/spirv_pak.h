@@ -1,5 +1,5 @@
 // spirv.pak: a spirv folder's .spv files in one file, read by the runtime instead of the folder
-// (runtime/src/nvn/nvn_shaders.cpp, spirv_pak()). Byte for byte what tools/pack_spirv.py writes for the same folder.
+// (runtime/src/nvn/shaders/nvn_shaders.cpp, spirv_pak()). Byte for byte what tools/pack_spirv.py writes for the same folder.
 //
 // Format: "SPK1" (u32 0x314B5053) and the count (u32); per file 16 bytes of key (the name without .spv, zero padded),
 // u64 offset, u64 size; then the files, one after the other with no padding. Little-endian. The .spv files whose key

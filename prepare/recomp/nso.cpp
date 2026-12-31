@@ -2,10 +2,10 @@
 // JMPREL, packed RELR), init/fini arrays; the function bounds of .eh_frame_hdr / .eh_frame.
 #include <algorithm>
 #include <cstring>
-#include <fstream>
 #include <stdexcept>
 
 #include "analysis.h"
+#include "nso.h"  // prepare/io/
 
 namespace rc {
 
@@ -26,46 +26,6 @@ uint64_t rd64(const std::vector<uint8_t>& b, uint64_t a) {
     uint64_t v;
     std::memcpy(&v, b.data() + a, 8);
     return v;
-}
-
-bool lz4_block(const uint8_t* src, size_t n, uint8_t* dst, size_t cap) {
-    const uint8_t *ip = src, *iend = src + n;
-    uint8_t *op = dst, *oend = dst + cap;
-    while (ip < iend) {
-        uint8_t token = *ip++;
-        size_t lit = token >> 4;
-        if (lit == 15) {
-            uint8_t b;
-            do {
-                if (ip >= iend) return false;
-                b = *ip++;
-                lit += b;
-            } while (b == 255);
-        }
-        if (size_t(iend - ip) < lit || size_t(oend - op) < lit) return false;
-        std::memcpy(op, ip, lit);
-        op += lit, ip += lit;
-        if (ip >= iend) break;
-        if (iend - ip < 2) return false;
-        size_t offset = size_t(ip[0] | ip[1] << 8);
-        ip += 2;
-        if (offset == 0 || offset > size_t(op - dst)) return false;
-        size_t ml = token & 15;
-        if (ml == 15) {
-            uint8_t b;
-            do {
-                if (ip >= iend) return false;
-                b = *ip++;
-                ml += b;
-            } while (b == 255);
-        }
-        ml += 4;
-        if (size_t(oend - op) < ml) return false;
-        const uint8_t* m = op - offset;
-        for (size_t k = 0; k < ml; k++) op[k] = m[k];
-        op += ml;
-    }
-    return op == oend;
 }
 
 void parse_mod0(Module& m) {
@@ -164,44 +124,18 @@ std::string Module::cstr(uint64_t a) const {
     return std::string(reinterpret_cast<const char*>(image.data() + a), static_cast<const uint8_t*>(z) - (image.data() + a));
 }
 
-Module load_nso_bytes(std::vector<uint8_t> raw, const std::string& name) {
-    if (raw.size() < 0x100 || std::memcmp(raw.data(), "NSO0", 4) != 0) throw std::runtime_error(name + ": not an NSO");
-    uint32_t flags = rd32(raw, 0x0C);
-    struct Seg {
-        uint32_t mem_off;
-        std::vector<uint8_t> blob;
-    } segs[3];
-    for (int i = 0; i < 3; i++) {
-        uint32_t file_off = rd32(raw, 0x10 + 0x10 * uint64_t(i)), mem_off = rd32(raw, 0x14 + 0x10 * uint64_t(i)),
-                 size = rd32(raw, 0x18 + 0x10 * uint64_t(i)), comp = rd32(raw, 0x60 + 4 * uint64_t(i));
-        if (uint64_t(file_off) + comp > raw.size()) throw std::runtime_error(name + ": segment outside the file");
-        segs[i].mem_off = mem_off;
-        if (flags & (1u << i)) {
-            segs[i].blob.resize(size);
-            if (!lz4_block(raw.data() + file_off, comp, segs[i].blob.data(), size))
-                throw std::runtime_error(name + ": a segment does not decompress");
-        } else {
-            segs[i].blob.assign(raw.begin() + file_off, raw.begin() + file_off + comp);
-        }
-    }
-    uint64_t data_end = segs[2].mem_off + segs[2].blob.size();
+Module load_nso(const std::string& path, const std::string& name) {
+    using namespace nx::prepare;
     Module m;
-    m.name = name;
-    m.image.assign(data_end, 0);
-    for (auto& s : segs) std::memcpy(m.image.data() + s.mem_off, s.blob.data(), s.blob.size());
-    m.text[0] = segs[0].mem_off, m.text[1] = segs[0].blob.size();
-    m.ro[0] = segs[1].mem_off, m.ro[1] = segs[1].blob.size();
-    m.data[0] = segs[2].mem_off, m.data[1] = segs[2].blob.size();
-    m.bss[0] = data_end, m.bss[1] = rd32(raw, 0x3C);
+    m.name = name.empty() ? path : name;
+    NsoHeader h;
+    if (const NsoStatus s = nso_file_to_flat(path, m.image, &h); !s.ok()) throw std::runtime_error(m.name + ": " + s.what);
+    m.text[0] = h.seg[0].mem_offset, m.text[1] = h.seg[0].size;
+    m.ro[0] = h.seg[1].mem_offset, m.ro[1] = h.seg[1].size;
+    m.data[0] = h.seg[2].mem_offset, m.data[1] = h.seg[2].size;
+    m.bss[0] = m.image.size(), m.bss[1] = h.bss_size;
     parse_mod0(m);
     return m;
-}
-
-Module load_nso(const std::string& path, const std::string& name) {
-    std::ifstream f(upath(path), std::ios::binary);
-    if (!f) throw std::runtime_error("cannot open " + path);
-    std::vector<uint8_t> raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    return load_nso_bytes(std::move(raw), name.empty() ? path : name);
 }
 
 // ---- eh_frame ----

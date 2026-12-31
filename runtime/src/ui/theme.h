@@ -50,7 +50,7 @@ constexpr ImU32 kThemeBell = IM_COL32(240, 164, 58, 255);
 ImU32 theme_shade(ImU32 c, float k);         // k < 1 darker, k > 1 lighter (toward white), alpha kept
 ImU32 theme_mix(ImU32 a, ImU32 b, float t);  // a..b
 
-// The Project Horizons emblem (the app's icon, tools/make_emblem.py), `size` square with its margin, centred at c.
+// The Project Horizons emblem (the app's icon, tools/generate/make_emblem.py), `size` square with its margin, centred at c.
 void theme_emblem(ImDrawList* dl, ImVec2 c, float size);
 // The last item's hover eased in and out (about 0.1 s), with the pointing hand while hovered.
 float theme_hover(bool clickable = true);
@@ -130,6 +130,8 @@ bool hz_nav_driving();
 // Left / right on a focused value: -1, 1 or 0 from the arrow keys or, with `pad`, the d-pad and left stick (repeating
 // while held). `pad` false where the d-pad's press already moved to an item beside it.
 int hz_value_step(bool pad = true);
+// Right before the text field `id`: a controller's A on it opens it for typing.
+void hz_next_input(const char* id);
 // An on/off switch at the right of a to b, centred on its height: a pill track, teal when on and kHzDim when off, its
 // cream knob sliding across (eased per item: call it right after the switch's item).
 void hz_switch(ImDrawList* dl, ImVec2 a, ImVec2 b, bool on, float scale);

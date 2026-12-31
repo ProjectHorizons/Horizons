@@ -1,4 +1,4 @@
-# Our online flows (EventFlow/PH_Online.bfevfl, served by the runtime: runtime/src/online_flows.cpp).
+# Our online flows (EventFlow/PH_Online.bfevfl, served by the runtime: runtime/src/net/online_flows.cpp).
 # They only call the game's own actions and subflows, with its texts, as Orville's flows do
 # (SNPC_dod_20_Airport_InetHost, SNPC_dod_21_Airport_InetVisitor) but without him:
 #   JoinFromIsland  join the session whose Dodo Code is in the keyboard text, from the player's island

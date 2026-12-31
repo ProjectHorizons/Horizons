@@ -1,0 +1,271 @@
+// NVN entry points.
+//
+// The game links one NVN symbol, nvnBootstrapLoader, and asks it for nvnDeviceGetProcAddress; every other NVN
+// function is then fetched by name, the same shape as vkGetInstanceProcAddr. Both are HLE here. For each name:
+//   - one we implement (an NX_HLE with the NVN name): our function;
+//   - a builder or state object proc (pure struct setters/getters): the SDK driver's own, recompiled (see nvn.h);
+//   - anything else: a tracing stub that records the call and returns a neutral value, so the trace goes as far
+//     as it can.
+// The trace is <data root>/nvn_trace.txt: one line per call (the first kFullCalls of each proc), each proc's
+// driver address ("# real"), and a count per proc at exit.
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <regex>
+#include <string>
+
+#include "core/kernel.h"
+#include "nvn/api/nvn.h"
+#include "platform/platform.h"
+#if NX_IOS
+#include "mtl/nxn_bridge.h"
+#endif
+
+namespace nx {
+
+namespace {
+
+constexpr uint32_t kFullCalls = 32;  // calls of one proc traced with their arguments
+
+std::mutex g_lock;
+FILE* g_trace_file = nullptr;
+struct Proc {
+    uint64_t calls = 0, result = 0;
+};
+std::map<const char*, Proc> g_procs;  // by hle_current_name(): each thunk's name stays where it is
+std::atomic<uint64_t> g_seq{0};
+
+std::string guest_str(uint64_t addr) {
+    if (!addr) return "(null)";
+    return std::string(reinterpret_cast<const char*>(addr), strnlen(reinterpret_cast<const char*>(addr), 256));
+}
+
+void write_line(const char* line) {  // g_lock held
+    if (!g_trace_file) {
+        g_trace_file = plat::fopen_utf8(plat::data_root() + "/nvn_trace.txt", "w");
+        std::atexit([] {
+            std::lock_guard lk(g_lock);
+            if (!g_trace_file) return;
+            std::fprintf(g_trace_file, "\n# calls per proc\n");
+            for (auto& [name, p] : g_procs) std::fprintf(g_trace_file, "%10llu %s\n", (unsigned long long)p.calls, name);
+            std::fclose(g_trace_file);
+            g_trace_file = nullptr;
+        });
+    }
+    if (g_trace_file) {
+        std::fputs(line, g_trace_file);
+        std::fputc('\n', g_trace_file);
+        std::fflush(g_trace_file);
+    }
+}
+
+// A proc we do not implement yet: record it, return 0 except for the ones whose 0 means "failed" to the game.
+void trace_stub(CPU& c) {
+    const char* name = hle_current_name();
+    uint64_t n, result, seq = g_seq++;
+    {
+        std::lock_guard lk(g_lock);
+        Proc& p = g_procs[name];
+        n = ++p.calls;
+        // Initialize functions return NVNboolean: false would make the engine give up at the first object.
+        if (n == 1) p.result = std::strstr(name, "Initialize") ? 1 : 0;
+        result = p.result;
+        if (n <= kFullCalls) {
+            char line[512];
+            std::snprintf(line, sizeof line, "%8llu %s(%llx, %llx, %llx, %llx, %llx, %llx) lr %s", (unsigned long long)seq,
+                          name, (unsigned long long)c.x[0], (unsigned long long)c.x[1], (unsigned long long)c.x[2],
+                          (unsigned long long)c.x[3], (unsigned long long)c.x[4], (unsigned long long)c.x[5],
+                          describe(c.x[30]).c_str());
+            write_line(line);
+        }
+    }
+    if (n == 1) log("nvn: first call of %s (lr %s)", name, describe(c.x[30]).c_str());
+    c.x[0] = result;
+}
+
+// Builders, state objects and texture views only store and return fields: the driver's own code serves them.
+bool driver_serves(const std::string& name) {
+    static const std::regex pure(
+        "nvn(\\w+Builder\\w+|(Blend|Color|DepthStencil|Multisample|Polygon|VertexAttrib|VertexStream|ChannelMask)"
+        "State\\w+|TextureView\\w+)");
+    return std::regex_match(name, pure) && !std::getenv("NX_NVN_NO_DRIVER");
+}
+
+uint64_t proc_address(CPU& c, const std::string& name) {
+    if (name.empty()) return 0;
+#if NX_IOS
+    if (nxn::active()) return nxn::proc_address(name);  // [video] backend = metal: nxnative's NVN layer (mtl/nxn_bridge.cpp)
+#endif
+    static const bool note_all = std::getenv("NX_NVN_REAL") != nullptr;  // record every proc's driver address
+    if (note_all) nvn::real_proc_slow(c, name.c_str());
+    if (hle_lookup(name.c_str())) return hle_address(name.c_str());
+    if (driver_serves(name))
+        if (uint64_t real = nvn::real_proc_slow(c, name.c_str())) return real;
+    return hle_address_or(name.c_str(), trace_stub);
+}
+
+// PFNNVNGENERICFUNCPROC nvnBootstrapLoader(const char* name)
+void nvn_bootstrap_loader(CPU& c) {
+    std::string name = guest_str(c.x[0]);
+    log("nvnBootstrapLoader(%s)", name.c_str());
+    {
+        std::lock_guard lk(g_lock);
+        write_line(("# nvnBootstrapLoader(" + name + ")").c_str());
+    }
+    c.x[0] = proc_address(c, name);
+}
+
+// PFNNVNGENERICFUNCPROC nvnDeviceGetProcAddress(const NVNdevice* device, const char* name)
+void nvn_device_get_proc_address(CPU& c) {
+    std::string name = guest_str(c.x[1]);
+    if (g_trace) log("nvnDeviceGetProcAddress(%llx, %s)", (unsigned long long)c.x[0], name.c_str());
+    c.x[0] = proc_address(c, name);
+}
+
+}  // namespace
+
+NX_HLE("nvnBootstrapLoader", nvn_bootstrap_loader);
+NX_HLE("nvnDeviceGetProcAddress", nvn_device_get_proc_address);
+
+namespace nvn {
+
+uint64_t guest_call(CPU& c, uint64_t fn, std::initializer_list<uint64_t> args) {
+    return keep_registers(c, [&] {
+        size_t k = 0;
+        for (uint64_t a : args) c.x[k++] = a;
+        call(c, fn);
+        return c.x[0];
+    });
+}
+
+float guest_call_f(CPU& c, uint64_t fn, std::initializer_list<uint64_t> args) {
+    const V128 v0 = c.v[0];
+    guest_call(c, fn, args);
+    const float r = c.v[0].f32[0];
+    c.v[0] = v0;
+    return r;
+}
+
+uint64_t scratch(CPU&, size_t size) {
+    thread_local uint64_t page = 0;
+    if (!page) page = kernel_alloc(0x1000);
+    if (size > 0x1000) fatal("nvn scratch: %zu bytes asked", size);
+    return page;
+}
+
+uint64_t real_proc_slow(CPU& c, const char* name);
+
+uint64_t real_proc(CPU& c, const char* name) {
+    // The hot callers (driver(), state-object getters, one per bound state) pass string literals, whose addresses are
+    // fixed: a global table by the literal's address, read without a lock (a name's procedure never changes once
+    // found). A slot is written once, under a mutex, proc before name, and never overwritten: a reader that sees the
+    // name sees its proc (overwriting on a collision could pair one name with another's proc). Cheaper than hashing
+    // and comparing the strings on every call. Names built at run time take real_proc_slow.
+    struct Slot {
+        std::atomic<const char*> name{nullptr};
+        uint64_t proc = 0;
+    };
+    constexpr size_t kSlots = 2048, kProbe = 16;
+    static Slot table[kSlots];
+    const size_t at = (reinterpret_cast<uintptr_t>(name) >> 3) * 0x9E3779B97F4A7C15ull >> 53;
+    for (size_t k = 0; k < kProbe; k++) {
+        const char* n = table[(at + k) & (kSlots - 1)].name.load(std::memory_order_acquire);
+        if (n == name) return table[(at + k) & (kSlots - 1)].proc;
+        if (!n) break;
+    }
+    uint64_t found = real_proc_slow(c, name);
+    if (found) {
+        static std::mutex insert;
+        std::lock_guard lk(insert);
+        for (size_t k = 0; k < kProbe; k++) {
+            Slot& s = table[(at + k) & (kSlots - 1)];
+            const char* n = s.name.load(std::memory_order_relaxed);
+            if (n == name) break;
+            if (!n) {
+                s.proc = found;
+                s.name.store(name, std::memory_order_release);
+                break;
+            }
+        }
+    }
+    return found;
+}
+
+uint64_t real_proc_slow(CPU& c, const char* name) {
+    static std::mutex lock;
+    static std::map<std::string, uint64_t> cache;
+    {
+        std::lock_guard lk(lock);
+        auto it = cache.find(name);
+        if (it != cache.end()) return it->second;
+    }
+    static uint64_t loader = find_symbol("nvnBootstrapLoader");  // the sdk's export (imports are HLE)
+    static uint64_t scratch = kernel_alloc(0x1000);
+    uint64_t real = 0;
+    size_t len = std::strlen(name);
+    if (loader && len < 0x1000) {
+        std::lock_guard lk(lock);  // one scratch buffer
+        std::memcpy(reinterpret_cast<void*>(scratch), name, len + 1);
+        real = guest_call(c, loader, {scratch});
+        cache[name] = real;
+    }
+    {
+        std::lock_guard lk(g_lock);
+        write_line(("# real " + std::string(name) + " = " + describe(real)).c_str());
+    }
+    return real;
+}
+
+ObjectsLock& objects_lock() {
+    static ObjectsLock m;
+    return m;
+}
+
+std::vector<std::pair<uint64_t, std::unique_ptr<Object>>>& deferred_objects() {  // (epoch when retired, object)
+    static std::vector<std::pair<uint64_t, std::unique_ptr<Object>>> v;
+    return v;
+}
+
+std::atomic<uint64_t> g_deferred_count{0};
+uint64_t deferred_count() { return g_deferred_count.load(std::memory_order_acquire); }
+
+std::atomic<uint64_t> g_lasting_retired{0};
+uint64_t lasting_retired() { return g_lasting_retired.load(std::memory_order_acquire); }
+
+void defer_object(std::unique_ptr<Object> o) {
+    if (dynamic_cast<Lasting*>(o.get())) g_lasting_retired.fetch_add(1, std::memory_order_acq_rel);
+    deferred_objects().push_back({current_epoch(), std::move(o)});
+    g_deferred_count.fetch_add(1, std::memory_order_acq_rel);
+}
+
+void drain_objects() {
+    // Only what no replay can name any more: retired at or before the last replay's mark (nvn_incarnation.cpp). A
+    // later submit's lists were recorded after that, so they cannot mean those objects.
+    std::vector<std::unique_ptr<Object>> dead;
+    {
+        std::lock_guard lk(objects_lock());
+        uint64_t upto = replay_floor();
+        auto& all = deferred_objects();
+        size_t keep = 0;
+        for (auto& [epoch, o] : all) {
+            if (epoch <= upto)
+                dead.push_back(std::move(o));
+            else
+                all[keep++] = {epoch, std::move(o)};
+        }
+        all.resize(keep);
+        purge_incarnations(upto);  // the records point at objects freed here
+    }
+}  // destructors run here, outside the lock (a Texture's takes the graveyard lock)
+
+std::unordered_map<uint64_t, std::unique_ptr<Object>>& objects() {
+    static std::unordered_map<uint64_t, std::unique_ptr<Object>> m;
+    return m;
+}
+
+}  // namespace nvn
+
+}  // namespace nx

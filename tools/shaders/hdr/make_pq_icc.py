@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Builds the ICC profile the F12 screenshots embed (runtime/src/nvn/nvn_pq_icc.inc): BT.2020 primaries, a PQ
+"""Builds the ICC profile the F12 screenshots embed (runtime/src/nvn/shaders/inc/nvn_pq_icc.inc): BT.2020 primaries, a PQ
 signal, and a cicp tag (9, 16, 0, full) that Chrome reads (Chromium issue 40239687). Discord turns an upload into an
 8-bit WebP preview: the PNG's own cICP chunk is lost there, the ICC is kept, so the preview shows in HDR too. Decoders
 that ignore the cicp tag get the ICC's own curves: PQ to nits, 203 nits as white, clipped above (an SDR fallback).
 
-usage: tools/shaders/hdr/make_pq_icc.py runtime/src/nvn/nvn_pq_icc.inc
+usage: tools/shaders/hdr/make_pq_icc.py runtime/src/nvn/shaders/inc/nvn_pq_icc.inc
 """
 import struct, sys
 

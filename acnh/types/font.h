@@ -6,13 +6,70 @@
 #include <cstddef>
 #include <cstdint>
 
+// The glyphs drawn in the game's text texture, from main's debug info (only TextureCache's start is needed here).
+namespace nn::font {
+
+struct ListNode {
+    ListNode* prev;
+    ListNode* next;
+};
+
+// A glyph at one size, and its cell in the cache's texture.
+struct GlyphNode {
+    static constexpr uint8_t kRequested = 0x01, kPlotting = 0x02, kDrawn = 0x04, kNotInFont = 0x40;
+
+    ListNode link;       // the cache's list it waits in (need_plot, ...), or itself
+    ListNode line_link;  // the texture line its cell is in
+    GlyphNode* left;
+    GlyphNode* right;
+    uint32_t code;  // code, face and size are the tree's key
+    uint16_t face;
+    uint16_t size;
+    uint8_t flags;  // CompleteTextureCache clears kRequested and kDrawn; a cell unused since the plot before is reused
+    uint8_t color;
+    uint8_t line_kind;
+    uint8_t line;
+    uint32_t lock_group;
+    uint8_t cell[0x18];  // the cell's place and the glyph's metrics
+};
+static_assert(offsetof(GlyphNode, line_link) == 0x10);
+static_assert(offsetof(GlyphNode, left) == 0x20);
+static_assert(offsetof(GlyphNode, code) == 0x30);
+static_assert(offsetof(GlyphNode, face) == 0x34);
+static_assert(offsetof(GlyphNode, size) == 0x36);
+static_assert(offsetof(GlyphNode, flags) == 0x38);
+static_assert(offsetof(GlyphNode, lock_group) == 0x3c);
+static_assert(sizeof(GlyphNode) == 0x58);
+
+struct GlyphTreeMap {
+    GlyphNode* root;
+    GlyphNode* free;
+    uint8_t _unk_10[0x10];
+};
+static_assert(sizeof(GlyphTreeMap) == 0x20);
+
+struct TextureCache {
+    static constexpr uint32_t kFontNameSize = 0x32;
+
+    uint8_t _unk_00[0x18];
+    const char* font_names;  // kFontNameSize bytes for each face
+    uint8_t _unk_20[0x10];
+    GlyphTreeMap glyphs;
+    ListNode need_plot;
+};
+static_assert(offsetof(TextureCache, font_names) == 0x18);
+static_assert(offsetof(TextureCache, glyphs) == 0x30);
+static_assert(offsetof(TextureCache, need_plot) == 0x50);
+
+}  // namespace nn::font
+
 namespace acnh {
 
 // The text manager the font task updates (FUN_7103a0e240, from the task's calc FUN_7103c890b4 under both of
 // FontSystem's locks).
 struct FontManager {
     uint8_t _unk_00[0x10];
-    uint64_t texture_cache;  // nn::font::TextureCache*
+    nn::font::TextureCache* texture_cache;
     int32_t font_count;
     uint8_t _pad_1c[0x4];
     uint64_t fonts;          // font_count entries of 0x48, a ScalableFont at +0x10 (re-registered after a reset)

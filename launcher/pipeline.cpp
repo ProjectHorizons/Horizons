@@ -6,6 +6,7 @@
 // sends SIGTERM to the whole group (bash, python, ninja and its compilers), then SIGKILL if something is still there
 // 5 s later. On Windows the group is a job object, and Cancel terminates it.
 #include "launcher.h"
+#include "util/files.h"
 
 #include <SDL3/SDL.h>
 
@@ -35,8 +36,6 @@ namespace launcher {
 namespace {
 
 using clock = std::chrono::steady_clock;
-
-std::filesystem::path utf8_path(const std::string& p) { return std::filesystem::path(reinterpret_cast<const char8_t*>(p.c_str())); }
 
 std::mutex g_lock;
 std::vector<std::string> g_lines;
@@ -155,7 +154,7 @@ std::vector<std::wstring> find_python(const std::string& root) {
     if (const char* p = std::getenv("NX_LAUNCHER_PYTHON"); p && *p) return {wide(p)};
     std::error_code ec;
     std::string venv = root + "/private/venv/Scripts/python.exe";
-    if (std::filesystem::exists(utf8_path(venv), ec)) return {wide(venv)};
+    if (std::filesystem::exists(nx::u8_path(venv), ec)) return {wide(venv)};
     wchar_t found[MAX_PATH];
     if (SearchPathW(nullptr, L"py.exe", nullptr, MAX_PATH, found, nullptr)) return {found, L"-3"};
     if (SearchPathW(nullptr, L"python.exe", nullptr, MAX_PATH, found, nullptr)) return {found};
@@ -231,9 +230,9 @@ bool setup_start(const SetupArgs& a, std::string& error) {
     for (const std::wstring& s : args) cmd += (cmd.empty() ? L"" : L" ") + quote(s);
 
     std::error_code ec;
-    std::filesystem::create_directories(utf8_path(a.install_dir + "/logs"), ec);
+    std::filesystem::create_directories(nx::u8_path(a.install_dir + "/logs"), ec);
     g_log_path = a.install_dir + "/logs/launcher.log";
-    FILE* log = _wfopen(utf8_path(g_log_path).c_str(), L"w");
+    FILE* log = _wfopen(nx::u8_path(g_log_path).c_str(), L"w");
     if (log) {
         int n = WideCharToMultiByte(CP_UTF8, 0, cmd.c_str(), -1, nullptr, 0, nullptr, nullptr);
         std::string u(size_t(n > 0 ? n - 1 : 0), '\0');
@@ -304,7 +303,7 @@ bool setup_start(const SetupArgs& a, std::string& error) {
     opt("--game", a.game);
 
     std::error_code ec;
-    std::filesystem::create_directories(utf8_path(a.install_dir + "/logs"), ec);
+    std::filesystem::create_directories(nx::u8_path(a.install_dir + "/logs"), ec);
     g_log_path = a.install_dir + "/logs/launcher.log";
     FILE* log = std::fopen(g_log_path.c_str(), "w");
     if (log) {
@@ -473,7 +472,7 @@ bool shader_build_start(const Build& b, std::string& error) {
 #endif
     g_shader_progress = b.data + "/pipelines_build.txt";
     std::error_code ec;
-    std::filesystem::remove(utf8_path(g_shader_progress), ec);  // the last run's "done" is not this one's
+    std::filesystem::remove(nx::u8_path(g_shader_progress), ec);  // the last run's "done" is not this one's
     g_shaders = SDL_CreateProcessWithProperties(p);
     SDL_DestroyProperties(p);
     SDL_DestroyEnvironment(env);
@@ -486,7 +485,7 @@ bool shader_build_start(const Build& b, std::string& error) {
 ShaderBuild shader_build_state() {
     if (!g_shaders) return g_shader_state;
     {
-        std::ifstream f(utf8_path(g_shader_progress));
+        std::ifstream f(nx::u8_path(g_shader_progress));
         int phase = 0;
         uint64_t done = 0, total = 0;
         if (f >> phase >> done >> total)  // a line being rewritten reads short: the last one is kept
@@ -559,7 +558,7 @@ bool start_sound_playing() { return g_start_sound && SDL_GetAudioStreamQueued(g_
 
 void open_folder(const std::string& path) {
     std::error_code ec;
-    std::filesystem::create_directories(utf8_path(path), ec);
+    std::filesystem::create_directories(nx::u8_path(path), ec);
     SDL_OpenURL(("file://" + path).c_str());
 }
 

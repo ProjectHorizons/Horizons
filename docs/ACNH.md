@@ -22,7 +22,7 @@ are 3.0.3's. Derived files stay in `private/acnh/` (gitignored).
 | `subsdk0` | 0x552b88 | 663 / 9,446 | `NintendoSDK_movie` 20.5.4 (`nn::movie`) | `0x40_1800_0000` |
 
 `subsdk0`: main imports `nn::movie` from it, so it is recompiled as a third module
-(`NX_HAS_SUBSDK0`, `runtime/src/main.cpp`). The three bases fit the runtime's 512 MiB module reservation.
+(`NX_HAS_SUBSDK0`, `runtime/src/core/main.cpp`). The three bases fit the runtime's 512 MiB module reservation.
 
 Imports of main + subsdk0 per service: libc 389, c++ 375, nn::audio 186, nn::os 103, nn::hid 60, nn::socket 38,
 nn::util 33, nn::fs 32, nn::time 25, nn::ldn 25, nn::fontll 24, nn::prepo 23, nn::account 23, nn::oe 22,
@@ -89,11 +89,11 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
 - **Keyboard:** ACNH ships its own software keyboard (`Swkbd/`: iWnn dictionaries `NJDC`/`NJAD`, layouts, shaders),
   so naming the island and the player does not go through the system's swkbd applet.
 - **Clock:** the game's day and season come from `nn::time` (the user system clock). The runtime answers it from the
-  host clock (`runtime/src/svc_time.cpp`), so the island follows the computer's date and time.
+  host clock (`runtime/src/hle/svc_time.cpp`), so the island follows the computer's date and time.
 - **Online:** online mode can enable nifm/sockets/DNS redirects and account tokens for Dodo / Search
   ([docs/RUSTENDO.md](RUSTENDO.md)). Local mode keeps NEX/Pia/friends offline and uses LDN peer play
   ([docs/LOCAL_PLAY.md](LOCAL_PLAY.md)). Nintendo servers are never contacted.
-- **Touch / mouse:** the left mouse button over the picture is the touch screen (`runtime/src/hle_hid.cpp`; at another
+- **Touch / mouse:** the left mouse button over the picture is the touch screen (`runtime/src/hle/hle_hid.cpp`; at another
   aspect its 1280x720 are the 16:9 UI in the middle, and positions beside it go past them), and a click is answered by
   the game's two UI systems (`acnh/pointer.cpp`):
   - `guiTouchManager::update()` (main+31c3b60), the game's own touch support, reads `GetTouchScreenStates<16>`: a
@@ -115,7 +115,7 @@ Result of `spirv_harness --batch`: **6,200 distinct blocks (23,455 stages), 6,17
   - The message window: its page turner (class main+0x49fc8f0) has button handlers (main+3c4b20c; A and B) that
     are on only while a page is fully shown and waits (the ▼). A click then, one no list item took, presses A
     (hook on main+3c4b20c). With no message waiting, a click in the world does nothing.
-  - The design editor's canvas (MyDesignEditCanvasCtrl): the same hook, on the A handler of the
+  - The design editor's canvas (MyDesignEditCanvasCtrlSeq): the same hook, on the A handler of the
     editor's page, moves the pen to the mouse as the touch reader would and sets the flag holding A
     sets while a press that began on the canvas lasts, from its second frame on. The tool decides
     whether its pen moves (its vtable slot 12).

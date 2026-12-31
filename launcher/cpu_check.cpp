@@ -5,7 +5,7 @@
 // Windows). The launcher itself is built without any of it (launcher.cmake), so it can say why instead.
 #include "launcher.h"
 
-#include "x86_level.h"
+#include "platform/x86_level.h"
 #if defined(__ANDROID__)
 #include <fstream>
 #include <string>

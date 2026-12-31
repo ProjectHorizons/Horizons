@@ -1,8 +1,8 @@
 // Host test of the recompiler's analysis (recomp/analysis.cpp) on tiny hand-made modules (no game code): a function
 // whose FDE covers a jump table, with a second entry in its middle, before the table's br; the jump tables of
-// tests/jump_tables.txt (jumptables.cpp); and which functions change
+// tests/recomp/jump_tables.txt (jumptables.cpp); and which functions change
 // callee-saved registers (clobbers.cpp), as the register cache uses it (regcache.cpp); the frame-rate rules of the
-// hooks files (emit_fps.cpp) on tests/fps_rules.txt; loops, which read memory again each round; the files of the
+// hooks files (emit_fps.cpp) on tests/recomp/fps_rules.txt; loops, which read memory again each round; the files of the
 // generated code (translation_units()).
 //   recomp_test <jump_tables.txt> <fps_rules.txt>
 #include <algorithm>
@@ -436,7 +436,7 @@ void loops() {
     check(emit(back).find("L_4:;\n    NX_LOOP;\n") != std::string::npos, "a jump table's branch back is a loop too");
 }
 
-// Multiply-adds and conversions of a whole register go as one operation (nx/cpu.h: vfma, vcvtzs; tests/vector_test.cpp),
+// Multiply-adds and conversions of a whole register go as one operation (nx/cpu.h: vfma, vcvtzs; tests/core/vector_test.cpp),
 // not lane by lane
 void vectors() {
     static const std::pair<uint32_t, const char*> code[] = {
@@ -464,7 +464,7 @@ void vectors() {
 }
 
 // The start of every function asks for a mod's hook, by its place in its block's flags: the one set_detour turns on
-// (runtime/src/detours.cpp; tests/detours_test.cpp runs such functions)
+// (runtime/src/mods/detours.cpp; tests/mods/detours_test.cpp runs such functions)
 void mod_hooks() {
     static const uint32_t code[] = {
         0x91000400,  // 0x00 f: add x0, x0, #1
@@ -619,7 +619,7 @@ std::map<uint64_t, std::string> emit_all(const rc::Analysis& an, const std::stri
     return out;
 }
 
-// tests/fps_rules.txt
+// tests/recomp/fps_rules.txt
 void fps_rules(const char* path) {
     rc::Module m;
     m.name = "fps";

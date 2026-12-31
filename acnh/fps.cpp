@@ -21,10 +21,10 @@
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
-#include "config.h"
-#include "mods.h"
-#include "nvn/nvn.h"
-#include "platform.h"
+#include "core/config.h"
+#include "mods/mods.h"
+#include "nvn/api/nvn.h"
+#include "platform/platform.h"
 #include "update_pace.h"
 
 namespace nx {
@@ -37,6 +37,9 @@ constexpr uint64_t kEffectLinks = 0x59ec208;         // the effects' XLinkSystem
 constexpr uint64_t kParamRegistry = 0x4ab2f58;       // the pointer to the parameter sets by id
 constexpr uint64_t kDefaultTuning = 0x53f1368;       // the player's default parameter set, built in place
 constexpr uint64_t kDefaultTuningGuard = 0x53f4258;  // ... and its static guard
+constexpr uint64_t kPlayAnimationEvents = 0x16277f0;  // (HumanBody::animation_events, user)
+constexpr uint64_t kPlayNamedRequests = 0x16343f0;    // HumanXLinkRequests_Play(HumanBody::named_requests, user)
+constexpr uint64_t kPlaySoundByName = 0x373ed30;      // (user, name, hold), its handles at x8
 constexpr uint64_t kVillagerUpdateReturn = 0x1d59e68;  // after the villager update's call to its state machine
 constexpr uint64_t kPlayerFirstState = 0x228f188;      // the update of a player's state 0, cHide
 constexpr uint64_t kFramework = 0x59ec718;             // the pointer to the game's framework
@@ -309,6 +312,7 @@ void head_turn(CPU& c) {
 
 // The game's main thread, once per drawn frame, for Android's scheduler and the thermal governor.
 void main_thread_frame() {
+    plat::frame_thread_tick(1);
     plat::perf_hint_thread();
     // Its CPU time, not the time passed, which also counts its waits for the replay and the GPU: frames late because of
     // the GPU would look like a busy CPU and keep the big cores at their top clock, heating the phone for nothing.
@@ -602,10 +606,22 @@ struct PutMarks {
     }
 };
 
+// Actors that nothing may push (a finished snowman's head, a hidden villager) ask for it in every update. Asked at
+// 30 Hz it has to last the 1/30 s, or their own neighbours push them away in between. Called after such a part of an
+// actor's code, run or skipped.
+constexpr uint8_t kLeftOut = 1, kStaysLeftOut = 0x80;  // ours, a bit the game has no use for
+void keep_left_out(const acnh::Actor* actor) {
+    if (!actor || !actor->collider || !actor->collider->shape) return;
+    uint8_t& flags = actor->collider->shape->flags;
+    if (fps::first_tick()) flags = flags & kLeftOut ? flags | kStaysLeftOut : flags & ~kStaysLeftOut;
+    else if (flags & kStaysLeftOut) flags |= kLeftOut;
+}
+
 // A part of a villager's code on the first update of each 1/30 s, run here under t_30hz; skipped on the others
 bool villager_at_30hz(CPU& c, const acnh::Actor* villager, int part) {
     if (t_30hz || fps::k() == 1) return true;
     if (!fps::first_tick()) {
+        keep_left_out(villager);
         c.x[0] = 0;
         return false;
     }
@@ -617,6 +633,7 @@ bool villager_at_30hz(CPU& c, const acnh::Actor* villager, int part) {
             if (const auto* layer = layers->entries[i].layer; layer && layer->marks) put.emplace_back(layer->marks, part);
     At30Hz in;
     call_past_gate(c, kModuleBase + entry);
+    keep_left_out(villager);
     return false;
 }
 bool villager_calc(CPU& c) { return villager_at_30hz(c, as<acnh::Actor>(c.x[0]), 0); }
@@ -756,6 +773,34 @@ bool pitfall_struggle(CPU& c) {
     return false;
 }
 
+// Whether a player asks for an action in this update (main+246a4b8(x0 the player's index, w1 the action)): a villager's
+// AI asks it, to be spoken to about a shop's item or a fitting room. At 30 Hz that missed what was asked for in the
+// updates in between, so it is told of those too. Each player's, the latest first:
+constexpr uint64_t kPlayerAsksFor = 0x246a4b8;
+struct EarlierActions {
+    const acnh::PlayerActor* player;
+    uint64_t tick;
+    uint64_t asked[3];  // k - 1 at 120
+} g_earlier_actions[8];
+
+// As the player's update starts: its actions are still those of the update before
+void keep_actions(const acnh::PlayerActor* player) {
+    auto& [of, tick, asked] = g_earlier_actions[player->index];
+    const uint64_t now = fps::tick();
+    if (std::exchange(of, player) != player || tick + 1 < now) std::fill(std::begin(asked), std::end(asked), 0);
+    tick = now;
+    std::copy_backward(std::begin(asked), std::end(asked) - 1, std::end(asked));
+    asked[0] = player->input_locked ? 0 : player->pressed_actions;
+}
+void player_asks_for(CPU& c, uint64_t address, Fn original, int) {
+    const uint32_t index = *as<uint8_t>(c.x[0]), action = uint32_t(c.x[1]);
+    call_past_detour(c, address, original);
+    if (!t_30hz || c.x[0] & 1 || index >= std::size(g_earlier_actions) || action >= 64) return;
+    const EarlierActions& e = g_earlier_actions[index];
+    if (!e.player || e.tick + 1 < fps::tick() || e.player->input_locked) return;
+    for (int i = 0; i < fps::k() - 1; i++) c.x[0] |= e.asked[i] >> action & 1;
+}
+
 // What a player's blow tells the insects near it (a tree shaken, a rock hit): a flag that player's next update clears
 // (main+2216fa4). The insects move once per 1/30 s, so it stays that long. x8 = the player, above 7: none is cleared.
 void keep_shocks(CPU& c) {
@@ -763,6 +808,7 @@ void keep_shocks(CPU& c) {
     static uint8_t seen[8][5] = {};
     const uint32_t player = uint32_t(c.x[8]);
     if (fps::k() == 1 || player > 7) return;
+    keep_actions(as<acnh::PlayerActor>(c.x[19]));
     for (int i = 0; i < 5; i++) {
         uint8_t& flag = shocks[player].shocks[i].set;
         uint8_t& times = seen[player][i];
@@ -1032,15 +1078,23 @@ bool actor_stage(CPU& c) { return pose_stage(c, as<acnh::Actor>(c.x[0])->body); 
 // push the ball back out of a wall once per 1/30 s. The rolling follows the shown position by itself (main+2181b20).
 constexpr uint64_t kSnowBallVtable = 0x497c7a0;
 bool is_snowball(const acnh::Actor* a) { return a && a->vtable == kModuleBase + kSnowBallVtable; }
+bool snowball_stage(CPU& c, const acnh::Actor* ball) {
+    if (pose_stage(c, ball->body)) return true;
+    keep_left_out(ball);
+    return false;
+}
+bool snowball_calc(CPU& c) { return snowball_stage(c, as<acnh::Actor>(c.x[0])); }
 bool snowball_part(CPU& c) {
     const acnh::Actor* actor = as<acnh::ActorComponent>(c.x[0])->actor;
-    return !is_snowball(actor) || pose_stage(c, actor->body);
+    return !is_snowball(actor) || snowball_stage(c, actor);
 }
 // Every actor's state machine component. One gate: a hook on a gated address never runs.
 bool state_component(CPU& c) {
     if (!is_snowball(as<acnh::ActorComponent>(c.x[0])->actor)) recount_state_frames(c);
     return snowball_part(c);
 }
+
+constexpr uint64_t kLeaderPosition = 0x242d9bc, kLeaderRotation = 0x242dec4;  // of the leading player, null for none
 
 // SnowBall push (main+21910b0, from the player's walk main+2318a58 and push main+234e27c): accelerates the ball and
 // returns 2 with where the player then stands behind it, which the caller moves the player to; 1 for a ball too
@@ -1060,6 +1114,14 @@ bool snowball_push(CPU& c) {
     const auto pose = [&] { return Pose{{player->x, player->y, player->z}, {0, player->yaw, 0}}; };
     if (update == 0) {
         last.from = pose();
+        // On from where the last push put the player: the ball has since nudged the player back, as it will again
+        if (last.result == 2 && last.span + 1 == span) {
+            last.from = last.to;
+        } else if (!ball) {  // the push state leaves its own place out (zeros): asked as the push itself asks
+            const auto* at = as<float>(nvn::guest_call(c, kModuleBase + kLeaderPosition, {0}));
+            const auto* turn = as<uint32_t>(nvn::guest_call(c, kModuleBase + kLeaderRotation, {0}));
+            if (at && turn) last.from = {{at[0], at[1], at[2]}, {0, turn[1], 0}};
+        }
         {
             At30Hz in;
             call_past_gate(c, kModuleBase + entry);
@@ -1122,7 +1184,7 @@ NX_GATE("%FishActionMuseumRoundsSwimming.14", component_stage);
 NX_GATE("%FishActionMuseumSwimAndWait.14", component_stage);
 NX_GATE("%FishMuseumGhostActor.13", actor_stage);
 
-NX_GATE("%ObjectSnowBallActor.13", actor_stage);
+NX_GATE("%ObjectSnowBallActor.13", snowball_calc);
 NX_GATE(0x66acfc, state_component);
 NX_GATE(0x837350, snowball_part);  // ground check
 NX_GATE(0x21910b0, snowball_push);
@@ -1313,9 +1375,9 @@ void human_one_shots(CPU& c) {
     if (!body) return;
     const uint64_t user = as<acnh::SoundObjectArgs>(c.x[1])->user;
     c.x[0] = reinterpret_cast<uint64_t>(body->animation_events), c.x[1] = user;
-    guest_call(c, kModuleBase + 0x16277f0);
+    guest_call(c, kModuleBase + kPlayAnimationEvents);
     c.x[0] = reinterpret_cast<uint64_t>(body->named_requests), c.x[1] = user;
-    guest_call(c, kModuleBase + 0x16343f0);
+    guest_call(c, kModuleBase + kPlayNamedRequests);
 }
 
 // A villager drops its named requests of the update before at 30 Hz only, with its AI: a one-shot already played would
@@ -1336,7 +1398,7 @@ void ftr_moment(CPU& c) {
     uint64_t handles[4];
     c.x[0] = args.user, c.x[1] = reinterpret_cast<uint64_t>(moment), c.x[2] = 0;
     c.x[8] = reinterpret_cast<uint64_t>(handles);
-    guest_call(c, kModuleBase + 0x373ed30);
+    guest_call(c, kModuleBase + kPlaySoundByName);
 }
 
 void sound_object_update(CPU& c) {  // blr x8: the sound object's vt+0x1a0, its result unused
@@ -1372,5 +1434,10 @@ NX_GATE(0x3b036bc, on_first_tick);  // EnlTask calc
 NX_GATE(0x3b0291c, on_first_tick);  // EnlTask::calcAfterScene
 NX_GATE(0x1b87374, on_first_tick);  // NetFramework::preSceneCalc
 NX_GATE(0x1b87a90, on_first_tick);  // NetFramework::postSceneCalc
+
+void player_actions_install(uint64_t main) {  // game.cpp, 3.0.3 only
+    if (!set_detour(main + kPlayerAsksFor, player_asks_for, 0))
+        log("acnh: villagers at 30 Hz miss button presses: no function at main+%llx", (unsigned long long)kPlayerAsksFor);
+}
 
 }  // namespace nx

@@ -29,8 +29,8 @@
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_sdlrenderer3.h"
 
-#include "brand.h"
-#include "discord_join.h"
+#include "util/brand.h"
+#include "net/discord_join.h"
 #include "discord_url.h"
 #include "launcher.h"
 #include "prepare_job.h"

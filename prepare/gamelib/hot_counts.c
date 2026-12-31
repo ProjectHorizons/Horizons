@@ -1,5 +1,5 @@
 // In a windows-x64 game library made with NX_GL_COUNT=1 (gamelib.cpp): writes how often each branch of the hot functions
-// was taken to the file NX_COUNTS_OUT every 10 s, for tools/hot_profile.py. Stands in for clang's profile runtime,
+// was taken to the file NX_COUNTS_OUT every 10 s, for tools/profile/hot_profile.py. Stands in for clang's profile runtime,
 // which zig does not carry.
 #include <stdint.h>
 #include <stdio.h>

@@ -5,7 +5,7 @@
 //   game/android-arm64/libacnh_game.so
 // It holds no C++ runtime of its own: the few C++ runtime calls (the longjmp exception) and the C library come from
 // the player's process, so there is one unwinder and one C++ runtime in it. It is compiled against Project Horizons' own
-// runtime headers (runtime/include/nx/{cpu,module,fps}.h, runtime/src/game_abi.cpp), built in, and carries the ABI the player checks
+// runtime headers (runtime/include/nx/{cpu,module,fps}.h, runtime/src/core/game_abi.cpp), built in, and carries the ABI the player checks
 // (NX_GAME_ABI, from the top CMakeLists.txt): a library and a player of the same checkout always agree.
 //
 // Taken from ACNHRecomp-Importer v1.0.7 (src/gamelib/, MIT, same author). The Importer's repair of its package's

@@ -10,8 +10,8 @@
 #include "acnh_types.h"
 #include "added_icons.h"
 #include "game_call.h"
-#include "mods.h"
-#include "nookkit.h"
+#include "mods/mods.h"
+#include "mods/nookkit.h"
 
 namespace nx {
 

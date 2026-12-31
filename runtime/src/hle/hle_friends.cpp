@@ -1,0 +1,154 @@
+// nn::friends: empty / not-linked offline; when signed into Rustendo, the friend list comes from the account API
+// (rustendo_client.cpp caches it). ACNH matches the network service account id each player announces against these
+// entries (best friends, letters, visits), so an entry carries the id that friend announces: the pid (friend_id below).
+#include <cstring>
+#include <vector>
+
+#include <nx/guest.h>
+#include <nx/runtime.h>
+
+#include "core/kernel.h"
+#include "net/rustendo.h"
+#include "types/friends.h"
+
+namespace nx {
+
+namespace {
+
+constexpr uint32_t kOk = 0;
+constexpr uint32_t kNotLinked = 121 | (4 << 9);  // friends: network service account not available
+
+enum PresenceStatus : uint32_t { kOffline = 0, kOnline = 1, kOnlinePlay = 2 };
+
+void ok(CPU& c) { c.x[0] = kOk; }
+
+void empty_list(CPU& c) {
+    if (c.x[0]) st<int32_t>(c.x[0], 0);
+    c.x[0] = kOk;
+}
+
+void GetPlayHistoryRegistrationKey(CPU& c) {
+    if (c.x[0]) std::memset(reinterpret_cast<void*>(c.x[0]), 0, 0x40);
+    c.x[0] = kOk;
+}
+
+void not_linked(CPU& c) { c.x[0] = kNotLinked; }
+
+void AsyncGetSystemEvent(CPU& c) {
+    auto e = std::make_shared<EventState>();
+    e->signaled = true;
+    attach_system_event(c, c.x[1], e);
+    c.x[0] = kOk;
+}
+
+// The id this friend's game announces, which ACNH matches against: as network_service_account_id(), the NEX pid.
+uint64_t friend_id(const rustendo::Friend& f) { return f.pid; }
+
+bool same_game(const rustendo::Friend& f) {
+    return f.status != kOffline && std::strtoull(f.app_id.c_str(), nullptr, 16) == rustendo::kAcnhTitleId;
+}
+
+void write_friend(FriendEntry* out, uint64_t uid, const rustendo::Friend& f) {
+    std::memset(out, 0, sizeof *out);
+    if (uid) std::memcpy(out->uid, reinterpret_cast<const void*>(uid), 16);
+    out->network_service_account_id = friend_id(f);
+    std::strncpy(out->nickname, f.name.c_str(), 0x20);
+
+    if (uid) std::memcpy(out->presence.uid, reinterpret_cast<const void*>(uid), 16);
+    out->presence.status = f.status == 2 ? kOnlinePlay : f.status == 1 ? kOnline : kOffline;
+    out->presence.same_presence_group = same_game(f) ? 1 : 0;
+
+    out->favorite = f.favorite ? 1 : 0;
+    out->valid = 1;
+}
+
+bool passes(const FriendFilter* filter, const rustendo::Friend& f) {
+    if (!filter) return true;
+    if (filter->presence == 1 && f.status != 1) return false;
+    if (filter->presence == 2 && f.status != 2) return false;
+    if (filter->presence == 3 && f.status == 0) return false;
+    if (filter->favorite_only && !f.favorite) return false;
+    if (filter->same_app_presence_only && !same_game(f)) return false;
+    return true;
+}
+
+// GetFriendList(int* count, Friend* out, const Uid&, int offset, int max, const FriendFilter&)
+void GetFriendList(CPU& c) {
+    if (!rustendo::online_services_active()) return empty_list(c);
+    const uint64_t out_count = c.x[0], uid = c.x[2];
+    auto* out = as<FriendEntry>(c.x[1]);
+    const auto* filter = as<const FriendFilter>(c.x[5]);
+    const int offset = int(c.x[3]) < 0 ? 0 : int(c.x[3]);
+    const int max = int(c.x[4]) < 0 ? 0 : int(c.x[4]);
+    std::vector<rustendo::Friend> list;
+    for (const auto& f : rustendo::friends_cached())
+        if (passes(filter, f)) list.push_back(f);
+    int written = 0;
+    for (int i = offset; i < int(list.size()) && written < max; i++, written++)
+        if (out) write_friend(&out[written], uid, list[size_t(i)]);
+    if (out_count) st<int32_t>(out_count, written);
+    c.x[0] = kOk;
+}
+
+// UpdateFriendInfo(Friend* out, const Uid&, const NetworkServiceAccountId* ids, int count): the entries for those
+// ids, in order; an id that is not (or no longer) a friend comes back not valid.
+void UpdateFriendInfo(CPU& c) {
+    auto* out = as<FriendEntry>(c.x[0]);
+    const uint64_t uid = c.x[1];
+    const auto* ids = as<const uint64_t>(c.x[2]);
+    const int count = int(c.x[3]);
+    const auto list = rustendo::online_services_active() ? rustendo::friends_cached() : std::vector<rustendo::Friend>{};
+    for (int i = 0; out && ids && i < count; i++) {
+        std::memset(&out[i], 0, sizeof out[i]);
+        for (const auto& f : list)
+            if (friend_id(f) == ids[i]) write_friend(&out[i], uid, f);
+    }
+    c.x[0] = kOk;
+}
+
+// EnsureFriendListAvailable(AsyncContext*, const Uid&): fetches the list now, so the GetFriendList after the
+// context's event (signaled at once, AsyncGetSystemEvent) sees it.
+void EnsureFriendListAvailable(CPU& c) {
+    if (!rustendo::online_services_active()) return not_linked(c);
+    rustendo::friends_refresh_blocking();
+    ok(c);
+}
+
+// ShowUserDetailInfo / StartSendingFriendRequest open system applets the runtime does not run. Friend requests go
+// through the Rustendo site or the Online page; report success so the game carries on.
+void online_ok(CPU& c) {
+    if (!rustendo::online_services_active()) return not_linked(c);
+    ok(c);
+}
+
+void DeclareOpen(CPU& c) {
+    rustendo::presence_set_playing(true);
+    ok(c);
+}
+
+void DeclareClose(CPU& c) {
+    rustendo::presence_set_playing(false);
+    ok(c);
+}
+
+}  // namespace
+
+NX_HLE("_ZN2nn7friends10InitializeEv", ok);
+NX_HLE("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendERKNS_7account3UidEiiRKNS0_12FriendFilterE", GetFriendList);
+NX_HLE("_ZN2nn7friends18GetBlockedUserListEPiPNS_7account23NetworkServiceAccountIdERKNS2_3UidEii", empty_list);
+NX_HLE("_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb",
+       GetPlayHistoryRegistrationKey);
+NX_HLE("_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_",
+       ok);
+NX_HLE("_ZN2nn7friends28DeclareOpenOnlinePlaySessionERKNS_7account3UidE", DeclareOpen);
+NX_HLE("_ZN2nn7friends29DeclareCloseOnlinePlaySessionERKNS_7account3UidE", DeclareClose);
+NX_HLE("_ZN2nn7friends16UpdateFriendInfoEPNS0_6FriendERKNS_7account3UidEPKNS3_23NetworkServiceAccountIdEi",
+       UpdateFriendInfo);
+NX_HLE("_ZN2nn7friends25EnsureFriendListAvailableEPNS0_12AsyncContextERKNS_7account3UidE", EnsureFriendListAvailable);
+NX_HLE("_ZN2nn7friends12AsyncContext14GetSystemEventEPNS_2os11SystemEventE", AsyncGetSystemEvent);
+NX_HLE("_ZN2nn7friends18ShowUserDetailInfoERKNS_7account3UidERKNS1_23NetworkServiceAccountIdERKNS0_15InAppScreenNameESA_",
+       online_ok);
+NX_HLE("_ZN2nn7friends25StartSendingFriendRequestERKNS_7account3UidERKNS1_23NetworkServiceAccountIdERKNS0_15InAppScreenNameESA_",
+       online_ok);
+
+}  // namespace nx

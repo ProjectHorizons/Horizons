@@ -11,7 +11,7 @@
 
 #include "inputs.h"
 #include "io_util.h"
-#include "sha256.h"
+#include "util/sha256.h"
 
 namespace nx::prepare {
 
@@ -27,28 +27,8 @@ constexpr uint64_t kAocBase = kAcnhProgramId + 0x1000;  // add-ons: 01006F800232
 constexpr int kMaxDepth = 64;
 
 // The picked file, read at offsets.
-struct In {
-    FILE* f = nullptr;
-    uint64_t size = 0;
-    ~In() {
-        if (f) std::fclose(f);
-    }
-    bool open(const std::string& path) {
-        f = open_file(u8(path), "rb");
-        if (!f) return false;
-        std::error_code ec;
-        size = fs::file_size(u8(path), ec);
-        return !ec;
-    }
-    bool read(uint64_t off, void* p, size_t n) {
-        if (off > size || n > size - off) return false;
-#ifdef _WIN32
-        if (_fseeki64(f, int64_t(off), SEEK_SET) != 0) return false;
-#else
-        if (fseeko(f, off_t(off), SEEK_SET) != 0) return false;
-#endif
-        return std::fread(p, 1, n, f) == n;
-    }
+struct In : detail::FileAt {
+    using FileAt::read;
     bool read(uint64_t off, std::vector<uint8_t>& out, uint64_t n) {
         if (n > size) return false;
         out.resize(size_t(n));
@@ -460,10 +440,8 @@ bool is_archive(const std::string& name) {
 
 std::unique_ptr<Archive> Archive::open(const std::string& path, std::string& error) {
     char magic[4] = {};
-    if (FILE* f = open_file(u8(path), "rb")) {
-        const size_t n = std::fread(magic, 1, 4, f);
-        std::fclose(f);
-        if (n != 4) return error = "too short to be an NX or NUP file", nullptr;
+    if (const nx::File f = open_file(u8(path), "rb")) {
+        if (std::fread(magic, 1, 4, f.get()) != 4) return error = "too short to be an NX or NUP file", nullptr;
     } else {
         return error = "cannot be read", nullptr;
     }
@@ -502,19 +480,19 @@ bool Archive::extract(const ArchiveFile& f, const std::string& to, std::string& 
         fs::create_directories(p.parent_path(), ec);
         made_ = p.parent_path();
     }
-    FILE* o = open_file(p, "wb");
+    nx::File o = open_file(p, "wb");
     if (!o) return error = "cannot write " + to, false;
     Sha256 h;
     uint64_t done = 0;
     bool wrote = true, stopped = false;
     const bool ok = stream(f, [&](const uint8_t* d, size_t k) {
         if (cancel && *cancel) return stopped = true, false;
-        if (std::fwrite(d, 1, k, o) != k) return wrote = false;
+        if (std::fwrite(d, 1, k, o.get()) != k) return wrote = false;
         if (f.has_sha256) h.update(d, k);
         done += k;
         return true;
     }, error);
-    wrote = std::fclose(o) == 0 && wrote;
+    wrote = std::fclose(o.release()) == 0 && wrote;
     uint8_t d[32];
     h.final(d);
     if (ok && stopped) error = "cancelled";

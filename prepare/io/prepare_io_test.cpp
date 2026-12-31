@@ -1,7 +1,7 @@
 // nx_prepare_io on synthetic inputs only (no game data): NSOs built here (LZ4 literal runs and a match, right and
 // wrong SHA-256, the real 3.0.3 build id from acnh/versions.txt), fake main.npdm, RomFS trees, the layouts the
 // emulators write; and the packs, compared byte for byte with tools/pack_romfs.py's and tools/pack_spirv.py's and read
-// back as runtime/src/hle_fs.cpp and nvn_shaders.cpp read them. Exit 0 when all pass.
+// back as runtime/src/hle/hle_fs.cpp and nvn_shaders.cpp read them. Exit 0 when all pass.
 // usage: prepare_io_test <source dir> [python]
 #include <atomic>
 #include <cstdio>

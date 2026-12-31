@@ -2,11 +2,11 @@
 #include "pages.h"
 #include "rows.h"
 
-#include "mod_manager.h"
+#include "mods/mod_manager.h"
 #include "prepare_job.h"
-#include "save_lock.h"
-#include "save_storage.h"
-#include "saves.h"
+#include "saves/save_lock.h"
+#include "saves/save_storage.h"
+#include "saves/saves.h"
 
 #include <algorithm>
 #include <cmath>

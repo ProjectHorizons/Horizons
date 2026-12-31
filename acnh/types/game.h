@@ -134,7 +134,7 @@ struct DesignEdit {
 };
 static_assert(offsetof(DesignEdit, tools) == 0x900);
 
-struct MyDesignEditCanvasCtrl {
+struct MyDesignEditCanvasCtrlSeq {
     const uint64_t* vtable;
     uint8_t _unk_8[0x268];
     CanvasCursor* cursor;
@@ -145,10 +145,10 @@ struct MyDesignEditCanvasCtrl {
     uint8_t _unk_2ef[0x101];
     bool draw;  // set on each frame A is held (main+300ab74), cleared after the canvas took it
 };
-static_assert(offsetof(MyDesignEditCanvasCtrl, cursor) == 0x270);
-static_assert(offsetof(MyDesignEditCanvasCtrl, edit) == 0x288);
-static_assert(offsetof(MyDesignEditCanvasCtrl, active) == 0x2ee);
-static_assert(offsetof(MyDesignEditCanvasCtrl, draw) == 0x3f0);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, cursor) == 0x270);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, edit) == 0x288);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, active) == 0x2ee);
+static_assert(offsetof(MyDesignEditCanvasCtrlSeq, draw) == 0x3f0);
 
 // A page of the game's UI: what its buttons run
 struct ViewPage {
@@ -326,16 +326,31 @@ static_assert(offsetof(ActorBody, position) == 0x278);
 static_assert(offsetof(ActorBody, previous) == 0x284);
 static_assert(offsetof(ActorBody, rotation) == 0x2b0);
 
+// What pushes actors out of each other (ColActorComponentObjCheckCylinder)
+struct CollisionShape {
+    uint8_t _unk_0[0x18];
+    uint8_t flags;  // 1: left out of this update's collisions, cleared in every update; 2: pushed in this one
+};
+static_assert(offsetof(CollisionShape, flags) == 0x18);
+struct ActorCollider {
+    uint8_t _unk_0[0x278];
+    CollisionShape* shape;
+};
+static_assert(offsetof(ActorCollider, shape) == 0x278);
+
 struct ActorLook;
 struct Actor {
     uint64_t vtable;
     uint8_t _unk_8[0x58];
     ActorLook* look;
     ActorBody* body;
-    uint8_t _unk_70[0x1dc];
+    uint8_t _unk_70[0x20];
+    ActorCollider* collider;  // null for none
+    uint8_t _unk_98[0x1b4];
     int32_t group;  // by its kind; the actors are updated a group after the other
 };
 static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68 && offsetof(Actor, group) == 0x24c);
+static_assert(offsetof(Actor, collider) == 0x90);
 
 // Where the threads of a stage of the actors' update meet; the last one lets the others go
 struct StageEnd {
@@ -463,14 +478,18 @@ struct LureTarget {
 struct PlayerActor {
     uint8_t _unk_0[0xed4];
     uint32_t pressed;  // the buttons that went down in this update
-    uint8_t _unk_ed8[0xa28];
+    uint64_t pressed_actions;  // a bit for each action asked for in this update, as others see it (main+246a4b8)
+    uint8_t _unk_ee0[0x8cc];
+    bool input_locked;  // others see none
+    uint8_t _unk_17ad[0x153];
     LureTarget lure_target;
     uint8_t _unk_190a[0x2fa];
     uint32_t state_frames;  // updates its state has run, counted up after each (each state's wrapper, main+22b1f60)
     uint8_t _unk_1c08[0x2e0];
     uint8_t index;  // of the 8 players (main+2216f04)
 };
-static_assert(offsetof(PlayerActor, pressed) == 0xed4);
+static_assert(offsetof(PlayerActor, pressed) == 0xed4 && offsetof(PlayerActor, pressed_actions) == 0xed8);
+static_assert(offsetof(PlayerActor, input_locked) == 0x17ac);
 static_assert(offsetof(PlayerActor, lure_target) == 0x1900);
 static_assert(offsetof(PlayerActor, state_frames) == 0x1c04 && offsetof(PlayerActor, index) == 0x1ee8);
 static_assert(offsetof(PlayerActor, lure_target) + offsetof(LureTarget, z) == 0x1906);
@@ -664,21 +683,15 @@ static_assert(offsetof(InteriorEdit, clamp_correction) == 0xae8);
 static_assert(offsetof(InteriorEdit, clamp_frames) == 0xaf4);
 static_assert(offsetof(InteriorEdit, surface) == 0xb28);
 
-// Where main+13c7f10 finds the house room the editor's walls belong to: [main+4ab2720]
-struct LayoutOwner {
-    uint8_t _unk_0[0x330];
-    uint64_t layout;      // none: the default room info
-    uint32_t layout_key;  // looked up in [main+4ab2640] (its vtable slot 3) for the name to hash
+// The stage in play ("MainField", "Boot", "InvalidStage", ...)
+struct Stage {
+    static constexpr uint64_t kCurrent = 0x54cdaf8;
+    static constexpr uint64_t kDefault = 0x54c04a0;  // read in its place while the scene is not a stage
+    sead::SafeString name;
+    uint8_t _unk_10[0x28];
+    uint32_t hash;  // MurmurHash3 of its name
 };
-static_assert(offsetof(LayoutOwner, layout) == 0x330);
-static_assert(offsetof(LayoutOwner, layout_key) == 0x338);
-
-// main+54c04a0, or [main+4ac3a80] when that name hashes to 0x758f7eaf (main+13c7f68)
-struct RoomInfo {
-    uint8_t _unk_0[0x38];
-    uint32_t room;  // the wall functions' third argument (main+143e6b0, main+143e900)
-};
-static_assert(offsetof(RoomInfo, room) == 0x38);
+static_assert(offsetof(Stage, hash) == 0x38);
 
 // [main+4ca7238], the island's weather (modkit's types.Env), in the save as it is in memory (+0x651f0 is its
 // SaveWeather). There from the first frame with the game's defaults: hemisphere 0, and UpdateTime and UniqId filled, so
@@ -755,10 +768,19 @@ static_assert(offsetof(RollingNumber, finished) == 0x2a0 && offsetof(SliderBar, 
 // The scene manager task (made at main+5c8bd0, its calc main+3b3e8b0): 0 while it makes the next scene, 1 and 2 while
 // that scene runs (it ends in 2), 3 as it is destroyed; the scene is made again at the same address
 struct SceneMgr {
-    uint8_t _unk_0[0x690];
+    static constexpr uint64_t kInstance = 0x59ed670;  // SceneMgr*
+    static constexpr uint64_t kNames = 0x59ed668;     // an object whose vtable[3] gives a scene's name by its key
+    static constexpr uint32_t kStage = 0x758f7eaf;    // the hash of "Stage", the scene a stage is played in
+    uint8_t _unk_0[0x330];
+    const uint8_t* scene;  // null: none
+    uint32_t scene_key;
+    uint8_t _unk_33c[0x354];
     int32_t state;
+    uint8_t _unk_694[0x44];
+    const uint64_t** fader;  // a SceneMgrFaderDefault
 };
-static_assert(offsetof(SceneMgr, state) == 0x690);
+static_assert(offsetof(SceneMgr, scene) == 0x330 && offsetof(SceneMgr, scene_key) == 0x338);
+static_assert(offsetof(SceneMgr, state) == 0x690 && offsetof(SceneMgr, fader) == 0x6d8);
 
 // A talking actor's voice: the sound object with vtable main+4a49df8, whose vt+0x278 (main+369d774) hands the letters
 // to the Animalese sequencer (main+28b4be0). Its input holds the letters the message window typed in this update

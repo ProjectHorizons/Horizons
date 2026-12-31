@@ -19,27 +19,10 @@
 #include <nx/runtime.h>
 
 #include "mtl/mtl_shaders.h"
-#include "platform.h"
+#include "platform/platform.h"
 
 namespace nx::mtl {
 namespace {
-
-Stage stage_of(const std::vector<uint32_t>& w) {
-    for (size_t i = 5; i < w.size();) {
-        const uint32_t len = w[i] >> 16, op = w[i] & 0xffff;
-        if (!len) break;
-        if (op == 15 && len > 1) {  // OpEntryPoint: its execution model
-            switch (w[i + 1]) {
-                case 0: return Stage::Vertex;
-                case 4: return Stage::Fragment;
-                case 5: return Stage::Compute;
-                default: return Stage::Geometry;  // geometry and tessellation: no Metal stage
-            }
-        }
-        i += len;
-    }
-    return Stage::Vertex;
-}
 
 // The first line of an error, without the shader's own names (so the same problem counts once).
 std::string kind_of(const std::string& error) {

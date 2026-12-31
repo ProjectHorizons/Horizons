@@ -1,7 +1,7 @@
 /* The fma and fmaf of generated code built at x86-64-v2, which has no instruction for the guest's fused multiply-adds
  * (std::fma: fmadd, fmla, ...): soft_fma.h sends them here. The C runtimes' are not all exact without FMA: zig's
  * compiler-rt (the Windows DLL) rounds fmaf twice, and glibc's software fma (2.43) rounds some ties to odd. These are,
- * in the round-to-nearest mode the runtime runs in: the results of the FMA instructions (tests/soft_fma_test.cpp),
+ * in the round-to-nearest mode the runtime runs in: the results of the FMA instructions (tests/core/soft_fma_test.cpp),
  * except the sign and payload of a NaN. Those can differ where
  *   - the guest negates an operand that is a NaN (fmsub, fnmadd, fmls, ...): x86-64-v3's instructions with the negation
  *     in them (vfnmadd, ...) leave a NaN's sign as it is; here the negation is an operation of its own, and flips it;

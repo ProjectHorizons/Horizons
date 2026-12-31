@@ -12,7 +12,7 @@
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
-#include "mods.h"
+#include "mods/mods.h"
 
 namespace nx {
 

@@ -102,7 +102,7 @@ So the icons read the same size on every page.
 
 | Page | Icon |
 |---|---|
-| Game (with Saves and amiibo) | `kIconLeaf`: our logo's leaf (tools/make_emblem.py) |
+| Game (with Saves and amiibo) | `kIconLeaf`: our logo's leaf (tools/generate/make_emblem.py) |
 | Video | `kIconScreen`: a television, its screen filled |
 | Audio | `kIconNote`: an eighth note |
 | Controls | `kIconController`: a pad with its d-pad and buttons cut out |

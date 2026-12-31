@@ -1,4 +1,4 @@
-// The mouse wheel on the game's lists (acnh/pointer.cpp): what needs no guest code, tested by tests/wheel_test.cpp.
+// The mouse wheel on the game's lists (acnh/pointer.cpp): what needs no guest code, tested by tests/acnh/wheel_test.cpp.
 #pragma once
 
 #include <algorithm>

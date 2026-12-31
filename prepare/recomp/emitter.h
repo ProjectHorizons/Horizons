@@ -68,7 +68,7 @@ const std::map<int, std::pair<int, int>>& VAS();  // arrangement -> (element bit
 // The hooked flags are an array for each block of the module's text (<name>_hooked_<block>[], by function): a function
 // more or less in one block leaves the text of every other block's functions, and so their objects, as they were.
 constexpr uint64_t HOOKED_BLOCK = 12000 * 4;
-// Each function's place in its block's array, as set_detour (runtime/src/detours.cpp) counts it: the functions of the
+// Each function's place in its block's array, as set_detour (runtime/src/mods/detours.cpp) counts it: the functions of the
 // block before it. sizes: how many each block has, up to `end`. starts: in order.
 std::map<uint64_t, size_t> hooked_places(const std::vector<uint64_t>& starts, uint64_t end, std::vector<size_t>& sizes);
 

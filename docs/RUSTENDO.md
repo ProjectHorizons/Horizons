@@ -8,8 +8,8 @@ Choose **Rustendo** as the network mode (launcher, or in-game Settings > Online)
 mode = rustendo
 ```
 
-Sign-in, friends and presence run through the online client (`runtime/src/rustendo_client.cpp`); Rustendo's
-own paths and fields, Island Backups and BCAT are in `runtime/src/rustendo.cpp` (`rustendo.h`).
+Sign-in, friends and presence run through the online client (`runtime/src/net/rustendo_client.cpp`); Rustendo's
+own paths and fields, Island Backups and BCAT are in `runtime/src/net/rustendo.cpp` (`rustendo.h`).
 
 ## Servers
 

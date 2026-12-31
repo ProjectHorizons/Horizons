@@ -25,9 +25,9 @@ copies it into an NVN memory pool as is. Layout (little endian, pointers are fil
         +0x60 u64 -> name, u64 -> NX header, u64 -> array of u64 mip offsets (file offsets, level 0 = data start)
   BRTD  "BRTD", u32 0, u64 size; the data follows at +0x10.
 
-Sizes are checked against runtime/src/nvn/nvn_texture_layout.cpp's formula (nvn_storage_size below is the same
+Sizes are checked against runtime/src/nvn/texture/nvn_texture_layout.cpp's formula (nvn_storage_size below is the same
 computation, with an optional forced block height). Output of --extract: <name>.tiled.bin and <name>.txt, the
-parameter line tests/tiling_test.cpp takes. Output must go under private/.
+parameter line tests/nvn/tiling_test.cpp takes. Output must go under private/.
 """
 import os
 import struct
@@ -235,7 +235,7 @@ def main():
         os.makedirs(outdir, exist_ok=True)
         with open(os.path.join(outdir, f"{name}.tiled.bin"), "wb") as f:
             f.write(t.tiled())
-        # The parameter line tests/tiling_test.cpp reads: everything it needs to walk the mip chain.
+        # The parameter line tests/nvn/tiling_test.cpp reads: everything it needs to walk the mip chain.
         with open(os.path.join(outdir, f"{name}.txt"), "w") as f:
             f.write(f"{t.width} {t.height} {t.layers * t.depth} {t.levels} {t.block_w} {t.block_h} {t.bpb} "
                     f"{1 << t.block_height_log2} {t.format_name}\n")

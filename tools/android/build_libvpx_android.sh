@@ -1,6 +1,6 @@
 #!/bin/bash
 # libvpx (BSD 3-clause) for the Android app, its VP8 and VP9 decoders only: the game's movies (ACNH's opening and the
-# flight to the island, runtime/src/hle_movie.cpp) are black without it. A pinned release, checked against its SHA-256,
+# flight to the island, runtime/src/hle/hle_movie.cpp) are black without it. A pinned release, checked against its SHA-256,
 # built as a static library with the NDK, where CMakeLists.txt looks for it (NX_VPX_ANDROID).
 #
 # usage: tools/android/build_libvpx_android.sh     -> private/third_party/libvpx-android/{include,lib/libvpx.a,LICENSE,PATENTS}

@@ -32,7 +32,7 @@ std::string os_error(const char* what, const std::string& path) {
 PakOut::PakOut(std::string out) : out_(std::move(out)), part_(out_ + ".part") {}
 
 PakOut::~PakOut() {
-    if (f_) std::fclose(f_);
+    f_.reset();
     if (!done_) {
         std::error_code ec;
         fs::remove(u8(part_), ec);
@@ -42,26 +42,25 @@ PakOut::~PakOut() {
 bool PakOut::open(std::string& error) {
     f_ = open_file(u8(part_), "wb");
     if (!f_) return error = os_error("cannot create", part_), false;
-    std::setvbuf(f_, nullptr, _IOFBF, 1 << 20);
+    std::setvbuf(f_.get(), nullptr, _IOFBF, 1 << 20);
     return true;
 }
 
 bool PakOut::write(const void* data, size_t n, std::string& error) {
-    if (n && std::fwrite(data, 1, n, f_) != n) return error = os_error("cannot write", part_), false;
+    if (n && std::fwrite(data, 1, n, f_.get()) != n) return error = os_error("cannot write", part_), false;
     written_ += n;
     return true;
 }
 
 bool PakOut::finish(std::string& error) {
-    bool ok = std::fflush(f_) == 0;
+    bool ok = std::fflush(f_.get()) == 0;
 #ifdef _WIN32
-    ok = ok && _commit(_fileno(f_)) == 0;
+    ok = ok && _commit(_fileno(f_.get())) == 0;
 #else
-    ok = ok && fsync(fileno(f_)) == 0;
+    ok = ok && fsync(fileno(f_.get())) == 0;
 #endif
     if (!ok) return error = os_error("cannot write", part_), false;
-    const bool closed = std::fclose(f_) == 0;
-    f_ = nullptr;
+    const bool closed = std::fclose(f_.release()) == 0;
     if (!closed) return error = os_error("cannot write", part_), false;
     std::error_code ec;
     fs::rename(u8(part_), u8(out_), ec);  // replaces an older pack (MoveFileEx with REPLACE_EXISTING on Windows)
@@ -87,7 +86,7 @@ Piece read_piece(const std::function<PakSource(size_t)>& file, size_t files, siz
     for (; k < files; k++) {
         const PakSource s = file(k);
         if (s.offset >= end) break;
-        std::unique_ptr<FILE, int (*)(FILE*)> f(open_file(u8(s.path), "rb"), std::fclose);
+        const File f = open_file(u8(s.path), "rb");
         if (!f) return p.error = os_error("cannot open", s.path), p;
         const uint64_t from = std::max(at, s.offset), to = std::min(end, s.offset + s.size);
 #ifdef _WIN32

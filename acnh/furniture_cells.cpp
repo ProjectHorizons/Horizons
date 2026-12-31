@@ -7,7 +7,7 @@
 #include <nx/runtime.h>
 
 #include "furniture_cells.h"
-#include "mods.h"
+#include "mods/mods.h"
 
 namespace nx {
 

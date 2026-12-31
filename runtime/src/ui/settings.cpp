@@ -4,12 +4,12 @@
 // Layout: a cream card over the dimmed game, the pages as round coloured buttons down its left side (along its top
 // when the screen is narrow or portrait), each setting a row with its name and a short explanation on the left and
 // the control on the right (under them when narrow). Sizes are in design pixels times `scale` (ui.cpp).
-#include "../hle_ldn.h"
-#include "../ldn_room.h"
-#include "../online_join.h"
-#include "../rustendo.h"
-#include "../online_diag.h"
-#include "../save_unlink.h"
+#include "hle/hle_ldn.h"
+#include "net/ldn_room.h"
+#include "net/online_join.h"
+#include "net/rustendo.h"
+#include "diag/online_diag.h"
+#include "saves/save_unlink.h"
 #include "ui/settings.h"
 #include "ui/settings_catalog.h"
 #if !defined(__ANDROID__) && !NX_IOS
@@ -43,20 +43,21 @@
 
 #include <nx/runtime.h>
 
-#include "brand.h"
-#include "bug_report.h"
-#include "config.h"
-#include "touch_layout.h"
-#include "game_clock.h"
-#include "mods.h"
-#include "platform.h"
-#include "saves.h"
-#include "users.h"
+#include "util/brand.h"
+#include "diag/bug_report.h"
+#include "core/config.h"
+#include "input/touch_layout.h"
+#include "core/game_clock.h"
+#include "mods/mods.h"
+#include "platform/platform.h"
+#include "saves/saves.h"
+#include "core/users.h"
 #include "ui/amiibo_importer.h"
 #include "ui/i18n.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
 #include "ui/ui_internal.h"
+#include "util/files.h"
 
 namespace nx {
 void olsc_backup_on_exit();  // hle_olsc.cpp
@@ -629,7 +630,7 @@ void touch_layout_editor() {
 
 bool ptbr_installed() {
     std::error_code ec;
-    return fs::is_directory(fs::u8path(plat::data_root() + "/mods/ptbr/romfs"), ec);
+    return fs::is_directory(u8_path(plat::data_root() + "/mods/ptbr/romfs"), ec);
 }
 
 // The numbers lo..hi as a value, not tied to config.ini (the time-travel date and time): < and > step it, a click or A
@@ -891,9 +892,7 @@ void page_friends() {
     row("online.friends.add", add_desc.c_str(), [&](float w) {
         static char code[40] = {};
         ImGui::SetNextItemWidth(w);
-        ImGuiContext& ctx = *ImGui::GetCurrentContext();
-        if (ctx.NavActivateId == ImGui::GetID("##friend_code") && ctx.NavInputSource == ImGuiInputSource_Gamepad)
-            ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+        hz_next_input("##friend_code");
         ImGui::InputTextWithHint("##friend_code", "SW-0000-0000-0000", code, sizeof code);
         page_nav_item();
         // under the code, in the value's column (the next line would start at the page's left edge)
@@ -1104,9 +1103,7 @@ void page_online() {
                     std::snprintf(buf, sizeof buf, "%s", it->second.c_str());
                     const std::string id = std::string("##") + key;
                     ImGui::SetNextItemWidth(w);
-                    ImGuiContext& ctx = *ImGui::GetCurrentContext();
-                    if (ctx.NavActivateId == ImGui::GetID(id.c_str()) && ctx.NavInputSource == ImGuiInputSource_Gamepad)
-                        ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+                    hz_next_input(id.c_str());
                     if (ImGui::InputText(id.c_str(), buf, sizeof buf, flags)) {
                         store(key, it->second = buf);
                         // Out of the room joined with the old settings (Join again for the new ones); during a
@@ -1197,9 +1194,7 @@ void page_online() {
                     std::snprintf(join, sizeof join, "%s", config_get("online.join").c_str());
                 }
                 ImGui::SetNextItemWidth(w);
-                ImGuiContext& ctx = *ImGui::GetCurrentContext();
-                if (ctx.NavActivateId == ImGui::GetID("##online_join") && ctx.NavInputSource == ImGuiInputSource_Gamepad)
-                    ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
+                hz_next_input("##online_join");
                 if (ImGui::InputText("##online_join", join, sizeof join)) store("online.join", join);
                 page_nav_item();
                 if (ImGui::IsItemDeactivatedAfterEdit()) address_check_start(join);
@@ -1536,7 +1531,7 @@ void page_saves() {
     float bw = std::min(ImGui::GetContentRegionAvail().x, 300.0f * g_scale);
     if (button(tr("saves.open_folder"), bw)) {
         std::error_code ec;
-        fs::create_directories(fs::u8path(saves::save_dir()), ec);
+        fs::create_directories(u8_path(saves::save_dir()), ec);
         plat::open_path(saves::save_dir());
     }
     ImGui::SameLine();
@@ -1678,7 +1673,7 @@ void report_section() {
     if (state != 2) return;
     ImGui::TextWrapped("%s", trf("report.done", path).c_str());
     if (button(tr("report.show"))) {
-        auto dir = fs::u8path(path).parent_path().u8string();
+        auto dir = u8_path(path).parent_path().u8string();
         plat::open_path(std::string(dir.begin(), dir.end()));
     }
     ImGui::SameLine();

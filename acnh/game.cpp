@@ -13,9 +13,9 @@
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
-#include "config.h"
+#include "core/config.h"
 #include "modkit_libs.h"
-#include "mods.h"
+#include "mods/mods.h"
 
 namespace nx {
 
@@ -26,6 +26,7 @@ void font_swap_install(uint64_t main);         // font_swap.cpp
 void edit_mouse_install(uint64_t main);        // edit_mouse.cpp
 void actor_stages_install(uint64_t main);      // actor_stages.cpp
 void furniture_cells_install(uint64_t main);   // furniture_cells.cpp
+void player_actions_install(uint64_t main);    // fps.cpp
 void smaa_install(uint64_t main);              // smaa.cpp
 void online_install(uint64_t main);            // online.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
@@ -145,6 +146,7 @@ void game::after_init() {
     if (b) smaa_install(main_base());
     if (b) actor_stages_install(main_base());
     if (b) furniture_cells_install(main_base());
+    if (b) player_actions_install(main_base());
     if (b) metal_render_rows(main_base());
     resource_sizes_install(*module_at(main_base()));
     if (b) added_icons_install(main_base());

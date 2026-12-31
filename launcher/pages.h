@@ -5,7 +5,8 @@
 #include "launcher.h"
 #include "nav.h"
 #include "prepare_job.h"
-#include "save_profiles.h"
+#include "saves/save_profiles.h"
+#include "ui/settings_catalog.h"
 
 #include <functional>
 #include <string>
@@ -113,6 +114,64 @@ std::string island_in_play();
 const BuildContents& contents(bool refresh = false);
 void library_reset();  // a launcher started again in the same process (Android)
 extern bool g_can_add;  // Add-ons: the folder can be prepared again here, with one more
+
+// ---- the frame (pages.cpp) ------------------------------------------------------------------------------------
+
+extern SDL_Window* g_window;
+extern bool g_portrait, g_exit;
+extern std::string g_build_folder;  // the last one given to set_build, valid or not
+extern bool g_build_stale;          // the game folder's library is another Project Horizons'
+extern bool g_rebuild_popup, g_rebuild_notice;  // the launcher was updated and the game folder not rebuilt since
+
+std::string menu_language();
+void set_language(const std::string& code);
+bool quick_play_on();
+bool field_row(const char* label, const char* desc, const char* id, const char* key, char* buf, size_t n);
+void save_game_ini(const char* key, const std::string& value);
+
+// ---- Home and Play (home_page.cpp) ----------------------------------------------------------------------------
+
+extern double g_opening_since;  // when Play started the game; -1: it has not
+extern bool g_shader_open, g_shaders_ready;
+
+void play();
+bool needs_preparing();
+bool rebuild_from_home(bool start);
+void launch_refused(const std::string& why);
+void opening_overlay();
+void update_notice();
+void rebuild_notice();
+void shader_popup();
+void page_home();
+void home_rows(bool valid, bool again);  // what is beside Play: a phone's Game files page too
+
+// ---- the settings (settings_pages.cpp) ------------------------------------------------------------------------
+
+// The settings tabs, as F1's (runtime/src/ui/settings_catalog.h).
+inline constexpr Page kSettingsTabs[] = {Page::Game, Page::Video, Page::Audio, Page::Controls, Page::Online};
+
+extern bool g_show_advanced;
+extern int g_capturing, g_captured, g_capture_ended;  // the keyboard binding waiting for its key (pages_key)
+
+void store_setting(const std::string& key, const std::string& value);
+void settings_title(const char* name, bool own_heading = false);
+void draw_settings(nx::ui::SettingsPage page, const std::function<void(const nx::ui::Setting&)>& special);
+void page_game();
+void page_video();
+void page_audio();
+void page_controls();
+void page_settings_list();
+void page_game_files();
+void actions_settings();
+
+// ---- online and the credits (online_page.cpp, credits_page.cpp) -----------------------------------------------
+
+extern bool g_friends_view;
+void page_online();
+void page_credits();
+void page_report();
+
+// ---- what is in the game folder, page by page (library.cpp) ---------------------------------------------------
 
 void open_page(Page p);  // and reads what it shows
 void go_back();

@@ -1,11 +1,16 @@
-// What the prepare/io sources share: UTF-8 paths on every platform, a FILE* opened from one, little-endian reads,
-// sizes as text. Plain C++ and stdio, so the library builds for Android as it does for the desktop.
+// What the prepare/io sources share, with runtime/src/util's: UTF-8 paths that throw for a name that isn't text (no file
+// of the game may go missing unseen), a FILE* opened from one, sizes as text. Plain C++ and stdio, so the library builds
+// for Android as it does for the desktop.
 #pragma once
 
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <string>
+
+#include "util/bytes.h"
+#include "util/files.h"
+#include "util/text.h"
 
 namespace nx::prepare::detail {
 
@@ -20,25 +25,30 @@ inline std::string str(const fs::path& p) {
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
 
-inline FILE* open_file(const fs::path& p, const char* mode) {
+using nx::File;
+using nx::open_file;
+using nx::read_start;
+
+// A file read at offsets.
+struct FileAt {
+    File f;
+    uint64_t size = 0;
+    bool open(const fs::path& p) {
+        f = open_file(p, "rb");
+        std::error_code ec;
+        size = f ? uint64_t(fs::file_size(p, ec)) : 0;
+        return f && !ec;
+    }
+    bool read(uint64_t off, void* to, size_t n) {
+        if (off > size || n > size - off) return false;
 #ifdef _WIN32
-    std::wstring m(mode, mode + std::char_traits<char>::length(mode));
-    return _wfopen(p.c_str(), m.c_str());
+        if (_fseeki64(f.get(), int64_t(off), SEEK_SET) != 0) return false;
 #else
-    return std::fopen(p.c_str(), mode);
+        if (fseeko(f.get(), off_t(off), SEEK_SET) != 0) return false;
 #endif
-}
-
-inline uint32_t rd32(const uint8_t* p) {
-    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
-}
-inline uint64_t rd64(const uint8_t* p) { return uint64_t(rd32(p)) | uint64_t(rd32(p + 4)) << 32; }
-
-inline std::string lower(std::string s) {
-    for (char& c : s)
-        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-    return s;
-}
+        return std::fread(to, 1, n, f.get()) == n;
+    }
+};
 
 // "10.5 GB", "312 KB", "17 bytes": the sizes the messages show (1000-based, as the platforms' file managers).
 inline std::string human_size(uint64_t n) {

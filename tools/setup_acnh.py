@@ -179,7 +179,7 @@ def free_mb():
 
 def x86_level(env):
     """The x86-64 level to build the game for: "v2" when this CPU is below x86-64-v3 (AVX2, FMA, BMI, ...), as
-    runtime/src/x86_level.h finds it, built and run with the build's compiler: the player's own check. Anything else,
+    runtime/src/platform/x86_level.h finds it, built and run with the build's compiler: the player's own check. Anything else,
     that failing included, is "v3", the default: another level compiles everything again."""
     if MAC:
         return "v3"
@@ -386,7 +386,7 @@ def main():
     if not os.path.exists(os.path.join(T, "imgui", "imgui.cpp")):  # the settings screen (Dear ImGui, MIT)
         fetch(f"https://github.com/ocornut/imgui/archive/refs/tags/v{IMGUI}.tar.gz", os.path.join(T, "imgui"))
     if WIN:
-        # Temporal AA (runtime/src/nvn/nvn_temporal.cpp): FSR 3.1 / 4 through AMD's loader, and DLAA through NVIDIA's
+        # Temporal AA (runtime/src/nvn/present/nvn_temporal.cpp): FSR 3.1 / 4 through AMD's loader, and DLAA through NVIDIA's
         # DLSS SDK (nvn_temporal_dlss.cpp); their DLLs are copied beside the exe.
         base = f"https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/{FFX}/Kits/FidelityFX"
         nv = f"https://raw.githubusercontent.com/NVIDIA/DLSS/{DLSS}"
@@ -422,9 +422,9 @@ def main():
             fetch(f"https://github.com/libsdl-org/SDL/releases/download/release-{SDL3}/SDL3-devel-{SDL3}-VC.zip", sdl)
         env = msvc_env()
         cc = ["-DCMAKE_C_COMPILER=clang-cl", "-DCMAKE_CXX_COMPILER=clang-cl"]
-        # libvpx and libvorbis decode the game's movies (runtime/src/hle_movie.cpp; the flight to the island is a VP9
+        # libvpx and libvorbis decode the game's movies (runtime/src/hle/hle_movie.cpp; the flight to the island is a VP9
         # movie): static libraries built by vcpkg the first time, a few minutes. Without git the movies are black.
-        # zlib compresses the F12 screenshots (runtime/src/nvn/nvn_screenshot.cpp; stored, ~22 MB, without it).
+        # zlib compresses the F12 screenshots (runtime/src/nvn/present/nvn_screenshot.cpp; stored, ~22 MB, without it).
         vcpkg = os.path.join(T, "vcpkg")
         if not os.path.exists(os.path.join(MOVIE_LIBS, "lib", "vpx.lib")) or \
                 not os.path.exists(os.path.join(MOVIE_LIBS, "lib", "zs.lib")):
@@ -661,13 +661,13 @@ def main():
     fonts = os.path.join(G, "fonts")
     os.makedirs(fonts, exist_ok=True)
     # Stand-in for the Switch's button-icon font (type 5), drawn over a host font. The other shared fonts fall back
-    # to host fonts (runtime/src/hle_pl.cpp); ACNH ships its own fonts in its RomFS for almost all text.
+    # to host fonts (runtime/src/hle/hle_pl.cpp); ACNH ships its own fonts in its RomFS for almost all text.
     if not os.path.exists(os.path.join(fonts, "shared_5.ttf")):
         for f in (r"C:\Windows\Fonts\arial.ttf", "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
                   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
                   "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"):
             if os.path.exists(f):
-                run([py, "tools/make_button_glyphs.py", "--shared-font", f, "--out", fonts],
+                run([py, "tools/generate/make_button_glyphs.py", "--shared-font", f, "--out", fonts],
                     log=os.path.join(logs, "button_font.log"))
                 break
 

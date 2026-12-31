@@ -29,16 +29,17 @@ if(NOT EXISTS "${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp")
 endif()
 
 set(NX_LAUNCHER_SOURCES
-    launcher/main.cpp launcher/pages.cpp launcher/library.cpp launcher/first_run.cpp launcher/prepare_page.cpp launcher/prep_picks.cpp launcher/rows.cpp launcher/files.cpp launcher/ini.cpp launcher/phone.cpp
+    launcher/main.cpp launcher/pages.cpp launcher/home_page.cpp launcher/settings_pages.cpp launcher/online_page.cpp launcher/credits_page.cpp launcher/library.cpp launcher/first_run.cpp launcher/prepare_page.cpp launcher/prep_picks.cpp launcher/rows.cpp launcher/files.cpp launcher/ini.cpp launcher/phone.cpp
     launcher/cpu_check.cpp launcher/prepare_job.cpp
-    runtime/src/ldn_lan.cpp
-    runtime/src/ldn_room_join.cpp  # the Online page's test of the Eden room settings
-    runtime/src/rustendo_client.cpp
-    runtime/src/rustendo.cpp
-    runtime/src/rustendo_http.cpp
+    runtime/src/net/ldn_lan.cpp
+    runtime/src/net/ldn_room_join.cpp  # the Online page's test of the Eden room settings
+    runtime/src/net/rustendo_client.cpp
+    runtime/src/net/rustendo.cpp
+    runtime/src/net/rustendo_http.cpp
+    runtime/src/util/run_process.cpp
     launcher/save_log_stub.cpp
-    runtime/src/bug_report.cpp  # Report a problem (Credits), of the game's runs from here
-    runtime/src/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
+    runtime/src/diag/bug_report.cpp  # Report a problem (Credits), of the game's runs from here
+    runtime/src/saves/saves.cpp  # the saves found on this computer (Import save); nx::plat::data_root is the launcher's
     runtime/src/ui/theme.cpp runtime/src/ui/i18n.cpp runtime/src/ui/ui_cjk_font.cpp
     runtime/src/ui/settings_catalog.cpp
     $<$<PLATFORM_ID:Windows>:${CMAKE_SOURCE_DIR}/assets/projecthorizons.rc>
@@ -47,10 +48,10 @@ set(NX_LAUNCHER_SOURCES
     ${NX_LAUNCHER_IMGUI}/imgui_widgets.cpp ${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdl3.cpp
     ${NX_LAUNCHER_IMGUI}/backends/imgui_impl_sdlrenderer3.cpp)
 if(ANDROID)  # a library SDL's activity loads (android/java Launcher), apart from the player's libacnh.so
-    add_library(projecthorizons_launcher SHARED ${NX_LAUNCHER_SOURCES} launcher/android.cpp runtime/src/android_java.cpp)
+    add_library(projecthorizons_launcher SHARED ${NX_LAUNCHER_SOURCES} launcher/android.cpp runtime/src/platform/android_java.cpp)
 else()
     add_executable(projecthorizons_launcher WIN32 ${NX_LAUNCHER_SOURCES}
-        launcher/pipeline.cpp launcher/desktop.cpp runtime/src/app_icon.cpp)
+        launcher/pipeline.cpp launcher/desktop.cpp runtime/src/platform/app_icon.cpp)
 endif()
 # The launcher's fonts (assets/fonts), compiled in as byte arrays so no release has to ship them: Fredoka for titles
 # and buttons, Nunito for text (SIL OFL), the look of ACNHRecomp-Importer; and Lucide's icons (ISC), the launcher's
@@ -104,7 +105,7 @@ endif()
 # NX_LAUNCHER_SOURCE_DIR: where tools/setup_acnh.py is when the launcher runs from its build folder.
 target_compile_definitions(projecthorizons_launcher PRIVATE NX_HAVE_SDL3 NX_LAUNCHER_UI NX_LAUNCHER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 # Only on the files that show it, so a new commit recompiles those alone (CI's compiler cache, build.yml).
-set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/android.cpp launcher/prepare_job.cpp runtime/src/bug_report.cpp APPEND PROPERTY
+set_property(SOURCE launcher/main.cpp launcher/desktop.cpp launcher/android.cpp launcher/prepare_job.cpp runtime/src/diag/bug_report.cpp APPEND PROPERTY
              COMPILE_DEFINITIONS NX_VERSION_STRING="${NX_LAUNCHER_DESCRIBE}")
 if(WIN32)
     # SDL3.dll next to the launcher, so it starts from a double click (as the game, CMakeLists.txt).

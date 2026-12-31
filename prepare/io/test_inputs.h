@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "inputs.h"
-#include "sha256.h"
+#include "util/sha256.h"
 
 namespace nx::prepare::test {
 

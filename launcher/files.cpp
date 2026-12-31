@@ -13,12 +13,15 @@
 #include <fstream>
 #include <sstream>
 
-#include "ini_file.h"
+#include "core/ini_file.h"
 #include "archive.h"
-#include "ini_key.h"
+#include "core/ini_key.h"
 #include "inputs.h"
 #include "ui/i18n.h"
-#include "library_level.h"
+#include "platform/library_level.h"
+#include "util/files.h"
+#include "util/bytes.h"
+#include "util/text.h"
 #if defined(__ANDROID__)
 #include <dlfcn.h>
 #include <unistd.h>
@@ -30,25 +33,24 @@
 namespace launcher {
 
 namespace fs = std::filesystem;
+using nx::lower;
+using nx::path_utf8;
+using nx::rd32;
+using nx::rd64;
+using nx::trim;
+using nx::u8_path;
 using nx::ui::tr;
 using nx::ui::trf;
 
 namespace {
 
-// UTF-8 strings <-> paths on every OS (Windows paths are UTF-16).
-fs::path u8(const std::string& p) { return fs::path(reinterpret_cast<const char8_t*>(p.c_str())); }
-std::string str(const fs::path& p) {
-    std::u8string s = p.u8string();
-    return std::string(s.begin(), s.end());
-}
-
 // UTF-8, as every path here: on Windows getenv gives the ANSI code page (a user "João"'s USERPROFILE would not be
-// UTF-8, and u8() of it throws), so the variable is read as UTF-16.
+// UTF-8, and u8_path() of it throws), so the variable is read as UTF-16.
 std::string env(const char* name) {
 #if defined(_WIN32)
     const std::wstring w(name, name + std::strlen(name));
     const wchar_t* v = _wgetenv(w.c_str());
-    return v ? str(fs::path(v)) : "";
+    return v ? path_utf8(fs::path(v)) : "";
 #else
     const char* v = std::getenv(name);
     return v ? v : "";
@@ -63,17 +65,7 @@ std::string home() {
 #endif
 }
 
-std::string lower(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
-std::string ext(const std::string& path) { return lower(str(u8(path).extension())); }
-
-std::string trim(const std::string& s) {
-    size_t a = s.find_first_not_of(" \t\r\n"), b = s.find_last_not_of(" \t\r\n");
-    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
-}
+std::string ext(const std::string& path) { return lower(path_utf8(u8_path(path).extension())); }
 
 bool read_at(std::ifstream& f, uint64_t off, void* buf, size_t size) {
     f.clear();
@@ -81,9 +73,6 @@ bool read_at(std::ifstream& f, uint64_t off, void* buf, size_t size) {
     f.read(static_cast<char*>(buf), std::streamsize(size));
     return size_t(f.gcount()) == size;
 }
-
-uint32_t rd32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
-uint64_t rd64(const uint8_t* p) { return uint64_t(rd32(p)) | uint64_t(rd32(p + 4)) << 32; }
 
 // ---- the game folder -----------------------------------------------------------------------------------------
 
@@ -95,7 +84,7 @@ constexpr const char* kBuild303 = "FF1D1C05670DB6021C85B624A710B963";
 fs::path child_dir(const fs::path& dir, const char* name) {
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(dir, ec))
-        if (lower(str(e.path().filename())) == name && e.is_directory(ec)) return e.path();
+        if (lower(path_utf8(e.path().filename())) == name && e.is_directory(ec)) return e.path();
     return {};
 }
 
@@ -115,7 +104,7 @@ bool is_romfs_pak(const fs::path& p) {
 // content. romfs.pak wins, as in the player.
 bool game_parts(const std::string& path, GameFolder& g) {
     std::error_code ec;
-    fs::path d = u8(path);
+    fs::path d = u8_path(path);
     if (!fs::is_directory(d, ec)) return false;
     g.exefs = child_dir(d, "exefs");
     g.pak = fs::is_regular_file(d / "romfs.pak", ec) && is_romfs_pak(d / "romfs.pak");
@@ -130,7 +119,7 @@ bool game_parts(const std::string& path, GameFolder& g) {
 // .import/complete is there.
 bool prepared_folder(const std::string& path) {
     std::error_code ec;
-    fs::path d = u8(path);
+    fs::path d = u8_path(path);
     std::ifstream f(d / "game.ini");
     std::string first;
     std::getline(f, first);
@@ -154,12 +143,12 @@ FileCheck ok(Status s, std::string text) { return {s, std::move(text)}; }
 std::vector<fs::path> emulator_dump_dirs() {
     std::vector<fs::path> bases;
 #if defined(_WIN32)
-    if (std::string a = env("APPDATA"); !a.empty()) bases.push_back(u8(a));
+    if (std::string a = env("APPDATA"); !a.empty()) bases.push_back(u8_path(a));
 #elif defined(__APPLE__)
-    bases.push_back(u8(home()) / "Library" / "Application Support");
+    bases.push_back(u8_path(home()) / "Library" / "Application Support");
 #else
     std::string x = env("XDG_DATA_HOME");
-    bases.push_back(x.empty() ? u8(home()) / ".local" / "share" : u8(x));
+    bases.push_back(x.empty() ? u8_path(home()) / ".local" / "share" : u8_path(x));
 #endif
     std::vector<fs::path> out;
     for (const fs::path& b : bases)
@@ -219,7 +208,7 @@ std::string default_install_dir() {
 #endif
 }
 
-std::string default_game_dir() { return str(u8(default_install_dir()) / "Game"); }
+std::string default_game_dir() { return path_utf8(u8_path(default_install_dir()) / "Game"); }
 
 std::string repo_root() {
     std::vector<std::string> starts;
@@ -229,8 +218,8 @@ std::string repo_root() {
 #endif
     std::error_code ec;
     for (const std::string& s : starts)
-        for (fs::path p = u8(s); !p.empty(); p = p.parent_path()) {
-            if (fs::is_regular_file(p / "tools" / "setup_acnh.py", ec)) return str(p);
+        for (fs::path p = u8_path(s); !p.empty(); p = p.parent_path()) {
+            if (fs::is_regular_file(p / "tools" / "setup_acnh.py", ec)) return path_utf8(p);
             if (p == p.parent_path()) break;
         }
     return "";
@@ -249,7 +238,7 @@ std::string human_size(uint64_t bytes) {
 
 uint64_t free_space(const std::string& dir) {
     std::error_code ec;
-    for (fs::path p = u8(dir); !p.empty(); p = p.parent_path()) {
+    for (fs::path p = u8_path(dir); !p.empty(); p = p.parent_path()) {
         if (fs::exists(p, ec)) {
             fs::space_info s = fs::space(p, ec);
             return ec ? 0 : s.available;
@@ -259,20 +248,20 @@ uint64_t free_space(const std::string& dir) {
     return 0;
 }
 
-std::string parent_dir(const std::string& path) { return str(u8(path).parent_path()); }
-std::string path_join(const std::string& dir, const std::string& name) { return str(u8(dir) / u8(name)); }
+std::string parent_dir(const std::string& path) { return path_utf8(u8_path(path).parent_path()); }
+std::string path_join(const std::string& dir, const std::string& name) { return path_utf8(u8_path(dir) / u8_path(name)); }
 
 bool same_path(const std::string& a, const std::string& b) {
     if (a.empty() || b.empty()) return false;
     std::error_code ec;
-    if (fs::equivalent(u8(a), u8(b), ec)) return true;
-    return fs::weakly_canonical(u8(a), ec) == fs::weakly_canonical(u8(b), ec);
+    if (fs::equivalent(u8_path(a), u8_path(b), ec)) return true;
+    return fs::weakly_canonical(u8_path(a), ec) == fs::weakly_canonical(u8_path(b), ec);
 }
 
 bool path_within(const std::string& path, const std::string& dir) {
     if (path.empty() || dir.empty()) return false;
     std::error_code ec;
-    const fs::path rel = fs::weakly_canonical(u8(path), ec).lexically_relative(fs::weakly_canonical(u8(dir), ec));
+    const fs::path rel = fs::weakly_canonical(u8_path(path), ec).lexically_relative(fs::weakly_canonical(u8_path(dir), ec));
     return !rel.empty() && *rel.begin() != "..";  // "." when they are the same
 }
 
@@ -286,20 +275,20 @@ bool can_write([[maybe_unused]] const std::string& folder) {
 
 bool dir_has_other_things(const std::string& path) {
     std::error_code ec;
-    const fs::path d = u8(path);
+    const fs::path d = u8_path(path);
     if (!fs::is_directory(d, ec) || fs::is_empty(d, ec)) return false;
     return !fs::exists(d / "game.ini", ec) && !fs::exists(d / ".import", ec) && !fs::exists(d / "exefs", ec);
 }
-std::string file_name(const std::string& path) { return str(u8(path).filename()); }
+std::string file_name(const std::string& path) { return path_utf8(u8_path(path).filename()); }
 
 bool is_file(const std::string& path) {
     std::error_code ec;
-    return !path.empty() && fs::is_regular_file(u8(path), ec);
+    return !path.empty() && fs::is_regular_file(u8_path(path), ec);
 }
 
 bool is_dir(const std::string& path) {
     std::error_code ec;
-    return !path.empty() && fs::is_directory(u8(path), ec);
+    return !path.empty() && fs::is_directory(u8_path(path), ec);
 }
 
 // ---- the player's files ---------------------------------------------------------------------------------------
@@ -336,7 +325,7 @@ FileCheck check_file(Kind kind, const std::string& path) {
     size_t addons = 0;
     if (!g.aoc.empty())
         for (const auto& e : fs::directory_iterator(g.aoc, ec))
-            if (e.is_directory(ec) && str(e.path().filename()).find_first_not_of("0123456789") == std::string::npos)
+            if (e.is_directory(ec) && path_utf8(e.path().filename()).find_first_not_of("0123456789") == std::string::npos)
                 addons++;  // not a <n>.old kept by the preparation
     std::string extra = addons ? trf("launcher.game.addons", std::to_string(addons)) : std::string();
     if (id == kBuild303) return ok(Status::Ok, trf("launcher.ok.game", "3.0.3") + extra);
@@ -368,7 +357,7 @@ bool search_match(Kind kind, const std::string& path) {
     }
     GameFolder g;
     if (game_parts(path, g)) return !prepared_folder(path);
-    return lower(file_name(path)) == "01006f8002326000" && !child_dir(u8(path), "romfs").empty();
+    return lower(file_name(path)) == "01006f8002326000" && !child_dir(u8_path(path), "romfs").empty();
 }
 
 }  // namespace
@@ -384,15 +373,15 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
         roots.emplace_back(p, depth);
     };
     for (SDL_Folder f : {SDL_FOLDER_DOWNLOADS, SDL_FOLDER_DESKTOP, SDL_FOLDER_DOCUMENTS})
-        if (const char* p = SDL_GetUserFolder(f)) root(u8(p), 3);
-    const fs::path h = u8(home());
+        if (const char* p = SDL_GetUserFolder(f)) root(u8_path(p), 3);
+    const fs::path h = u8_path(home());
     for (const char* n : {"Downloads", "Desktop", "Documents"}) root(h / n, 3);
-    for (const std::string& n : near) root(is_dir(n) ? u8(n) : u8(n).parent_path(), 2);
+    for (const std::string& n : near) root(is_dir(n) ? u8_path(n) : u8_path(n).parent_path(), 2);
     if (kind == Kind::Extract)
         for (const fs::path& d : emulator_dump_dirs()) root(d, 2);
     root(h, 1);
 #if defined(__ANDROID__)
-    for (const std::string& own : app_folders()) root(u8(own), 2);
+    for (const std::string& own : app_folders()) root(u8_path(own), 2);
     if (const char* card = "/storage/emulated/0"; can_read(card)) root(card, 2);
 #endif
     std::vector<fs::path> files;  // the folders (a game folder, an extraction) to check
@@ -403,8 +392,8 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
             if (ec) break;
             const fs::path& p = it->path();
             if (it->is_directory(ec)) {
-                std::string n = str(p.filename());
-                if (search_match(kind, str(p))) {
+                std::string n = path_utf8(p.filename());
+                if (search_match(kind, path_utf8(p))) {
                     files.push_back(p);
                     it.disable_recursion_pending();  // its own exefs/ and romfs/ are not other games
                     continue;
@@ -416,12 +405,12 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
 #if defined(__ANDROID__)
     if (kind == Kind::Game)  // the app's own folder can be the game's (tools/android/push_android.sh)
         for (const std::string& own : app_folders())
-            if (!android_game_library(u8(own)).empty()) files.push_back(u8(own));
+            if (!android_game_library(u8_path(own)).empty()) files.push_back(u8_path(own));
 #endif
     std::vector<Found> out;
     std::vector<fs::path> seen;
     for (const fs::path& p : files) {
-        std::string s = str(p);
+        std::string s = path_utf8(p);
         fs::path c = fs::weakly_canonical(p, ec);
         if (std::find(seen.begin(), seen.end(), c) != seen.end()) continue;
         seen.push_back(c);
@@ -447,25 +436,25 @@ std::vector<Found> search_files(Kind kind, const std::vector<std::string>& near)
 BuildContents build_contents(const std::string& data) {
     BuildContents c;
     // version.ini (tools/acnh_version.py): "version = 3.0.3"
-    std::ifstream ini(u8(data + "/version.ini"));
+    std::ifstream ini(u8_path(data + "/version.ini"));
     for (std::string l; std::getline(ini, l);) {
         size_t eq = l.find('=');
         if (eq != std::string::npos && trim(l.substr(0, eq)) == "version") c.version = trim(l.substr(eq + 1));
     }
     // A prepared game folder: its game.ini has main's build id
     if (c.version.empty()) {
-        std::ifstream gi(u8(data + "/game.ini"));
+        std::ifstream gi(u8_path(data + "/game.ini"));
         for (std::string l; std::getline(gi, l);) {
             size_t eq = l.find('=');
             if (eq == std::string::npos || trim(l.substr(0, eq)) != "build_id") continue;
             if (trim(l.substr(eq + 1)) == kBuild303) c.version = "3.0.3";
         }
     }
-    // The add-on content: aoc/<index>/, linked from the game folder (runtime/src/hle_fs.cpp mounts the same folders).
+    // The add-on content: aoc/<index>/, linked from the game folder (runtime/src/hle/hle_fs.cpp mounts the same folders).
     std::error_code ec;
-    for (auto& e : fs::directory_iterator(u8(data + "/aoc"), ec)) {
+    for (auto& e : fs::directory_iterator(u8_path(data + "/aoc"), ec)) {
         if (!e.is_directory(ec)) continue;
-        std::string name = str(e.path().filename());
+        std::string name = path_utf8(e.path().filename());
         if (name.empty() || name.find_first_not_of("0123456789") != std::string::npos) continue;
         AddOn a;
         a.index = std::atoi(name.c_str());
@@ -508,7 +497,7 @@ std::string player_beside() {
     if (base.empty()) return "";
     std::error_code ec;
     for (const char* exe : names)
-        if (fs::is_regular_file(u8(base) / exe, ec)) return str(u8(base) / exe);
+        if (fs::is_regular_file(u8_path(base) / exe, ec)) return path_utf8(u8_path(base) / exe);
     return "";
 }
 
@@ -537,12 +526,12 @@ const char* find_build(const std::string& folder, Build& out) {
 #else
     const char* exe = "acnh";
 #endif
-    const fs::path f = u8(folder);
+    const fs::path f = u8_path(folder);
     // A prepared game folder, played by the player beside the launcher: nothing to build.
     if (std::string player = player_beside(); !player.empty() && is_dir(folder)) {
         std::error_code ec;
 #if defined(__ANDROID__)
-        if (!game_library(f).empty()) return out = {player, str(fs::absolute(f, ec))}, "";
+        if (!game_library(f).empty()) return out = {player, path_utf8(fs::absolute(f, ec))}, "";
 #endif
         if (!prepared_folder(folder)) return "launcher.err.game_unprepared";
         if (!fs::is_regular_file(game_library(f), ec)) return "launcher.reason.no_game_lib";
@@ -550,7 +539,7 @@ const char* find_build(const std::string& folder, Build& out) {
         // below x86-64-v2 runs neither: play() says so (cpu_missing_feature).
         if (const int host = nx::x86::host(); host >= nx::x86::kV2 && game_library_level(f) > host)
             return "launcher.reason.cpu_game_lib";
-        out = {player, str(fs::absolute(f, ec))};
+        out = {player, path_utf8(fs::absolute(f, ec))};
         return "";
     }
     // {executable, data root} in the layouts a build can have.
@@ -567,7 +556,7 @@ const char* find_build(const std::string& folder, Build& out) {
         bool has_data = fs::is_regular_file(d / "analysis" / "main.bin", ec) && fs::is_directory(d / "extract" / "romfs", ec);
         any_exe |= has_exe, any_data |= has_data;
         if (has_exe && has_data) {
-            out = {str(fs::absolute(x, ec)), str(fs::absolute(d, ec))};
+            out = {path_utf8(fs::absolute(x, ec)), path_utf8(fs::absolute(d, ec))};
             return "";
         }
     }
@@ -589,7 +578,7 @@ bool in_path(const char* tool) {
     std::string dir;
     std::error_code ec;
     while (std::getline(ss, dir, sep))
-        if (!dir.empty() && fs::is_regular_file(u8(dir) / tool, ec)) return true;
+        if (!dir.empty() && fs::is_regular_file(u8_path(dir) / tool, ec)) return true;
     return false;
 }
 
@@ -603,7 +592,7 @@ bool sdl3_dev_files() {
     std::stringstream ss(env("CMAKE_PREFIX_PATH"));
     std::string p;
     while (std::getline(ss, p, ':'))
-        if (!p.empty()) c.push_back(u8(p) / "lib" / "cmake" / "SDL3");
+        if (!p.empty()) c.push_back(u8_path(p) / "lib" / "cmake" / "SDL3");
     for (const auto& d : c)
         if (fs::is_regular_file(d / "SDL3Config.cmake", ec)) return true;
     return false;
@@ -613,10 +602,10 @@ bool sdl3_dev_files() {
 // The Visual Studio C++ build tools (Windows SDK, C runtime) the setup's clang-cl links against: vswhere lists them.
 bool msvc_tools() {
     std::string pf = env("ProgramFiles(x86)");
-    fs::path vswhere = u8(pf) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
+    fs::path vswhere = u8_path(pf) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe";
     std::error_code ec;
     if (!fs::is_regular_file(vswhere, ec)) return false;
-    std::string cmd = "\"\"" + str(vswhere) + "\" -latest -products * -requires "
+    std::string cmd = "\"\"" + path_utf8(vswhere) + "\" -latest -products * -requires "
                       "Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath\"";
     FILE* p = _popen(cmd.c_str(), "r");
     if (!p) return false;

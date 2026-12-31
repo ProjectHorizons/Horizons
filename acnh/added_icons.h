@@ -9,7 +9,7 @@
 #include <nx/runtime.h>
 
 #include "types/bcsv.h"
-#include "zip.h"
+#include "util/zip.h"
 
 namespace nx::added_icons {
 

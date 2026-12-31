@@ -7,7 +7,8 @@
 // no keys and reads no game container (NSP, XCI, NCA).
 //
 //   main.cpp         SDL3 window, Dear ImGui (SDL_Renderer backend), fonts and the frame loop
-//   pages.cpp        the pages: welcome, prepare, preparing, files, install, build, done, home, settings
+//   pages.cpp        the frame around the pages: header, footer, questions, dialogs, the open page
+//   home_page.cpp, settings_pages.cpp, online_page.cpp, credits_page.cpp   those pages
 //   library.cpp      the pages of what the game folder holds: mods, saves, add-ons
 //   rows.cpp         the rows, buttons and small marks the pages are made of
 //   files.cpp        paths, launcher.ini, checks of the chosen files and of build folders, prerequisites
@@ -29,7 +30,7 @@ struct ThemeFonts;
 }
 
 namespace nx::plat {
-void set_window_icon(SDL_Window* window);  // runtime/src/app_icon.cpp
+void set_window_icon(SDL_Window* window);  // runtime/src/platform/app_icon.cpp
 }
 
 namespace launcher {
@@ -210,7 +211,7 @@ std::string setup_log_path();  // the full output, also written to <install>/log
 const char* cpu_missing_feature();
 bool launch_game(const Build& build, std::string& error, SDL_Window* from = nullptr);
 
-// The shader cache builder: the player with NX_BUILD_PIPELINES=1 (runtime/src/nvn/nvn_pipeline_builder.cpp), which
+// The shader cache builder: the player with NX_BUILD_PIPELINES=1 (runtime/src/nvn/vk/nvn_pipeline_builder.cpp), which
 // compiles every pipeline it knows into the game folder's pipeline cache and ends; at once when the cache is complete.
 struct ShaderBuild {
     bool running = false, finished = false;

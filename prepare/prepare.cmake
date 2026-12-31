@@ -42,7 +42,7 @@ nx_embed(NX_GL_DATA
     nx/cpu.h "${NX_PREPARE_ROOT}/runtime/include/nx/cpu.h"
     nx/module.h "${NX_PREPARE_ROOT}/runtime/include/nx/module.h"
     nx/fps.h "${NX_PREPARE_ROOT}/runtime/include/nx/fps.h"
-    game_abi.cpp "${NX_PREPARE_ROOT}/runtime/src/game_abi.cpp"
+    game_abi.cpp "${NX_PREPARE_ROOT}/runtime/src/core/game_abi.cpp"
     cpu_model.c "${NX_PREPARE_DIR}/gamelib/cpu_model.c"
     hot_counts.c "${NX_PREPARE_DIR}/gamelib/hot_counts.c"
     soft_fma.c "${NX_PREPARE_DIR}/gamelib/soft_fma.c"
@@ -118,7 +118,7 @@ endforeach()
 # Tests (-DNX_TESTS=ON), synthetic inputs only (ctest -R prepare):
 #   prepare_e2e           the stages and acnh_prepare end to end, the recompile skipped and a fake shader tool
 #   prepare_e2e_zig       the Compile stage with a real zig (NX_PREPARE_ZIG_DIR, fetched there by tools/fetch_zig.py
-#                         when missing; skipped when it cannot be downloaded) on tools/make_fake_gen.py's stand-in
+#                         when missing; skipped when it cannot be downloaded) on tools/generate/make_fake_gen.py's stand-in
 #   prepare_objects       the objects kept for the next build (gamelib/objcache.h): their keys, and damaged ones
 #   prepare_branch_profile  the hot functions' branch counts as the file clang reads (gamelib/branch_profile.h)
 #   prepare_launcher      the folders written, checked by launcher/files.cpp (with the player beside it, find_build)

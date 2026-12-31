@@ -22,9 +22,9 @@
 
 #include <nx/runtime.h>
 
-#include "../config.h"
-#include "../nvn/nvn.h"
-#include "../platform.h"
+#include "core/config.h"
+#include "nvn/api/nvn.h"
+#include "platform/platform.h"
 #include "nxn_bridge.h"
 
 extern "C" {

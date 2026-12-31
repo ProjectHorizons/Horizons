@@ -10,7 +10,8 @@
 
 #include <zstd.h>
 
-#include "sha256.h"
+#include "util/files.h"
+#include "util/sha256.h"
 
 namespace fs = std::filesystem;
 
@@ -21,20 +22,8 @@ namespace {
 constexpr char kFormat[] = "nx object 1";  // in every key: raise it when what a key covers, or an entry's layout, changes
 constexpr uint64_t kKeepFree = 1ull << 30;
 
-fs::path u8p(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
-
-bool read_file(const std::string& p, std::string& out) {
-    std::error_code ec;
-    const uint64_t size = fs::file_size(u8p(p), ec);  // fails for a folder, which Linux opens as a file
-    std::ifstream f(u8p(p), std::ios::binary);
-    if (ec || !f) return false;
-    out.resize(size_t(size));
-    f.read(out.data(), std::streamsize(out.size()));
-    return size_t(f.gcount()) == out.size();
-}
-
 bool write_file(const std::string& p, const std::string& a, const std::string& b = {}) {
-    std::ofstream f(u8p(p), std::ios::binary | std::ios::trunc);
+    std::ofstream f(nx::u8_path(p), std::ios::binary | std::ios::trunc);
     f.write(a.data(), std::streamsize(a.size()));
     f.write(b.data(), std::streamsize(b.size()));
     f.close();
@@ -58,12 +47,12 @@ void add(nx::Sha256& h, const std::string& s) {
 std::string file_digest(const std::string& p) {
     constexpr uint64_t kPiece = 16u << 20;
     std::error_code ec;
-    const uint64_t size = fs::file_size(u8p(p), ec);
+    const uint64_t size = fs::file_size(nx::u8_path(p), ec);
     if (ec || !size) return "";
     std::vector<std::future<std::string>> pieces;
     for (uint64_t at = 0; at < size; at += kPiece)
         pieces.push_back(std::async(std::launch::async, [&p, at, n = std::min(kPiece, size - at)] {
-            std::ifstream f(u8p(p), std::ios::binary);
+            std::ifstream f(nx::u8_path(p), std::ios::binary);
             std::string s(size_t(n), '\0');
             f.seekg(std::streamoff(at));
             f.read(s.data(), std::streamsize(n));
@@ -147,12 +136,12 @@ ObjectKeys::ObjectKeys(const std::string& compiler, const std::string& work, con
                        Step step)
     : work_(work), compiler_(file_digest(compiler)), here_(here), step_(std::move(step)) {
     std::error_code ec;
-    fs::create_directories(u8p(work_), ec);
+    fs::create_directories(nx::u8_path(work_), ec);
 }
 
 std::string ObjectKeys::key(const std::string& source, const std::vector<std::string>& argv) {
     std::string text, includes, code;
-    if (compiler_.empty() || !read_file(source, text) || !split_source(text, includes, code)) return "";
+    if (compiler_.empty() || !nx::read_file(nx::u8_path(source), text) || !split_source(text, includes, code)) return "";
     std::string flags;
     for (size_t i = 1; i < argv.size(); i++) {
         std::string a = argv[i];
@@ -175,7 +164,7 @@ std::string ObjectKeys::key(const std::string& source, const std::vector<std::st
         std::string pre;
         std::vector<std::string> a = argv;
         a.insert(a.end(), {"-E", "-dD", "-P", stub + ".cpp", "-o", out});
-        if (write_file(stub + ".cpp", includes) && step_(a, stub + ".log") == 0 && read_file(out, pre) && !pre.empty())
+        if (write_file(stub + ".cpp", includes) && step_(a, stub + ".log") == 0 && nx::read_file(nx::u8_path(out), pre) && !pre.empty())
             h->digest = sha(pre);
     });
     if (h->digest.empty()) return "";
@@ -186,12 +175,12 @@ std::string ObjectKeys::key(const std::string& source, const std::vector<std::st
 
 ObjectCache::ObjectCache(const std::string& dir) : dir_(dir), tag_(std::to_string(std::random_device{}())) {
     std::error_code ec;
-    if (on()) fs::create_directories(u8p(dir_), ec);
+    if (on()) fs::create_directories(nx::u8_path(dir_), ec);
 }
 
 bool ObjectCache::get(const std::string& key, const std::string& obj) {
     std::string file;
-    if (!on() || key.empty() || !read_file(path(key), file)) return false;
+    if (!on() || key.empty() || !nx::read_file(nx::u8_path(path(key)), file)) return false;
     Head h;
     std::string raw;
     bool ok = file.size() > sizeof h;
@@ -209,7 +198,7 @@ bool ObjectCache::get(const std::string& key, const std::string& obj) {
     }
     if (!ok) {
         std::error_code ec;
-        fs::remove(u8p(path(key)), ec);
+        fs::remove(nx::u8_path(path(key)), ec);
         damaged_++;
         return false;
     }
@@ -223,9 +212,9 @@ bool ObjectCache::get(const std::string& key, const std::string& obj) {
 void ObjectCache::put(const std::string& key, const std::string& obj) {
     if (!on() || key.empty() || full_) return;
     std::error_code ec;
-    const fs::space_info sp = fs::space(u8p(dir_), ec);
+    const fs::space_info sp = fs::space(nx::u8_path(dir_), ec);
     std::string raw;
-    if (ec || sp.available < kKeepFree || !read_file(obj, raw) || raw.empty()) return;
+    if (ec || sp.available < kKeepFree || !nx::read_file(nx::u8_path(obj), raw) || raw.empty()) return;
     Head h;
     std::memcpy(h.magic, kMagic, sizeof kMagic);
     h.size = raw.size();
@@ -238,16 +227,16 @@ void ObjectCache::put(const std::string& key, const std::string& obj) {
     const std::string part = path(key) + "." + tag_ + "-" + std::to_string(parts_++) + ".part";
     if (!write_file(part, std::string(reinterpret_cast<const char*>(&h), sizeof h), frame)) {
         full_ = true;
-        fs::remove(u8p(part), ec);
+        fs::remove(nx::u8_path(part), ec);
         return;
     }
     for (int k = 0; k < 20; k++) {  // Windows: not while an antivirus or the indexer reads the new file
-        fs::rename(u8p(part), u8p(path(key)), ec);
+        fs::rename(nx::u8_path(part), nx::u8_path(path(key)), ec);
         if (!ec) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     if (ec) {  // this one is not kept; trim() deletes it when it cannot be now
-        fs::remove(u8p(part), ec);
+        fs::remove(nx::u8_path(part), ec);
         return;
     }
     std::lock_guard<std::mutex> l(m_);
@@ -257,7 +246,7 @@ void ObjectCache::put(const std::string& key, const std::string& obj) {
 void ObjectCache::trim() {
     std::error_code ec;
     if (!on()) return;
-    for (fs::directory_iterator it(u8p(dir_), ec), end; !ec && it != end; it.increment(ec)) {
+    for (fs::directory_iterator it(nx::u8_path(dir_), ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
         const std::u8string n = it->path().filename().u8string();
         if (!used_.count(std::string(n.begin(), n.end()))) fs::remove(it->path(), e2);

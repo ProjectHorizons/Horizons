@@ -64,12 +64,11 @@ struct Keys {
 // "name = value" lines (Lockpick's prod.keys and title.keys), names in any case, '#' and ';' comments.
 bool key_lines(const std::string& path, const std::function<bool(const std::string&, const std::string&)>& line,
                std::string& error) {
-    FILE* f = open_file(u8(path), "rb");
+    const File f = open_file(u8(path), "rb");
     if (!f) return error = path + " cannot be read", false;
     std::string text;
     char buf[65536];
-    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0 && text.size() < (64u << 20);) text.append(buf, n);
-    std::fclose(f);
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f.get())) > 0 && text.size() < (64u << 20);) text.append(buf, n);
     if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
     size_t bad = 0;
     for (size_t a = 0; a < text.size();) {
@@ -130,27 +129,15 @@ using StorageP = std::shared_ptr<Storage>;
 
 class FileStorage : public Storage {
 public:
-    ~FileStorage() override {
-        if (f_) std::fclose(f_);
-    }
     bool open(const std::string& path) {
-        f_ = open_file(u8(path), "rb");
-        std::error_code ec;
-        size = f_ ? uint64_t(fs::file_size(u8(path), ec)) : 0;
-        return f_ && !ec;
+        const bool ok = file_.open(u8(path));
+        size = file_.size;
+        return ok;
     }
-    bool read(uint64_t off, uint8_t* p, size_t n) override {
-        if (!in_range(off, n, size)) return false;
-#ifdef _WIN32
-        if (_fseeki64(f_, int64_t(off), SEEK_SET) != 0) return false;
-#else
-        if (fseeko(f_, off_t(off), SEEK_SET) != 0) return false;
-#endif
-        return std::fread(p, 1, n, f_) == n;
-    }
+    bool read(uint64_t off, uint8_t* p, size_t n) override { return file_.read(off, p, n); }
 
 private:
-    FILE* f_ = nullptr;
+    detail::FileAt file_;
 };
 
 class SubStorage : public Storage {

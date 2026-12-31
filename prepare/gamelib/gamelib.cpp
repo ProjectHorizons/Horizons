@@ -3,10 +3,10 @@
 // module and level. Plain C++ and the OS's process calls (posix_spawn, CreateProcessW): it runs on Android as on the desktop.
 #include "gamelib.h"
 
-#include "library_level.h"
+#include "platform/library_level.h"
 #include "branch_profile.h"
 #include "objcache.h"
-#include "sha256.h"
+#include "util/sha256.h"
 
 #include <algorithm>
 #include <cctype>
@@ -64,7 +64,7 @@ std::string u8s(const fs::path& p) {
 
 namespace {
 
-// Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, fps.h), runtime/src/game_abi.cpp and
+// Project Horizons' runtime headers (runtime/include/nx/cpu.h, module.h, fps.h), runtime/src/core/game_abi.cpp and
 // cpu_model.c, hot_counts.c, soft_fma.c and soft_fma.h, built in (gamelib_data.inc, made by prepare/prepare.cmake)
 struct Embedded {
     const char* path;
@@ -75,9 +75,9 @@ const Embedded kRuntime[] = {
 };
 
 // The functions seen running in profiles of the game, per build of main (main's build id): "<module> <offset in hex>" lines
-// (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; tools/hot_functions.py makes them). After the
+// (prepare/gamelib/hot/<build id>.txt, built in as gamelib_hot.inc by CMake; tools/profile/hot_functions.py makes them). After the
 // offset, for most: clang's hash of the function's control flow and how often each of its branches was taken
-// (tools/hot_profile.py).
+// (tools/profile/hot_profile.py).
 struct HotList {
     const char* build_id;
     const char* text;
@@ -86,7 +86,7 @@ const HotList kHotLists[] = {
 #include "gamelib_hot.inc"
     {nullptr, nullptr}};
 // The function each indirect call of main was seen to call most: "<call> <function>" lines, offsets in hex
-// (prepare/gamelib/calls/<build id>.txt; tools/hot_calls.py makes them).
+// (prepare/gamelib/calls/<build id>.txt; tools/profile/hot_calls.py makes them).
 const HotList kCallLists[] = {
 #include "gamelib_calls.inc"
     {nullptr, nullptr}};
@@ -611,7 +611,7 @@ std::vector<uint64_t> hot_functions(std::string build_id, const std::string& mod
 std::map<uint64_t, uint64_t> likely_calls(std::string build_id) {
     for (char& ch : build_id) ch = char(std::toupper(static_cast<unsigned char>(ch)));
     std::map<uint64_t, uint64_t> calls;
-    if (std::getenv("NX_GL_COUNT")) return calls;  // a library to count them with (tools/hot_calls.py)
+    if (std::getenv("NX_GL_COUNT")) return calls;  // a library to count them with (tools/profile/hot_calls.py)
     for (const HotList* l = kCallLists; l->build_id; l++) {
         if (build_id != l->build_id) continue;
         std::istringstream in(l->text);
@@ -928,7 +928,7 @@ int build(const Options& o, std::string& error) {
             if (named(s, "code_")) s.opt = cold;
     }
     // The hot files' branch counts. The file is named by what is in it: zig's cache and the kept objects go by the command.
-    // NX_GL_COUNT=1: a windows-x64 library that counts them instead (hot_counts.c, tools/hot_profile.py).
+    // NX_GL_COUNT=1: a windows-x64 library that counts them instead (hot_counts.c, tools/profile/hot_profile.py).
     const char* count = std::getenv("NX_GL_COUNT");
     const bool counting = hot && count && *count == '1' && std::string(t->name) == "windows-x64";
     std::vector<std::string> counted;

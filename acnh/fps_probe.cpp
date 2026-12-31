@@ -2,7 +2,7 @@
 // nx_probe_fstore first (not stores to the stack). Per store instruction it counts the stores, those that overwrite
 // its own store there in the update before (not a buffer other code shares, or one this code fills for one object
 // after another), and, over those with plain floats, how far they moved the value and the value's size, and every 5 s writes the totals to NX_FSTORE_PROBE (a file path; the probe is off without it), from
-// NX_FSTORE_FROM seconds after the first store. tools/fps_probe.py compares two runs: a step taken every update but
+// NX_FSTORE_FROM seconds after the first store. tools/profile/fps_probe.py compares two runs: a step taken every update but
 // not scaled to the rate moves its value as far per store at 120 as at 30, a scaled one a quarter as far.
 #include <atomic>
 #include <bit>

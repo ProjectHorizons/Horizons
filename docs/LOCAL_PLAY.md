@@ -9,8 +9,8 @@ It works in either network mode: only `online.enabled=1` turns it on. For Dodo C
 [RUSTENDO.md](RUSTENDO.md).
 
 On the Switch, local play is `nn::ldn` (a wireless network between consoles, no router) carrying the game's own
-traffic (Pia) over UDP. The game calls both as APIs the runtime implements by name (`runtime/src/hle_ldn.cpp`,
-`runtime/src/hle_vsock.cpp`). As with ldn_mitm, the LDN network becomes the local network: each node's address is its
+traffic (Pia) over UDP. The game calls both as APIs the runtime implements by name (`runtime/src/hle/hle_ldn.cpp`,
+`runtime/src/hle/hle_vsock.cpp`). As with ldn_mitm, the LDN network becomes the local network: each node's address is its
 real one, and the game's UDP goes straight between them.
 
 ## How to play

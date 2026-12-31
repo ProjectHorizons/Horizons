@@ -33,6 +33,7 @@
 #include "ui/i18n.h"
 #include "imgui_internal.h"  // the last item's flags and focus (theme_button, theme_nav_focused)
 #include "ui/IconsLucide.h"  // IconFontCppHeaders: the codepoints of assets/fonts/Lucide-launcher.ttf
+#include "util/files.h"
 
 namespace nx::ui {
 
@@ -152,7 +153,7 @@ constexpr int kEmblemIcon = -1, kEmblemSide = 256;
 const unsigned char kEmblemRgba[] = {
 #include "ui/emblem.inc"
 };
-static_assert(sizeof kEmblemRgba == size_t(kEmblemSide) * kEmblemSide * 4, "emblem.inc: tools/make_emblem.py");
+static_assert(sizeof kEmblemRgba == size_t(kEmblemSide) * kEmblemSide * 4, "emblem.inc: tools/generate/make_emblem.py");
 
 // Each source pixel under baked pixel (x, y) of a picture n pixels square shrunk by k, with the share it covers.
 template <class F> void for_area(int n, float k, int x, int y, F&& f) {
@@ -277,7 +278,7 @@ std::string find_font(bool cjk, const std::string& user_font) {
     }
     std::error_code ec;
     for (const auto& p : c)
-        if (fs::is_regular_file(fs::u8path(p), ec)) return p;
+        if (fs::is_regular_file(u8_path(p), ec)) return p;
     return "";
 }
 
@@ -285,7 +286,7 @@ std::string find_font(bool cjk, const std::string& user_font) {
 // not be merged: one unreadable face fails the whole atlas, and the menu then falls back to "?".
 bool file_draws(const std::string& path, int cp) {
     namespace fs = std::filesystem;
-    std::ifstream in(fs::u8path(path), std::ios::binary);
+    std::ifstream in(u8_path(path), std::ios::binary);
     if (!in) return false;
     in.seekg(0, std::ios::end);
     const std::streamoff n = in.tellg();
@@ -311,7 +312,7 @@ std::string find_cover_font(const std::string& latin) {
           "C:\\Windows\\Fonts\\segoeuib.ttf", "C:\\Windows\\Fonts\\arialbd.ttf",
           "/system/fonts/NotoSans-Regular.ttf", "/system/fonts/NotoSans-VF.ttf",
           "/system/fonts/RobotoStatic-Regular.ttf", "/system/fonts/Roboto-Regular.ttf"})
-        if (latin != p && fs::is_regular_file(fs::u8path(p), ec) && file_draws(p, 0x0416)) return p;  // Ж
+        if (latin != p && fs::is_regular_file(u8_path(p), ec) && file_draws(p, 0x0416)) return p;  // Ж
     return "";
 }
 
@@ -341,7 +342,7 @@ int cjk_face_index(const unsigned char* data, int faces, int prefer) {
 
 bool usable_cjk_file(const std::string& path, int prefer, int* index) {
     namespace fs = std::filesystem;
-    std::ifstream in(fs::u8path(path), std::ios::binary);
+    std::ifstream in(u8_path(path), std::ios::binary);
     if (!in) return false;
     in.seekg(0, std::ios::end);
     const std::streamoff n = in.tellg();
@@ -399,7 +400,7 @@ std::string find_cjk_font(const std::string& lang, const std::string& user_font,
     }
 #endif
     for (const std::string& p : c) {
-        if (!fs::is_regular_file(fs::u8path(p), ec)) continue;
+        if (!fs::is_regular_file(u8_path(p), ec)) continue;
         if (usable_cjk_file(p, prefer, index)) return p;
     }
     return "";
@@ -1409,6 +1410,12 @@ std::string hz_fit_text(std::string text, float room, ImFont* f, float fs) {
         if (!text.empty() && uint8_t(text.back()) >= 0xC0) text.pop_back();
     }
     return text + "…";
+}
+
+void hz_next_input(const char* id) {
+    ImGuiContext& ctx = *ImGui::GetCurrentContext();
+    if (ctx.NavActivateId == ImGui::GetID(id) && ctx.NavInputSource == ImGuiInputSource_Gamepad)
+        ctx.NavActivateFlags |= ImGuiActivateFlags_PreferInput;
 }
 
 int hz_value(ImVec2 p, float width, float h, const char* text, ImU32 col, bool arrows, float scale, const ThemeFonts& fonts,

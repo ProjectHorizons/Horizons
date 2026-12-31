@@ -12,7 +12,7 @@
 
 #include "acnh_types.h"
 #include "edit_mouse.h"
-#include "mods.h"
+#include "mods/mods.h"
 
 namespace nx {
 
@@ -28,6 +28,13 @@ namespace {
 constexpr uint64_t kLayerRenderer = 0x59e9268;     // agl::lyr::Renderer::sInstance (main+)
 constexpr uint64_t kProjectionVtable = 0x4a65608;  // sead::PerspectiveProjection's vptr (main+)
 constexpr uint64_t kWorldCurveOwner = 0x5131900;   // main+1564334 reads the bend from [[main+5131900]+0x78]
+
+// The game's functions (main+)
+constexpr uint64_t kStringHash = 0x5bd550;            // MurmurHash3_x86_32(text, seed)
+constexpr uint64_t kWallCameraSettled = 0x13cc2ec;    // false while the camera turns to the next wall
+constexpr uint64_t kWallOrigin = 0x143ecc4;           // RoomWall_GetOrigin(out, wall, stage hash)
+constexpr uint64_t kWallWorldToLocal = 0x143e900;     // RoomWall_WorldToLocal(point, wall, stage hash)
+constexpr uint64_t kItemBounds = 0x13eed1c;           // FtrEditItem_GetBounds(item, box, surface)
 
 MouseMode g_mode;
 EdgePush g_edge;
@@ -48,18 +55,17 @@ uint64_t guest(CPU& c, uint64_t target, uint64_t a0, uint64_t a1 = 0, uint64_t a
 }
 float* scratch(const CPU& c) { return as<float>((c.x[31] - 0x100) & ~0xfull); }
 
-// The house room the walls belong to, as main+13c7f10 finds it
-uint32_t house_room(CPU& c) {
-    uint64_t info = kModuleBase + 0x54c04a0;
-    const auto* owner = *as<acnh::LayoutOwner*>(*as<uint64_t>(kModuleBase + 0x4ab2720));
-    if (owner && owner->layout) {
-        const uint64_t names = *as<uint64_t>(*as<uint64_t>(kModuleBase + 0x4ab2640));
-        const uint64_t lookup = *as<uint64_t>(*as<uint64_t>(names) + 0x18);
-        const uint64_t name = guest(c, lookup, names, owner->layout_key);
-        if (name && uint32_t(guest(c, 0x5bd550, *as<uint64_t>(name), 0)) == 0x758f7eaf)
-            info = *as<uint64_t>(kModuleBase + 0x4ac3a80);
+// The hash of the stage the walls belong to, as the editor finds it
+uint32_t stage_hash(CPU& c) {
+    using acnh::SceneMgr, acnh::Stage;
+    uint64_t stage = Stage::kDefault;
+    const auto* scenes = *as<SceneMgr*>(kModuleBase + SceneMgr::kInstance);
+    if (scenes && scenes->scene) {
+        const auto* names = *as<const uint64_t**>(kModuleBase + SceneMgr::kNames);
+        const uint64_t name = guest(c, (*names)[3], uint64_t(names), scenes->scene_key);
+        if (name && uint32_t(guest(c, kStringHash, *as<uint64_t>(name), 0)) == SceneMgr::kStage) stage = Stage::kCurrent;
     }
-    return as<acnh::RoomInfo>(info)->room;
+    return as<Stage>(kModuleBase + stage)->hash;
 }
 
 // Each frame of the interior editor (its state machine's update, main+13c3520; x0 the editor), before it runs
@@ -153,14 +159,14 @@ bool edit_cursor(CPU& c) {
         return true;
     }
 
-    // The wall, as the Switch 2 does it: the plane of the wall the camera faces, through the wall's origin
-    // (main+143ecc4), and the hit in the wall's own terms (main+143e900: along it, 0, down from the ceiling). While
-    // the camera turns to the next wall (main+13cc2ec false) the game keeps the cursor.
-    if (e->surface < 2 || e->surface > 5 || !(guest(c, 0x13cc2ec, 0) & 1)) return false;
+    // The wall, as the Switch 2 does it: the plane of the wall the camera faces, through the wall's origin, and the
+    // hit in the wall's own terms (along it, 0, down from the ceiling). While the camera turns to the next wall the
+    // game keeps the cursor.
+    if (e->surface < 2 || e->surface > 5 || !(guest(c, kWallCameraSettled, 0) & 1)) return false;
 
-    const uint32_t room = house_room(c);
+    const uint32_t stage = stage_hash(c);
     float* mem = scratch(c);
-    guest(c, 0x143ecc4, uint64_t(mem), uint32_t(e->surface), room);
+    guest(c, kWallOrigin, uint64_t(mem), uint32_t(e->surface), stage);
     const float origin[3] = {mem[0], mem[1], mem[2]};
     float n[3], hit[3], local[3];
     wall_normal(e->surface, n);
@@ -168,7 +174,7 @@ bool edit_cursor(CPU& c) {
 
     uncurve(bend, hit[1], hit[2]);
     mem[0] = hit[0], mem[1] = hit[1], mem[2] = hit[2];
-    guest(c, 0x143e900, uint64_t(mem), uint32_t(e->surface), room, local);
+    guest(c, kWallWorldToLocal, uint64_t(mem), uint32_t(e->surface), stage, local);
     if (!std::isfinite(local[0]) || !std::isfinite(local[2])) return false;
 
     put_cursor(e, local[0], local[2]);
@@ -195,7 +201,7 @@ void clamp_boxes(CPU& c, InteriorEdit* e, float lo[3], float hi[3]) {
     auto add = [&](uint64_t item) {
         float* box = scratch(c);
         for (int i = 0; i < 3; i++) box[i] = 3.4028235e38f, box[3 + i] = -3.4028235e38f;
-        guest(c, 0x13eed1c, item, uint64_t(box), uint64_t(&e->surface));
+        guest(c, kItemBounds, item, uint64_t(box), uint64_t(&e->surface));
         for (int i = 0; i < 3; i++) lo[i] = std::fmin(lo[i], box[i]), hi[i] = std::fmax(hi[i], box[3 + i]);
     };
     if (e->state == 4) add(uint64_t(e->held_item));

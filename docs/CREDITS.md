@@ -26,7 +26,7 @@ Projects used or learned from:
 - [Eden](https://git.eden-emu.dev/eden-emu/eden) (GPLv3, from yuzu and Citra, GPLv2): the multiplayer room protocol
   local play speaks to join an Eden room (reimplemented, no code taken).
 - [RenoDX](https://github.com/clshortfuse/renodx) by Carlos Lopez Jr. (MIT): HDR output and tonemapping
-  (`tools/shaders/hdr`, compiled with `tools/gen_spirv_inc.py`).
+  (`tools/shaders/hdr`, compiled with `tools/generate/gen_spirv_inc.py`).
 - [ACNH 60 FPS + SpeedFix](https://github.com/tmouh/acnh-60fps) by tmouh: studied for where the game counts updates;
   none of it is used.
 - [NookKit](https://github.com/acnhmodding/nookkit) by acnhmodding: the JSON patch mod format.

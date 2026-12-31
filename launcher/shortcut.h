@@ -17,7 +17,7 @@
 #include <cerrno>
 #endif
 
-#include "brand.h"
+#include "util/brand.h"
 
 namespace launcher {
 

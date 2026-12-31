@@ -25,8 +25,6 @@ private:
     std::string path_;
     std::vector<std::pair<std::string, std::string>> entries_;  // file order
     bool unread_ = false;                                       // the file is there but couldn't be read
-
-    void parse(const std::string& text);
 };
 
 }  // namespace launcher

@@ -51,7 +51,7 @@ index its folder's name does not give (`01006F8002327xxx`, `aoc/<n>`) is add-on 
 replaces is kept as `aoc/<n>.old`);
 `--dlc DIR:index` chooses. `--out DIR` alone, on a folder prepared before, prepares it again from what it holds.
 `--progress` writes `progress 0.42 <stage>` lines: that is how RecompLauncher runs it (`recomplauncher.json`). `NX_PREPARE_SKIP_RECOMP=1` (tests): no recompile; the compile builds `gen/` as it is when
-there is one (`tools/make_fake_gen.py`'s stand-in).
+there is one (`tools/generate/make_fake_gen.py`'s stand-in).
 
 The stages overwrite and delete `gen/` and `spirv/`, so a game folder (in place or not) whose `gen/` or `spirv/` the
 preparation did not make is refused: they carry its mark (`.projecthorizons_prepare`), or `gen/recomp_source.txt`, or are in
@@ -59,7 +59,7 @@ a folder a preparation finished before (`game.ini` naming Project Horizons, `.im
 (`extract/romfs/` and a `gen/` that is `NX_GEN_DIR`) is such a folder.
 
 The launcher's `prepared_folder()` takes the folder
-(`launcher/files.cpp`), the player loads `game/<platform>/` (`runtime/src/game_folder.cpp`), `analysis/` (`loader.cpp`),
+(`launcher/files.cpp`), the player loads `game/<platform>/` (`runtime/src/core/game_folder.cpp`), `analysis/` (`loader.cpp`),
 `romfs.pak` or `romfs/` and `aoc/<n>/` (`hle_fs.cpp`), `spirv.pak` (`nvn_shaders.cpp`).
 
 ## gamelib/
@@ -77,28 +77,28 @@ the biggest files first, as many jobs as the memory holds, funcs.h precompiled p
 own command (`-cc1`, asked of zig with `-###` once for each; `zig c++` itself when it gives none or that fails), a
 response file for the link, Android's `DT_NEEDED` stubs (`libacnh.so`, `libc++_shared.so`, ...), `cpu_model.c` on
 x86-64. It is compiled
-against this checkout's `runtime/include/nx/cpu.h`, `module.h` and `fps.h` and `runtime/src/game_abi.cpp` (built in) with the top
+against this checkout's `runtime/include/nx/cpu.h`, `module.h` and `fps.h` and `runtime/src/core/game_abi.cpp` (built in) with the top
 `CMakeLists.txt`'s `NX_GAME_ABI` (`NX_GAME_ABI_IOS` for ios-arm64, which also counts the headers' `ios-only` lines): a
 hash of these files and `acnh/hooks*.txt` without their comments. So a
 library and the player of the same checkout always agree; `abi.txt`, `build.txt` and `rev.txt` beside it say what it
 was built from, and one of another runtime is built again. The x86-64
 ones are built for the CPU they are prepared on: x86-64-v3, or x86-64-v2 where it lacks AVX2, FMA, ... (`--x86-level`
 gives another): v2 only when `cpu.txt` (`x86-64-v2`) and `rev.txt` (`<revision> x86-64-v2`) both say it
-(`runtime/src/library_level.h`). A v2 library runs on both; the launcher and the player refuse one above the CPU's
+(`runtime/src/platform/library_level.h`). A v2 library runs on both; the launcher and the player refuse one above the CPU's
 level. At v2, the guest's fused multiply-adds are `soft_fma.c`'s (`soft_fma.h` sends `std::fma` there): the results of
 the FMA instructions, unlike the software ones of zig's compiler-rt and glibc, except that a NaN's sign and payload can
 differ from v3's when the guest negates a NaN operand, adds a NaN to infinity times zero, or has several NaN operands
 (`soft_fma.c` says how). With a hot list
-(`gamelib/hot/<build id>.txt`: lines of `<module> <offset>`, made by `tools/hot_functions.py` from profiles) the
+(`gamelib/hot/<build id>.txt`: lines of `<module> <offset>`, made by `tools/profile/hot_functions.py` from profiles) the
 recompiler puts those functions, the ones seen running, in `hot_NNN.cpp` files, which are built at -O2, and the rest is
 built "cold" (`opt_flags()`), quicker to compile. A function the list misses only runs slower.
 After its offset a line can carry how often each of the function's branches was taken, which clang lays the code out by
-(`gamelib/branch_profile.h`): `tools/hot_profile.py` writes them from play with a library prepared with `NX_GL_COUNT=1`.
+(`gamelib/branch_profile.h`): `tools/profile/hot_profile.py` writes them from play with a library prepared with `NX_GL_COUNT=1`.
 One count serves every platform; a function whose control flow a recompiler change altered is built as one without.
 The counts also go by the order of clang's counters: a declaration inside a function takes one, so the recompiler puts
 none there.
 An indirect call that mostly goes to one function calls it by name when that is the target (`nx_likely`), and any other
-through `nx::call` as before: `gamelib/calls/<build id>.txt` lists them, made by `tools/hot_calls.py` from play.
+through `nx::call` as before: `gamelib/calls/<build id>.txt` lists them, made by `tools/profile/hot_calls.py` from play.
 From the Importer's `src/gamelib/` (its runtime copies were identical to `runtime/`), without its package repair:
 `check_toolchain()` compares the zig folder with the `sizes.txt` `tools/fetch_zig.py` writes.
 
@@ -115,7 +115,7 @@ From the Importer's `src/gamelib/` (its runtime copies were identical to `runtim
 - The shader tool: `tools/build_shader_tool.py <rid> <dest>` builds `tools/shader_tool` NativeAOT (one
   executable of about 5 MB, no .NET needed where it runs; .NET 10 SDK to build it), carried as `tools/shaders/`
   (in ProjectHorizons.app: `Contents/Resources/tools/shaders/`; Android: `linux-bionic-arm64`, `libspirv_harness.so` in the
-  APK). `tools/package_release_*.sh` put both there.
+  APK). `tools/release/package_release_*.sh` put both there.
 
 ## On Android
 
@@ -152,15 +152,15 @@ whenever a change here, or a new list (`gamelib/hot/`, `gamelib/calls/`), change
 
 `-DNX_TESTS=ON`, `ctest -R "prepare|recomp"`, synthetic inputs only (no game data):
 
-- `recomp_test`: the analysis and the frame-rate rules on made-up modules (`tests/jump_tables.txt`,
-  `tests/fps_rules.txt`).
+- `recomp_test`: the analysis and the frame-rate rules on made-up modules (`tests/recomp/jump_tables.txt`,
+  `tests/recomp/fps_rules.txt`).
 - `prepare_io_test`: the probe, the NSOs, the packs (byte for byte with `tools/pack_*.py`).
 - `prepare_e2e`: the stages and `acnh_prepare` end to end on a synthetic ExeFS (`io/test_inputs.h`), RomFS, add-on
   and a package beside them, the recompile skipped and `fake_shader_tool` for the shaders; the folder checked as the
   player reads it, kept again on a second run, a cancel during the shader tool, the refusals, `--in-place`.
 - `prepare_objects`: what makes the key of a kept object and what does not, entries damaged, cut short or written twice.
 - `prepare_e2e_zig`: the Compile stage with a real zig (`NX_PREPARE_ZIG_DIR`, default `<build>/zig`, fetched by
-  `tools/fetch_zig.py` when missing; skipped when it cannot be downloaded) on `tools/make_fake_gen.py`'s stand-in; the
+  `tools/fetch_zig.py` when missing; skipped when it cannot be downloaded) on `tools/generate/make_fake_gen.py`'s stand-in; the
   library loaded and its `nx_game_abi()` compared with the player's; a cancel while compiling (no compiler left
   running, on Linux) and the same folder then prepared to its end; a recompile of the synthetic modules failing.
 - `prepare_launcher`: those folders through `launcher/files.cpp` (`check_file`, `build_contents`, and `find_build`
@@ -168,5 +168,5 @@ whenever a change here, or a new list (`gamelib/hot/`, `gamelib/calls/`), change
   to prepare; the synthetic extraction checked and found as what to prepare from (`Kind::Extract`).
 - The launcher's pages, by hand: `NX_LAUNCHER_PAGE=prepare|preparing|choose` with `NX_LAUNCHER_PREPARE_IN`, `_DLC`,
   `_OUT`, `NX_LAUNCHER_PICK`, `NX_LAUNCHER_SHADER_TOOL=<build>/fake_shader_tool`, `NX_PREPARE_SKIP_RECOMP=1` (a
-  `tools/make_fake_gen.py` stand-in in the folder for a library), and `NX_LAUNCHER_SHOT` for a picture
+  `tools/generate/make_fake_gen.py` stand-in in the folder for a library), and `NX_LAUNCHER_SHOT` for a picture
   (`SDL_VIDEODRIVER=offscreen` without a display): `launcher/main.cpp`.

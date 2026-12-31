@@ -9,9 +9,9 @@
 #include <cmath>
 #include <cstring>
 
-#include "../config.h"
-#include "../platform.h"
-#include "../save_log.h"
+#include "core/config.h"
+#include "platform/platform.h"
+#include "saves/save_log.h"
 
 // nxn_host.c: frames nxnative has presented (counted at present_enqueue)
 extern "C" uint64_t nx_nxn_present_count(void);

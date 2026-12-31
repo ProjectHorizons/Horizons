@@ -142,12 +142,8 @@ std::string generic(const fs::path& p) {
 
 // Whether the file starts like a spirv.pak ("SPK1") with at least one shader in it.
 bool is_spirv_pak(const fs::path& p) {
-    FILE* f = np::detail::open_file(p, "rb");
-    if (!f) return false;
     uint8_t h[8];
-    const bool ok = std::fread(h, 1, 8, f) == 8 && std::memcmp(h, "SPK1", 4) == 0 && np::detail::rd32(h + 4) > 1;
-    std::fclose(f);
-    return ok;
+    return nx::read_start(p, h, 8) == 8 && std::memcmp(h, "SPK1", 4) == 0 && nx::rd32(h + 4) > 1;
 }
 
 bool present(const fs::path& p) {  // also a link that leads nowhere
@@ -189,10 +185,10 @@ void write_bytes_atomic(const fs::path& p, const std::vector<uint8_t>& b) {
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
     const fs::path part = p.u8string() + u8".part";
-    FILE* f = np::detail::open_file(part, "wb");
+    nx::File f = nx::open_file(part, "wb");
     if (!f) fail("cannot write " + str(part));
-    const bool ok = std::fwrite(b.data(), 1, b.size(), f) == b.size();
-    if (std::fclose(f) != 0 || !ok) {
+    const bool ok = std::fwrite(b.data(), 1, b.size(), f.get()) == b.size();
+    if (std::fclose(f.release()) != 0 || !ok) {
         fs::remove(part, ec);
         fail("cannot write " + str(part) + " (the disk full?)");
     }
@@ -250,13 +246,10 @@ void copy_file_atomic(const fs::path& from, const fs::path& to, const std::atomi
     std::error_code ec;
     fs::create_directories(to.parent_path(), ec);
     const fs::path part = to.u8string() + u8".part";
-    FILE* in = np::detail::open_file(from, "rb");
+    nx::File in = nx::open_file(from, "rb");
     if (!in) fail("cannot read " + str(from));
-    FILE* out = np::detail::open_file(part, "wb");
-    if (!out) {
-        std::fclose(in);
-        fail("cannot write " + str(part));
-    }
+    nx::File out = nx::open_file(part, "wb");
+    if (!out) fail("cannot write " + str(part));
     std::vector<char> buf(1 << 20);
     bool ok = true;
     for (;;) {
@@ -264,19 +257,19 @@ void copy_file_atomic(const fs::path& from, const fs::path& to, const std::atomi
             ok = false;
             break;
         }
-        size_t n = std::fread(buf.data(), 1, buf.size(), in);
+        size_t n = std::fread(buf.data(), 1, buf.size(), in.get());
         if (n == 0) {
-            ok = !std::ferror(in);
+            ok = !std::ferror(in.get());
             break;
         }
-        if (std::fwrite(buf.data(), 1, n, out) != n) {
+        if (std::fwrite(buf.data(), 1, n, out.get()) != n) {
             ok = false;
             break;
         }
         if (tick) tick(n);
     }
-    std::fclose(in);
-    if (std::fclose(out) != 0) ok = false;
+    in.reset();
+    if (std::fclose(out.release()) != 0) ok = false;
     if (!ok) {
         fs::remove(part, ec);
         if (cancel) throw Failure{4, "cancelled"};
@@ -980,12 +973,9 @@ private:
     }
 
     static uint64_t pak_count(const fs::path& p) {
-        FILE* f = np::detail::open_file(p, "rb");
-        if (!f) return UINT64_MAX;
         uint8_t h[12];
-        const bool ok = std::fread(h, 1, 12, f) == 12 && std::memcmp(h, "NXRP\x01\0\0\0", 8) == 0;
-        std::fclose(f);
-        return ok ? np::detail::rd32(h + 8) : UINT64_MAX;
+        const bool ok = nx::read_start(p, h, 12) == 12 && std::memcmp(h, "NXRP\x01\0\0\0", 8) == 0;
+        return ok ? nx::rd32(h + 8) : UINT64_MAX;
     }
 
     // Add-on content: aoc/<index>/, a copy of each add-on's RomFS. Nothing in aoc/ is ever deleted: it may be the
@@ -1134,10 +1124,10 @@ private:
         if (folder.empty() || !present(addons_swap(folder))) return false;
         // One that cannot be read is kept: without it, what it says to put back would be left out.
         std::string text(200, '\0');
-        FILE* f = np::detail::open_file(addons_swap(folder), "rb");
-        const size_t got = f ? std::fread(text.data(), 1, text.size(), f) : 0;
-        const bool read = f && !std::ferror(f);
-        if (f) std::fclose(f);
+        nx::File f = nx::open_file(addons_swap(folder), "rb");
+        const size_t got = f ? std::fread(text.data(), 1, text.size(), f.get()) : 0;
+        const bool read = f && !std::ferror(f.get());
+        f.reset();  // removed below
         if (!read)
             refuse("cannot read " + str(addons_swap(folder)) + ", the record of a preparation that was cut short: make it "
                    "readable and prepare again");

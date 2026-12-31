@@ -8,8 +8,8 @@
 
 #include <nx/runtime.h>
 
-#include "nfp_host.h"
-#include "platform.h"
+#include "nfc/nfp_host.h"
+#include "platform/platform.h"
 #include "ui/i18n.h"
 #include "ui/theme.h"
 #include "ui/settings.h"

@@ -3,7 +3,7 @@
 ## Building from source
 
 `tools/setup_acnh.py` is the supported path. The player for prepared folders (no game code of its own) is configured
-with `-DNX_GAME_FROM_FOLDER=ON` and loads `game/<platform>/` from the game folder (`runtime/src/game_folder.cpp`).
+with `-DNX_GAME_FROM_FOLDER=ON` and loads `game/<platform>/` from the game folder (`runtime/src/core/game_folder.cpp`).
 
 - Recompiling `main` needs about 700 MB of RAM; compiling the generated C++ is the long step, and memory usually
   limits the job count.

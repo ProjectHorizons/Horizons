@@ -7,10 +7,10 @@
 
 #include "acnh_types.h"
 #include "game_call.h"
-#include "hle_ldn.h"
-#include "mods.h"
-#include "online_join.h"
-#include "users.h"
+#include "hle/hle_ldn.h"
+#include "mods/mods.h"
+#include "net/online_join.h"
+#include "core/users.h"
 
 namespace nx {
 
@@ -21,7 +21,6 @@ constexpr uint64_t kOpenUser = 0x3f03410;       // nn::account::OpenUser(UserHan
 constexpr uint64_t kCloseUser = 0x3f033f0;      // nn::account::CloseUser(const UserHandle&)
 constexpr uint64_t kChangeScene = 0x3db77f0;    // RequestChangeSceneByName(const sead::SafeString&, 0)
 constexpr uint64_t kSceneBoot = 0x3fa02a8;      // "SceneBoot"
-constexpr uint64_t kSceneMgr = 0x59ed670;       // SceneMgr*
 constexpr uint64_t kSaveProc = 0x54a1b78;       // SaveProc*
 
 struct Uid {
@@ -40,12 +39,6 @@ struct AccountUsers {
     Uid booted;
 };
 static_assert(sizeof(OpenUser) == 0x28 && offsetof(AccountUsers, booted) == 0x140);
-
-struct SceneMgr {
-    uint8_t _unk_000[0x6d8];
-    uint64_t* state;
-};
-static_assert(offsetof(SceneMgr, state) == 0x6d8);
 
 // The game's save processor (main+273c6a8 builds it). A save request (main+273e2d0) takes `idle` (WaitLightEvent) and
 // queues a "SaveProc" job on a worker thread, which writes the files and signals it again (main+273d4c4). It clears
@@ -72,9 +65,9 @@ uint64_t g_main;
 uint64_t g_try_wait, g_signal;  // nn::os::TryWaitLightEvent, SignalLightEvent
 
 bool scene_change_free(CPU& c) {
-    auto* mgr = *as<SceneMgr*>(g_main + kSceneMgr);
-    if (!mgr || !mgr->state) return false;
-    const uint32_t state = uint32_t(guest_call(c, *as<uint64_t>(*mgr->state + 0x10), {uint64_t(mgr->state)}));
+    const auto* mgr = *as<acnh::SceneMgr*>(g_main + acnh::SceneMgr::kInstance);
+    if (!mgr || !mgr->fader) return false;
+    const uint32_t state = uint32_t(guest_call(c, (*mgr->fader)[2], {uint64_t(mgr->fader)}));
     return state == 0 || state == 3;
 }
 

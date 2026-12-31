@@ -110,11 +110,11 @@ version of the player comes with another nxnative commit.
 
 ## How it differs from the desktop player
 
-- Memory (`runtime/src/memory.cpp`, `nx/cpu.h`, `nx/runtime.h`): an app signed with a free Apple ID has only a
+- Memory (`runtime/src/platform/memory.cpp`, `nx/cpu.h`, `nx/runtime.h`): an app signed with a free Apple ID has only a
   few GB of address space, so the guest is one block the system places at startup (5.5 GB, else 5.0 or 4.6), instead
   of fixed ranges; the modules' address (`NX_BASE`) is read at run time by the game library. The recompiler switches
   on offsets from the module (`emit.cpp` `i_br`) so its jump tables stay constants.
-- Platform (`runtime/src/platform_mac.cpp`, `NX_IOS`): SDL3 on UIKit, full screen in landscape, MoltenVK from the
+- Platform (`runtime/src/platform/platform_mac.cpp`, `NX_IOS`): SDL3 on UIKit, full screen in landscape, MoltenVK from the
   app's `Frameworks` (no Vulkan loader), the data folder is the app's `Documents`, the background counts as minimized.
 - No movies' pictures yet (libvpx is not built for iOS): the movies play with black frames.
 

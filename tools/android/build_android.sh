@@ -160,7 +160,7 @@ cp $(find "$BUILD/_deps" -name "lib*hook*.so") "$OUT/lib/arm64-v8a/"
 TURNIP=private/third_party/mesa/build-android/src/freedreno/vulkan/libvulkan_freedreno.so
 [ -f "$TURNIP" ] && cp "$TURNIP" "$OUT/lib/arm64-v8a/" || echo "(no Turnip: tools/android/build_turnip.sh; the phone's driver is used)"
 # The icons are in git: drawn again only when missing (each Pillow writes other bytes for the same pixels).
-[ -f android/res/mipmap-xxxhdpi/ic_launcher.png ] || python3 tools/make_emblem.py 2>/dev/null || true
+[ -f android/res/mipmap-xxxhdpi/ic_launcher.png ] || python3 tools/generate/make_emblem.py 2>/dev/null || true
 "$BT/aapt2" compile --dir android/res -o "$OUT/res.zip"
 # The version comes from the git tag (v0.7.0 -> versionName 0.7.0, versionCode 700), so Android and app stores
 # such as Obtainium see the real release number.
@@ -174,7 +174,7 @@ echo "APK version $VNAME ($VCODE)"
   --version-name "$VNAME" --version-code "$VCODE" --replace-version
 # The pt-BR translation as assets, which the app copies into the game folder (mod_fetch.cpp).
 rm -rf "${OUT:?}/assets"
-tools/bundle_mods.sh "$OUT/assets"
+tools/release/bundle_mods.sh "$OUT/assets"
 # Mbed TLS is linked into the game library (online play): Apache 2.0 asks for its licence text in the package.
 mkdir -p "$OUT/assets/licenses" && cp "$BUILD/_deps/mbedtls-src/LICENSE" "$OUT/assets/licenses/LICENSE-mbedtls.txt"
 # libvpx (BSD 3-clause) and its patent grant, when it is linked in

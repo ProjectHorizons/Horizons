@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "insn.h"
+#include "util/files.h"
 
 namespace rc {
 
@@ -50,13 +51,8 @@ struct Module {
     std::string cstr(uint64_t a) const;
 };
 
-// A path given as UTF-8 (every path of RecompOptions, on every platform): a std::string opened as it is would be read
-// in the ANSI code page on Windows, where a folder named "ção" is then not found (or another one is).
-inline std::filesystem::path upath(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())); }
-
 // nso.load: throws std::runtime_error
 Module load_nso(const std::string& path, const std::string& name);
-Module load_nso_bytes(std::vector<uint8_t> raw, const std::string& name);
 
 struct Fde {
     uint64_t start = 0, size = 0, lsda = 0, personality = 0;

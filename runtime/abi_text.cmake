@@ -9,7 +9,7 @@ endfunction()
 
 # The text of the game library ABI headers (nx/cpu.h, ..., the top CMakeLists.txt) as the platforms other than iOS hash
 # it (NX_GAME_ABI): each line from "// ios-only {" to the next "// ios-only }" left out, those lines included. A mark
-# must start its line. Included by the top CMakeLists.txt, and by tests/abi_text_test.cmake.
+# must start its line. Included by the top CMakeLists.txt, and by tests/core/abi_text_test.cmake.
 function(nx_abi_text_without_ios text out)
     set(begin_mark "// ios-only {")
     set(end_mark "// ios-only }")

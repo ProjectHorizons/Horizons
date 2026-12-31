@@ -1,14 +1,14 @@
 // The game's software keyboard told to the runtime each frame (plat::keyboard_text_entry): outside it, the PC keyboard's
 // letters and Space press their buttons at once, instead of after the wait that keeps the first letter typed into a
-// text entry from also pressing a button (runtime/src/pad_keys.h).
+// text entry from also pressing a button (runtime/src/input/pad_keys.h).
 #include <cstdint>
 
 #include <nx/guest.h>
 #include <nx/runtime.h>
 
 #include "acnh_types.h"
-#include "mods.h"
-#include "platform.h"
+#include "mods/mods.h"
+#include "platform/platform.h"
 
 namespace nx {
 

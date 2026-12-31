@@ -192,7 +192,7 @@ itself; a cooler helps.
 ### Thermal mode
 
 *Thermal mode* (`video.thermal`; `NX_THERMAL=performance|balanced|cool` in `config.txt` wins over it, for tests) sets
-how warm the phone may get (runtime/src/thermal.cpp):
+how warm the phone may get (runtime/src/platform/thermal.cpp):
 
 - On every phone, the system's performance hints (ADPF) get the game's real frame period as the target (33.3 ms at
   30 fps, less a margin: 15% balanced, 5% cool) instead of 16.7 ms, which kept the clocks up for nothing.

@@ -1,6 +1,6 @@
 #version 450
-// ASTC LDR decoding on the GPU (nvn_upload.cpp), one invocation per texel: runtime/src/nvn/nvn_astc.cpp step for step,
-// so both give the same texels (tests/astc_gpu_test.cpp). A texel reads its block's header, the colour values of its
+// ASTC LDR decoding on the GPU (nvn_upload.cpp), one invocation per texel: runtime/src/nvn/texture/nvn_astc.cpp step for step,
+// so both give the same texels (tests/nvn/astc_gpu_test.cpp). A texel reads its block's header, the colour values of its
 // own partition and the weights it interpolates, not the whole block.
 // Blocks in (16 bytes, rows of ceil(width / bw) blocks, slices one after the other), RGBA8 texels out (rows of width
 // texels, slices one after the other), each from a word offset into its buffer.
