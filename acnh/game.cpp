@@ -32,6 +32,7 @@ void online_install(uint64_t main);            // online.cpp
 void audio_mute_install(uint64_t main);        // audio_mute.cpp
 void switch_player_install(uint64_t main);     // switch_player.cpp
 void text_entry_install(uint64_t main);        // text_entry.cpp
+void load_waits_install(uint64_t main);        // load_waits.cpp
 void structure_area_install(uint64_t main);    // structure_area.cpp
 void load_trace_install(uint64_t main);        // load_trace.cpp
 void sdk_crypto_install();                     // runtime/src/sdk_crypto.cpp
@@ -159,6 +160,8 @@ void game::after_init() {
     if (b) audio_mute_install(main_base());
     else log("acnh: main is not 3.0.3's: muting music, effects or dialog is off");
     if (b) switch_player_install(main_base());
+    if (b) load_waits_install(main_base());
+    else log("acnh: main is not 3.0.3's: loads keep the game's fixed waits");
     sdk_crypto_install();
     if (b) structure_area_install(main_base());
     if (b) load_trace_install(main_base());

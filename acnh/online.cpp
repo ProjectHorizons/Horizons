@@ -25,7 +25,6 @@ void discord_presence_hemisphere(int hemisphere);  // discord_presence.cpp: -1 n
 
 namespace {
 
-constexpr uint64_t kActorMgr = 0x4b93e08;    // ActorMgr*
 constexpr uint64_t kSpawnActor = 0x6402e0;   // u32 ActorMgr::spawn(manager, params, 0, 1)
 constexpr uint32_t kFlowLauncher = 0x37;     // the system flow launcher's actor profile
 constexpr uint64_t kFixedSafeString128 = 0x47fc708;  // sead::FixedSafeString<128>'s vtable
@@ -68,7 +67,7 @@ void launch_system_flow(CPU& c, const char* file_entry, bool hold_player) {
     p->flow.capacity = sizeof p->flow.buffer;
     std::strncpy(p->flow.buffer, file_entry, sizeof p->flow.buffer - 1);
     p->_unk_c8 = 7;
-    const uint64_t manager = *as<uint64_t>(main_base() + kActorMgr);
+    const uint64_t manager = *as<uint64_t>(main_base() + acnh::ActorManager::kInstance);
     const uint32_t actor = uint32_t(guest_call(c, main_base() + kSpawnActor, {manager, block, 0, 1}));
     log("online: started %s (actor %x)", file_entry, actor);
 }

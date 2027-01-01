@@ -346,11 +346,15 @@ struct Actor {
     ActorBody* body;
     uint8_t _unk_70[0x20];
     ActorCollider* collider;  // null for none
-    uint8_t _unk_98[0x1b4];
+    uint8_t _unk_98[0x150 - 0x98];
+    int32_t state;  // 1 once made (main+61cb58); it is in the table from its spawn on
+    uint8_t _unk_154[0x248 - 0x154];
+    uint32_t flags;  // 2: being removed
     int32_t group;  // by its kind; the actors are updated a group after the other
 };
 static_assert(offsetof(Actor, look) == 0x60 && offsetof(Actor, body) == 0x68 && offsetof(Actor, group) == 0x24c);
 static_assert(offsetof(Actor, collider) == 0x90);
+static_assert(offsetof(Actor, state) == 0x150 && offsetof(Actor, flags) == 0x248);
 
 // Where the threads of a stage of the actors' update meet; the last one lets the others go
 struct StageEnd {
@@ -361,9 +365,19 @@ struct StageEnd {
 };
 static_assert(offsetof(StageEnd, threads) == 0x38 && sizeof(StageEnd) == 0x48);
 
+struct ActorTable {
+    uint32_t capacity;
+    uint8_t _unk_4[4];
+    Actor** actors;  // null for a free place
+};
+static_assert(offsetof(ActorTable, actors) == 8);
+
 // The actors' update: stages 0, 2 and 3 on three threads, which take the next actor of the list in turn
 struct ActorManager {
-    uint8_t _unk_0[0x274];
+    static constexpr uint64_t kInstance = 0x4b93e08;  // ActorManager*
+    uint8_t _unk_0[0x1c0];
+    ActorTable* table;
+    uint8_t _unk_1c8[0x274 - 0x1c8];
     int32_t next_actor;
     int32_t actor_count;
     int32_t actor_capacity;
@@ -372,6 +386,7 @@ struct ActorManager {
     uint8_t _unk_28c[0xbc];
     StageEnd stage_ends[4];
 };
+static_assert(offsetof(ActorManager, table) == 0x1c0);
 static_assert(offsetof(ActorManager, next_actor) == 0x274 && offsetof(ActorManager, actors) == 0x280);
 static_assert(offsetof(ActorManager, stage) == 0x288 && offsetof(ActorManager, stage_ends) == 0x348);
 
@@ -646,6 +661,35 @@ struct UiSceneFader {
 };
 static_assert(offsetof(UiSceneFader, seq) == 8 && offsetof(UiSceneFader, keep) == 0x10);
 
+// Lp's sound manager
+struct TimedFader {
+    uint8_t _unk_0[8];
+    float value, next, target;
+    float rate;  // a second
+};
+static_assert(offsetof(TimedFader, value) == 8 && offsetof(TimedFader, rate) == 0x14);
+struct SoundMgr {
+    static constexpr uint64_t kInstance = 0x59ed888;  // SoundMgr*
+    uint8_t _unk_0[0x7e0];
+    TimedFader* fader;  // the volume of a scene's sounds: 1 as it starts, to 0 as it is left
+};
+static_assert(offsetof(SoundMgr, fader) == 0x7e0);
+
+// An event flow's action (EventFlowActionWaitFrame and the others)
+struct EventFlowAction {
+    static constexpr int32_t kDone = 1;
+    uint8_t _unk_0[0xb0];
+    int32_t state;
+};
+static_assert(offsetof(EventFlowAction, state) == 0xb0);
+
+// FtrActorMgrModeOutdoor: makes the furniture around the camera
+struct OutdoorFurniture {
+    uint8_t _unk_0[0x16e50];
+    int32_t scans_left;  // 10 once RequestRecreateFtr is taken, one less per update: each makes what is still missing
+};
+static_assert(offsetof(OutdoorFurniture, scans_left) == 0x16e50);
+
 // How far the world bends away from the camera: main+1564334 bends each point before it projects it.
 struct WorldCurve {
     uint8_t _unk_0[0x38];
@@ -794,6 +838,7 @@ struct SceneMgr {
     static constexpr uint64_t kInstance = 0x59ed670;  // SceneMgr*
     static constexpr uint64_t kNames = 0x59ed668;     // an object whose vtable[3] gives a scene's name by its key
     static constexpr uint32_t kStage = 0x758f7eaf;    // the hash of "Stage", the scene a stage is played in
+    static constexpr int32_t kLeaving = 2;
     uint8_t _unk_0[0x330];
     const uint8_t* scene;  // null: none
     uint32_t scene_key;
