@@ -1132,6 +1132,48 @@ end
 
 local CHAT_FRAMES = 150 -- the game's, of what is said
 
+local VIEW, VIEW_KINDS = 2, 0x21 -- a RenderLayer's flags: with some of each, its view's camera is the one
+local BEND_LENGTH = 160 -- how much of the world the curve's angle is for
+local SCREEN_ROWS, SCREEN_COLUMNS = 1080, 1920
+
+-- Where a place in the world (a vector) is on the screen, as a mod's screen has its x and y: 0, 0 is the middle and up is
+-- more. Past the edges when it is out of sight to a side; nil behind the camera, or while there is no world.
+-- The game's own WorldToScreen does the same and does not say whether it is in front
+function ui.toScreen(position)
+    local world, renderer = types.WorldCurveOwner.instance(), types.LayerRenderer.instance()
+    local layer = world and world.layerGenerator ~= 0 and renderer and renderer.layers and renderer.layers[0]
+    if not layer then
+        return nil
+    end
+    local camera, projection, view, flags = layer.camera, layer.projection, layer.view, layer.flags
+    if view and bit32.btest(flags, VIEW) and bit32.btest(flags, VIEW_KINDS) then
+        camera, projection = view.camera._address, view.projection
+    end
+    if camera == 0 or not projection then
+        return nil
+    end
+    local y, z = position.y, position.z
+    local curve = world.curve
+    if curve then
+        local blend, bend = curve.blend, math.rad(curve.angle)
+        local radius, turn = BEND_LENGTH / bend, bend * (z + curve.offset) / BEND_LENGTH
+        y, z = y * (1 - blend) + blend * (math.cos(turn) * (radius + y) - radius),
+            z * (1 - blend) + blend * math.sin(turn) * (radius + y)
+    end
+    local out, viewport = mem.temp(8), layer.viewport
+    if not types.Projection.project(out, vector.create(position.x, y, z), camera, projection, viewport) then
+        return nil
+    end
+    local aspect = projection.aspect
+    local half = math.max(SCREEN_ROWS / 2, SCREEN_COLUMNS / 2 / aspect) -- all of a mod's screen is always seen
+    local x = mem.read("f32", out) / ((viewport.maxX - viewport.minX) / 2) * half * aspect
+    local y = mem.read("f32", out + 4) / ((viewport.maxY - viewport.minY) / 2) * half
+    if not (math.abs(x) + math.abs(y) < math.huge) then -- a position with NaN, or a camera that is not set yet
+        return nil
+    end
+    return x, y
+end
+
 -- Text in a bubble over a player's head, only here. false: the player says something, or there are no bubbles yet
 function ui.bubble(player, text, frames)
     local chat = types.ChatBalloonSeq.instance()

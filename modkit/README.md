@@ -32,7 +32,7 @@ the game's own pages and lists, `graphics` the game's graphics settings:
 | `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language), `setTime(time)`, `playSound(name, position)`, `groundAt(position)`, `canPlace(position)`, `warp(position, angle)`, `react(name)`, `dropItem(item, position)`, `placeFurniture(item, position)`, `itemAt(position)`, `pickupItem(position)`, `removeFurniture(position)`, `hangItem(item, wall, along, row)`, `wallItemAt(wall, along, row)`, `removeWallItem(wall, along, row)` (3.0.3) |
 | `acnh.actions.ShopBuyDone`, `acnh.queries.ShopHasBellCount` | What the game's events do and ask, by its names: `run`, `start`, `ask` take hooks, `get(name)` and `set(name, value)` are their parameters |
 | `require("@acnh/tables")` | The parameter tables: `tables.ItemParam:find("UniqueID", 123).Price = 1`, `acnh.hash(text)` for `.hshCstringRef` |
-| `require("@acnh/ui")` | `pages`, `pageOf(sequence)`, `onSequence(f(sequence, name))`, `onCommands(class, f)`, `useItem(...)`, `bubble(player, text)`, `onMap(f)`, `texture(name)`, see below |
+| `require("@acnh/ui")` | `pages`, `pageOf(sequence)`, `onSequence(f(sequence, name))`, `onCommands(class, f)`, `useItem(...)`, `bubble(player, text)`, `toScreen(position)`, `onMap(f)`, `texture(name)`, see below |
 | `require("@acnh/screen")` | `new({ build })`: screens of a mod's own, of any parts; `prompt`, `choose`, `confirm`, `toast`, see below |
 | `require("@acnh/phone")` | `app({ name, icon, page or open })`, `close()`: the NookPhone's own apps, see below |
 | `require("./file")` | A file of the mod, from the folder of the one that asks (also `../`): what it returns, or `true` |
@@ -276,6 +276,22 @@ A part that fades in (its `N_InOut_00` starts at alpha 0) is not seen until its 
 `pane:show(texture)`: nil while it loads, so ask again, or when there is none. It stays loaded. `ui.borrow(name)` is the
 same until `:drop()`: `:info()` is the texture, and some time after no pane shows it, it is unloaded. Screens' images
 borrow theirs.
+
+`ui.toScreen(position)` is where a place in the world is on the screen, as a screen's `x` and `y` (0, 0 is the middle, up
+is more): past the edges when it is to a side, nil when it is behind the camera.
+
+```lua
+local function along(axis)
+    return function()
+        local player = acnh.player() -- nil while a place loads
+        return player and (select(axis, ui.toScreen(player.body.position))) or 5000
+    end
+end
+
+screen.new({ passive = true, build = function(root)
+    root:rect({ width = 12, height = 12, color = { 255, 0, 0 }, x = along(1), y = along(2) })
+end }):open()
+```
 
 `ui.onMap(f(corner))`: the marks to have on the island's map, the phone's or the one in the corner, while it shows.
 
