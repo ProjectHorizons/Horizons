@@ -1,0 +1,23 @@
+# Has the website (ProjectHorizons/projecthorizons.github.io) build again when what its Luau reference is made from
+# changes, and for a release's download links. SITE_TOKEN: a fine-grained token for that repository alone, with
+# Actions: read and write.
+name: Site
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["modkit/types/**"]
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  site:
+    if: github.repository == 'ProjectHorizons/Horizons'  # a fork has no token
+    runs-on: ubuntu-24.04
+    steps:
+      - run: gh api --method POST repos/ProjectHorizons/projecthorizons.github.io/actions/workflows/site.yml/dispatches -f ref=main
+        env:
+          GH_TOKEN: ${{ secrets.SITE_TOKEN }}
