@@ -789,6 +789,45 @@ function acnh.player()
     return nil
 end
 
+local CELL = 5 -- a side
+local NO_HEIGHT = -500 -- the game's, when it has no answer: the attribute is not set then
+local NO_GROUND = 7 -- the attribute of a room's walls, and of what is past them
+
+-- The cell of a position, nil past the map: its height and attribute there are the sea's, 100 high
+local function groundCell(position)
+    local grounds = types.GroundMgr.instance()
+    local grid = grounds and grounds.walk
+    local x, z = position.x, position.z
+    if not grid or not (x >= 0 and x < grid.width * CELL and z >= 0 and z < grid.depth * CELL) then -- also for NaN
+        return nil
+    end
+    local at = types.FieldCell.temp()
+    at.x, at.z = x // CELL, z // CELL
+    return at
+end
+
+-- How high the ground is at a position (a vector), and its row of @acnh/tables' ColGroundAttributeParam (nil when it has
+-- none: some of a bridge). Nil where there is none: past the map, a room's walls
+function acnh.groundAt(position)
+    if not groundCell(position) then
+        return nil
+    end
+    local attribute = mem.temp(4)
+    local height = types.Ground.height(position, attribute)
+    local id = mem.read("u32", attribute)
+    if height == NO_HEIGHT or id == NO_GROUND then
+        return nil
+    end
+    local rows = require("@acnh/tables").ColGroundAttributeParam
+    return height, rows and rows:find("UniqueID", id)
+end
+
+-- Whether the ground at a position (a vector) takes furniture: its cell's alone, and not whether something is on it
+function acnh.canPlace(position)
+    local at = groundCell(position)
+    return at ~= nil and types.Ground.takesFurniture(at)
+end
+
 -- Sets the game's clock to { year, month, day, hour?, minute?, second? }: a later day loads the island again, from 5 AM
 -- for a new one; an earlier day keeps the island's until it loads
 function acnh.setTime(time)

@@ -1,6 +1,7 @@
 -- acnh/acnh.luau, for editors
 local classes = require("@self/classes")
 local events = require("@self/events")
+local tables = require("@self/tables")
 local types = require("@self/types")
 local struct = require("@struct")
 
@@ -107,6 +108,16 @@ return (nil :: any) :: {
     setTime: (time: { year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> (),
     --- Plays one of the game's sounds on the next frame, at a position or everywhere. Call it on the main thread. Returns false when the game's list of sounds is full.
     playSound: (name: string, position: vector?) -> boolean,
+    --- How high the ground is at a position, and its row of the table `ColGroundAttributeParam`. nil where there is none: past the map, or in a room's walls. Some of a bridge has a height and no row.
+    --- ```lua
+    --- local height, row = acnh.groundAt(acnh.player().body.position)
+    --- if row and row.WaterCheck ~= 0 then
+    ---     print("in the water")
+    --- end
+    --- ```
+    groundAt: (position: vector) -> (number?, tables.ColGroundAttributeParamRow?),
+    --- Whether the ground at a position takes furniture. It does not look at what is on it, `acnh.itemAt` does.
+    canPlace: (position: vector) -> boolean,
     --- Drops an item that is not furniture on the ground, on the island or in a room of a house. Returns false when its space is taken or the player is elsewhere.
     dropItem: (item: types.SaveItemName | string | number, position: vector) -> boolean,
     --- Puts down furniture, on the ground or on top of a table that takes it. Returns false when it does not fit or the player is elsewhere.
