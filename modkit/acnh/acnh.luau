@@ -789,6 +789,43 @@ function acnh.player()
     return nil
 end
 
+local MENU, MENU_LOCK, NOBODY = 4, 4, -1 -- what the player does, and waits for, as a plain menu opens
+local NOT_LOCKED = 0x13 -- a lock's kind: nothing holds the player
+
+-- For the libraries: whether the player waits now, as for a menu of the game's. Not when they do something else
+function acnh._hold(player)
+    local locks = types.PlayerControlLockMgr.instance()
+    local at = mem.temp(1)
+    mem.write("u8", at, player)
+    return locks ~= nil
+        and not types.PlayerControlLockMgr.isPlayerLocked(at, 0)
+        and types.PlayerAction.beginCategory(MENU, at, 0)
+        and types.PlayerControlLockMgr.acquire(locks, at, NOBODY, MENU_LOCK)
+end
+
+function acnh._release(player)
+    local at = mem.temp(1)
+    mem.write("u8", at, player)
+    types.PlayerControlLockMgr.releaseMenuLock(at)
+end
+
+-- What f(player's index) returns while a menu's lock holds the player, as what the game does to them wants: a menu's or
+-- a mod's screen's, or one only for that. False when they do something else
+local function whileHeld(player, f)
+    local at = mem.temp(1)
+    mem.write("u8", at, player)
+    local kind = types.PlayerControlLockMgr.lockKind(at)
+    if kind == MENU_LOCK then
+        return f(at)
+    end
+    if kind ~= NOT_LOCKED or not acnh._hold(player) then
+        return false
+    end
+    local done = f(at)
+    acnh._release(player)
+    return done
+end
+
 local CELL = 5 -- a side
 local NO_HEIGHT = -500 -- the game's, when it has no answer: the attribute is not set then
 local NO_GROUND = 7 -- the attribute of a room's walls, and of what is past them
@@ -826,6 +863,32 @@ end
 function acnh.canPlace(position)
     local at = groundCell(position)
     return at ~= nil and types.Ground.takesFurniture(at)
+end
+
+local REACTIONS = 0x6d -- that have a name in the game's table
+local FROM_WHEEL = 6
+local reactions -- a player's, by name
+
+-- Who plays here does a reaction by the game's name for it ("Love", "AddYoga"), as if picked on the wheel: until they
+-- move. One they have not learned too, which does not teach it. False when they cannot now
+function acnh.react(name)
+    local id = mem.temp(4)
+    if not reactions then
+        reactions = {}
+        for i = 0, REACTIONS - 1 do
+            mem.write("u32", id, i)
+            if types.PlayerReaction.isPlayers(0, id) then
+                reactions[mem.string(mem.read("u64", acnh.address("reactionNames") + i * 8))] = i
+            end
+        end
+    end
+    mem.write("u32", id, reactions[name] or error(`no reaction {name}`, 2))
+    local player = acnh.player()
+    return player ~= nil and whileHeld(player.index, function(at)
+        return types.PlayerReaction.canReact(at)
+            and types.PlayerReaction.canPlay(at, id)
+            and types.PlayerReaction.play(at, id, FROM_WHEEL)
+    end)
 end
 
 -- Sets the game's clock to { year, month, day, hour?, minute?, second? }: a later day loads the island again, from 5 AM

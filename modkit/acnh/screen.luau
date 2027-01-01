@@ -35,7 +35,6 @@ local PAPER, BLACK, TRACK = { 255, 250, 230 }, { 0, 0, 0 }, { 220, 210, 190 }
 local STRIPES, STRIPES_DARK = 0.85, 0.65
 local TEXT_ROOM, TEXT_UNITS = 96, 512
 local LETTER, LINE = 0.56, 1.3 -- of a text's size: how wide a letter is, how high a line
-local MENU, MENU_LOCK, NOBODY = 4, 4, -1 -- what the player does, and waits for, as a plain menu opens
 local SCROLL, MARGIN = 0.3, 12
 local STICK = 0.5 -- how far a stick is for a press
 local STICK_STILL, STICK_SCROLL = 0.2, 1400 -- how far it is at rest, and units a second
@@ -2046,23 +2045,6 @@ local function setCovered(of, isCovered)
     end
 end
 
--- Whether the player waits now, as for a menu of the game's: not when they do something else
-local function hold(player)
-    local locks = types.PlayerControlLockMgr.instance()
-    local at = mem.temp(1)
-    mem.write("u8", at, player)
-    return locks ~= nil
-        and not types.PlayerControlLockMgr.isPlayerLocked(at, 0)
-        and types.PlayerAction.beginCategory(MENU, at, 0)
-        and types.PlayerControlLockMgr.acquire(locks, at, NOBODY, MENU_LOCK)
-end
-
-local function release(player)
-    local at = mem.temp(1)
-    mem.write("u8", at, player)
-    types.PlayerControlLockMgr.releaseMenuLock(at)
-end
-
 local shut
 
 function shut(of)
@@ -2074,7 +2056,7 @@ function shut(of)
     of.isOpen, of.leaving, of.cameOut = false, nil, nil
     if of.holds then
         of.holds = false
-        release(of.player)
+        acnh._release(of.player)
     end
     table.remove(open, table.find(open, of))
     dispose(pageNow(of))
@@ -2300,7 +2282,7 @@ local function change(of)
             return
         end
         local holds = not of.over and not of.options.passive and of.options.hold ~= false
-        of.holds = holds and hold(of.player)
+        of.holds = holds and acnh._hold(of.player)
         if holds and not of.holds then
             if os.clock() < wanted.untilTime then
                 of.wanted = wanted

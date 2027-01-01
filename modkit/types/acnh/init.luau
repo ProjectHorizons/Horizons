@@ -46,6 +46,22 @@ export type Player = {
     setFlag: (self: any, key: string, value: number) -> (),
 }
 
+--- A player's reactions, by the game's names.
+export type Reaction =
+    "Smiling" | "Laughing" | "HappyFlower" | "Love" | "HappyDance" | "Outraged" | "Worried" | "Sighing" | "Thinking"
+    | "SadSpiral" | "Frantic" | "Crying" | "Shocked" | "Aha" | "Surprised" | "ColdChill" | "Shaking" | "Nodding"
+    | "IdeaBulb" | "QuestionMark" | "BrokenHeart" | "Sleepy" | "Blushing" | "OhGeez" | "Scheming" | "Clapping"
+    | "Sneezing" | "Cheering" | "Greeting" | "SmugFace" | "Grin" | "WrySmile" | "Hesitate" | "Negative" | "Oops"
+    | "Dance" | "AbsentMindedness" | "Shaki" | "Sleep" | "Silent" | "Hello" | "Apologize" | "Assent" | "Pardon"
+    | "AddPrank" | "AddScaring" | "AddSitDown" | "AddYoga" | "AddHereYouGo" | "AddGymnastics" | "AddTakePictures"
+    | "AddSmell" | "AddPraise" | "AddWaveHands" | "AddExcited" | "AddConfetti" | "AddViva" | "AddEntice" | "AddDance"
+    | "RequestWillingness" | "RequestOkay" | "AddRadioGymnastics01" | "AddRadioGymnastics02" | "AddRadioGymnastics03"
+    | "AddRadioGymnastics04" | "AddRadioGymnastics05" | "AddRadioGymnastics06" | "AddRadioGymnastics07" | "AddHula"
+    | "AddGreetingBothHands" | "AddListen" | "AddMusclePose" | "AddRhythm" | "AddStretch" | "AddRequestLook"
+    | "AddPoseCool" | "AddPoseNaturel" | "AddKKFesUpper" | "AddKKFesRight" | "AddKKFesLeft" | "AddKKFesLower"
+    | "AddKKFesPosing00" | "AddKKFesPosing01" | "AddKKFesPosing02" | "AddKKFesPosing03" | "AddKKFesPosing04"
+    | "AddKKFesPosing05" | "AddKKFesPosing06"
+
 type HasIndex = { read index: number }
 
 --- A villager who lives on the island, from `acnh.villagers()`.
@@ -118,6 +134,11 @@ return (nil :: any) :: {
     groundAt: (position: vector) -> (number?, tables.ColGroundAttributeParamRow?),
     --- Whether the ground at a position takes furniture. It does not look at what is on it, `acnh.itemAt` does.
     canPlace: (position: vector) -> boolean,
+    --- Who plays here does a reaction, as if picked on the wheel, until they move. It does not have to be learned. Returns false while they do something else, such as talk, sit or swim. An error when a player has none with that name.
+    --- ```lua
+    --- acnh.react("Love")
+    --- ```
+    react: (name: Reaction) -> boolean,
     --- Drops an item that is not furniture on the ground, on the island or in a room of a house. Returns false when its space is taken or the player is elsewhere.
     dropItem: (item: types.SaveItemName | string | number, position: vector) -> boolean,
     --- Puts down furniture, on the ground or on top of a table that takes it. Returns false when it does not fit or the player is elsewhere.
