@@ -865,6 +865,25 @@ function acnh.canPlace(position)
     return at ~= nil and types.Ground.takesFurniture(at)
 end
 
+local TURN = 0x100000000
+
+-- Puts who plays here somewhere else in the place they are in, on the ground at a position (a vector), facing an angle in
+-- degrees (0 the camera, 90 right, 180 away) or as they did. False when they do something else, or cannot stand there
+function acnh.warp(position, angle)
+    local player = acnh.player()
+    local height, row = acnh.groundAt(position)
+    if not player or not height or row and (row.WaterCheck ~= 0 or row.PlayerNoEntry ~= 0) then
+        return false
+    end
+    local request = types.PlayerWarp.temp()
+    request.player, request.fromEvent, request.needsLock = player.index, true, true
+    request.position = vector.create(position.x, height, position.z)
+    request.angle = if angle then math.round(angle % 360 / 360 * TURN) % TURN else player.body.rotation[1]
+    return whileHeld(player.index, function()
+        return types.PlayerWarp.run(request)
+    end)
+end
+
 local REACTIONS = 0x6d -- that have a name in the game's table
 local FROM_WHEEL = 6
 local reactions -- a player's, by name

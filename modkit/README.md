@@ -29,7 +29,7 @@ the game's own pages and lists, `graphics` the game's graphics settings:
 | `game.data` | The mod's own table, kept with the game's save, see below |
 | `overlay.window(title, f)`, `overlay.text(s)`, `overlay.button(label)`, `overlay.checkbox(label, on)`, `overlay.number(label, value, step)`, `overlay.integer(label, value)`, `overlay.input(label, text)`, `overlay.color(label, r, g, b, a)`, `overlay.section(label, f)` | A window, shown as long as it is called each frame; those with a value return what the user made it, and `f` runs while its section is open |
 | `require("@struct")` | Typed memory and functions, see below. A library with a part of its name that starts with `_` (`@acnh/_keyboard`) is only for the others |
-| `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language), `setTime(time)`, `playSound(name, position)`, `groundAt(position)`, `canPlace(position)`, `react(name)`, `dropItem(item, position)`, `placeFurniture(item, position)`, `itemAt(position)`, `pickupItem(position)`, `removeFurniture(position)`, `hangItem(item, wall, along, row)`, `wallItemAt(wall, along, row)`, `removeWallItem(wall, along, row)` (3.0.3) |
+| `require("@acnh")` | `land()`, `players()`, `resident(index)`, `me()` (the save), `villagers()`, `player()`, `actors(class)`, `watch(class, make)`, `stage()` (the world), `types`, `define(classes)`, `is(object, class)`, `cast(object)`, `store(make)`, `item(id, count)`, `message(file, label)` (a text of the game's, in its language), `setTime(time)`, `playSound(name, position)`, `groundAt(position)`, `canPlace(position)`, `warp(position, angle)`, `react(name)`, `dropItem(item, position)`, `placeFurniture(item, position)`, `itemAt(position)`, `pickupItem(position)`, `removeFurniture(position)`, `hangItem(item, wall, along, row)`, `wallItemAt(wall, along, row)`, `removeWallItem(wall, along, row)` (3.0.3) |
 | `acnh.actions.ShopBuyDone`, `acnh.queries.ShopHasBellCount` | What the game's events do and ask, by its names: `run`, `start`, `ask` take hooks, `get(name)` and `set(name, value)` are their parameters |
 | `require("@acnh/tables")` | The parameter tables: `tables.ItemParam:find("UniqueID", 123).Price = 1`, `acnh.hash(text)` for `.hshCstringRef` |
 | `require("@acnh/ui")` | `pages`, `pageOf(sequence)`, `onSequence(f(sequence, name))`, `onCommands(class, f)`, `useItem(...)`, `bubble(player, text)`, `onMap(f)`, `texture(name)`, see below |
@@ -119,6 +119,11 @@ end
 `acnh.groundAt(position)` is how high the ground is there and its row of `tables.ColGroundAttributeParam`
 (`WaterCheck`, `PlayerNoEntry`; nil for some of a bridge), nil past the map or in a room's wall. `acnh.canPlace(position)` is whether that
 ground takes furniture, not whether something is on it: `acnh.itemAt` says that.
+
+`acnh.warp(position, angle)` puts who plays here somewhere else in the place they are in, on the ground there, facing
+`angle` degrees (0 the camera, 90 right, 180 away) or as they did. Like `acnh.react`, it does nothing and is false while
+the player does something else (talks, sits, swims, uses a tool); also for water and where no one can stand. It does not
+look at what is built or stands there. Both work behind an open menu, the game's or a mod's screen.
 
 `acnh.react("Love")` has who plays here do a reaction, by the game's name for it, as if picked on the wheel: until they
 move, and one they have not learned too. An error for a name that is none of a player's.

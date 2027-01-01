@@ -139,6 +139,13 @@ return (nil :: any) :: {
     --- acnh.react("Love")
     --- ```
     react: (name: Reaction) -> boolean,
+    --- Puts who plays here somewhere else in the place they are in, on the ground at a position. `angle` is where they face, in degrees: 0 is the camera, 90 right, 180 away. Without it they face as before. Returns false on water, where nobody can stand, and while they do something else. It does not look at what is built there.
+    --- ```lua
+    --- local home = acnh.player().body.position
+    --- -- later, in the same place
+    --- acnh.warp(home, 0)
+    --- ```
+    warp: (position: vector, angle: number?) -> boolean,
     --- Drops an item that is not furniture on the ground, on the island or in a room of a house. Returns false when its space is taken or the player is elsewhere.
     dropItem: (item: types.SaveItemName | string | number, position: vector) -> boolean,
     --- Puts down furniture, on the ground or on top of a table that takes it. Returns false when it does not fit or the player is elsewhere.
