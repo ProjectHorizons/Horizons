@@ -574,7 +574,7 @@ FOUND = {
                                   "addGuides": "0x2e5fe5c void()", "enablePage": "0x2e5ca50 void(bool enable)",
                                   "enableOtherPage": "0x2e5cb2c void(bool enable)"}},
     "PhoneEntry": {"size": 8, "fields": {"app": "0x0 s32", "next": "0x0 PhoneEntry*", "all": "0x0 u64"}},
-    "PhonePager": {"fields": {"pageCapacity": "0x24 s32"},
+    "PhonePager": {"fields": {"shownPages": "0x0 s32", "pageCapacity": "0x24 s32", "page": "0xa0 s32"},
                    "methods": {"indexOf": "0x3306580 s32(Control* button)",
                                "start": "0x3305830 void(PhonePagerConfig* config)"}},
     "PhonePagerConfig": {"fields": {"pages": "0x0 s32", "first": "0x4 s32"}},
