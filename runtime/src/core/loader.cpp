@@ -20,6 +20,7 @@
 #include <nx/runtime.h>
 
 #include "core/kernel.h"
+#include "input/glyphs.h"
 #include "platform/platform.h"
 #include "platform/sincosf.h"
 #include "util/env.h"
@@ -620,6 +621,7 @@ FastModule fast_module(const ModuleInfo* mi) {
 }
 
 void load_modules(const ModuleInfo* const* mods, size_t count, const std::string& data_dir) {
+    icons_prepare();  // the game opens its fonts soon after
     // Map every module first so symbols of all of them are known before relocating.
     for (size_t i = 0; i < count; i++) {
         const ModuleInfo* mi = mods[i];

@@ -181,5 +181,7 @@ endif()
 
 # ---- ui, util ----
 nx_test(ui/ui_text SOURCES runtime/src/ui/i18n.cpp)
+nx_test(util/aes_blocks)
+nx_link_clang_builtins(aes_blocks_test)
 nx_test(util/json)
 nx_test(util/run_process SOURCES runtime/src/util/run_process.cpp)

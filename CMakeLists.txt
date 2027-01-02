@@ -222,6 +222,22 @@ if(WIN32)  # threading_alt.h, which <mbedtls/threading.h> includes with MBEDTLS_
     endforeach()
 endif()
 
+# __builtin_cpu_supports (nx/cpu.h, the AES-NI path) needs compiler-rt's builtins, which clang-cl does not link by
+# itself: lib/clang/<version>/lib/windows next to the compiler.
+function(nx_link_clang_builtins target)
+    if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        return()
+    endif()
+    get_filename_component(llvm_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    file(GLOB rt "${llvm_dir}/../lib/clang/*/lib/windows/clang_rt.builtins-x86_64.lib")
+    if(rt)
+        list(GET rt 0 rt)
+        target_link_libraries(${target} PRIVATE "${rt}")
+    else()
+        message(WARNING "clang_rt.builtins-x86_64.lib not found next to ${CMAKE_CXX_COMPILER}: the link will miss __cpu_model")
+    endif()
+endfunction()
+
 if(NX_TESTS AND NOT ANDROID)
     enable_testing()
     include(tests/tests.cmake)
@@ -446,6 +462,7 @@ set(NX_RUNTIME_SOURCES
     runtime/src/core/main.cpp
     runtime/src/diag/sampler.cpp
     runtime/src/mods/detours.cpp
+    runtime/src/core/sdk_crypto.cpp
     runtime/src/core/loader.cpp
     runtime/src/diag/bug_report.cpp
     runtime/src/platform/memory.cpp
@@ -818,17 +835,8 @@ else()
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         # No fused multiply-add the guest code did not ask for (its float results must match).
         target_compile_options(acnh PRIVATE /clang:-ffp-contract=off)
-        # __builtin_cpu_supports (nx/cpu.h, the AES-NI path) needs compiler-rt's builtins, which clang-cl does not
-        # link by itself: lib/clang/<version>/lib/windows next to the compiler.
-        get_filename_component(NX_LLVM_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
-        file(GLOB NX_CLANG_RT "${NX_LLVM_DIR}/../lib/clang/*/lib/windows/clang_rt.builtins-x86_64.lib")
-        if(NX_CLANG_RT)
-            list(GET NX_CLANG_RT 0 NX_CLANG_RT)
-            target_link_libraries(acnh PRIVATE "${NX_CLANG_RT}")
-        else()
-            message(WARNING "clang_rt.builtins-x86_64.lib not found next to ${CMAKE_CXX_COMPILER}: the link will miss __cpu_model")
-        endif()
     endif()
+    nx_link_clang_builtins(acnh)
     # The runtime uses the portable C library (getenv, fopen, ...) on every host: no "_s" variants.
     target_compile_definitions(acnh PRIVATE _CRT_SECURE_NO_WARNINGS _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING)
     if(MSVC)

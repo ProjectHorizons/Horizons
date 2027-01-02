@@ -21,6 +21,8 @@ void ui_vulkan_ready(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkPhys
 void ui_set_rotation(int quarter_turns);  // the swapchain's preTransform, as quarter turns (Android)
 void ui_record(VkCommandBuffer cb, VkImage image, VkFormat format, VkExtent2D extent);
 void ui_picture_shown();      // the game's first frame with something on it was presented (the startup hint follows)
+// Makes the screen's fonts for that swapchain ahead of its first use (0.15 s), under the GPU lock as ui_record.
+void ui_prepare(VkFormat format, VkExtent2D extent);
 void ui_swapchain_changed();  // the swapchain's images were destroyed: drop their views
 void ui_shutdown();
 

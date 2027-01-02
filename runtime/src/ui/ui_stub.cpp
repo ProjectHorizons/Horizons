@@ -7,6 +7,7 @@ namespace nx::ui {
 void ui_vulkan_ready(PFN_vkGetInstanceProcAddr, VkInstance, VkPhysicalDevice, VkDevice, uint32_t, VkQueue, bool) {}
 void ui_set_rotation(int) {}
 void ui_record(VkCommandBuffer, VkImage, VkFormat, VkExtent2D) {}
+void ui_prepare(VkFormat, VkExtent2D) {}
 void ui_notice(const std::string&, float) {}
 bool ui_quit_pending() { return false; }
 void ui_screenshot_saved(const std::string&) {}
