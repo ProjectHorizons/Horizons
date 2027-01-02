@@ -186,6 +186,10 @@ FOUND = {
                                "refresh": "0x86e9e0 void(ItemArea* area)"}},
     # A cell's ground at each corner: a row of ColGroundAttributeParam (7 is none)
     "GroundCell": {"size": 0x34, "fields": {"heights": "0x0 f32[12]", "attributes": "0x30 u8[4]"}},
+    # height: the highest ground there and its attribute, -500 without any, 100 outside walk (0x862700). takesFurniture:
+    # the ground of one cell, not what is on it
+    "Ground": {"functions": {"height": "0x87a900 f32(vec3* position, u32* attribute)",
+                             "takesFurniture": "0x875dc0 bool(FieldCell* at)"}},
     # A model's ground, its .pbc: width x depth cells (GroundCell, from 0x14 on), the first offsetX, offsetZ cells from
     # where it is stamped (-6, -6 for RoomMdlFloor6x6)
     "GroundModel": {"fields": {"magic": "0x0 u32", "width": "0x4 u32", "depth": "0x8 u32", "offsetX": "0xc s32",
@@ -367,6 +371,19 @@ FOUND = {
     "Thread": {"fields": {"currentHeap": "0xa8 Heap*"}},
     "Graphics": {"instance": 0x59e77d8, "fields": {"device": "0x48 void*"}},  # what a layout's textures are made with (0x3ba4210)
     "CameraFlags": {"instance": 0x53f5738, "fields": {"locked": "0x200 bit9"}},
+    # How a place in the world gets on the screen (0x1564334): bent by the curve, then projected by the first layer's
+    # camera (view's, 8 in, with flags 2 and one of 0x21); project is false for what is not in front of it. The game
+    # has no answer without the layerGenerator
+    "WorldCurveOwner": {"instance": 0x5131900, "fields": {"layerGenerator": "0x58 ptr", "curve": "0x78 WorldCurve*"}},
+    "WorldCurve": {"fields": {"offset": "0x38 f32", "blend": "0x3c f32", "angle": "0x40 f32"}},
+    "LayerRenderer": {"instance": 0x59e9268, "fields": {"layerCapacity": "0x20 s32", "layers": "0x28 RenderLayer**"}},
+    "RenderLayer": {"fields": {"viewport": "0x50 RenderViewport", "camera": "0x78 ptr", "projection": "0x80 Projection*",
+                               "flags": "0x8a u16", "view": "0x1f8 RenderView*"}},
+    "RenderView": {"fields": {"camera": "0x8 void", "projection": "0x100 Projection*"}},
+    "RenderViewport": {"size": 0x18, "fields": {"minX": "0x8 f32", "minY": "0xc f32", "maxX": "0x10 f32", "maxY": "0x14 f32"}},
+    "Projection": {"fields": {"aspect": "0xb0 f32"},
+                   "functions": {"project": "0x3db38c0 bool(vec2* out, vec3* position, ptr camera, ptr projection, "
+                                            "ptr viewport)"}},
     "Camera": {"functions": {"canTilt": "0x241dab4 bool()"}},
     "AmiiboScan": {"fields": {"frame": "0xf4 s32", "timeout": "0xf8 u16"}, "methods": {"start": "0xbc3fa0 void()"}},
     "AnimPlayer": {"methods": {"setRate": "0x3750760 void(f32 rate)"}},
@@ -640,7 +657,21 @@ FOUND = {
     # What requestAction gives a state to do
     "PlayerRequest": {"size": 0x80, "fields": {"common": "0x0 u8[32]", "item": "0x20 SaveItemName", "slot": "0x29 s8",
                                                "shortcut": "0x2a bool", "animated": "0x2e bool"}},
-    "ActorBody": {"fields": {"position": "0x278 vec3"}},
+    # rotation: a turn is 2^32; 0 around y faces the camera, a quarter turn is to the right
+    "ActorBody": {"fields": {"position": "0x278 vec3", "rotation": "0x2b0 u32[3]"}},
+    # Puts a player elsewhere in the stage, as an event does (0xb93f28 fills it). needsLock: false when nothing holds
+    # them (lockKind 0x13)
+    "PlayerWarp": {"size": 0x20, "fields": {"player": "0x0 u8", "position": "0x4 vec3", "angle": "0x10 u32",
+                                            "fromEvent": "0x14 bool", "needsLock": "0x15 bool", "pose": "0x18 s32",
+                                            "changesLook": "0x1c bool"},
+                   "functions": {"run": "0x245c85c bool(PlayerWarp* request)"}},
+    # As the reaction wheel plays one (0x30c7f30, mode 6): while the player is held; it goes on after, until they move.
+    # None of these asks whether it was learned
+    "PlayerReaction": {"functions": {"canReact": "0x242ffe8 bool(u8* player)", "canPlay": "0x2436144 bool(u8* player, u32* id)",
+                                     "play": "0x2437ab4 bool(u8* player, u32* id, s32 mode)",
+                                     "isPlayers": "0x2707cc4 bool(ptr unused, u32* id)"}},
+    # lockKind: what holds the player, 4 a menu, 0x13 nothing
+    "PlayerControlLockMgr": {"functions": {"lockKind": "0x974b78 u32(u8* player)"}},
     "PlayerActor": {
         "fields": {"controlledBy": "0x178 u32",
                    "craftPresses": "0xc08 s32", "cookPresses": "0xdb8 s32", "heldActions": "0xec8 PlayerActions",
@@ -671,6 +702,7 @@ CREATE_PAGE, INIT_STATES = 0xc8, 0x1e0  # a sequence's virtuals
 
 # Read in main's code too
 SYMBOLS = {"sead::SafeStringBase<char16>::vtable": 0x47fc768, "itemNameLoader": 0x4b894d0, "stageName": 0x54cdaf8,
+           "reactionNames": 0x4813cd8,  # char*s, by id
            "EventParam::integer": 0x4833bc8, "EventParam::flag": 0x4833b28, "EventParam::number": 0x4833d60,
            "EventParam::text": 0x4833af8,
            "Eui::heapScopes": 0x59eff78}  # the heap ui2d allocates from is its latest's (0x3ba088c)

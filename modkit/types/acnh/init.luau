@@ -1,6 +1,7 @@
 -- acnh/acnh.luau, for editors
 local classes = require("@self/classes")
 local events = require("@self/events")
+local tables = require("@self/tables")
 local types = require("@self/types")
 local struct = require("@struct")
 
@@ -44,6 +45,22 @@ export type Player = {
     --- Sets one, up to the `MaxValue` of its row.
     setFlag: (self: any, key: string, value: number) -> (),
 }
+
+--- A player's reactions, by the game's names.
+export type Reaction =
+    "Smiling" | "Laughing" | "HappyFlower" | "Love" | "HappyDance" | "Outraged" | "Worried" | "Sighing" | "Thinking"
+    | "SadSpiral" | "Frantic" | "Crying" | "Shocked" | "Aha" | "Surprised" | "ColdChill" | "Shaking" | "Nodding"
+    | "IdeaBulb" | "QuestionMark" | "BrokenHeart" | "Sleepy" | "Blushing" | "OhGeez" | "Scheming" | "Clapping"
+    | "Sneezing" | "Cheering" | "Greeting" | "SmugFace" | "Grin" | "WrySmile" | "Hesitate" | "Negative" | "Oops"
+    | "Dance" | "AbsentMindedness" | "Shaki" | "Sleep" | "Silent" | "Hello" | "Apologize" | "Assent" | "Pardon"
+    | "AddPrank" | "AddScaring" | "AddSitDown" | "AddYoga" | "AddHereYouGo" | "AddGymnastics" | "AddTakePictures"
+    | "AddSmell" | "AddPraise" | "AddWaveHands" | "AddExcited" | "AddConfetti" | "AddViva" | "AddEntice" | "AddDance"
+    | "RequestWillingness" | "RequestOkay" | "AddRadioGymnastics01" | "AddRadioGymnastics02" | "AddRadioGymnastics03"
+    | "AddRadioGymnastics04" | "AddRadioGymnastics05" | "AddRadioGymnastics06" | "AddRadioGymnastics07" | "AddHula"
+    | "AddGreetingBothHands" | "AddListen" | "AddMusclePose" | "AddRhythm" | "AddStretch" | "AddRequestLook"
+    | "AddPoseCool" | "AddPoseNaturel" | "AddKKFesUpper" | "AddKKFesRight" | "AddKKFesLeft" | "AddKKFesLower"
+    | "AddKKFesPosing00" | "AddKKFesPosing01" | "AddKKFesPosing02" | "AddKKFesPosing03" | "AddKKFesPosing04"
+    | "AddKKFesPosing05" | "AddKKFesPosing06"
 
 type HasIndex = { read index: number }
 
@@ -107,6 +124,28 @@ return (nil :: any) :: {
     setTime: (time: { year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> (),
     --- Plays one of the game's sounds on the next frame, at a position or everywhere. Call it on the main thread. Returns false when the game's list of sounds is full.
     playSound: (name: string, position: vector?) -> boolean,
+    --- How high the ground is at a position, and its row of the table `ColGroundAttributeParam`. nil where there is none: past the map, or in a room's walls. Some of a bridge has a height and no row.
+    --- ```lua
+    --- local height, row = acnh.groundAt(acnh.player().body.position)
+    --- if row and row.WaterCheck ~= 0 then
+    ---     print("in the water")
+    --- end
+    --- ```
+    groundAt: (position: vector) -> (number?, tables.ColGroundAttributeParamRow?),
+    --- Whether the ground at a position takes furniture. It does not look at what is on it, `acnh.itemAt` does.
+    canPlace: (position: vector) -> boolean,
+    --- Who plays here does a reaction, as if picked on the wheel, until they move. It does not have to be learned. Returns false while they do something else, such as talk, sit or swim. An error when a player has none with that name.
+    --- ```lua
+    --- acnh.react("Love")
+    --- ```
+    react: (name: Reaction) -> boolean,
+    --- Puts who plays here somewhere else in the place they are in, on the ground at a position. `angle` is where they face, in degrees: 0 is the camera, 90 right, 180 away. Without it they face as before. Returns false on water, where nobody can stand, and while they do something else. It does not look at what is built there.
+    --- ```lua
+    --- local home = acnh.player().body.position
+    --- -- later, in the same place
+    --- acnh.warp(home, 0)
+    --- ```
+    warp: (position: vector, angle: number?) -> boolean,
     --- Drops an item that is not furniture on the ground, on the island or in a room of a house. Returns false when its space is taken or the player is elsewhere.
     dropItem: (item: types.SaveItemName | string | number, position: vector) -> boolean,
     --- Puts down furniture, on the ground or on top of a table that takes it. Returns false when it does not fit or the player is elsewhere.

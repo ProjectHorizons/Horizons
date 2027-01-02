@@ -29,6 +29,11 @@ export type Commands = { types.Command } & {
 type OnCommands = (menu: any, commands: Commands) -> types.Command | false | nil
 
 return (nil :: any) :: {
+    --- Where a place in the world is on the screen, as the `x` and `y` of a screen's parts: 0, 0 is the middle, and up is more. Past the edges when it is out of sight to a side, nil when it is behind the camera.
+    --- ```lua
+    --- local x, y = ui.toScreen(acnh.player().body.position)
+    --- ```
+    toScreen: (position: vector) -> (number?, number?),
     --- The marks to have on the island's map while it shows. `corner` is true for the small map, false for the phone's.
     --- ```lua
     --- local npcs = acnh.watch("NpcActor")

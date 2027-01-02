@@ -789,6 +789,127 @@ function acnh.player()
     return nil
 end
 
+local MENU, MENU_LOCK, NOBODY = 4, 4, -1 -- what the player does, and waits for, as a plain menu opens
+local NOT_LOCKED = 0x13 -- a lock's kind: nothing holds the player
+
+-- For the libraries: whether the player waits now, as for a menu of the game's. Not when they do something else
+function acnh._hold(player)
+    local locks = types.PlayerControlLockMgr.instance()
+    local at = mem.temp(1)
+    mem.write("u8", at, player)
+    return locks ~= nil
+        and not types.PlayerControlLockMgr.isPlayerLocked(at, 0)
+        and types.PlayerAction.beginCategory(MENU, at, 0)
+        and types.PlayerControlLockMgr.acquire(locks, at, NOBODY, MENU_LOCK)
+end
+
+function acnh._release(player)
+    local at = mem.temp(1)
+    mem.write("u8", at, player)
+    types.PlayerControlLockMgr.releaseMenuLock(at)
+end
+
+-- What f(player's index) returns while a menu's lock holds the player, as what the game does to them wants: a menu's or
+-- a mod's screen's, or one only for that. False when they do something else
+local function whileHeld(player, f)
+    local at = mem.temp(1)
+    mem.write("u8", at, player)
+    local kind = types.PlayerControlLockMgr.lockKind(at)
+    if kind == MENU_LOCK then
+        return f(at)
+    end
+    if kind ~= NOT_LOCKED or not acnh._hold(player) then
+        return false
+    end
+    local done = f(at)
+    acnh._release(player)
+    return done
+end
+
+local CELL = 5 -- a side
+local NO_HEIGHT = -500 -- the game's, when it has no answer: the attribute is not set then
+local NO_GROUND = 7 -- the attribute of a room's walls, and of what is past them
+
+-- The cell of a position, nil past the map: its height and attribute there are the sea's, 100 high
+local function groundCell(position)
+    local grounds = types.GroundMgr.instance()
+    local grid = grounds and grounds.walk
+    local x, z = position.x, position.z
+    if not grid or not (x >= 0 and x < grid.width * CELL and z >= 0 and z < grid.depth * CELL) then -- also for NaN
+        return nil
+    end
+    local at = types.FieldCell.temp()
+    at.x, at.z = x // CELL, z // CELL
+    return at
+end
+
+-- How high the ground is at a position (a vector), and its row of @acnh/tables' ColGroundAttributeParam (nil when it has
+-- none: some of a bridge). Nil where there is none: past the map, a room's walls
+function acnh.groundAt(position)
+    if not groundCell(position) then
+        return nil
+    end
+    local attribute = mem.temp(4)
+    local height = types.Ground.height(position, attribute)
+    local id = mem.read("u32", attribute)
+    if height == NO_HEIGHT or id == NO_GROUND then
+        return nil
+    end
+    local rows = require("@acnh/tables").ColGroundAttributeParam
+    return height, rows and rows:find("UniqueID", id)
+end
+
+-- Whether the ground at a position (a vector) takes furniture: its cell's alone, and not whether something is on it
+function acnh.canPlace(position)
+    local at = groundCell(position)
+    return at ~= nil and types.Ground.takesFurniture(at)
+end
+
+local TURN = 0x100000000
+
+-- Puts who plays here somewhere else in the place they are in, on the ground at a position (a vector), facing an angle in
+-- degrees (0 the camera, 90 right, 180 away) or as they did. False when they do something else, or cannot stand there
+function acnh.warp(position, angle)
+    local player = acnh.player()
+    local height, row = acnh.groundAt(position)
+    if not player or not height or row and (row.WaterCheck ~= 0 or row.PlayerNoEntry ~= 0) then
+        return false
+    end
+    local request = types.PlayerWarp.temp()
+    request.player, request.fromEvent, request.needsLock = player.index, true, true
+    request.position = vector.create(position.x, height, position.z)
+    request.angle = if angle then math.round(angle % 360 / 360 * TURN) % TURN else player.body.rotation[1]
+    return whileHeld(player.index, function()
+        return types.PlayerWarp.run(request)
+    end)
+end
+
+local REACTIONS = 0x6d -- that have a name in the game's table
+local FROM_WHEEL = 6
+local reactions -- a player's, by name
+
+-- Who plays here does a reaction by the game's name for it ("Love", "AddYoga"), as if picked on the wheel: until they
+-- move. One they have not learned too, which does not teach it. False when they cannot now
+function acnh.react(name)
+    local id = mem.temp(4)
+    if not reactions then
+        reactions = {}
+        for i = 0, REACTIONS - 1 do
+            mem.write("u32", id, i)
+            if types.PlayerReaction.isPlayers(0, id) then
+                reactions[mem.string(mem.read("u64", acnh.address("reactionNames") + i * 8))] = i
+            end
+        end
+    end
+    mem.write("u32", id, reactions[name] or error(`no reaction {name}`, 2))
+    local player = acnh.player()
+    return player ~= nil and whileHeld(player.index, function(at)
+        return types.PlayerReaction.canReact(at)
+            and types.PlayerReaction.canPlay(at, id)
+            and types.PlayerReaction.play(at, id, FROM_WHEEL)
+    end)
+end
+
 -- Sets the game's clock to { year, month, day, hour?, minute?, second? }: a later day loads the island again, from 5 AM
 -- for a new one; an earlier day keeps the island's until it loads
 function acnh.setTime(time)
