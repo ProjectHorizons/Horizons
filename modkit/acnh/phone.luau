@@ -123,6 +123,21 @@ types.PhonePager.start:before(function(pager, config)
     config.pages = math.min((sequence.count - 1) // PER_PAGE + 1, pager.pageCapacity)
 end)
 
+local drawing = false -- a page's buttons, which can be of one the cursor only passes
+
+-- Two pages take turns as all of them: as the cursor goes to one, it still is the page it was before
+types.PhonePager.indexOf:replace(function(original, pager, button)
+    local index = original(pager, button)
+    if index >= 0 and not drawing and (pager.page - index // PER_PAGE) % pager.shownPages == 0 then
+        return pager.page * PER_PAGE + index % PER_PAGE
+    end
+    return index
+end)
+
+types.MenuDeviceSeq.showPage:before(function()
+    drawing = true
+end)
+
 local shownButtons = {} -- by the address of those of the grid that are ours now: { button, icon, app, index }
 
 types.MenuDeviceSeq.showPage:after(function(sequence, at)
@@ -138,6 +153,7 @@ types.MenuDeviceSeq.showPage:after(function(sequence, at)
             shownButtons[button._address] = if app then { button = button, icon = icon, app = app, index = index } else nil
         end
     end
+    drawing = false
 end)
 
 types.MenuDeviceSeq.showTitle:replace(function(original, sequence, index)
